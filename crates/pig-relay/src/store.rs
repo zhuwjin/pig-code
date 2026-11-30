@@ -69,6 +69,8 @@ impl RelayStore {
         std::fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
         let db_path = data_dir.join("relay.db");
         let conn = Connection::open(&db_path).map_err(|error| error.to_string())?;
+        conn.pragma_update(None, "busy_timeout", 5000u64)
+            .map_err(|error| error.to_string())?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|error| error.to_string())?;
         conn.pragma_update(None, "foreign_keys", "ON")

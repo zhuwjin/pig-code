@@ -756,7 +756,7 @@ pub(crate) fn prepare_command(
         let resolved = resolve(&policy, &overlay, cwd).map_err(|error| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
         })?;
-        linux::prepare_command(command, &resolved, cwd)
+        linux::prepare_command(command, &resolved, cwd, command_workdir.unwrap_or(cwd))
     }
     #[cfg(target_os = "windows")]
     {

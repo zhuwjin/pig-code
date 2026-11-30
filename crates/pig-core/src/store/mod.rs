@@ -239,8 +239,11 @@ impl Store {
         let path = data_dir.join("store.sqlite");
         let mut conn = Connection::open(&path)
             .map_err(|e| format!("Failed to open store.sqlite {}: {e}", path.display()))?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .and_then(|_| conn.pragma_update(None, "busy_timeout", 5000u64))
+        // Set busy_timeout BEFORE switching to WAL so concurrent openers
+        // (e.g. pig-daemon and pig-core) wait instead of immediately failing
+        // with SQLITE_BUSY ("database is locked").
+        conn.pragma_update(None, "busy_timeout", 5000u64)
+            .and_then(|_| conn.pragma_update(None, "journal_mode", "WAL"))
             .map_err(|e| format!("store.sqlite pragma failed: {e}"))?;
         apply_migrations(&mut conn)?;
         // Self-heal any missing baseline tables/indexes after migrations succeed.

@@ -137,6 +137,7 @@ fn scan_denied_paths(policy: &ResolvedPolicy, cwd: &Path) -> Vec<PathBuf> {
 pub(crate) fn build_bwrap_args(
     policy: &ResolvedPolicy,
     cwd: &Path,
+    workdir: &Path,
     command: &SandboxCommand,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
@@ -211,7 +212,10 @@ pub(crate) fn build_bwrap_args(
         }
     }
 
-    if cwd.is_dir() {
+    if workdir.is_dir() {
+        args.push(OsString::from("--chdir"));
+        args.push(workdir.as_os_str().to_os_string());
+    } else if cwd.is_dir() {
         args.push(OsString::from("--chdir"));
         args.push(cwd.as_os_str().to_os_string());
     }
@@ -227,6 +231,7 @@ pub(crate) fn prepare_command(
     command: SandboxCommand,
     policy: &ResolvedPolicy,
     cwd: &Path,
+    workdir: &Path,
 ) -> std::io::Result<SandboxCommand> {
     if policy.kind == SandboxKind::Unrestricted {
         return Ok(command);
@@ -237,7 +242,7 @@ pub(crate) fn prepare_command(
             format!("command cannot be sandboxed: {detail}"),
         )
     })?;
-    let args = build_bwrap_args(policy, cwd, &command);
+    let args = build_bwrap_args(policy, cwd, workdir, &command);
     Ok(SandboxCommand {
         program: bwrap.into_os_string(),
         args,
@@ -289,11 +294,15 @@ mod tests {
             network: NetworkPolicy::Block,
             deny_sensitive_files: true,
         };
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
         let command = SandboxCommand::new(
             OsString::from("/bin/sh"),
             vec![OsString::from("-c"), OsString::from("echo ok")],
         );
-        let args = as_strings(&build_bwrap_args(&policy, &root, &command));
+        let args = as_strings(&build_bwrap_args(&policy, &root, &nested, &command));
+        let nested_str = nested.to_string_lossy().into_owned();
+        assert!(args.windows(2).any(|w| w == ["--chdir", nested_str.as_str()]));
 
         // Read-only root + namespaces + network isolation
         assert!(args.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
@@ -348,7 +357,7 @@ mod tests {
             deny_sensitive_files: false,
         };
         let command = SandboxCommand::new(OsString::from("ls"), vec![]);
-        let args = as_strings(&build_bwrap_args(&policy, &root, &command));
+        let args = as_strings(&build_bwrap_args(&policy, &root, &root, &command));
         assert!(!args.contains(&"--unshare-net".to_string()));
         assert!(args.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
         let _ = std::fs::remove_dir_all(&root);
