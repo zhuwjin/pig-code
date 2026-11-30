@@ -1121,7 +1121,18 @@ mod tests {
         } else {
             "sleep 30 & wait"
         };
-        let task_id = crate::task::spawn_background(&state, &root, command);
+        let task_id = state.env.process.spawn_background(
+            state.clone(),
+            crate::task::ProcessBackgroundRequest {
+                workspace: root.clone(),
+                workdir: root.clone(),
+                command: command.to_string(),
+                shell: crate::task::default_model_shell(),
+                sandbox_override: Default::default(),
+                sandbox_profile: crate::task::SandboxProfile::Unrestricted,
+                additional_permissions: Default::default(),
+            },
+        );
         tokio::time::timeout(
             std::time::Duration::from_secs(6),
             stop_session_tasks(&entry),
