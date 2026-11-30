@@ -8,6 +8,7 @@ import { conversationRowsEqual, flattenConversationRows, formatDuration, pathPar
 import { Icon, type IconName } from "./icon";
 import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
+import { RoutinesPanel } from "./routines-panel";
 import { CodeCard } from "./tool-card";
 import { WINDOW_CONTROLS_WIDTH } from "./window-controls";
 
@@ -19,6 +20,7 @@ function tabId(request: RightPanelRequest): string {
     case "task": return `task:${request.task.id}`;
     case "compact": return "compact";
     case "bot": return `bot:${request.botId}`;
+    case "routines": return "routines";
   }
 }
 
@@ -30,6 +32,7 @@ function tabTitle(request: RightPanelRequest, botName?: (botId: string) => strin
     case "task": return t("right_panel.tab.task");
     case "compact": return t("right_panel.tab.compact");
     case "bot": return botName?.(request.botId) ?? t("right_panel.tab.bot");
+    case "routines": return t("right_panel.tab.routines");
   }
 }
 
@@ -41,6 +44,7 @@ function tabIcon(request: RightPanelRequest): IconName {
     case "task": return "square-terminal";
     case "compact": return "archive";
     case "bot": return "bot";
+    case "routines": return "clock";
   }
 }
 
@@ -447,6 +451,9 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
       <If when={props.request.kind === "bot"}>
         <BotInspectorContent {...props} botId={(props.request as Extract<RightPanelRequest, { kind: "bot" }>).botId} />
       </If>
+      <If when={props.request.kind === "routines"}>
+        <RoutinesPanel {...props} cwd={(props.request as Extract<RightPanelRequest, { kind: "routines" }>).cwd} projectOnly />
+      </If>
     </View>
   );
 }
@@ -630,6 +637,17 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
             >
               <Icon name="git-branch" size={14} color={token("muted-foreground")} />
               <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.changes")}</Text>
+            </MenuItem>
+            <MenuItem
+              testID="right-tab-add-routines"
+              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+              onSelect={() => {
+                addOpen.set(false);
+                props.store.openProjectRoutines();
+              }}
+            >
+              <Icon name="clock" size={14} color={token("muted-foreground")} />
+              <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.routines")}</Text>
             </MenuItem>
           </Menu>
           <Button

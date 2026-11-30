@@ -247,6 +247,10 @@ export function Sidebar(props: UiContext & {
         <Icon testID="workspace-new-task-icon" name="plus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.new_task")}</Text>
       </MenuItem>
+      <MenuItem testID="workspace-routines" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openProjectRoutines(store.cwd())}>
+        <Icon testID="workspace-routines-icon" name="clock" size={13} color={token("muted-foreground")} />
+        <Text class="flex-1 text-sm text-foreground">{t("sidebar.routines")}</Text>
+      </MenuItem>
       <MenuSeparator class="my-0.5 h-px bg-border" />
       <MenuItem testID="workspace-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(store.cwd())}>
         <Icon testID="workspace-copy-path-icon" name="copy" size={13} color={token("muted-foreground")} />

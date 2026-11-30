@@ -47,6 +47,8 @@ import {
   ProjectHooksNotice,
   RetryStatus,
   RightPanelRequest,
+  Routine,
+  RoutineRun,
   SandboxConfig,
   ProviderConfig,
   ProviderCredentialStatus,
@@ -99,6 +101,9 @@ export class AgentStore {
   readonly botMemories = signal<Record<string, BotMemoryInspection>>({});
   readonly botPromptHistory = signal<Record<string, string[]>>({});
   readonly botSetupBanner = signal<{ botId: string; sessionId: string | null; previousPrompt: string; botName: string } | null>(null);
+  readonly routines = signal<Record<string, Routine[]>>({});
+  readonly routineRuns = signal<Record<string, RoutineRun[]>>({});
+  readonly routineRunning = signal<Record<string, boolean>>({});
   readonly botSyncBusy = signal(false);
   readonly botSyncNotice = signal("");
   private pendingBotMainSession: string | null = null;
@@ -325,7 +330,9 @@ export class AgentStore {
       if (resolved) return this.botById(resolved);
     }
     if (this.workMode() === "bot") {
-      return this.botById(this.heroBotId()) ?? this.bots()[0] ?? null;
+      const heroId = this.heroBotId();
+      if (heroId) return this.botById(heroId);
+      return this.bots()[0] ?? null;
     }
     return null;
   }
@@ -461,6 +468,84 @@ export class AgentStore {
     const deleted = await this.agent.deleteBotMemory(botId, path);
     await this.inspectBotMemory(botId);
     return deleted;
+  }
+
+  private routineScopeKey(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): string {
+    if (params.botId) return `bot:${params.botId}`;
+    return `project:${params.cwd ?? this.cwd()}`;
+  }
+
+  routinesForScope(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): Routine[] {
+    return this.routines()[this.routineScopeKey(params)] ?? [];
+  }
+
+  async loadRoutines(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): Promise<Routine[]> {
+    const key = this.routineScopeKey(params);
+    const list = await this.agent.listRoutines({
+      bot_id: params.botId ?? null,
+      cwd: params.botId ? null : (params.cwd ?? this.cwd()),
+      project_only: Boolean(params.projectOnly),
+    }) as Routine[];
+    this.routines.update((all) => ({ ...all, [key]: list }));
+    return list;
+  }
+
+  async upsertRoutine(
+    routine: Routine,
+    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+  ): Promise<Routine> {
+    const saved = await this.agent.upsertRoutine(routine as unknown as Record<string, unknown>) as Routine;
+    await this.loadRoutines(scope);
+    return saved;
+  }
+
+  async toggleRoutine(
+    routineId: string,
+    enabled: boolean,
+    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+  ): Promise<Routine> {
+    const saved = await this.agent.toggleRoutine(routineId, enabled) as Routine;
+    await this.loadRoutines(scope);
+    return saved;
+  }
+
+  async deleteRoutine(
+    routineId: string,
+    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+  ): Promise<boolean> {
+    const deleted = await this.agent.deleteRoutine(routineId);
+    await this.loadRoutines(scope);
+    return deleted;
+  }
+
+  async loadRoutineRuns(routineId: string, limit = 20): Promise<RoutineRun[]> {
+    const list = await this.agent.listRoutineRuns(routineId, limit) as RoutineRun[];
+    this.routineRuns.update((all) => ({ ...all, [routineId]: list }));
+    return list;
+  }
+
+  async runRoutineNow(
+    routineId: string,
+    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+  ): Promise<RoutineRun> {
+    this.routineRunning.update((all) => ({ ...all, [routineId]: true }));
+    try {
+      const run = await this.agent.runRoutineNow(routineId) as RoutineRun;
+      await Promise.all([this.loadRoutines(scope), this.loadRoutineRuns(routineId)]);
+      return run;
+    } finally {
+      this.routineRunning.update((all) => ({ ...all, [routineId]: false }));
+    }
+  }
+
+  openProjectRoutines(cwd?: string): void {
+    const target = cwd ?? this.cwd();
+    void this.loadRoutines({ cwd: target, projectOnly: true });
+    this.rightPanelRequest.set({
+      kind: "routines",
+      key: `routines-${target}-${Date.now()}`,
+      cwd: target,
+    });
   }
 
   updateBotPrompt(
@@ -1811,9 +1896,17 @@ export class AgentStore {
       case "WorkspaceList":
         this.workspaces.set(data.workspaces as WorkspaceMeta[]);
         break;
-      case "BotList":
-        this.bots.set((data.bots ?? []) as BotProfile[]);
+      case "BotList": {
+        const incoming = (data.bots ?? []) as BotProfile[];
+        const desired = this.desiredBotId;
+        if (desired && !incoming.some((item) => item.bot_id === desired)) {
+          const pending = this.bots().find((item) => item.bot_id === desired);
+          this.bots.set(pending ? [...incoming, pending] : incoming);
+        } else {
+          this.bots.set(incoming);
+        }
         break;
+      }
       case "BotUpdated": {
         const updated = data.bot as BotProfile;
         if (updated?.bot_id) {

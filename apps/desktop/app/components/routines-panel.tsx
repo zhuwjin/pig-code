@@ -1,0 +1,501 @@
+import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Button, Input, Switch } from "nsh/base";
+import { t, type MessageKey } from "../i18n";
+import type { Routine, RoutineChannel, RoutineRun, RoutineRunStatus, RoutineSchedule } from "../protocol";
+import type { UiContext } from "../ui-context";
+import { Icon } from "./icon";
+import { Segmented } from "./segmented";
+
+type ScheduleKind = RoutineSchedule["kind"];
+
+function scheduleSummary(schedule: RoutineSchedule): string {
+  switch (schedule.kind) {
+    case "cron":
+      return `cron: ${schedule.expression}`;
+    case "interval": {
+      const secs = schedule.every_secs;
+      if (secs % 3600 === 0) return t("routines.schedule.every_hours", { count: secs / 3600 });
+      if (secs % 60 === 0) return t("routines.schedule.every_minutes", { count: secs / 60 });
+      return t("routines.schedule.every_seconds", { count: secs });
+    }
+    case "once":
+      return t("routines.schedule.once_label");
+    case "webhook":
+      return t("routines.schedule.webhook_label");
+  }
+}
+
+function statusLabelKey(status: RoutineRunStatus): MessageKey {
+  switch (status) {
+    case "running": return "routines.status.running";
+    case "succeeded": return "routines.status.succeeded";
+    case "quiet": return "routines.status.quiet";
+    case "failed": return "routines.status.failed";
+    case "timed_out": return "routines.status.timed_out";
+    case "cancelled": return "routines.status.cancelled";
+  }
+}
+
+function statusColor(status: RoutineRunStatus): string {
+  switch (status) {
+    case "succeeded": return token("success");
+    case "quiet": return token("muted-foreground");
+    case "running": return token("primary");
+    case "timed_out": return token("warning");
+    case "failed":
+    case "cancelled":
+      return token("destructive");
+  }
+}
+
+function formatDurationMs(run: RoutineRun): string {
+  if (!run.ended_at_ms || run.ended_at_ms < run.started_at_ms) return "…";
+  const ms = run.ended_at_ms - run.started_at_ms;
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+export function RoutinesPanel(props: UiContext & {
+  botId?: string | null;
+  cwd?: string | null;
+  projectOnly?: boolean;
+}) {
+  const { store } = props;
+  const scope = () => ({
+    botId: props.botId ?? null,
+    cwd: props.botId ? null : (props.cwd ?? store.cwd()),
+    projectOnly: Boolean(props.projectOnly),
+  });
+  const routines = () => store.routinesForScope(scope());
+
+  const editing = signal(false);
+  const editingId = signal<string | null>(null);
+  const name = signal("");
+  const prompt = signal("");
+  const scheduleKind = signal<ScheduleKind>("cron");
+  const scheduleValue = signal("0 9 * * *");
+  const channel = signal<RoutineChannel>("alongside");
+  const quiet = signal(true);
+  const formError = signal("");
+  const saving = signal(false);
+  const expandedRuns = signal<Record<string, boolean>>({});
+  const runError = signal("");
+
+  effect(() => {
+    const current = scope();
+    void store.loadRoutines(current);
+  });
+
+  const startCreate = () => {
+    editing.set(true);
+    editingId.set(null);
+    name.set("");
+    prompt.set("");
+    scheduleKind.set("cron");
+    scheduleValue.set("0 9 * * *");
+    channel.set("alongside");
+    quiet.set(true);
+    formError.set("");
+  };
+
+  const startEdit = (routine: Routine) => {
+    editing.set(true);
+    editingId.set(routine.routine_id);
+    name.set(routine.name);
+    prompt.set(routine.prompt);
+    scheduleKind.set(routine.schedule.kind);
+    switch (routine.schedule.kind) {
+      case "cron":
+        scheduleValue.set(routine.schedule.expression);
+        break;
+      case "interval":
+        scheduleValue.set(String(Math.max(1, Math.round(routine.schedule.every_secs / 60))));
+        break;
+      case "once":
+        scheduleValue.set(String(Math.max(1, Math.round((routine.schedule.run_at_ms - Date.now()) / 60_000))));
+        break;
+      case "webhook":
+        scheduleValue.set(routine.schedule.secret_token);
+        break;
+    }
+    channel.set(routine.channel);
+    quiet.set(routine.quiet_when_no_update);
+    formError.set("");
+  };
+
+  const selectScheduleKind = (next: ScheduleKind) => {
+    scheduleKind.set(next);
+    if (next === "cron") scheduleValue.set("0 9 * * *");
+    else if (next === "interval") scheduleValue.set("30");
+    else if (next === "once") scheduleValue.set("60");
+    else scheduleValue.set(`whsec_${Math.random().toString(36).slice(2, 14)}`);
+  };
+
+  const buildSchedule = (): RoutineSchedule | null => {
+    const raw = scheduleValue().trim();
+    switch (scheduleKind()) {
+      case "cron":
+        if (!raw) return null;
+        return { kind: "cron", expression: raw };
+      case "interval": {
+        const mins = Number(raw);
+        if (!Number.isFinite(mins) || mins < 1) return null;
+        return { kind: "interval", every_secs: Math.round(mins * 60) };
+      }
+      case "once": {
+        const mins = Number(raw);
+        if (!Number.isFinite(mins) || mins < 1) return null;
+        return { kind: "once", run_at_ms: Date.now() + Math.round(mins * 60_000) };
+      }
+      case "webhook":
+        if (raw.length < 8) return null;
+        return { kind: "webhook", secret_token: raw };
+    }
+  };
+
+  const saveRoutine = async () => {
+    const trimmedName = name().trim();
+    const trimmedPrompt = prompt().trim();
+    if (!trimmedName) {
+      formError.set(t("routines.error.name_required"));
+      return;
+    }
+    if (!trimmedPrompt) {
+      formError.set(t("routines.error.prompt_required"));
+      return;
+    }
+    const schedule = buildSchedule();
+    if (!schedule) {
+      formError.set(t("routines.error.schedule_invalid"));
+      return;
+    }
+    const currentScope = scope();
+    const existing = editingId() ? routines().find((r) => r.routine_id === editingId()) : null;
+    const now = Date.now();
+    saving.set(true);
+    formError.set("");
+    try {
+      await store.upsertRoutine(
+        {
+          routine_id: existing?.routine_id ?? "",
+          name: trimmedName,
+          prompt: trimmedPrompt,
+          bot_id: currentScope.botId,
+          cwd: currentScope.botId
+            ? (existing?.cwd ?? (store.botById(currentScope.botId)?.capabilities.workspace_tools ? store.cwd() : null))
+            : currentScope.cwd,
+          target_session_id: existing?.target_session_id ?? null,
+          schedule,
+          channel: channel(),
+          quiet_when_no_update: quiet(),
+          approval_timeout_secs: existing?.approval_timeout_secs ?? 1800,
+          expires_at_ms: existing?.expires_at_ms ?? null,
+          enabled: existing?.enabled ?? true,
+          next_run_at_ms: null,
+          last_run_at_ms: existing?.last_run_at_ms ?? null,
+          last_status: existing?.last_status ?? null,
+          created_at_ms: existing?.created_at_ms ?? now,
+          updated_at_ms: now,
+        },
+        currentScope,
+      );
+      editing.set(false);
+    } catch (error) {
+      formError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      saving.set(false);
+    }
+  };
+
+  const toggleHistory = (routineId: string) => {
+    const next = !(expandedRuns()[routineId] ?? false);
+    expandedRuns.update((all) => ({ ...all, [routineId]: next }));
+    if (next) void store.loadRoutineRuns(routineId);
+  };
+
+  const triggerRunNow = async (routineId: string) => {
+    runError.set("");
+    expandedRuns.update((all) => ({ ...all, [routineId]: true }));
+    try {
+      await store.runRoutineNow(routineId, scope());
+    } catch (error) {
+      runError.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const scheduleInputHint = () => {
+    switch (scheduleKind()) {
+      case "cron": return t("routines.schedule.hint_cron");
+      case "interval": return t("routines.schedule.hint_interval");
+      case "once": return t("routines.schedule.hint_once");
+      case "webhook": return t("routines.schedule.hint_webhook");
+    }
+  };
+
+  return (
+    <View testID="routines-panel" class="min-h-0 flex-1 bg-background">
+      <View class="shrink-0 flex-row items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <View class="min-w-0 flex-1">
+          <Text class="text-xs font-medium text-foreground">
+            {t(props.botId ? "routines.header.bot" : "routines.header.project")}
+          </Text>
+          <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
+            {t("routines.subtitle")}
+          </Text>
+        </View>
+        <View class="flex-row items-center gap-1">
+          <Button
+            testID="routines-refresh"
+            accessibilityLabel={t("routines.refresh")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+            onPress={() => void store.loadRoutines(scope())}
+          >
+            <Icon name="refresh-cw" size={12} color={token("muted-foreground")} />
+          </Button>
+          <Button
+            testID="routines-create"
+            class="flex-row items-center gap-1 rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90"
+            onPress={startCreate}
+          >
+            <Icon name="plus" size={12} color={token("primary-foreground")} />
+            <Text class="text-xs font-medium text-primary-foreground">{t("routines.create")}</Text>
+          </Button>
+        </View>
+      </View>
+
+      <Scroll class="min-h-0 flex-1" contentClass="gap-3 p-3">
+        <If when={runError().length > 0}>
+          <Text testID="routines-error" class="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+            {runError()}
+          </Text>
+        </If>
+
+        <If when={editing()}>
+          <View testID="routine-editor" class="gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
+            <Text class="text-xs font-semibold text-foreground">
+              {t(editingId() ? "routines.edit_title" : "routines.create_title")}
+            </Text>
+            <If when={formError().length > 0}>
+              <Text testID="routine-form-error" class="text-xs text-destructive">{formError()}</Text>
+            </If>
+            <View class="gap-1">
+              <Text class="text-[11px] text-muted-foreground">{t("routines.field.name")}</Text>
+              <Input
+                testID="routine-name-input"
+                value={name()}
+                placeholder={t("routines.field.name_placeholder")}
+                onChange={({ value }) => name.set(value)}
+                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-[11px] text-muted-foreground">{t("routines.field.prompt")}</Text>
+              <Input
+                testID="routine-prompt-input"
+                multiline
+                value={prompt()}
+                placeholder={t("routines.field.prompt_placeholder")}
+                onChange={({ value }) => prompt.set(value)}
+                class="min-h-16 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-[11px] text-muted-foreground">{t("routines.field.schedule")}</Text>
+              <Segmented
+                testID="routine-schedule-kind"
+                class="w-full"
+                tabClass="flex-1"
+                value={scheduleKind()}
+                onChange={selectScheduleKind}
+                options={[
+                  { value: "cron", label: t("routines.schedule.cron") },
+                  { value: "interval", label: t("routines.schedule.interval") },
+                  { value: "once", label: t("routines.schedule.once") },
+                  { value: "webhook", label: t("routines.schedule.webhook") },
+                ]}
+              />
+              <Input
+                testID="routine-schedule-input"
+                value={scheduleValue()}
+                placeholder={scheduleInputHint()}
+                onChange={({ value }) => scheduleValue.set(value)}
+                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+              />
+              <Text class="text-[10px] text-muted-foreground">{scheduleInputHint()}</Text>
+            </View>
+            <View class="gap-1">
+              <Text class="text-[11px] text-muted-foreground">{t("routines.field.channel")}</Text>
+              <Segmented
+                testID="routine-channel"
+                class="w-full"
+                tabClass="flex-1"
+                value={channel()}
+                onChange={(next) => channel.set(next)}
+                options={[
+                  { value: "alongside", label: t("routines.channel.alongside") },
+                  { value: "in_chat", label: t("routines.channel.in_chat") },
+                ]}
+              />
+            </View>
+            <View class="flex-row items-center justify-between gap-3 pt-0.5">
+              <View class="min-w-0 flex-1">
+                <Text class="text-xs font-medium text-foreground">{t("routines.field.quiet")}</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("routines.field.quiet_desc")}</Text>
+              </View>
+              <Switch
+                testID="routine-quiet-switch"
+                checked={quiet()}
+                accessibilityLabel={t("routines.field.quiet")}
+                onChange={({ checked }) => quiet.set(checked)}
+                trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+              />
+            </View>
+            <View class="flex-row items-center gap-2 pt-1">
+              <Button
+                testID="routine-save"
+                disabled={saving()}
+                class="rounded-(--radius) bg-primary px-3 py-1.5 hover:opacity-90 disabled:opacity-40"
+                onPress={() => void saveRoutine()}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{t("routines.save")}</Text>
+              </Button>
+              <Button
+                testID="routine-cancel"
+                class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent"
+                onPress={() => editing.set(false)}
+              >
+                <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+              </Button>
+            </View>
+          </View>
+        </If>
+
+        <If when={!editing() && routines().length === 0}>
+          <View testID="routines-empty" class="items-center justify-center gap-2 py-8">
+            <Icon name="clock" size={20} color={token("muted-foreground")} />
+            <Text class="text-center text-xs text-muted-foreground">{t("routines.empty")}</Text>
+          </View>
+        </If>
+
+        <Each of={routines()} key={(r) => r.routine_id}>
+          {(routine) => {
+            const isRunning = () => store.routineRunning()[routine().routine_id] ?? false;
+            const runs = () => store.routineRuns()[routine().routine_id] ?? [];
+            const showRuns = () => expandedRuns()[routine().routine_id] ?? false;
+            return (
+              <View
+                testID={`routine-card-${routine().routine_id}`}
+                class="gap-2 rounded-lg border border-border p-3"
+              >
+                <View class="flex-row items-start justify-between gap-2">
+                  <View class="min-w-0 flex-1 gap-0.5">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-medium text-foreground">
+                        {routine().name}
+                      </Text>
+                      <If when={routine().last_status != null}>
+                        <Text
+                          testID={`routine-status-${routine().routine_id}`}
+                          class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{ color: statusColor(routine().last_status!) }}
+                        >
+                          {t(statusLabelKey(routine().last_status!))}
+                        </Text>
+                      </If>
+                    </View>
+                    <Text class="font-mono text-[11px] text-muted-foreground">
+                      {scheduleSummary(routine().schedule)} · {t(routine().channel === "alongside" ? "routines.channel.alongside" : "routines.channel.in_chat")}
+                    </Text>
+                  </View>
+                  <Switch
+                    testID={`routine-toggle-${routine().routine_id}`}
+                    checked={routine().enabled}
+                    accessibilityLabel={routine().name}
+                    onChange={({ checked }) => void store.toggleRoutine(routine().routine_id, checked, scope())}
+                    trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                    thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  />
+                </View>
+
+                <Text style={{ numberOfLines: 2 }} class="text-xs text-muted-foreground">
+                  {routine().prompt}
+                </Text>
+
+                <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                  <Button
+                    testID={`routine-run-${routine().routine_id}`}
+                    disabled={isRunning()}
+                    class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-accent disabled:opacity-40"
+                    onPress={() => void triggerRunNow(routine().routine_id)}
+                  >
+                    <Icon name={isRunning() ? "loader-circle" : "play"} size={11} color={token("foreground")} />
+                    <Text class="text-[11px] text-foreground">
+                      {t(isRunning() ? "routines.running" : "routines.run_now")}
+                    </Text>
+                  </Button>
+                  <Button
+                    testID={`routine-history-${routine().routine_id}`}
+                    class="rounded-(--radius) border border-border px-2 py-1 hover:bg-accent"
+                    onPress={() => toggleHistory(routine().routine_id)}
+                  >
+                    <Text class="text-[11px] text-foreground">{t("routines.history")}</Text>
+                  </Button>
+                  <Button
+                    testID={`routine-edit-${routine().routine_id}`}
+                    class="rounded-(--radius) border border-border px-2 py-1 hover:bg-accent"
+                    onPress={() => startEdit(routine())}
+                  >
+                    <Text class="text-[11px] text-foreground">{t("common.edit")}</Text>
+                  </Button>
+                  <Button
+                    testID={`routine-delete-${routine().routine_id}`}
+                    class="rounded-(--radius) border border-destructive/40 px-2 py-1 hover:bg-destructive/10"
+                    onPress={() => void store.deleteRoutine(routine().routine_id, scope())}
+                  >
+                    <Text class="text-[11px] text-destructive">{t("common.delete")}</Text>
+                  </Button>
+                </View>
+
+                <If when={showRuns()}>
+                  <View testID={`routine-runs-${routine().routine_id}`} class="gap-1.5 border-t border-border pt-2">
+                    <If when={runs().length === 0}>
+                      <Text class="text-[11px] text-muted-foreground">{t("routines.no_runs")}</Text>
+                    </If>
+                    <Each of={runs()} key={(run) => run.run_id}>
+                      {(run) => (
+                        <View class="gap-0.5 rounded bg-muted/40 px-2 py-1.5">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <Text
+                              class="text-[11px] font-medium"
+                              style={{ color: statusColor(run().status) }}
+                            >
+                              {t(statusLabelKey(run().status))} · {run().trigger}
+                            </Text>
+                            <Text class="text-[10px] text-muted-foreground">
+                              {formatDurationMs(run())}
+                            </Text>
+                          </View>
+                          <If when={run().summary.length > 0}>
+                            <Text style={{ numberOfLines: 3 }} class="text-[11px] text-foreground">
+                              {run().summary}
+                            </Text>
+                          </If>
+                          <If when={Boolean(run().error)}>
+                            <Text style={{ numberOfLines: 2 }} class="text-[11px] text-destructive">
+                              {run().error}
+                            </Text>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </Scroll>
+    </View>
+  );
+}

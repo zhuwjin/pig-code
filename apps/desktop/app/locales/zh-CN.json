@@ -21,6 +21,7 @@
   "sidebar": {
     "collapse": "折叠侧边栏",
     "new_task": "新建任务",
+    "routines": "例行任务",
     "search": "搜索",
     "sessions": "会话",
     "collapse_workspace": "折叠工作区",
@@ -834,7 +835,8 @@
       "subagent": "子代理",
       "task": "任务输出",
       "compact": "压缩摘要",
-      "bot": "Bot 信息"
+      "bot": "Bot 信息",
+      "routines": "例行任务"
     },
     "add_tab": "新建标签页",
     "tab_list": "标签页列表",
@@ -990,7 +992,8 @@
       "tab": {
         "profile": "人设",
         "capabilities": "能力",
-        "memory": "记忆"
+        "memory": "记忆",
+        "routines": "例行"
       },
       "default_model": "默认模型",
       "reasoning_level": "默认推理等级",
@@ -1018,6 +1021,65 @@
       "undo": "撤销",
       "confirm_prompt": "我刚刚将你的角色指令补充为：“{instruction}”。请简明确认理解，如有模糊之处反问 1-2 个关键问题，并将长期偏好记录到 MEMORY.md。",
       "interview_prompt": "我们来一起配置你的角色（{name}）。请向我提出 3 个简短问题（职责目标、沟通风格、边界约束），以便共同完善你的人设指令与个人记忆。"
+    }
+  },
+  "routines": {
+    "header": {
+      "bot": "Bot 例行任务",
+      "project": "项目例行任务"
+    },
+    "subtitle": "定时与 Webhook 后台巡检，无异常自动静默",
+    "create": "新建",
+    "refresh": "刷新例行任务",
+    "create_title": "创建例行任务",
+    "edit_title": "编辑例行任务",
+    "save": "保存任务",
+    "empty": "暂无例行任务。可创建定时巡检、每日简报或 Webhook 事件触发。",
+    "run_now": "立即试运行",
+    "running": "运行中…",
+    "history": "记录",
+    "no_runs": "暂无执行记录。",
+    "field": {
+      "name": "名称",
+      "name_placeholder": "例如：每日仓库健康巡检",
+      "prompt": "执行指令",
+      "prompt_placeholder": "描述触发后需要巡检或汇报的内容…",
+      "schedule": "触发计划",
+      "channel": "运行通道",
+      "quiet": "无更新时静默",
+      "quiet_desc": "巡检无异常时输出 [ROUTINE_NO_UPDATE] 保持静默不打扰。"
+    },
+    "schedule": {
+      "cron": "Cron",
+      "interval": "间隔",
+      "once": "单次",
+      "webhook": "Webhook",
+      "hint_cron": "5 段 UTC Cron，例如 0 9 * * 1-5（工作日 09:00 UTC）",
+      "hint_interval": "重复间隔分钟数（例如 30）",
+      "hint_once": "从现在起多少分钟后执行一次（例如 60）",
+      "hint_webhook": "Webhook 共享密钥（至少 8 位），供 routine.trigger_webhook 校验",
+      "every_hours": "每 {count} 小时",
+      "every_minutes": "每 {count} 分钟",
+      "every_seconds": "每 {count} 秒",
+      "once_label": "单次定时",
+      "webhook_label": "Webhook"
+    },
+    "channel": {
+      "alongside": "旁路独立",
+      "in_chat": "会话内续跑"
+    },
+    "status": {
+      "running": "运行中",
+      "succeeded": "成功",
+      "quiet": "静默无更新",
+      "failed": "失败",
+      "timed_out": "审批超时",
+      "cancelled": "已取消"
+    },
+    "error": {
+      "name_required": "请输入例行任务名称。",
+      "prompt_required": "请输入执行指令。",
+      "schedule_invalid": "请输入有效的触发计划表达式或数值。"
     }
   }
 }

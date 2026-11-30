@@ -928,6 +928,30 @@ export class DaemonAgent {
     return this.rpc<boolean>("bot.memory.delete", { bot_id: botId, path });
   }
 
+  listRoutines(params: { bot_id?: string | null; cwd?: string | null; project_only?: boolean }): Promise<unknown[]> {
+    return this.rpc<unknown[]>("routine.list", params);
+  }
+
+  upsertRoutine(routine: Record<string, unknown>): Promise<unknown> {
+    return this.rpc<unknown>("routine.upsert", { routine });
+  }
+
+  toggleRoutine(routineId: string, enabled: boolean): Promise<unknown> {
+    return this.rpc<unknown>("routine.toggle", { routine_id: routineId, enabled });
+  }
+
+  deleteRoutine(routineId: string): Promise<boolean> {
+    return this.rpc<boolean>("routine.delete", { routine_id: routineId });
+  }
+
+  runRoutineNow(routineId: string): Promise<unknown> {
+    return this.rpc<unknown>("routine.run_now", { routine_id: routineId });
+  }
+
+  listRoutineRuns(routineId: string, limit = 30): Promise<unknown[]> {
+    return this.rpc<unknown[]>("routine.runs", { routine_id: routineId, limit });
+  }
+
   send(opJson: string): void {
     const op = JSON.parse(opJson) as Record<string, unknown>;
     if (op && typeof op === "object" && "OpenSession" in op) {

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::code_highlight::highlight_spans;
 use crate::process_sample::ProcessSampler;
 use crate::relay::RelayManager;
+use crate::routines::RoutineManager;
 use crate::terminal::TerminalManager;
 use crate::{DAEMON_PROTOCOL_VERSION, DaemonMessage};
 
@@ -22,6 +23,7 @@ pub struct RpcContext {
     pub process_sampler: Arc<ProcessSampler>,
     pub search_backfill_checked: Arc<AtomicBool>,
     pub relay: RelayManager,
+    pub routines: RoutineManager,
     pub broadcast: Arc<dyn Fn(DaemonMessage) + Send + Sync>,
 }
 
@@ -535,6 +537,71 @@ pub async fn handle_rpc(
                 });
             }
             Ok(Value::Bool(deleted))
+        }
+        "routine.list" => {
+            let bot_id = params
+                .get("bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let cwd = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let project_only = params
+                .get("project_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let list = ctx.routines.list(bot_id, cwd, project_only).await?;
+            serde_json::to_value(list).map_err(|error| error.to_string())
+        }
+        "routine.upsert" => {
+            let value = params.get("routine").cloned().unwrap_or(params);
+            let routine: pig_protocol::Routine = serde_json::from_value(value)
+                .map_err(|error| format!("invalid routine payload: {error}"))?;
+            let saved = ctx.routines.upsert(routine).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "routine.toggle" => {
+            let routine_id = required_str(&params, "routine_id")?.to_string();
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "missing boolean parameter `enabled`".to_string())?;
+            let saved = ctx.routines.toggle(routine_id, enabled).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "routine.delete" => {
+            let routine_id = required_str(&params, "routine_id")?.to_string();
+            let deleted = ctx.routines.delete(routine_id).await?;
+            Ok(Value::Bool(deleted))
+        }
+        "routine.run_now" => {
+            let routine_id = required_str(&params, "routine_id")?.to_string();
+            let run = ctx.routines.run_now(routine_id).await?;
+            serde_json::to_value(run).map_err(|error| error.to_string())
+        }
+        "routine.runs" => {
+            let routine_id = required_str(&params, "routine_id")?.to_string();
+            let limit = params
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(30) as usize;
+            let runs = ctx.routines.runs(routine_id, limit).await?;
+            serde_json::to_value(runs).map_err(|error| error.to_string())
+        }
+        "routine.trigger_webhook" => {
+            let routine_id = required_str(&params, "routine_id")?.to_string();
+            let token = required_str(&params, "token")?.to_string();
+            let delivery_id = required_str(&params, "delivery_id")?.to_string();
+            let payload = params
+                .get("payload")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let result = ctx
+                .routines
+                .trigger_webhook(routine_id, token, delivery_id, payload)
+                .await?;
+            serde_json::to_value(result).map_err(|error| error.to_string())
         }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }

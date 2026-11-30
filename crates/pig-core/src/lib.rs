@@ -32,6 +32,7 @@ pub mod permissions;
 pub mod plugins;
 mod prompt;
 pub mod rollout;
+pub mod routines;
 pub mod session;
 pub mod store;
 pub mod task;

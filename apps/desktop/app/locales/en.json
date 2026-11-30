@@ -21,6 +21,7 @@
   "sidebar": {
     "collapse": "Collapse sidebar",
     "new_task": "New task",
+    "routines": "Routines",
     "search": "Search",
     "sessions": "Sessions",
     "collapse_workspace": "Collapse workspace",
@@ -834,7 +835,8 @@
       "subagent": "Subagent",
       "task": "Task output",
       "compact": "Compact summary",
-      "bot": "Bot info"
+      "bot": "Bot info",
+      "routines": "Routines"
     },
     "add_tab": "New tab",
     "tab_list": "Tab list",
@@ -990,7 +992,8 @@
       "tab": {
         "profile": "Profile",
         "capabilities": "Capabilities",
-        "memory": "Memory"
+        "memory": "Memory",
+        "routines": "Routines"
       },
       "default_model": "Default model",
       "reasoning_level": "Reasoning level",
@@ -1018,6 +1021,65 @@
       "undo": "Undo",
       "confirm_prompt": "I just updated your role instructions with: \"{instruction}\". Acknowledge the update concisely, ask 1-2 clarifying questions if anything is ambiguous, and note any durable preferences in MEMORY.md.",
       "interview_prompt": "Let's set up your role as {name}. Ask me 3 concise questions about my goals, communication style, and boundaries so we can tailor your instructions and personal memory."
+    }
+  },
+  "routines": {
+    "header": {
+      "bot": "Bot routines",
+      "project": "Workspace routines"
+    },
+    "subtitle": "Scheduled & webhook background checks with quiet no-update mode",
+    "create": "New",
+    "refresh": "Refresh routines",
+    "create_title": "Create routine",
+    "edit_title": "Edit routine",
+    "save": "Save routine",
+    "empty": "No routines yet. Schedule recurring checks, daily digests, or webhook triggers.",
+    "run_now": "Run now",
+    "running": "Running…",
+    "history": "History",
+    "no_runs": "No executions recorded yet.",
+    "field": {
+      "name": "Name",
+      "name_placeholder": "e.g. Morning repo health check",
+      "prompt": "Prompt",
+      "prompt_placeholder": "Describe what to inspect or report when triggered…",
+      "schedule": "Trigger schedule",
+      "channel": "Run channel",
+      "quiet": "Quiet when no update",
+      "quiet_desc": "Stay silent when nothing needs attention ([ROUTINE_NO_UPDATE])."
+    },
+    "schedule": {
+      "cron": "Cron",
+      "interval": "Interval",
+      "once": "Once",
+      "webhook": "Webhook",
+      "hint_cron": "5-field UTC cron, e.g. 0 9 * * 1-5 (weekdays 09:00 UTC)",
+      "hint_interval": "Repeat interval in minutes (e.g. 30)",
+      "hint_once": "Run once after N minutes from now (e.g. 60)",
+      "hint_webhook": "Shared secret token (>= 8 chars) for routine.trigger_webhook",
+      "every_hours": "every {count}h",
+      "every_minutes": "every {count}m",
+      "every_seconds": "every {count}s",
+      "once_label": "one-shot",
+      "webhook_label": "webhook"
+    },
+    "channel": {
+      "alongside": "Alongside",
+      "in_chat": "In-chat"
+    },
+    "status": {
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "quiet": "Quiet",
+      "failed": "Failed",
+      "timed_out": "Timed out",
+      "cancelled": "Cancelled"
+    },
+    "error": {
+      "name_required": "Please enter a routine name.",
+      "prompt_required": "Please enter a routine prompt.",
+      "schedule_invalid": "Please enter a valid schedule expression or value."
     }
   }
 }

@@ -823,6 +823,7 @@ pub async fn serve_with_ready(
         state.clone(),
         agent.clone(),
     );
+    let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone());
     let rpc_ctx = crate::rpc::RpcContext {
         data_dir: config.data_dir.clone(),
         cwd: config.cwd.clone(),
@@ -833,6 +834,7 @@ pub async fn serve_with_ready(
         process_sampler: Arc::new(crate::process_sample::ProcessSampler::new()),
         search_backfill_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         relay: relay.clone(),
+        routines: routines.clone(),
         broadcast: Arc::new(move |message| {
             broadcast_state
                 .lock()
@@ -841,8 +843,9 @@ pub async fn serve_with_ready(
         }),
     };
     relay.start(rpc_ctx.clone());
+    routines.start();
     let _ = agent.ops.try_send(Op::ListWorkspaces);
-    tokio::spawn(run_core(agent.clone(), state.clone(), plugins));
+    tokio::spawn(run_core(agent.clone(), state.clone(), plugins, routines));
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     loop {
@@ -869,10 +872,12 @@ async fn run_core(
     agent: Arc<AgentHandle>,
     state: Arc<Mutex<SharedState>>,
     plugins: pig_plugin_host::PluginSystemManager,
+    routines: crate::routines::RoutineManager,
 ) {
     let journal = agent.journal.clone();
     while let Ok(envelope) = journal.recv().await {
         plugins.handle_core_event(&envelope.event);
+        routines.handle_core_event(&envelope.event);
         let resync = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

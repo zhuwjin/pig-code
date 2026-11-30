@@ -18,6 +18,7 @@ mod bots;
 mod deletion;
 mod execution;
 pub use execution::ExecutionClaim;
+mod routines;
 mod runtime;
 mod search;
 mod tasks;
@@ -29,7 +30,7 @@ pub use tasks::BackgroundTask;
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
 /// Bump this and append a transactional step to `MIGRATIONS` whenever tables
 /// or columns evolve.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 type MigrationFn = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
 
@@ -37,6 +38,7 @@ const MIGRATIONS: &[(u32, MigrationFn)] = &[
     (1, migrate_v1_baseline),
     (2, migrate_v2_session_search),
     (3, migrate_v3_bots),
+    (4, migrate_v4_routines),
 ];
 
 fn migrate_v1_baseline(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
@@ -52,6 +54,10 @@ fn migrate_v2_session_search(tx: &rusqlite::Transaction<'_>) -> Result<(), Strin
 
 fn migrate_v3_bots(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     bots::create_schema(tx)
+}
+
+fn migrate_v4_routines(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    routines::create_schema(tx)
 }
 
 fn apply_migrations(conn: &mut Connection) -> Result<(), String> {

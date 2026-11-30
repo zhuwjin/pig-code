@@ -87,3 +87,50 @@ test("quick creates a bot from sidebar and bootstraps persona via /setup with in
   await app.press("id:bot-setup-undo");
   await app.waitFor("id:bot-setup-banner", { state: "gone", timeout: 10000 });
 });
+
+test("manages and runs routines in both Bot Inspector and Project mode right panel", async () => {
+  const app = await openApp();
+  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+
+  // 1. Project mode: open workspace Routines from Right Panel "+" tab menu.
+  await app.press("id:right-panel-toggle");
+  await app.waitFor("id:right-tab-add", { timeout: 10000 });
+  await app.press("id:right-tab-add");
+  await app.waitFor("id:right-tab-add-routines", { timeout: 10000 });
+  await app.press("id:right-tab-add-routines");
+  await app.waitFor("id:routines-panel", { timeout: 10000 });
+  expect(app.texts()).toContain("项目例行任务");
+
+  await app.press("id:routines-create");
+  await app.waitFor("id:routine-editor", { timeout: 10000 });
+  await app.type("id:routine-name-input", "Nightly Workspace Check");
+  await app.type("id:routine-prompt-input", "Inspect README and report status.");
+  await app.press("id:routine-save");
+  await app.waitFor("id:routine-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("Nightly Workspace Check", { timeout: 10000 });
+
+  // 2. Bot mode: open Bot Inspector -> Routines tab -> create and Run Now.
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
+  await app.press("id:title-bot-inspector");
+  await app.waitFor("id:bot-inspector-tabs-routines", { timeout: 10000 });
+  await app.press("id:bot-inspector-tabs-routines");
+  await app.waitFor("Bot 例行任务", { timeout: 10000 });
+
+  // Bot routines list is cleanly isolated from Project routines.
+  expect(app.texts()).not.toContain("Nightly Workspace Check");
+
+  await app.press("id:routines-create");
+  await app.waitFor("id:routine-editor", { timeout: 10000 });
+  await app.type("id:routine-name-input", "Morning Digest");
+  await app.type("id:routine-prompt-input", "Summarize project updates.");
+  await app.press("id:routine-save");
+  await app.waitFor("id:routine-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("text:立即试运行", { timeout: 10000 });
+
+  // Trigger manual Run Now against real pig-daemon + mock provider.
+  await app.press("text:立即试运行");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+});

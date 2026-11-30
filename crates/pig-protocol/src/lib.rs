@@ -27,6 +27,7 @@ mod op;
 mod plugin;
 mod plugin_runtime;
 mod relay;
+mod routine;
 
 pub use bot::*;
 pub use config::*;
@@ -37,6 +38,7 @@ pub use op::*;
 pub use plugin::*;
 pub use plugin_runtime::*;
 pub use relay::*;
+pub use routine::*;
 
 /// Sandbox policy (Codex's permission profile): the filesystem boundary.
 ///

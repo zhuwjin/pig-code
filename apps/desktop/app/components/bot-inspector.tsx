@@ -5,6 +5,7 @@ import type { BotCapabilities, BotMemoryFile, BotProfile } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { BotAvatar } from "./bot-quick-create";
 import { Icon } from "./icon";
+import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
 
 const CAPABILITY_KEYS: Array<{
@@ -44,7 +45,7 @@ function normalizeMemoryFilename(raw: string): string {
 
 export function BotInspectorContent(props: UiContext & { botId: string }) {
   const { store } = props;
-  const tab = signal<"profile" | "capabilities" | "memory">("profile");
+  const tab = signal<"profile" | "capabilities" | "memory" | "routines">("profile");
   const bot = () => store.botById(props.botId);
 
   // Profile form state
@@ -303,6 +304,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
               { value: "profile", label: t("bot.inspector.tab.profile") },
               { value: "capabilities", label: t("bot.inspector.tab.capabilities") },
               { value: "memory", label: t("bot.inspector.tab.memory") },
+              { value: "routines", label: t("bot.inspector.tab.routines") },
             ]}
           />
         </View>
@@ -617,6 +619,10 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
               </Button>
             </View>
           </View>
+        </If>
+
+        <If when={tab() === "routines"}>
+          <RoutinesPanel {...props} botId={props.botId} />
         </If>
       </If>
     </View>

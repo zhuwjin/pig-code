@@ -3,6 +3,7 @@ pub mod code_highlight;
 pub mod process_sample;
 mod protocol;
 pub mod relay;
+pub mod routines;
 mod rpc;
 mod server;
 pub mod terminal;
