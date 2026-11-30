@@ -2558,6 +2558,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pig-exec-server"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "pig-core",
+ "pig-protocol",
+ "pig-provider",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "pig-plugin-host"
 version = "0.1.0"
 dependencies = [

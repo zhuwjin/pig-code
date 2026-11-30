@@ -532,3 +532,28 @@ fn durable_history_has_a_shared_non_destructive_quota() {
         );
     }
 }
+
+#[test]
+fn session_layer_is_agnostic_to_concrete_execution_backends() {
+    let (workspace, _) = load_matrix();
+    let mut scanned = 0;
+    for (path, source) in core_production_sources(&workspace) {
+        if !path.starts_with("session/") {
+            continue;
+        }
+        scanned += 1;
+        for forbidden in [
+            "DockerEnv",
+            "WslEnv",
+            "SshEnv",
+            "ShellTransport",
+            "pig_exec_server",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{path} must interact with ExecutionEnvironment traits/capabilities rather than concrete backend `{forbidden}`"
+            );
+        }
+    }
+    assert!(scanned > 0, "session production sources must be scanned");
+}

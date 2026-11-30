@@ -495,6 +495,15 @@ fn normalize_unicode_line(input: &str) -> String {
 
 /// Preview diff for the approval dialog without mutating disk.
 pub fn preview_patch(cwd: &Path, patch: &str) -> String {
+    preview_patch_with_fs(&crate::task::LocalFileSystem, cwd, patch)
+}
+
+/// Preview diff for the approval dialog against any [`crate::task::ExecutorFileSystem`].
+pub fn preview_patch_with_fs(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    cwd: &Path,
+    patch: &str,
+) -> String {
     let hunks = match parse_patch(patch) {
         Ok(hunks) => hunks,
         Err(error) => return format!("(patch parse error: {error})\n\n{patch}"),
@@ -507,8 +516,10 @@ pub fn preview_patch(cwd: &Path, patch: &str) -> String {
                 parts.push(change.unified_diff);
             }
             PatchHunk::DeleteFile { path } => {
-                let full = resolve_checked(cwd, &path, false).unwrap_or_else(|_| cwd.join(&path));
-                let before = std::fs::read(&full)
+                let full = super::paths::write_spelling(fs, cwd, &path)
+                    .unwrap_or_else(|| cwd.join(&path));
+                let before = fs
+                    .read_all(&full)
                     .ok()
                     .and_then(|bytes| pig_utils::text::decode(&bytes).ok())
                     .map(|doc| doc.text)
@@ -521,8 +532,10 @@ pub fn preview_patch(cwd: &Path, patch: &str) -> String {
                 move_path,
                 chunks,
             } => {
-                let full = resolve_checked(cwd, &path, false).unwrap_or_else(|_| cwd.join(&path));
-                let before = std::fs::read(&full)
+                let full = super::paths::write_spelling(fs, cwd, &path)
+                    .unwrap_or_else(|| cwd.join(&path));
+                let before = fs
+                    .read_all(&full)
                     .ok()
                     .and_then(|bytes| pig_utils::text::decode(&bytes).ok())
                     .map(|doc| doc.text)

@@ -31,10 +31,20 @@
       "acceptance": ["R06", "R10", "R18"],
       "public_surface": ["pig-agent-worker", "pig-windows-sandbox"]
     },
+    "bots.rs": {
+      "paths": ["crates/pig-core/src/bots.rs"],
+      "acceptance": ["R09", "R11", "R16"],
+      "public_surface": ["bots"]
+    },
     "config": {
       "paths": ["crates/pig-core/src/config/"],
       "acceptance": ["R07", "R09", "R14"],
       "public_surface": ["config", "AppConfig"]
+    },
+    "control_plane.rs": {
+      "paths": ["crates/pig-core/src/control_plane.rs"],
+      "acceptance": ["R08", "R09", "R16"],
+      "public_surface": ["control_plane"]
     },
     "conversation_projection.rs": {
       "paths": ["crates/pig-core/src/conversation_projection.rs"],
@@ -121,6 +131,11 @@
       "acceptance": ["R03", "R11", "R18"],
       "public_surface": ["rollout"]
     },
+    "routines.rs": {
+      "paths": ["crates/pig-core/src/routines.rs"],
+      "acceptance": ["R05", "R09", "R15"],
+      "public_surface": ["routines"]
+    },
     "session": {
       "paths": ["crates/pig-core/src/session/"],
       "acceptance": ["R01", "R02", "R03", "R04", "R07", "R08", "R09", "R11", "R12", "R18"],
@@ -199,7 +214,7 @@
       "pig_invariants": ["All catalog, task, conversation, UI and plugin views derive from ordered run/sequence facts; a resync snapshot and its cursor are committed atomically.", "Duplicate, out-of-order and stale-epoch input cannot regress projections; replayable cursors continue in order and expired cursors return ResyncRequired with one consistent snapshot."],
       "automated_tests": ["runtime_extensions::catalog_projection_registers_and_resyncs_without_core_changes", "agent::ipc::tests::failed_journal_write_does_not_publish_or_advance_cursor", "server::tests::first_attach_switches_from_replay_to_one_atomic_snapshot", "daemon::multi_client_attach_resolution_and_background_survival"],
       "references": [{"project": "deepseek-harness", "path": "packages/api/gateway/src/client/journal-stream.ts"}, {"project": "kimi-code", "path": "packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts"}],
-      "existing_evidence": ["crates/pig-core/src/journal.rs", "crates/pig-core/src/agent/runtime/projection.rs", "crates/pig-core/src/conversation_projection.rs", "src/agent.rs", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-protocol/src/daemon.rs", "crates/pig-daemon/src/server.rs", "crates/pig-daemon/tests/daemon.rs"],
+      "existing_evidence": ["crates/pig-core/src/journal.rs", "crates/pig-core/src/agent/runtime/projection.rs", "crates/pig-core/src/conversation_projection.rs", "apps/desktop/app/daemon-client.ts", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-protocol/src/daemon.rs", "crates/pig-daemon/src/server.rs", "crates/pig-daemon/tests/daemon.rs"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -287,7 +302,7 @@
       "pig_invariants": ["Plugin/SDK calls are typed, versioned and capability-scoped; storage has scoped atomic revisions, and disposal cannot remove a newer registration.", "Plugin sessions, agent views and events use the same Runtime/projection path; MCP and plugins cannot bypass workspace or permission enforcement."],
       "automated_tests": ["plugin_sessions::a_plugin_lists_starts_waits_reads_and_stops_contributed_agents", "plugin_sessions::project_plugins_cannot_cross_workspace_boundaries", "App.plugin-sdk::disposers are single-shot and cannot remove a newer same-name registration"],
       "references": [{"project": "kimi-code", "path": "packages/klient/src/"}, {"project": "deepseek-harness", "path": "packages/sdk/"}],
-      "existing_evidence": ["crates/pig-core/tests/plugin_sessions.rs", "crates/pig-core/tests/hooks.rs", "tests/App.plugin-sdk.test.tsx", "crates/pig-core/src/mcp/client.rs", "crates/pig-core/src/plugins/config.rs", "crates/pig-core/tests/architecture.rs"],
+      "existing_evidence": ["crates/pig-core/tests/plugin_sessions.rs", "crates/pig-core/tests/hooks.rs", "apps/desktop/tests/App.plugin-sdk.test.tsx", "crates/pig-core/src/mcp/client.rs", "crates/pig-core/src/plugins/config.rs", "crates/pig-core/tests/architecture.rs"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -309,7 +324,7 @@
       "pig_invariants": ["Core errors preserve applicable session/agent/run/attempt/call identity and never silently drop journal, task-notification or cleanup failures.", "Queues, output, journal and durable history have explicit bounds; cleanup failures remain retryable and sensitive payloads do not enter ordinary diagnostics."],
       "automated_tests": ["sessions::execution_errors_keep_their_runtime_identity", "architecture::durable_history_has_a_shared_non_destructive_quota", "architecture::task_notification_failures_are_observable"],
       "references": [{"project": "deepseek-harness", "path": "packages/core/agent-loop/src/"}, {"project": "codex", "path": "codex-rs/protocol/src/error.rs"}],
-      "existing_evidence": ["crates/pig-core/src/model_io.rs", "crates/pig-core/src/usage.rs", "crates/pig-core/src/api_usage.rs", "crates/pig-core/src/journal.rs", "crates/pig-protocol/src/error.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/task/process.rs", "crates/pig-core/src/task/spill.rs", "crates/pig-core/src/models_registry.rs", "crates/pig-core/src/rollout/mod.rs", "crates/pig-core/src/agent/records/conversation.rs", "crates/pig-provider/src/contract.rs", "crates/pig-core/src/task/tests.rs", "src/agent.rs"],
+      "existing_evidence": ["crates/pig-core/src/model_io.rs", "crates/pig-core/src/usage.rs", "crates/pig-core/src/api_usage.rs", "crates/pig-core/src/journal.rs", "crates/pig-protocol/src/error.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/task/process.rs", "crates/pig-core/src/task/spill.rs", "crates/pig-core/src/models_registry.rs", "crates/pig-core/src/rollout/mod.rs", "crates/pig-core/src/agent/records/conversation.rs", "crates/pig-provider/src/contract.rs", "crates/pig-core/src/task/tests.rs", "apps/desktop/app/daemon-client.ts"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -331,7 +346,7 @@
       "pig_invariants": ["CI rejects domain-owned Runtime state, legacy dual control writes, provider/backend Session branches, unbounded provider/runtime channels and production permission bypasses.", "Inventory and verified delivery evidence are machine-checked; status cannot substitute for missing semantics, named tests or successful platform proof."],
       "automated_tests": ["architecture::domain_modules_cannot_own_runtime_control_state", "architecture::session_has_no_backend_or_provider_special_cases", "architecture::verified_status_requires_complete_delivery_evidence", "architecture::native_sdk_version_is_exact_for_nsh_builds"],
       "references": [{"project": "kimi-code", "path": "packages/agent-core-v2/test/environment/architectureBoundaries.test.ts"}, {"project": "deepseek-harness", "path": "scripts/"}],
-      "existing_evidence": ["crates/pig-core/tests/architecture.rs", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-core/src/journal.rs", "src/agent.rs", "crates/pig-core/src/task/notification.rs"],
+      "existing_evidence": ["crates/pig-core/tests/architecture.rs", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-core/src/journal.rs", "apps/desktop/app/daemon-client.ts", "crates/pig-core/src/task/notification.rs"],
       "missing_proof": [],
       "status": "verified"
     },

@@ -1,10 +1,5 @@
 use super::*;
 
-/// Core of resolve_checked: pure path resolution + boundary/symlink checks, returning the out-of-bounds shape in a structured form.
-fn resolve_core(cwd: &Path, path: &str, create_parents: bool) -> Result<PathBuf, BoundFailure> {
-    resolve_core_with_fs(&crate::task::LocalFileSystem, cwd, path, create_parents)
-}
-
 fn resolve_core_with_fs(
     fs: &dyn crate::task::ExecutorFileSystem,
     cwd: &Path,
@@ -151,9 +146,16 @@ pub(crate) fn write_spelling(
 /// intentionally keep acting on the spelling the model named (their write is a
 /// rename over that entry, not a write through it).
 pub(crate) fn canonical_read_target_for_gate(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| {
+    canonical_read_target_for_gate_with_fs(&crate::task::LocalFileSystem, path)
+}
+
+pub(crate) fn canonical_read_target_for_gate_with_fs(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    path: &Path,
+) -> PathBuf {
+    fs.canonicalize(path).unwrap_or_else(|_| {
         path.parent()
-            .and_then(|parent| std::fs::canonicalize(parent).ok())
+            .and_then(|parent| fs.canonicalize(parent).ok())
             .and_then(|parent| path.file_name().map(|name| parent.join(name)))
             .unwrap_or_else(|| path.to_path_buf())
     })
@@ -164,7 +166,16 @@ pub(crate) fn canonical_read_target_for_gate(path: &Path) -> PathBuf {
 /// dangling links (target does not exist, cannot canonicalize) are rejected fail-closed — otherwise Write would
 /// follow the link and create a file outside the workspace.
 pub fn resolve_checked(cwd: &Path, path: &str, create_parents: bool) -> Result<PathBuf, String> {
-    resolve_core(cwd, path, create_parents).map_err(|failure| match failure {
+    resolve_checked_with_fs(&crate::task::LocalFileSystem, cwd, path, create_parents)
+}
+
+pub fn resolve_checked_with_fs(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    cwd: &Path,
+    path: &str,
+    create_parents: bool,
+) -> Result<PathBuf, String> {
+    resolve_core_with_fs(fs, cwd, path, create_parents).map_err(|failure| match failure {
         BoundFailure::ParentOutside { .. } => format!("Path escapes the working directory: {path}"),
         BoundFailure::TargetOutside { .. } => {
             format!("Path escapes the working directory (symlink): {path}")

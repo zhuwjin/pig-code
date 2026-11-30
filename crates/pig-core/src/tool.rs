@@ -227,14 +227,16 @@ pub use fetch::{check_fetch_url, extract_text, is_private_host, is_private_ip};
 pub use misc::{AgentSwarmTool, AgentTool, SendMessageTool, parse_questions, parse_swarm_args};
 pub use patch::{
     APPLY_PATCH_TOOL, PatchHunk, UpdateChunk, apply_update_chunks, parse_patch, patch_target_paths,
-    preview_patch,
+    preview_patch, preview_patch_with_fs,
 };
-pub use paths::{FsAccess, is_sensitive_file, resolve_checked, resolve_with_access};
+pub use paths::{
+    FsAccess, is_sensitive_file, resolve_checked, resolve_checked_with_fs, resolve_with_access,
+};
 pub use pig_utils::image::{
     CompressedImage, base64_encode, compress_image_for_model, convert_tiff_to_png,
     decode_image_check, encode_image_for_model, image_dimensions, sniff_image,
 };
-pub use search::search_files;
+pub use search::{search_files, search_files_with_env};
 pub(crate) use skill::SkillTool;
 pub use tool_search::{
     CALL_TOOL, DeferredToolEntry, DeferredToolRegistry, TOOL_SEARCH_TOOL, unwrap_call_tool,

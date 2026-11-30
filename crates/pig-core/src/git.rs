@@ -98,23 +98,65 @@ fn cap_text(mut text: String) -> (String, bool) {
 
 /// Query a directory's git info: current branch + local branch list. Non-git directories return (None, vec![]).
 pub fn git_info(cwd: &Path) -> (Option<String>, Vec<String>) {
-    let current = std::process::Command::new("git")
-        .no_console()
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
-        .output()
+    git_info_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+}
+
+/// Environment-aware version of [`git_info`] that runs hardened read-only `git`
+/// inside any local or remote [`crate::task::ExecutionEnvironment`].
+pub fn git_info_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+) -> (Option<String>, Vec<String>) {
+    let hooks_null = match env.capabilities().path_style {
+        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+    };
+    let git_env = [
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_PAGER", "cat"),
+    ];
+    let timeout = std::time::Duration::from_secs(10);
+    let current = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &[
+                "-c",
+                hooks_null,
+                "-c",
+                "core.fsmonitor=false",
+                "rev-parse",
+                "--abbrev-ref",
+                "HEAD",
+            ],
+            &git_env,
+            timeout,
+        )
         .ok()
-        .filter(|out| out.status.success())
+        .filter(|out| out.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .filter(|name| !name.is_empty());
 
-    let branches = std::process::Command::new("git")
-        .no_console()
-        .args(["branch", "--format=%(refname:short)"])
-        .current_dir(cwd)
-        .output()
+    let branches = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &[
+                "-c",
+                hooks_null,
+                "-c",
+                "core.fsmonitor=false",
+                "branch",
+                "--format=%(refname:short)",
+            ],
+            &git_env,
+            timeout,
+        )
         .ok()
-        .filter(|out| out.status.success())
+        .filter(|out| out.success())
         .map(|out| {
             String::from_utf8_lossy(&out.stdout)
                 .lines()

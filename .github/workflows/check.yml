@@ -1,10 +1,14 @@
-name: check
+name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,49 +23,68 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: "true"
+
+      - name: Install Linux system libraries and fonts
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes fonts-dejavu-core pkg-config libfontconfig-dev libssl-dev
+
       - name: Install NSH (macOS and Linux)
         if: runner.os != 'Windows'
         env:
-          NSH_VERSION: v0.7.1
+          NSH_VERSION: v0.7.2
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Install NSH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          NSH_VERSION: v0.7.1
+          NSH_VERSION: v0.7.2
         run: |
           irm https://nsh.dev/install.ps1 | iex
           Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+
       - name: Verify NSH installation
         run: nsh --version
-      - name: Install Linux test fonts
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes fonts-dejavu-core pkg-config libfontconfig-dev
+
       - name: Check all Rust targets
-        run: cargo check --all-targets
-      - name: Run Rust tests
-        run: cargo test --workspace
-      - name: Build pig-daemon for desktop tests
-        run: cargo build --bin pig-daemon
-      - name: Add pig-daemon to PATH (macOS and Linux)
+        run: cargo check --all-targets --locked
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Build pig-daemon and pig-exec-server
+        run: cargo build --locked --bin pig-daemon --bin pig-exec-server
+
+      - name: Smoke test pig-exec-server
+        shell: bash
+        run: |
+          ./target/debug/pig-exec-server --version
+          ./target/debug/pig-exec-server --capabilities
+
+      - name: Add target/debug to PATH (macOS and Linux)
         if: runner.os != 'Windows'
         run: echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
-      - name: Add pig-daemon to PATH (Windows)
+
+      - name: Add target/debug to PATH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: Add-Content -Path $env:GITHUB_PATH -Value "$env:GITHUB_WORKSPACE\target\debug"
+
       - name: Check NSH desktop app
         working-directory: apps/desktop
         run: nsh check
+
       - name: Run NSH desktop tests
         working-directory: apps/desktop
         run: nsh test

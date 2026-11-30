@@ -454,7 +454,9 @@ impl Session {
         // shared dirty queue makes this exactly-once regardless of which
         // driver gets here.
         persist_tracker_originals(&mut self.tracker, &self.store, &self.agent.id);
-        let changes = self.tracker.take_turn_changes(&self.agent.cwd);
+        let changes = self
+            .tracker
+            .take_turn_changes_with_fs(self.state.env.fs.as_ref(), &self.agent.cwd);
         if changes.is_empty() {
             return;
         }
@@ -533,9 +535,18 @@ impl Session {
     pub fn revert_file(&mut self, path: &str, tx: &async_channel::Sender<Event>) {
         // Path resolution errors (original English) and revert errors
         // uniformly go through the CoreError channel
-        let result = tool::resolve_checked(&self.agent.cwd, path, false)
-            .map_err(|e| CoreError::Internal { detail: e })
-            .and_then(|full| self.tracker.revert(&full).map(|()| full));
+        let result = tool::resolve_checked_with_fs(
+            self.state.env.fs.as_ref(),
+            &self.agent.cwd,
+            path,
+            false,
+        )
+        .map_err(|e| CoreError::Internal { detail: e })
+        .and_then(|full| {
+            self.tracker
+                .revert_with_fs(self.state.env.fs.as_ref(), &full)
+                .map(|()| full)
+        });
         match result {
             Ok(full) => {
                 // After a revert neither the change nor the baseline matters

@@ -29,9 +29,9 @@ pub use access::{
     metadata_carve_outs, sandbox_read_denial,
 };
 pub use env::{
-    EnvironmentKind, ExecutionEnvironment, ExecutorFileSystem, FsDirEntry, FsMetadata,
-    LocalFileSystem, LocalProcessService, ProcessBackgroundRequest, ProcessRunRequest,
-    ProcessService,
+    CapturedOutput, EnvCapabilities, EnvOs, EnvironmentKind, ExecutionEnvironment,
+    ExecutorFileSystem, FsDirEntry, FsMetadata, LocalFileSystem, LocalProcessService, PathStyle,
+    ProcessBackgroundRequest, ProcessRunRequest, ProcessService,
 };
 pub use notification::TaskChange;
 pub use output::OutputDeltaSink;
@@ -85,6 +85,6 @@ pub(crate) use sandbox::{
 };
 pub(crate) use shell::*;
 pub use shell::{
-    WindowsSandboxShell, WindowsShell, available_hook_shells, shell_label, windows_sandbox_shell,
-    windows_shell,
+    ModelShell, ShellKind, WindowsSandboxShell, WindowsShell, available_hook_shells,
+    default_model_shell, shell_label, windows_sandbox_shell, windows_shell,
 };

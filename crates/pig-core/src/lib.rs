@@ -32,6 +32,7 @@ pub mod net_test;
 pub mod permissions;
 pub mod plugins;
 mod prompt;
+pub use prompt::agents_md_with_env;
 pub mod rollout;
 pub mod routines;
 pub mod session;

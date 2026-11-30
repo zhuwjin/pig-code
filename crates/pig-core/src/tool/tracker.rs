@@ -251,6 +251,14 @@ impl ChangeTracker {
     /// Compute and clear "this turn's changes": per file, the net diff of "before the first write of this turn → current disk" (LF view).
     /// A zero net delta (reverted to the original within the turn) produces nothing; deleted files produce nothing for now.
     pub fn take_turn_changes(&mut self, cwd: &Path) -> Vec<FileChange> {
+        self.take_turn_changes_with_fs(&crate::task::LocalFileSystem, cwd)
+    }
+
+    pub fn take_turn_changes_with_fs(
+        &mut self,
+        fs: &dyn crate::task::ExecutorFileSystem,
+        cwd: &Path,
+    ) -> Vec<FileChange> {
         let Some(turn_scope) = &self.turn_originals else {
             return Vec::new();
         };
@@ -261,7 +269,7 @@ impl ChangeTracker {
         let mut changes = Vec::new();
         for (path, before) in entries {
             let before = decoded_view(&before.unwrap_or_default());
-            let Ok(current_bytes) = std::fs::read(&path) else {
+            let Ok(current_bytes) = fs.read_all(&path) else {
                 continue;
             };
             let current = decoded_view(&current_bytes);
@@ -277,15 +285,23 @@ impl ChangeTracker {
 
     /// Revert: write the original bytes back verbatim (byte-exact for GBK/UTF-16/CRLF); newly created files are deleted.
     pub fn revert(&mut self, path: &Path) -> Result<(), CoreError> {
+        self.revert_with_fs(&crate::task::LocalFileSystem, path)
+    }
+
+    pub fn revert_with_fs(
+        &mut self,
+        fs: &dyn crate::task::ExecutorFileSystem,
+        path: &Path,
+    ) -> Result<(), CoreError> {
         let Some(original) = lock(&self.originals).remove(path) else {
             return Err(CoreError::RevertNotModified);
         };
         match original {
-            Some(bytes) => std::fs::write(path, bytes).map_err(|e| CoreError::RevertWrite {
+            Some(bytes) => fs.write_atomic(path, &bytes).map_err(|e| CoreError::RevertWrite {
                 path: path.display().to_string(),
                 detail: e.to_string(),
             }),
-            None => std::fs::remove_file(path).map_err(|e| CoreError::RevertDelete {
+            None => fs.remove_file(path).map_err(|e| CoreError::RevertDelete {
                 path: path.display().to_string(),
                 detail: e.to_string(),
             }),

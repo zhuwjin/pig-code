@@ -4,13 +4,15 @@ use pig_utils::image::{
     encode_image_for_model, encode_jpeg, sniff_image,
 };
 use pig_utils::pdf::{MAX_PDF_FILE_BYTES, PDF_MEDIA_TYPE, PdfKind, classify_pdf, has_pdf_header};
-use std::io::{Read, Seek, SeekFrom};
+#[cfg(test)]
+use std::io::Read;
 
 /// Header probe window; a full window is read even when the reader returns
 /// short reads (the header rule itself lives in `pig_utils::pdf`).
 const PDF_HEADER_PROBE_BYTES: usize = 1024;
 
 /// Fill the probe window across short reads; stops at EOF.
+#[cfg(test)]
 fn read_probe(reader: &mut impl Read, probe: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < probe.len() {
@@ -26,6 +28,7 @@ fn read_probe(reader: &mut impl Read, probe: &mut [u8]) -> std::io::Result<usize
 
 /// Read at most `cap + 1` bytes from the current position: the extra byte is
 /// enough to prove the file is over the cap without loading it whole.
+#[cfg(test)]
 fn read_limited(reader: &mut impl Read, cap: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.by_ref().take(cap + 1).read_to_end(&mut bytes)?;
@@ -131,20 +134,18 @@ impl Tool for ReadMediaFile {
             if is_sensitive_file(&full) && !approved_this_call(&ctx, &full) {
                 return Err(sensitive_file_error(&full));
             }
-            // Header-first probing with a full window read: a short read must
-            // not hide a header that fits the probe. Only a plausible image or
-            // PDF continues; one file handle has bounded reads until the end,
-            // so a stat/read race cannot bypass the size limits.
-            let mut file = std::fs::File::open(&full).map_err(|e| read_io_error(path, &full, e))?;
-            let mut probe = [0u8; PDF_HEADER_PROBE_BYTES];
-            let probed =
-                read_probe(&mut file, &mut probe).map_err(|e| read_io_error(path, &full, e))?;
-            let probe = &probe[..probed];
-            let probe_image = sniff_image(probe);
-            file.seek(SeekFrom::Start(0))
+            // Header-first probing via ExecutionEnvironment so both local and
+            // remote workspaces enforce the exact same byte caps without
+            // loading unrecognized huge files.
+            let fs = ctx.state.env.fs.as_ref();
+            let probe = fs
+                .read_bytes_bounded(&full, PDF_HEADER_PROBE_BYTES as u64)
                 .map_err(|e| read_io_error(path, &full, e))?;
+            let probe = &probe[..probe.len().min(PDF_HEADER_PROBE_BYTES)];
+            let probe_image = sniff_image(probe);
             if probe_image.is_none() && has_pdf_header(probe) {
-                let bytes = read_limited(&mut file, MAX_PDF_FILE_BYTES)
+                let bytes = fs
+                    .read_bytes_bounded(&full, MAX_PDF_FILE_BYTES)
                     .map_err(|e| read_io_error(path, &full, e))?;
                 if bytes.len() as u64 > MAX_PDF_FILE_BYTES {
                     return Err(format!(
@@ -186,7 +187,8 @@ impl Tool for ReadMediaFile {
                         .to_string(),
                 );
             }
-            let bytes = read_limited(&mut file, MAX_MEDIA_FILE_BYTES)
+            let bytes = fs
+                .read_bytes_bounded(&full, MAX_MEDIA_FILE_BYTES)
                 .map_err(|e| read_io_error(path, &full, e))?;
             if bytes.len() as u64 > MAX_MEDIA_FILE_BYTES {
                 return Err(format!(

@@ -26,8 +26,11 @@ fn build_overrides(
 /// to `DenialView` under a path those rules can never match. Resolving the root
 /// once keeps the search on the same object; an ordinary symlinked cwd still
 /// works and output stays workspace-relative.
-fn workspace_search_root(cwd: &Path) -> PathBuf {
-    cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())
+fn workspace_search_root_with_fs(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    cwd: &Path,
+) -> PathBuf {
+    fs.canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf())
 }
 
 impl Tool for Glob {
@@ -81,16 +84,16 @@ impl Tool for Glob {
                     (root, ctx.cwd.to_path_buf())
                 }
                 None => {
-                    let root = workspace_search_root(ctx.cwd);
+                    let root = workspace_search_root_with_fs(ctx.state.env.fs.as_ref(), ctx.cwd);
                     (root.clone(), root)
                 }
             };
             // Filtering during traversal (Override allowlist): non-matching files never enter the result set, and the mtime stat is skipped too
             let overrides = build_overrides(&root, pattern, "Invalid glob pattern")?;
-            let mut files = walk_workspace(&root, Some(overrides));
+            let mut files = walk_workspace_with_env(&ctx.state.env, &root, Some(overrides));
             let denials = crate::task::SandboxDenialView::new(ctx.state, ctx.cwd)
                 .with_listing_roots(ctx.additional_permissions.read_roots_list());
-            sort_by_mtime_desc(&mut files);
+            sort_by_mtime_desc_with_fs(ctx.state.env.fs.as_ref(), &mut files);
             // Pagination state machine (same as Grep): want probes 1 extra entry to confirm a next page
             let want = if head_limit == 0 {
                 usize::MAX
@@ -263,19 +266,20 @@ impl Tool for Grep {
                     (root, ctx.cwd.to_path_buf())
                 }
                 None => {
-                    let root = workspace_search_root(ctx.cwd);
+                    let root = workspace_search_root_with_fs(ctx.state.env.fs.as_ref(), ctx.cwd);
                     (root.clone(), root)
                 }
             };
 
+            let fs = ctx.state.env.fs.as_ref();
             let denials = crate::task::SandboxDenialView::new(ctx.state, ctx.cwd);
             // Search a single file directly; directories go through workspace traversal sorted by mtime descending (truncation keeps the most recently modified files)
             let mut files = Vec::new();
-            if root.is_file() {
+            if fs.metadata(&root).map(|m| m.is_file).unwrap_or(false) {
                 files.push(root);
             } else {
-                files = walk_workspace(&root, None);
-                sort_by_mtime_desc(&mut files);
+                files = walk_workspace_with_env(&ctx.state.env, &root, None);
+                sort_by_mtime_desc_with_fs(fs, &mut files);
             }
 
             // Pagination state machine: the hit unit = line (content) or file (files/count).
@@ -316,14 +320,16 @@ impl Tool for Grep {
                         continue;
                     }
                 }
-                if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_GREP_FILE_SIZE {
+                if fs.metadata(&file).map(|m| m.len).unwrap_or(0) > MAX_GREP_FILE_SIZE {
                     skipped_oversize += 1;
                     continue;
                 }
                 // Reuse the text pipeline: search after GBK/UTF-16 decoding (line numbers match the Read view);
                 // binary/unknown-encoding files are counted as skipped (no longer silently vanishing)
-                let doc = match std::fs::read(&file)
+                let doc = match fs
+                    .read_bytes_bounded(&file, MAX_GREP_FILE_SIZE)
                     .ok()
+                    .filter(|b| b.len() as u64 <= MAX_GREP_FILE_SIZE)
                     .and_then(|b| pig_utils::text::decode(&b).ok())
                 {
                     Some(doc) => doc,
@@ -565,21 +571,76 @@ pub(crate) fn walk_workspace(
         .collect()
 }
 
+/// Collects file paths for either local (using `ignore::WalkBuilder` for full `.gitignore` speed)
+/// or remote [`crate::task::ExecutionEnvironment`] backends (walking recursively via `env.fs.read_dir`).
+pub(crate) fn walk_workspace_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    root: &Path,
+    overrides: Option<ignore::overrides::Override>,
+) -> Vec<PathBuf> {
+    if env.is_local() {
+        return walk_workspace(root, overrides);
+    }
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        ".svn",
+        ".hg",
+        ".bzr",
+        ".jj",
+        ".sl",
+        ".pigcode",
+        "node_modules",
+        "target",
+    ];
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = env.fs.read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            if entry.is_symlink {
+                continue;
+            }
+            if entry.is_dir {
+                if !SKIP_DIRS.contains(&entry.name.as_str()) {
+                    stack.push(entry.path);
+                }
+                continue;
+            }
+            if !entry.is_file {
+                continue;
+            }
+            if let Some(ov) = &overrides {
+                let rel = entry.path.strip_prefix(root).unwrap_or(&entry.path);
+                if !ov.matched(rel, false).is_whitelist() {
+                    continue;
+                }
+            }
+            files.push(entry.path);
+        }
+    }
+    files
+}
+
 /// mtime (nanoseconds since the UNIX epoch); 0 when unavailable
-fn mtime_nanos(path: &Path) -> u128 {
-    path.metadata()
-        .and_then(|m| m.modified())
+fn mtime_nanos_with_fs(fs: &dyn crate::task::ExecutorFileSystem, path: &Path) -> u128 {
+    fs.metadata(path)
         .ok()
+        .and_then(|m| m.modified)
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0)
 }
 
 /// Same sort as ZCode/kimi: mtime descending, ties broken by path lexicographic ascending
-fn sort_by_mtime_desc(files: &mut Vec<PathBuf>) {
+fn sort_by_mtime_desc_with_fs(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    files: &mut Vec<PathBuf>,
+) {
     let mut stamped: Vec<(u128, PathBuf)> = std::mem::take(files)
         .into_iter()
-        .map(|path| (mtime_nanos(&path), path))
+        .map(|path| (mtime_nanos_with_fs(fs, &path), path))
         .collect();
     stamped.sort_by(|(ma, pa), (mb, pb)| mb.cmp(ma).then_with(|| pa.cmp(pb)));
     files.extend(stamped.into_iter().map(|(_, path)| path));
@@ -587,7 +648,16 @@ fn sort_by_mtime_desc(files: &mut Vec<PathBuf>) {
 
 /// @ file search: traverses the workspace (respects .gitignore, includes hidden files, skips VCS directories), scored and sorted by substring match.
 pub fn search_files(cwd: &Path, query: &str, limit: usize) -> Vec<String> {
-    let files = walk_workspace(cwd, None);
+    search_files_with_env(&crate::task::ExecutionEnvironment::local(), cwd, query, limit)
+}
+
+pub fn search_files_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+    query: &str,
+    limit: usize,
+) -> Vec<String> {
+    let files = walk_workspace_with_env(env, cwd, None);
     let query = query.to_lowercase();
     let mut scored: Vec<(u64, String)> = files
         .iter()

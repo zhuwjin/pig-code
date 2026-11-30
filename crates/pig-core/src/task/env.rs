@@ -11,13 +11,125 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 
+use crate::NoConsoleExt as _;
 use super::process::{
     ForegroundOutcome, run_foreground_with_profile, spawn_background_with_profile,
 };
 use super::registry::SessionToolState;
-use super::sandbox::{AdditionalPermissions, SandboxOverride, SandboxProfile};
+use super::sandbox::{
+    AdditionalPermissions, SandboxOverride, SandboxProfile, platform_sandbox_status,
+};
 use super::shell::ModelShell;
+
+/// Target operating system of an [`ExecutionEnvironment`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvOs {
+    Linux,
+    MacOs,
+    Windows,
+    #[default]
+    Unknown,
+}
+
+impl EnvOs {
+    pub fn host() -> Self {
+        if cfg!(target_os = "linux") {
+            Self::Linux
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+/// Path separator and root semantics of an [`ExecutionEnvironment`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathStyle {
+    #[default]
+    Posix,
+    Windows,
+}
+
+impl PathStyle {
+    pub fn host() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Posix
+        }
+    }
+}
+
+/// Explicit capability matrix advertised by an [`ExecutionEnvironment`].
+///
+/// Unsupported capabilities (especially sandboxing) MUST be reported truthfully
+/// so callers and permission gates can fail closed instead of silently degrading.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvCapabilities {
+    pub os: EnvOs,
+    pub path_style: PathStyle,
+    pub supports_pty: bool,
+    pub supports_sandbox: bool,
+    #[serde(default)]
+    pub sandbox_backend: Option<String>,
+    pub supports_network_isolation: bool,
+    pub supports_exec_server_rpc: bool,
+}
+
+impl EnvCapabilities {
+    pub fn local_host() -> Self {
+        let status = platform_sandbox_status();
+        Self {
+            os: EnvOs::host(),
+            path_style: PathStyle::host(),
+            supports_pty: true,
+            supports_sandbox: status.supported,
+            sandbox_backend: status.supported.then_some(status.backend),
+            supports_network_isolation: status.supported,
+            supports_exec_server_rpc: false,
+        }
+    }
+
+    pub fn remote_unboxed(os: EnvOs, path_style: PathStyle) -> Self {
+        Self {
+            os,
+            path_style,
+            supports_pty: false,
+            supports_sandbox: false,
+            sandbox_backend: None,
+            supports_network_isolation: false,
+            supports_exec_server_rpc: false,
+        }
+    }
+}
+
+impl Default for EnvCapabilities {
+    fn default() -> Self {
+        Self::local_host()
+    }
+}
+
+/// Captured stdout/stderr output from a short-lived non-interactive subprocess
+/// executed via [`ProcessService::run_captured`] (e.g. read-only `git` queries).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapturedOutput {
+    pub status_code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl CapturedOutput {
+    pub fn success(&self) -> bool {
+        self.status_code == 0
+    }
+}
 
 /// Platform-neutral file metadata returned by [`ExecutorFileSystem`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,19 +245,59 @@ pub trait ProcessService: Send + Sync {
     fn supports_pty(&self) -> bool {
         false
     }
+
+    /// Run a short-lived, non-interactive command (e.g. hardened read-only `git`)
+    /// directly inside this environment and return captured stdout/stderr.
+    fn run_captured(
+        &self,
+        _workdir: &Path,
+        _program: &str,
+        _args: &[&str],
+        _env_vars: &[(&str, &str)],
+        _timeout: Duration,
+    ) -> io::Result<CapturedOutput> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "run_captured is not implemented for this ProcessService",
+        ))
+    }
 }
 
 /// Target environment classification.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EnvironmentKind {
     Local,
+    Docker { container: String },
+    Wsl { distro: Option<String> },
+    Ssh { target: String },
+    ExecServer { label: String },
     Remote { label: String },
+}
+
+impl EnvironmentKind {
+    /// Stable environment identifier used to scope `WorkspaceTrust` tokens so a
+    /// trust decision for one environment never leaks into another.
+    pub fn env_id(&self) -> String {
+        match self {
+            Self::Local => "local".to_string(),
+            Self::Docker { container } => format!("docker:{container}"),
+            Self::Wsl { distro } => match distro.as_deref() {
+                Some(name) if !name.is_empty() => format!("wsl:{name}"),
+                _ => "wsl:default".to_string(),
+            },
+            Self::Ssh { target } => format!("ssh:{target}"),
+            Self::ExecServer { label } => format!("exec-server:{label}"),
+            Self::Remote { label } => format!("remote:{label}"),
+        }
+    }
 }
 
 /// Unified execution environment attached to a [`SessionToolState`].
 #[derive(Clone)]
 pub struct ExecutionEnvironment {
     pub kind: EnvironmentKind,
+    pub capabilities: EnvCapabilities,
     pub fs: Arc<dyn ExecutorFileSystem>,
     pub process: Arc<dyn ProcessService>,
 }
@@ -154,6 +306,7 @@ impl ExecutionEnvironment {
     pub fn local() -> Self {
         Self {
             kind: EnvironmentKind::Local,
+            capabilities: EnvCapabilities::local_host(),
             fs: Arc::new(LocalFileSystem),
             process: Arc::new(LocalProcessService),
         }
@@ -164,11 +317,59 @@ impl ExecutionEnvironment {
         fs: Arc<dyn ExecutorFileSystem>,
         process: Arc<dyn ProcessService>,
     ) -> Self {
-        Self { kind, fs, process }
+        let mut capabilities = match &kind {
+            EnvironmentKind::Local => EnvCapabilities::local_host(),
+            EnvironmentKind::Docker { .. } => EnvCapabilities {
+                os: EnvOs::Linux,
+                path_style: PathStyle::Posix,
+                supports_pty: process.supports_pty(),
+                supports_sandbox: true,
+                sandbox_backend: Some("docker-container".to_string()),
+                supports_network_isolation: false,
+                supports_exec_server_rpc: false,
+            },
+            EnvironmentKind::Wsl { .. } => {
+                EnvCapabilities::remote_unboxed(EnvOs::Linux, PathStyle::Posix)
+            }
+            EnvironmentKind::Ssh { .. }
+            | EnvironmentKind::ExecServer { .. }
+            | EnvironmentKind::Remote { .. } => {
+                EnvCapabilities::remote_unboxed(EnvOs::Unknown, PathStyle::Posix)
+            }
+        };
+        capabilities.supports_pty = process.supports_pty();
+        Self {
+            kind,
+            capabilities,
+            fs,
+            process,
+        }
+    }
+
+    pub fn custom_with_capabilities(
+        kind: EnvironmentKind,
+        capabilities: EnvCapabilities,
+        fs: Arc<dyn ExecutorFileSystem>,
+        process: Arc<dyn ProcessService>,
+    ) -> Self {
+        Self {
+            kind,
+            capabilities,
+            fs,
+            process,
+        }
     }
 
     pub fn is_local(&self) -> bool {
         matches!(self.kind, EnvironmentKind::Local)
+    }
+
+    pub fn env_id(&self) -> String {
+        self.kind.env_id()
+    }
+
+    pub fn capabilities(&self) -> &EnvCapabilities {
+        &self.capabilities
     }
 }
 
@@ -311,6 +512,27 @@ impl ProcessService for LocalProcessService {
 
     fn supports_pty(&self) -> bool {
         true
+    }
+
+    fn run_captured(
+        &self,
+        workdir: &Path,
+        program: &str,
+        args: &[&str],
+        env_vars: &[(&str, &str)],
+        _timeout: Duration,
+    ) -> io::Result<CapturedOutput> {
+        let mut cmd = std::process::Command::new(program);
+        cmd.no_console().current_dir(workdir).args(args);
+        for (k, v) in env_vars {
+            cmd.env(k, v);
+        }
+        let output = cmd.output()?;
+        Ok(CapturedOutput {
+            status_code: output.status.code().unwrap_or(-1),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
     }
 }
 
