@@ -51,7 +51,7 @@ impl Session {
                     ttft_ms: self.run_state.ttft_ms,
                     ttft_steps: self.run_state.ttft_steps,
                     api_steps: self.run_state.api_steps,
-                    tool_ms: self.run_state.tool_ms,
+                    tool_ms: self.run_state.tool_ms.max(breakdown.tool_wall_ms),
                     user_wait_ms: breakdown.user_wait_ms,
                     tool_exec_ms: breakdown.tool_exec_ms,
                     tool_wall_ms: breakdown.tool_wall_ms,

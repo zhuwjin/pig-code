@@ -336,13 +336,23 @@ async fn read_only_blocks_an_unrequested_shell_write() {
         !dir.join(mock::PLAN_BASH_FILE).exists(),
         "the unrequested write must not create the file"
     );
-    assert!(
-        tool_ends(&events)
-            .iter()
-            .any(|(_, out, _)| out.contains("[exit code: 1]")),
-        "the shell command fails instead of silently writing: {:?}",
-        tool_ends(&events)
-    );
+    if common::native_sandbox_usable() {
+        assert!(
+            tool_ends(&events)
+                .iter()
+                .any(|(_, out, _)| out.contains("[exit code: 1]")),
+            "the shell command fails instead of silently writing: {:?}",
+            tool_ends(&events)
+        );
+    } else {
+        assert!(
+            tool_ends(&events)
+                .iter()
+                .any(|(_, out, _)| common::native_sandbox_refusal(out)),
+            "an unavailable native sandbox must refuse the shell command: {:?}",
+            tool_ends(&events)
+        );
+    }
     agent.shutdown();
 }
 
@@ -476,11 +486,16 @@ async fn a_widening_for_the_workspace_runs_without_a_dialog() {
             .any(|event| matches!(event, Event::ApprovalRequested { .. })),
         "a widening that names only writable roots must not prompt: {collected:#?}"
     );
-    assert_shell_write(&collected, "call_esc_1", &target);
+    let executed = assert_shell_write(&collected, "call_esc_1", &target);
     let ends = tool_ends(&collected);
     assert!(
         ends.iter().any(|(_, output, is_error)| {
-            output.contains("already covered by the session's writable roots") && !is_error
+            output.contains("already covered by the session's writable roots")
+                && if executed {
+                    !*is_error
+                } else {
+                    common::native_sandbox_refusal(output)
+                }
         }),
         "the output carries the guidance: {ends:?}"
     );
@@ -898,11 +913,19 @@ async fn danger_auto_allow_executes() {
         "danger command: danger_key=disk_format + detail is plain command text: {details:?}"
     );
     let ends = tool_ends(&events);
-    assert!(
-        ends.iter()
-            .any(|(_, out, err)| !err && out.contains("[exit code:")),
-        "should actually execute after Allow: {ends:?}"
-    );
+    if common::native_sandbox_usable() {
+        assert!(
+            ends.iter()
+                .any(|(_, out, err)| !err && out.contains("[exit code:")),
+            "should actually execute after Allow: {ends:?}"
+        );
+    } else {
+        assert!(
+            ends.iter()
+                .any(|(_, out, _)| common::native_sandbox_refusal(out)),
+            "should reach sandbox launch and refuse on unavailable native sandbox: {ends:?}"
+        );
+    }
     agent.shutdown();
 }
 

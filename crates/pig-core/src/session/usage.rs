@@ -71,6 +71,9 @@ impl Session {
             return None;
         }
         let has_stats = has_usage || has_timing;
+        // Per-call millisecond truncation can make `self.run_state.tool_ms` 1ms
+        // below the merged nanosecond-precision `breakdown.tool_wall_ms`.
+        let tool_ms = self.run_state.tool_ms.max(breakdown.tool_wall_ms);
         // An incomplete finish is durable even when the provider omitted usage.
         self.record(&RolloutRecord::TurnStats {
             input: self.run_state.input,
@@ -82,7 +85,7 @@ impl Session {
             ttft_ms: self.run_state.ttft_ms,
             ttft_steps: self.run_state.ttft_steps,
             api_steps: self.run_state.api_steps,
-            tool_ms: self.run_state.tool_ms,
+            tool_ms,
             user_wait_ms: breakdown.user_wait_ms,
             tool_exec_ms: breakdown.tool_exec_ms,
             tool_wall_ms: breakdown.tool_wall_ms,
@@ -103,7 +106,7 @@ impl Session {
             ttft_ms: self.run_state.ttft_ms,
             ttft_steps: self.run_state.ttft_steps,
             api_steps: self.run_state.api_steps,
-            tool_ms: self.run_state.tool_ms,
+            tool_ms,
             user_wait_ms: breakdown.user_wait_ms,
             tool_exec_ms: breakdown.tool_exec_ms,
             tool_wall_ms: breakdown.tool_wall_ms,
