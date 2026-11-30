@@ -34,9 +34,11 @@ impl Drop for TuiGuard {
 }
 
 fn setup() -> (PathBuf, PathBuf, PathBuf) {
+    static NEXT_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let port = mock::start_mock_server();
+    let seq = NEXT_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!(
-        "pig-tui-test-{}-{}",
+        "pig-tui-test-{}-{}-{seq}",
         std::process::id(),
         pig_core::model_io::now_ms()
     ));

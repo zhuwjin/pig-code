@@ -2098,7 +2098,7 @@ async fn replay_of_a_busy_session_waits_for_the_turn_to_settle() {
             content: mock::SCENARIO_SLOW_TRIGGER.into(),
             files: vec![],
             images: vec![],
-            permissions: ExecMode::Auto.permissions(),
+            permissions: ExecMode::Full.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
         })
         .await
@@ -2324,7 +2324,7 @@ async fn deletion_request_failure_does_not_stop_a_live_session() {
             content: mock::SCENARIO_SLOW_TRIGGER.into(),
             files: vec![],
             images: vec![],
-            permissions: ExecMode::Auto.permissions(),
+            permissions: ExecMode::Full.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
         })
         .await

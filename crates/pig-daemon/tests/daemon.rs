@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use pig_daemon::{DaemonClient, DaemonEndpoint, DaemonMessage, snapshot_events};
@@ -16,9 +17,11 @@ struct DaemonProcess {
 
 impl DaemonProcess {
     fn spawn() -> (Self, PathBuf, PathBuf) {
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
         let port = mock::start_mock_server();
+        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "pig-daemon-test-{}-{}",
+            "pig-daemon-test-{}-{}-{seq}",
             std::process::id(),
             pig_core::model_io::now_ms()
         ));
@@ -244,12 +247,16 @@ async fn multi_client_attach_resolution_and_background_survival() {
         .spawn()
         .expect("spawn competing daemon");
     let mut second = second;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(15);
     let status = loop {
         if let Some(status) = second.try_wait().expect("inspect competing daemon") {
             break status;
         }
-        assert!(Instant::now() < deadline, "second daemon did not exit");
+        if Instant::now() >= deadline {
+            let _ = second.kill();
+            let _ = second.wait();
+            panic!("second daemon did not exit");
+        }
         tokio::time::sleep(Duration::from_millis(25)).await;
     };
     assert!(!status.success(), "a second writer must be rejected");

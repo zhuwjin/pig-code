@@ -230,7 +230,7 @@ async fn recall_busy_rejected_and_empty_session() {
             content: mock::SCENARIO_SLOW_TRIGGER.into(),
             files: vec![],
             images: vec![],
-            permissions: ExecMode::Auto.permissions(),
+            permissions: ExecMode::Full.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
         })
         .await

@@ -8,8 +8,10 @@ use super::scenarios::*;
 use super::streaming::*;
 use super::validation::validate_anthropic_request;
 
+// Every connection serves a single HTTP request and then shuts down, so always
+// advertise `connection: close` to keep reqwest/hyper from pooling a closing socket.
 pub(super) const MOCK_RESPONSE_HEADERS: &str =
-    "x-request-id: mock-request-id\r\nx-trace-id: mock-trace-id\r\ncf-ray: mock-cf-ray\r\n";
+    "connection: close\r\nx-request-id: mock-request-id\r\nx-trace-id: mock-trace-id\r\ncf-ray: mock-cf-ray\r\n";
 
 /// Body log shared by mock-server helpers.
 pub type RequestLog = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -710,10 +712,10 @@ async fn handle_connection(
             return;
         }
         if body.contains(SIDECAR_STALL_BODY_TRIGGER) {
-            // `connection: close` makes the client drop this connection rather
-            // than return a half-read body to the pool.
+            // `MOCK_RESPONSE_HEADERS` carries `connection: close` so the client
+            // drops this connection rather than returning a half-read body to the pool.
             let head = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: 1000\r\n{MOCK_RESPONSE_HEADERS}\r\n"
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n{MOCK_RESPONSE_HEADERS}\r\n"
             );
             let _ = stream.write_all(head.as_bytes()).await;
             let _ = stream.write_all(b"{\"choices\":[").await;
@@ -737,7 +739,7 @@ async fn handle_connection(
     }
 
     let response_head = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n{MOCK_RESPONSE_HEADERS}\r\n"
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n{MOCK_RESPONSE_HEADERS}\r\n"
     );
     if stream.write_all(response_head.as_bytes()).await.is_err() {
         return;
@@ -1014,10 +1016,7 @@ async fn handle_connection(
 async fn write_json_response_responses(stream: &mut tokio::net::TcpStream, body: &str) -> bool {
     if body.contains("FAIL_COMPACT") {
         let resp = format!(
-            "HTTP/1.1 500 Internal Server Error
-content-length: 2
-{MOCK_RESPONSE_HEADERS}
-{{}}"
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\n{MOCK_RESPONSE_HEADERS}\r\n{{}}"
         );
         return stream.write_all(resp.as_bytes()).await.is_ok();
     }
@@ -1031,11 +1030,7 @@ content-length: 2
     });
     let payload = json.to_string();
     let resp = format!(
-        "HTTP/1.1 200 OK
-content-type: application/json
-content-length: {}
-{MOCK_RESPONSE_HEADERS}
-{}",
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n{MOCK_RESPONSE_HEADERS}\r\n{}",
         payload.len(),
         payload
     );

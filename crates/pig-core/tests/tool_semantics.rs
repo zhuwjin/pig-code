@@ -213,7 +213,20 @@ async fn anthropic_stopped_tool_result_is_error() {
         data_dir.clone(),
     );
     let session_id = new_session(&agent, cwd.clone()).await;
-    send(&agent, &session_id, mock::SCENARIO_SLOW_TRIGGER).await;
+    // Unrestricted so the sleep command genuinely stays in flight on CI runners
+    // without a native OS sandbox (this test exercises Anthropic wire semantics).
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: session_id.clone(),
+            content: mock::SCENARIO_SLOW_TRIGGER.to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Full.permissions(),
+            delivery: pig_protocol::MessageDelivery::Queue,
+        })
+        .await
+        .unwrap();
     recv_until(
         &agent.events,
         Duration::from_secs(20),

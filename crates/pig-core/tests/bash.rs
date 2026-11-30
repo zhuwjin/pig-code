@@ -773,11 +773,17 @@ async fn dangerous_command_not_blocked_at_execute_layer() {
     // approval popup); the execute layer no longer hard-denies.
     // mkfs hits the blocklist but is harmless to run: macOS lacks the command
     // (exit 127), Linux without args just prints usage.
-    let (out, is_error) = bash(
+    let profile = if common::native_sandbox_usable() {
+        Default::default()
+    } else {
+        pig_core::task::SandboxProfile::Unrestricted
+    };
+    let (out, is_error) = bash_with_profile(
         &dir,
         &mut tracker,
         &state,
         serde_json::json!({"command": "mkfs"}),
+        profile,
     )
     .await;
     assert!(!is_error, "execute layer no longer blocks: {out}");
@@ -787,11 +793,12 @@ async fn dangerous_command_not_blocked_at_execute_layer() {
     );
 
     // The background path does not block either
-    let (out, is_error) = bash(
+    let (out, is_error) = bash_with_profile(
         &dir,
         &mut tracker,
         &state,
         serde_json::json!({"command": "mkfs", "run_in_background": true}),
+        profile,
     )
     .await;
     assert!(!is_error, "{out}");
