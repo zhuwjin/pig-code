@@ -2,6 +2,7 @@
   "common": {
     "cancel": "Cancel",
     "close": "Close",
+    "confirm": "Confirm",
     "confirm_delete": "Confirm delete",
     "delete": "Delete",
     "edit": "Edit",
@@ -87,6 +88,16 @@
       "title": "Bots & memory",
       "description": "Manage persistent Bots with independent personas, explicit capability boundaries, and long-term personal memory that follows you across workspaces and devices.",
       "create": "New Bot",
+      "delete": "Delete Bot",
+      "export": "Export JSON",
+      "import": "Import JSON",
+      "exported": "Copied {count} Bot profile(s) to clipboard.",
+      "imported": "Imported {count} Bot profile(s).",
+      "import_empty": "No valid Bot profiles found in the JSON.",
+      "import_invalid": "Invalid JSON. Paste a Bot profile object or array.",
+      "import_title": "Import Bot profiles (JSON)",
+      "import_placeholder": "[{\"bot_id\": \"my-bot\", \"name\": \"My Bot\", \"system_prompt\": \"...\"}]",
+      "import_confirm": "Import",
       "sync": "Sync Bots",
       "sync_success": "Bots and personal memories synced.",
       "create_title": "Create Bot",
@@ -486,7 +497,13 @@
     "fix_error_label": "Fix an error",
     "fix_error_prompt": "I ran into an error: ",
     "unit_tests_label": "Write unit tests",
-    "unit_tests_prompt": "Write unit tests for the main modules."
+    "unit_tests_prompt": "Write unit tests for the main modules.",
+    "bot_setup_label": "Configure this Bot (/setup)",
+    "bot_setup_prompt": "/setup ",
+    "bot_memory_label": "Review personal memory",
+    "bot_memory_prompt": "Summarize what you currently remember about me and our ongoing work.",
+    "bot_plan_label": "Plan today's priorities",
+    "bot_plan_prompt": "Help me organize today's top priorities and next steps."
   },
   "commands": {
     "clear": "Clear the current message display",
@@ -494,7 +511,8 @@
     "compact": "Compact the context, optionally with a focus",
     "compact_label": "Compact",
     "plan": "Toggle Plan mode; accepts on / off",
-    "plan_label": "Plan"
+    "plan_label": "Plan",
+    "setup": "Configure the active Bot's role and persona interactively"
   },
   "search": {
     "untitled_session": "Untitled session",
@@ -664,6 +682,11 @@
     "no_models": "No matching models available",
     "reasoning_level": "Reasoning level",
     "reasoning_off": "Off",
+    "reasoning": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
     "manage_models": "Manage models"
   },
   "permissions": {
@@ -810,7 +833,8 @@
       "changes": "Changes",
       "subagent": "Subagent",
       "task": "Task output",
-      "compact": "Compact summary"
+      "compact": "Compact summary",
+      "bot": "Bot info"
     },
     "add_tab": "New tab",
     "tab_list": "Tab list",
@@ -929,5 +953,71 @@
     "loading": "Loading folders...",
     "empty": "No subfolders in this directory",
     "select": "Select folder"
+  },
+  "bot": {
+    "contact": {
+      "ready": "Ready to chat"
+    },
+    "quick_create": {
+      "button": "New Bot",
+      "title": "Create a new Bot",
+      "subtitle": "Give your Bot a name and optionally pick a starter template — you can refine its role right in chat with /setup.",
+      "name_placeholder": "e.g. Release Reviewer, Research Partner",
+      "template_label": "Starter template",
+      "submit": "Create & chat",
+      "template": {
+        "blank": "Blank Bot",
+        "blank_desc": "Start clean and shape its persona naturally through chat.",
+        "coder": "Coding Assistant",
+        "coder_desc": "Focused diffs, verification tests, and workspace tools enabled.",
+        "advisor": "Personal Advisor",
+        "advisor_desc": "Workspace-free thinking, writing, and long-term personal notes.",
+        "orchestrator": "Control-Plane Orchestrator",
+        "orchestrator_desc": "Explicitly enabled for cross-session and cross-device orchestration."
+      }
+    },
+    "side_thread": {
+      "main": "Main",
+      "new": "New side thread",
+      "new_title": "Side thread",
+      "untitled": "Side thread",
+      "close": "Archive side thread"
+    },
+    "inspector": {
+      "open": "Bot inspector",
+      "open_for": "Open {name} inspector",
+      "not_found": "Bot not found.",
+      "tab": {
+        "profile": "Profile",
+        "capabilities": "Capabilities",
+        "memory": "Memory"
+      },
+      "default_model": "Default model",
+      "reasoning_level": "Reasoning level",
+      "default_option": "Use app default",
+      "rollback": "Rollback",
+      "saved": "Saved",
+      "rolled_back": "Restored previous instructions",
+      "memory": {
+        "budget": "Index: {lines}/{maxLines} lines · {size}/{maxSize}",
+        "over_budget": "Over budget",
+        "new_note": "New topic note",
+        "new_placeholder": "topic-name.md",
+        "refresh": "Refresh memory",
+        "saved": "Memory saved",
+        "saved_with_guard": "Saved (redacted {redacted}, archived {archived})",
+        "created": "Created {path}",
+        "deleted": "Deleted {path}",
+        "cleared": "Cleared MEMORY.md",
+        "clear": "Clear"
+      }
+    },
+    "setup": {
+      "requires_bot": "Switch to a Bot conversation before running /setup.",
+      "updated_banner": "Updated {name}'s instructions from /setup.",
+      "undo": "Undo",
+      "confirm_prompt": "I just updated your role instructions with: \"{instruction}\". Acknowledge the update concisely, ask 1-2 clarifying questions if anything is ambiguous, and note any durable preferences in MEMORY.md.",
+      "interview_prompt": "Let's set up your role as {name}. Ask me 3 concise questions about my goals, communication style, and boundaries so we can tailor your instructions and personal memory."
+    }
   }
 }

@@ -6,6 +6,7 @@ import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, TaskSumm
 import { type UiContext } from "../ui-context";
 import { conversationRowsEqual, flattenConversationRows, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { Icon, type IconName } from "./icon";
+import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
 import { CodeCard } from "./tool-card";
 import { WINDOW_CONTROLS_WIDTH } from "./window-controls";
@@ -17,16 +18,18 @@ function tabId(request: RightPanelRequest): string {
     case "subagent": return `subagent:${request.agentId}`;
     case "task": return `task:${request.task.id}`;
     case "compact": return "compact";
+    case "bot": return `bot:${request.botId}`;
   }
 }
 
-function tabTitle(request: RightPanelRequest): string {
+function tabTitle(request: RightPanelRequest, botName?: (botId: string) => string | undefined): string {
   switch (request.kind) {
     case "changes": return t("right_panel.tab.changes");
     case "file": return pathParts(request.path).name;
     case "subagent": return t("right_panel.tab.subagent");
     case "task": return t("right_panel.tab.task");
     case "compact": return t("right_panel.tab.compact");
+    case "bot": return botName?.(request.botId) ?? t("right_panel.tab.bot");
   }
 }
 
@@ -37,6 +40,7 @@ function tabIcon(request: RightPanelRequest): IconName {
     case "subagent": return "bot";
     case "task": return "square-terminal";
     case "compact": return "archive";
+    case "bot": return "bot";
   }
 }
 
@@ -440,6 +444,9 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
       <If when={props.request.kind === "compact"}>
         <CompactContent text={(props.request as Extract<RightPanelRequest, { kind: "compact" }>).text} />
       </If>
+      <If when={props.request.kind === "bot"}>
+        <BotInspectorContent {...props} botId={(props.request as Extract<RightPanelRequest, { kind: "bot" }>).botId} />
+      </If>
     </View>
   );
 }
@@ -476,9 +483,11 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
       props.onClose();
     }
   };
+  const resolveTabTitle = (request: RightPanelRequest) =>
+    tabTitle(request, (botId) => props.store.botById(botId)?.name);
   const filteredTabs = () => {
     const query = tabQuery().trim().toLowerCase();
-    return query ? tabs().filter((tab) => tabTitle(tab).toLowerCase().includes(query)) : tabs();
+    return query ? tabs().filter((tab) => resolveTabTitle(tab).toLowerCase().includes(query)) : tabs();
   };
   return (
     <View testID="right-panel" class="w-full flex-1 bg-background">
@@ -536,11 +545,11 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                             }}
                           >
                             <Icon name={tabIcon(tab())} size={14} color={token("muted-foreground")} />
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-foreground">{tabTitle(tab())}</Text>
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-foreground">{resolveTabTitle(tab())}</Text>
                           </Button>
                           <Button
                             testID={`right-tab-list-close-${id()}`}
-                            accessibilityLabel={t("right_panel.close_tab", { name: tabTitle(tab()) })}
+                            accessibilityLabel={t("right_panel.close_tab", { name: resolveTabTitle(tab()) })}
                             class="h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-foreground/10"
                             onPress={() => closeTab(id())}
                           >
@@ -576,11 +585,11 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                       color={activeKey() === id() ? token("foreground") : token("muted-foreground")}
                     />
                     <Text class={activeKey() === id() ? "max-w-32 text-xs text-foreground" : "max-w-32 text-xs text-muted-foreground"} style={{ numberOfLines: 1 }}>
-                      {tabTitle(tab())}
+                      {resolveTabTitle(tab())}
                     </Text>
                     <Button
                       testID={`right-tab-close-${id()}`}
-                      accessibilityLabel={t("right_panel.close_tab", { name: tabTitle(tab()) })}
+                      accessibilityLabel={t("right_panel.close_tab", { name: resolveTabTitle(tab()) })}
                       class="h-4 w-4 items-center justify-center rounded hover:bg-foreground/10"
                       onPress={() => closeTab(id())}
                     >

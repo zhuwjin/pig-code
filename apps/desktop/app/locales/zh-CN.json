@@ -2,6 +2,7 @@
   "common": {
     "cancel": "取消",
     "close": "关闭",
+    "confirm": "确认",
     "confirm_delete": "确认删除",
     "delete": "删除",
     "edit": "编辑",
@@ -87,6 +88,16 @@
       "title": "Bot 与分层记忆",
       "description": "管理拥有独立人格、显式能力边界和个人长期记忆的持久化 Bot；跨工作区与跨设备保持身份一致。",
       "create": "新建 Bot",
+      "delete": "删除 Bot",
+      "export": "导出 JSON",
+      "import": "导入 JSON",
+      "exported": "已复制 {count} 个 Bot 配置到剪贴板。",
+      "imported": "已导入 {count} 个 Bot 配置。",
+      "import_empty": "JSON 中未找到有效的 Bot 配置。",
+      "import_invalid": "JSON 格式无效，请粘贴单个 Bot 对象或数组。",
+      "import_title": "导入 Bot 配置（JSON）",
+      "import_placeholder": "[{\"bot_id\": \"my-bot\", \"name\": \"我的助手\", \"system_prompt\": \"...\"}]",
+      "import_confirm": "确认导入",
       "sync": "同步 Bot",
       "sync_success": "Bot 与个人记忆已同步。",
       "create_title": "创建 Bot",
@@ -486,7 +497,13 @@
     "fix_error_label": "修复一个报错",
     "fix_error_prompt": "我遇到了一个报错： ",
     "unit_tests_label": "写单元测试",
-    "unit_tests_prompt": "请为主要模块写单元测试。"
+    "unit_tests_prompt": "请为主要模块写单元测试。",
+    "bot_setup_label": "配置这个 Bot（/setup）",
+    "bot_setup_prompt": "/setup ",
+    "bot_memory_label": "查看它的个人记忆",
+    "bot_memory_prompt": "请总结一下你目前记住的关于我的偏好与进行中的事项。",
+    "bot_plan_label": "梳理今日优先级",
+    "bot_plan_prompt": "帮我梳理今天的重点事项和下一步安排。"
   },
   "commands": {
     "clear": "清空当前消息显示",
@@ -494,7 +511,8 @@
     "compact": "压缩上下文，可附加重点关注的内容",
     "compact_label": "Compact",
     "plan": "切换 Plan 模式，支持 on / off",
-    "plan_label": "Plan"
+    "plan_label": "Plan",
+    "setup": "通过对话配置当前 Bot 的职责与人设指令"
   },
   "search": {
     "untitled_session": "未命名会话",
@@ -664,6 +682,11 @@
     "no_models": "没有匹配的可用模型",
     "reasoning_level": "推理等级",
     "reasoning_off": "关闭",
+    "reasoning": {
+      "low": "低",
+      "medium": "中",
+      "high": "高"
+    },
     "manage_models": "管理模型"
   },
   "permissions": {
@@ -810,7 +833,8 @@
       "changes": "变更",
       "subagent": "子代理",
       "task": "任务输出",
-      "compact": "压缩摘要"
+      "compact": "压缩摘要",
+      "bot": "Bot 信息"
     },
     "add_tab": "新建标签页",
     "tab_list": "标签页列表",
@@ -929,5 +953,71 @@
     "loading": "正在读取目录…",
     "empty": "此目录下没有子文件夹",
     "select": "选择此文件夹"
+  },
+  "bot": {
+    "contact": {
+      "ready": "随时开始对话"
+    },
+    "quick_create": {
+      "button": "新建 Bot",
+      "title": "快速创建 Bot",
+      "subtitle": "只需输入名称并可选一个初始角色模板，创建后即可直接聊天并用 /setup 继续打磨人设。",
+      "name_placeholder": "例如：发布审核官、研究搭档",
+      "template_label": "初始模板",
+      "submit": "创建并开始聊天",
+      "template": {
+        "blank": "空白 Bot",
+        "blank_desc": "从零开始，直接在对话中塑造职责与偏好。",
+        "coder": "编程搭档",
+        "coder_desc": "专注最小改动与测试验证，开启工作区代码工具。",
+        "advisor": "个人顾问",
+        "advisor_desc": "无工作区读写，专注思考整理、写作与长期个人记忆。",
+        "orchestrator": "总控编排者",
+        "orchestrator_desc": "显式授予跨会话、跨设备调度能力（Control Plane）。"
+      }
+    },
+    "side_thread": {
+      "main": "主对话",
+      "new": "新建副线程",
+      "new_title": "副线程",
+      "untitled": "副线程",
+      "close": "归档副线程"
+    },
+    "inspector": {
+      "open": "Bot 面板",
+      "open_for": "打开 {name} 信息面板",
+      "not_found": "未找到该 Bot。",
+      "tab": {
+        "profile": "人设",
+        "capabilities": "能力",
+        "memory": "记忆"
+      },
+      "default_model": "默认模型",
+      "reasoning_level": "默认推理等级",
+      "default_option": "跟随全局默认",
+      "rollback": "回退上一版",
+      "saved": "已保存",
+      "rolled_back": "已回退上一版人设指令",
+      "memory": {
+        "budget": "索引：{lines}/{maxLines} 行 · {size}/{maxSize}",
+        "over_budget": "已超预算",
+        "new_note": "新建主题笔记",
+        "new_placeholder": "topic-name.md",
+        "refresh": "刷新记忆",
+        "saved": "记忆已保存",
+        "saved_with_guard": "已保存（脱敏 {redacted} 处，归档 {archived} 条）",
+        "created": "已创建 {path}",
+        "deleted": "已删除 {path}",
+        "cleared": "已清空 MEMORY.md",
+        "clear": "清空"
+      }
+    },
+    "setup": {
+      "requires_bot": "请先切换到 Bot 对话后再执行 /setup。",
+      "updated_banner": "已通过 /setup 更新 {name} 的人设指令。",
+      "undo": "撤销",
+      "confirm_prompt": "我刚刚将你的角色指令补充为：“{instruction}”。请简明确认理解，如有模糊之处反问 1-2 个关键问题，并将长期偏好记录到 MEMORY.md。",
+      "interview_prompt": "我们来一起配置你的角色（{name}）。请向我提出 3 个简短问题（职责目标、沟通风格、边界约束），以便共同完善你的人设指令与个人记忆。"
+    }
   }
 }

@@ -1,0 +1,624 @@
+import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Button, Input, Menu, MenuItem, Switch } from "nsh/base";
+import { t, type MessageKey } from "../i18n";
+import type { BotCapabilities, BotMemoryFile, BotProfile } from "../protocol";
+import type { UiContext } from "../ui-context";
+import { BotAvatar } from "./bot-quick-create";
+import { Icon } from "./icon";
+import { Segmented } from "./segmented";
+
+const CAPABILITY_KEYS: Array<{
+  key: keyof BotCapabilities;
+  labelKey: MessageKey;
+  descKey: MessageKey;
+}> = [
+  { key: "workspace_tools", labelKey: "settings.bots.cap.workspace_tools", descKey: "settings.bots.cap.workspace_tools_desc" },
+  { key: "control_plane", labelKey: "settings.bots.cap.control_plane", descKey: "settings.bots.cap.control_plane_desc" },
+  { key: "mcp", labelKey: "settings.bots.cap.mcp", descKey: "settings.bots.cap.mcp_desc" },
+  { key: "skills", labelKey: "settings.bots.cap.skills", descKey: "settings.bots.cap.skills_desc" },
+  { key: "network", labelKey: "settings.bots.cap.network", descKey: "settings.bots.cap.network_desc" },
+  { key: "subagents", labelKey: "settings.bots.cap.subagents", descKey: "settings.bots.cap.subagents_desc" },
+];
+
+const REASONING_LEVELS: Array<{ value: string | null; labelKey: MessageKey }> = [
+  { value: null, labelKey: "bot.inspector.default_option" },
+  { value: "low", labelKey: "composer.reasoning.low" },
+  { value: "medium", labelKey: "composer.reasoning.medium" },
+  { value: "high", labelKey: "composer.reasoning.high" },
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function normalizeMemoryFilename(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\\/g, "")
+    .replace(/\//g, "")
+    .replace(/\.\./g, "");
+  if (!cleaned) return "";
+  return cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`;
+}
+
+export function BotInspectorContent(props: UiContext & { botId: string }) {
+  const { store } = props;
+  const tab = signal<"profile" | "capabilities" | "memory">("profile");
+  const bot = () => store.botById(props.botId);
+
+  // Profile form state
+  const name = signal("");
+  const description = signal("");
+  const systemPrompt = signal("");
+  const providerId = signal<string | null>(null);
+  const modelId = signal<string | null>(null);
+  const reasoningLevel = signal<string | null>(null);
+  const modelMenuOpen = signal(false);
+  const reasoningMenuOpen = signal(false);
+  const profileNotice = signal("");
+  let hydratedBotKey = "";
+
+  // Memory editor state
+  const selectedFile = signal("MEMORY.md");
+  const memoryDraft = signal("");
+  const memoryDirty = signal(false);
+  const memoryBusy = signal(false);
+  const memoryNotice = signal("");
+  const memoryError = signal("");
+  const creatingNote = signal(false);
+  const newNoteName = signal("");
+  let lastLoadedFileKey = "";
+
+  effect(() => {
+    const current = bot();
+    if (!current) return;
+    const key = `${current.bot_id}:${current.updated_at_ms}`;
+    if (key === hydratedBotKey) return;
+    hydratedBotKey = key;
+    name.set(current.name);
+    description.set(current.description);
+    systemPrompt.set(current.system_prompt);
+    providerId.set(current.provider_id ?? null);
+    modelId.set(current.model_id ?? null);
+    reasoningLevel.set(current.reasoning_level ?? null);
+  });
+
+  effect(() => {
+    const id = props.botId;
+    void store.inspectBotMemory(id);
+  });
+
+  const inspection = () => store.botMemories()[props.botId] ?? null;
+  const memoryFiles = (): BotMemoryFile[] => {
+    const files = inspection()?.files ?? [];
+    return [...files].sort((a, b) => {
+      if (a.path === "MEMORY.md") return -1;
+      if (b.path === "MEMORY.md") return 1;
+      if (a.path === "archive.md") return 1;
+      if (b.path === "archive.md") return -1;
+      return a.path.localeCompare(b.path);
+    });
+  };
+
+  effect(() => {
+    const files = memoryFiles();
+    const currentPath = selectedFile();
+    const match = files.find((f) => f.path === currentPath) ?? files[0];
+    if (!match) return;
+    if (match.path !== currentPath) selectedFile.set(match.path);
+    const key = `${props.botId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
+    if (!memoryDirty() && key !== lastLoadedFileKey) {
+      lastLoadedFileKey = key;
+      memoryDraft.set(match.content);
+    }
+  });
+
+  const modelOptions = () => {
+    const providers = store.config()?.providers ?? [];
+    const options: Array<{ providerId: string; modelId: string; label: string }> = [];
+    for (const provider of providers) {
+      for (const model of provider.models) {
+        options.push({
+          providerId: provider.id,
+          modelId: model.id,
+          label: `${provider.name} / ${model.name || model.id}`,
+        });
+      }
+    }
+    return options;
+  };
+
+  const selectedModelLabel = () => {
+    const pid = providerId();
+    const mid = modelId();
+    if (!pid || !mid) return t("bot.inspector.default_option");
+    return modelOptions().find((o) => o.providerId === pid && o.modelId === mid)?.label ?? `${pid} / ${mid}`;
+  };
+
+  const selectedReasoningLabel = () => {
+    const value = reasoningLevel();
+    const match = REASONING_LEVELS.find((item) => item.value === value);
+    return match ? t(match.labelKey) : (value ?? t("bot.inspector.default_option"));
+  };
+
+  const saveProfile = () => {
+    const current = bot();
+    if (!current) return;
+    const trimmedName = name().trim();
+    if (!trimmedName) return;
+    const nextPrompt = systemPrompt().trim();
+    if (nextPrompt !== current.system_prompt) {
+      store.botPromptHistory.update((map) => ({
+        ...map,
+        [current.bot_id]: [...(map[current.bot_id] ?? []).slice(-9), current.system_prompt],
+      }));
+    }
+    const updated: BotProfile = {
+      ...current,
+      name: trimmedName,
+      description: description().trim(),
+      system_prompt: nextPrompt,
+      provider_id: providerId(),
+      model_id: modelId(),
+      reasoning_level: reasoningLevel(),
+      updated_at_ms: Date.now(),
+    };
+    store.upsertBot(updated);
+    profileNotice.set(t("bot.inspector.saved"));
+  };
+
+  const rollbackPrompt = () => {
+    if (store.undoBotPrompt(props.botId)) {
+      profileNotice.set(t("bot.inspector.rolled_back"));
+    }
+  };
+
+  const toggleCapability = (key: keyof BotCapabilities, checked: boolean) => {
+    const current = bot();
+    if (!current) return;
+    store.upsertBot({
+      ...current,
+      capabilities: { ...current.capabilities, [key]: checked },
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const selectMemoryFile = (path: string) => {
+    selectedFile.set(path);
+    memoryDirty.set(false);
+    memoryNotice.set("");
+    memoryError.set("");
+    const match = memoryFiles().find((f) => f.path === path);
+    if (match) {
+      lastLoadedFileKey = `${props.botId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
+      memoryDraft.set(match.content);
+    }
+  };
+
+  const saveMemory = async () => {
+    const path = selectedFile();
+    if (!path) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    memoryNotice.set("");
+    try {
+      const report = await store.saveBotMemory(props.botId, path, memoryDraft());
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      if (report.redacted_count > 0 || report.archived_entries > 0) {
+        memoryNotice.set(
+          t("bot.inspector.memory.saved_with_guard", {
+            redacted: report.redacted_count,
+            archived: report.archived_entries,
+          }),
+        );
+      } else {
+        memoryNotice.set(t("bot.inspector.memory.saved"));
+      }
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
+
+  const createMemoryNote = async () => {
+    const normalized = normalizeMemoryFilename(newNoteName());
+    if (!normalized) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    try {
+      const title = normalized.replace(/\.md$/i, "");
+      await store.saveBotMemory(props.botId, normalized, `# ${title}\n\n`);
+      creatingNote.set(false);
+      newNoteName.set("");
+      selectedFile.set(normalized);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      memoryNotice.set(t("bot.inspector.memory.created", { path: normalized }));
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
+
+  const deleteMemoryFile = async () => {
+    const path = selectedFile();
+    if (!path) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    memoryNotice.set("");
+    try {
+      await store.deleteBotMemory(props.botId, path);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      if (path !== "MEMORY.md") selectedFile.set("MEMORY.md");
+      memoryNotice.set(t(path === "MEMORY.md" ? "bot.inspector.memory.cleared" : "bot.inspector.memory.deleted", { path }));
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
+
+  return (
+    <View testID={`bot-inspector-${props.botId}`} class="min-h-0 flex-1 bg-background">
+      <If when={!bot()}>
+        <View class="flex-1 items-center justify-center p-6">
+          <Text class="text-sm text-muted-foreground">{t("bot.inspector.not_found")}</Text>
+        </View>
+      </If>
+      <If when={bot() !== null}>
+        <View class="shrink-0 gap-2.5 border-b border-border px-3 py-3">
+          <View class="flex-row items-center gap-2.5">
+            <BotAvatar bot={bot()!} />
+            <View class="min-w-0 flex-1">
+              <View class="flex-row items-center gap-1.5">
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
+                  {bot()!.name}
+                </Text>
+                <If when={bot()!.builtin}>
+                  <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {t("settings.bots.builtin_badge")}
+                  </Text>
+                </If>
+              </View>
+              <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+                {bot()!.bot_id}
+              </Text>
+            </View>
+          </View>
+          <Segmented
+            testID="bot-inspector-tabs"
+            class="w-full"
+            tabClass="flex-1"
+            value={tab()}
+            onChange={(next) => {
+              tab.set(next);
+              if (next === "memory") void store.inspectBotMemory(props.botId);
+            }}
+            options={[
+              { value: "profile", label: t("bot.inspector.tab.profile") },
+              { value: "capabilities", label: t("bot.inspector.tab.capabilities") },
+              { value: "memory", label: t("bot.inspector.tab.memory") },
+            ]}
+          />
+        </View>
+
+        <If when={tab() === "profile"}>
+          <Scroll class="min-h-0 flex-1" contentClass="gap-3.5 p-3">
+            <View class="gap-1">
+              <Text class="text-xs font-medium text-muted-foreground">{t("settings.bots.field_name")}</Text>
+              <Input
+                testID="inspector-bot-name"
+                value={name()}
+                onChange={({ value }) => {
+                  name.set(value);
+                  if (profileNotice()) profileNotice.set("");
+                }}
+                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs font-medium text-muted-foreground">{t("settings.bots.field_description")}</Text>
+              <Input
+                testID="inspector-bot-desc"
+                value={description()}
+                placeholder={t("settings.bots.field_description_placeholder")}
+                onChange={({ value }) => {
+                  description.set(value);
+                  if (profileNotice()) profileNotice.set("");
+                }}
+                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs font-medium text-muted-foreground">{t("settings.bots.field_prompt")}</Text>
+                <If when={store.canUndoBotPrompt(props.botId)}>
+                  <Button
+                    testID="inspector-bot-rollback"
+                    class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+                    onPress={rollbackPrompt}
+                  >
+                    <Icon name="undo-2" size={11} color={token("muted-foreground")} />
+                    <Text class="text-[11px] text-muted-foreground">{t("bot.inspector.rollback")}</Text>
+                  </Button>
+                </If>
+              </View>
+              <Input
+                testID="inspector-bot-prompt"
+                multiline
+                value={systemPrompt()}
+                placeholder={t("settings.bots.field_prompt_placeholder")}
+                onChange={({ value }) => {
+                  systemPrompt.set(value);
+                  if (profileNotice()) profileNotice.set("");
+                }}
+                class="min-h-28 rounded-(--radius) border border-border bg-background px-2.5 py-2 text-sm text-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs font-medium text-muted-foreground">{t("bot.inspector.default_model")}</Text>
+              <Menu
+                open={modelMenuOpen()}
+                onOpenChange={({ open }) => modelMenuOpen.set(open)}
+                placement="bottom"
+                align="start"
+                popupClass="max-h-60 w-64 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="inspector-bot-model"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 hover:bg-accent/50"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {selectedModelLabel()}
+                    </Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <Scroll class="max-h-56">
+                  <MenuItem
+                    testID="inspector-bot-model-default"
+                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                    onSelect={() => {
+                      providerId.set(null);
+                      modelId.set(null);
+                      modelMenuOpen.set(false);
+                    }}
+                  >
+                    <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.default_option")}</Text>
+                    <If when={!providerId() && !modelId()}>
+                      <Icon name="check" size={13} color={token("foreground")} />
+                    </If>
+                  </MenuItem>
+                  <Each of={modelOptions()} key={(item) => `${item.providerId}:${item.modelId}`}>
+                    {(item) => (
+                      <MenuItem
+                        testID={`inspector-bot-model-${item().providerId}-${item().modelId}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                        onSelect={() => {
+                          providerId.set(item().providerId);
+                          modelId.set(item().modelId);
+                          modelMenuOpen.set(false);
+                        }}
+                      >
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                          {item().label}
+                        </Text>
+                        <If when={providerId() === item().providerId && modelId() === item().modelId}>
+                          <Icon name="check" size={13} color={token("foreground")} />
+                        </If>
+                      </MenuItem>
+                    )}
+                  </Each>
+                </Scroll>
+              </Menu>
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs font-medium text-muted-foreground">{t("bot.inspector.reasoning_level")}</Text>
+              <Menu
+                open={reasoningMenuOpen()}
+                onOpenChange={({ open }) => reasoningMenuOpen.set(open)}
+                placement="bottom"
+                align="start"
+                popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="inspector-bot-reasoning"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 hover:bg-accent/50"
+                  >
+                    <Text class="text-sm text-foreground">{selectedReasoningLabel()}</Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <Each of={REASONING_LEVELS} key={(item) => item.value ?? "default"}>
+                  {(item) => (
+                    <MenuItem
+                      testID={`inspector-bot-reasoning-${item().value ?? "default"}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => {
+                        reasoningLevel.set(item().value);
+                        reasoningMenuOpen.set(false);
+                      }}
+                    >
+                      <Text class="flex-1 text-sm text-foreground">{t(item().labelKey)}</Text>
+                      <If when={reasoningLevel() === item().value}>
+                        <Icon name="check" size={13} color={token("foreground")} />
+                      </If>
+                    </MenuItem>
+                  )}
+                </Each>
+              </Menu>
+            </View>
+            <View class="flex-row items-center gap-2 pt-1">
+              <Button
+                testID="inspector-bot-save"
+                class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
+                onPress={saveProfile}
+              >
+                <Text class="text-sm font-medium text-primary-foreground">{t("settings.bots.save")}</Text>
+              </Button>
+              <If when={profileNotice().length > 0}>
+                <Text testID="inspector-bot-notice" class="text-xs text-muted-foreground">{profileNotice()}</Text>
+              </If>
+            </View>
+          </Scroll>
+        </If>
+
+        <If when={tab() === "capabilities"}>
+          <Scroll class="min-h-0 flex-1" contentClass="p-3">
+            <View class="rounded-lg border border-border">
+              <Each of={CAPABILITY_KEYS} key={(item) => item.key}>
+                {(item, index) => (
+                  <View
+                    class={`flex-row items-center gap-3 p-3 ${index() < CAPABILITY_KEYS.length - 1 ? "border-b border-border" : ""}`}
+                  >
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-sm font-medium text-foreground">{t(item().labelKey)}</Text>
+                      <Text class="text-xs text-muted-foreground">{t(item().descKey)}</Text>
+                    </View>
+                    <Switch
+                      testID={`inspector-cap-${item().key}`}
+                      checked={bot()!.capabilities[item().key]}
+                      accessibilityLabel={t(item().labelKey)}
+                      onChange={({ checked }) => toggleCapability(item().key, checked)}
+                      trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
+                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                    />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </If>
+
+        <If when={tab() === "memory"}>
+          <View class="min-h-0 flex-1 gap-2 p-3">
+            <If when={inspection() !== null}>
+              <View testID="inspector-memory-budget" class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
+                <Text class="text-[11px] text-muted-foreground">
+                  {t("bot.inspector.memory.budget", {
+                    lines: inspection()!.budget.lines,
+                    maxLines: inspection()!.budget.max_lines,
+                    size: formatBytes(inspection()!.budget.bytes),
+                    maxSize: formatBytes(inspection()!.budget.max_bytes),
+                  })}
+                </Text>
+                <If when={inspection()!.budget.over_budget}>
+                  <Text class="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                    {t("bot.inspector.memory.over_budget")}
+                  </Text>
+                </If>
+              </View>
+            </If>
+            <View class="flex-row items-center gap-1">
+              <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1">
+                <Each of={memoryFiles()} key={(file) => file.path}>
+                  {(file) => {
+                    const active = () => selectedFile() === file().path;
+                    return (
+                      <Button
+                        testID={`inspector-memory-file-${file().path}`}
+                        selected={active()}
+                        class={`shrink-0 rounded-(--radius) border px-2 py-1 ${active() ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50"}`}
+                        onPress={() => selectMemoryFile(file().path)}
+                      >
+                        <Text class={`font-mono text-xs ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                          {file().path}
+                        </Text>
+                      </Button>
+                    );
+                  }}
+                </Each>
+              </Scroll>
+              <Button
+                testID="inspector-memory-new"
+                accessibilityLabel={t("bot.inspector.memory.new_note")}
+                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+                onPress={() => creatingNote.update((v) => !v)}
+              >
+                <Icon name="plus" size={12} color={token("foreground")} />
+              </Button>
+              <Button
+                testID="inspector-memory-refresh"
+                accessibilityLabel={t("bot.inspector.memory.refresh")}
+                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+                onPress={() => {
+                  memoryDirty.set(false);
+                  lastLoadedFileKey = "";
+                  void store.inspectBotMemory(props.botId);
+                }}
+              >
+                <Icon name="refresh-cw" size={12} color={token("muted-foreground")} />
+              </Button>
+            </View>
+            <If when={creatingNote()}>
+              <View class="flex-row items-center gap-1.5">
+                <Input
+                  testID="inspector-memory-new-name"
+                  autoFocus
+                  value={newNoteName()}
+                  placeholder={t("bot.inspector.memory.new_placeholder")}
+                  onChange={({ value }) => newNoteName.set(value)}
+                  onSubmit={() => void createMemoryNote()}
+                  class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+                />
+                <Button
+                  testID="inspector-memory-new-confirm"
+                  class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90"
+                  onPress={() => void createMemoryNote()}
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">{t("common.confirm")}</Text>
+                </Button>
+              </View>
+            </If>
+            <Input
+              testID="inspector-memory-editor"
+              multiline
+              value={memoryDraft()}
+              onChange={({ value }) => {
+                memoryDraft.set(value);
+                memoryDirty.set(true);
+                if (memoryNotice()) memoryNotice.set("");
+              }}
+              class="min-h-40 flex-1 rounded-(--radius) border border-border bg-background p-2.5 font-mono text-xs text-foreground"
+            />
+            <If when={memoryError().length > 0}>
+              <Text testID="inspector-memory-error" class="text-xs text-destructive">{memoryError()}</Text>
+            </If>
+            <If when={memoryNotice().length > 0}>
+              <Text testID="inspector-memory-notice" class="text-xs text-muted-foreground">{memoryNotice()}</Text>
+            </If>
+            <View class="flex-row items-center justify-between gap-2">
+              <Button
+                testID="inspector-memory-save"
+                disabled={memoryBusy()}
+                class="rounded-(--radius) bg-primary px-3 py-1.5 hover:opacity-90 disabled:opacity-40"
+                onPress={() => void saveMemory()}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{t("settings.bots.save")}</Text>
+              </Button>
+              <Button
+                testID="inspector-memory-delete"
+                disabled={memoryBusy()}
+                class="rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-destructive/10 disabled:opacity-40"
+                onPress={() => void deleteMemoryFile()}
+              >
+                <Text class="text-xs text-destructive">
+                  {t(selectedFile() === "MEMORY.md" ? "bot.inspector.memory.clear" : "settings.bots.delete")}
+                </Text>
+              </Button>
+            </View>
+          </View>
+        </If>
+      </If>
+    </View>
+  );
+}

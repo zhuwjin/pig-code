@@ -6,19 +6,26 @@ import type { UiContext } from "../ui-context";
 import { Composer } from "./composer";
 import { ParticleWordmark } from "./wordmark";
 
-const SUGGESTIONS: { labelKey: MessageKey; promptKey: MessageKey }[] = [
+const PROJECT_SUGGESTIONS: { labelKey: MessageKey; promptKey: MessageKey }[] = [
   { labelKey: "hero.summarize_label", promptKey: "hero.summarize_prompt" },
   { labelKey: "hero.fix_error_label", promptKey: "hero.fix_error_prompt" },
   { labelKey: "hero.unit_tests_label", promptKey: "hero.unit_tests_prompt" },
 ];
 
+const BOT_SUGGESTIONS: { labelKey: MessageKey; promptKey: MessageKey }[] = [
+  { labelKey: "hero.bot_setup_label", promptKey: "hero.bot_setup_prompt" },
+  { labelKey: "hero.bot_memory_label", promptKey: "hero.bot_memory_prompt" },
+  { labelKey: "hero.bot_plan_label", promptKey: "hero.bot_plan_prompt" },
+];
+
 export function EmptyWorkspace(props: UiContext) {
+  const suggestions = () => props.store.workMode() === "bot" ? BOT_SUGGESTIONS : PROJECT_SUGGESTIONS;
   return (
     <View class="flex-1 items-center justify-center gap-5 px-4 py-8">
       <ParticleWordmark />
       <View class="w-full max-w-[720px] px-4"><Composer {...props} hero /></View>
       <View class="flex-row flex-wrap items-center justify-center gap-2">
-        <Each of={SUGGESTIONS} key={(item) => item.labelKey}>
+        <Each of={suggestions()} key={(item) => item.labelKey}>
           {(item, index) => (
             <Button
               testID={`empty-suggestion-${index()}`}

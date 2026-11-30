@@ -1,9 +1,10 @@
-import { View, Text, colorScheme, platform, token } from "nsh";
+import { View, Text, Scroll, colorScheme, platform, token } from "nsh";
 import { Button } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { workspaceName } from "../ui-context";
+import { BotAvatar } from "./bot-quick-create";
 import { Icon } from "./icon";
 import { WINDOW_CONTROLS_WIDTH } from "./window-controls";
 
@@ -18,6 +19,15 @@ export function TitleBar(props: UiContext & {
   onSaveTheme: () => void;
 }) {
   const { store, themeStore } = props;
+  const activeBot = () => store.activeBot();
+  const botThreads = () => {
+    const bot = activeBot();
+    return bot ? store.botThreads(bot.bot_id) : [];
+  };
+  const mainThreadId = () => {
+    const bot = activeBot();
+    return bot ? (store.mainSessionForBot(bot.bot_id)?.id ?? null) : null;
+  };
   return (
     <View
       testID="title-bar"
@@ -46,13 +56,81 @@ export function TitleBar(props: UiContext & {
             <Icon size={14} color={token("secondary-foreground")} name="panel-left" />
           </Button>
         </If>
-        <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-          <Text style={{ numberOfLines: 1 }} class="text-sm text-foreground">
-            {store.current()
-              ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
-              : "Pig Code v0.1.0"}
-          </Text>
-        </View>
+        <If when={activeBot() !== null}>
+          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <Button
+              testID="title-bot-inspector"
+              accessibilityLabel={t("bot.inspector.open_for", { name: activeBot()!.name })}
+              class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-muted active:bg-accent"
+              onPress={() => store.openBotInspector(activeBot()!.bot_id)}
+            >
+              <BotAvatar bot={activeBot()!} size="sm" />
+              <Text style={{ numberOfLines: 1 }} class="max-w-40 text-sm font-medium text-foreground">
+                {activeBot()!.name}
+              </Text>
+              <Icon size={12} color={token("muted-foreground")} name="chevron-right" />
+            </Button>
+            <If when={botThreads().length > 1}>
+              <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1">
+                <Each of={botThreads()} key={(thread) => thread.id}>
+                  {(thread) => {
+                    const isMain = () => thread().id === mainThreadId();
+                    const isActive = () => store.current() === thread().id;
+                    const label = () => isMain()
+                      ? t("bot.side_thread.main")
+                      : (thread().title || t("bot.side_thread.untitled"));
+                    return (
+                      <View
+                        desktop={{ windowDrag: false }}
+                        class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full border px-2 ${isActive() ? "border-primary/40 bg-accent" : "border-border/60 hover:bg-muted"}`}
+                      >
+                        <Button
+                          testID={isMain() ? "bot-thread-main" : `bot-thread-${thread().id}`}
+                          class="flex-row items-center gap-1"
+                          onPress={() => store.openSession(thread().id)}
+                        >
+                          <Text
+                            style={{ numberOfLines: 1 }}
+                            class={`max-w-28 text-xs ${isActive() ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                          >
+                            {label()}
+                          </Text>
+                        </Button>
+                        <If when={!isMain()}>
+                          <Button
+                            testID={`bot-thread-close-${thread().id}`}
+                            accessibilityLabel={t("bot.side_thread.close")}
+                            class="h-4 w-4 items-center justify-center rounded-full hover:bg-foreground/10"
+                            onPress={() => store.closeBotSideThread(activeBot()!.bot_id, thread().id)}
+                          >
+                            <Icon name="x" size={10} color={token("muted-foreground")} />
+                          </Button>
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </Scroll>
+            </If>
+            <Button
+              testID="bot-new-side-thread"
+              accessibilityLabel={t("bot.side_thread.new")}
+              class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+              onPress={() => store.newBotSideThread(activeBot()!.bot_id)}
+            >
+              <Icon size={13} color={token("secondary-foreground")} name="plus" />
+            </Button>
+          </View>
+        </If>
+        <If when={activeBot() === null}>
+          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <Text style={{ numberOfLines: 1 }} class="text-sm text-foreground">
+              {store.current()
+                ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
+                : "Pig Code v0.1.0"}
+            </Text>
+          </View>
+        </If>
       </View>
       <View class="shrink-0 flex-row items-center gap-1">
         <Button

@@ -6,6 +6,7 @@ import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { workspaceName } from "../ui-context";
 import { SidebarBrand } from "./brand";
+import { BotAvatar, BotQuickCreateDialog } from "./bot-quick-create";
 import { Icon } from "./icon";
 import { Segmented } from "./segmented";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
@@ -186,19 +187,12 @@ export function Sidebar(props: UiContext & {
   const manageOpen = signal(false);
   const deviceMenuOpen = signal(false);
   const workspaceMenuOpen = signal(false);
-  const collapsedBots = signal<Record<string, boolean>>({});
+  const quickCreateOpen = signal(false);
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<{ kind: "workspace" | "session"; id: string } | null>(null);
   const renameValue = signal("");
   const isBotMode = () => store.workMode() === "bot";
-  const isBotExpanded = (botId: string) => !(collapsedBots()[botId] ?? false);
-  const toggleBotExpanded = (botId: string) => {
-    collapsedBots.update((all) => ({ ...all, [botId]: !(all[botId] ?? false) }));
-  };
-  const sessionsForBot = (botId: string) => store.sessions()
-    .filter((session) => session.bot_id === botId)
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
-  const activeBotId = () => store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
+  const activeBotId = () => store.activeBot()?.bot_id ?? store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
   const workspaceMeta = () => store.workspaces().find((workspace) => workspace.path === store.cwd());
   const currentWorkspaceName = () => workspaceMeta()?.alias || workspaceName(store.cwd());
   const workspaceHidden = () => workspaceMeta()?.hidden ?? false;
@@ -502,21 +496,36 @@ export function Sidebar(props: UiContext & {
           />
         </View>
         <View class="gap-1 p-2">
-          <Button
-            testID="new-task"
-            accessibilityLabel={t("sidebar.new_task")}
-            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
-            onPress={() => store.newTask()}
-          >
-            <View class="flex-row items-center gap-2">
-              <Icon name="plus" />
-              <Text class="text-sm text-sidebar-foreground">{t("sidebar.new_task")}</Text>
-              <View class="flex-1" />
-              <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
-                {platform.os === "macos" ? "⌘N" : "Ctrl+N"}
-              </Text>
-            </View>
-          </Button>
+          <If when={!isBotMode()}>
+            <Button
+              testID="new-task"
+              accessibilityLabel={t("sidebar.new_task")}
+              class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
+              onPress={() => store.newTask()}
+            >
+              <View class="flex-row items-center gap-2">
+                <Icon name="plus" />
+                <Text class="text-sm text-sidebar-foreground">{t("sidebar.new_task")}</Text>
+                <View class="flex-1" />
+                <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
+                  {platform.os === "macos" ? "⌘N" : "Ctrl+N"}
+                </Text>
+              </View>
+            </Button>
+          </If>
+          <If when={isBotMode()}>
+            <Button
+              testID="sidebar-quick-create-bot"
+              accessibilityLabel={t("bot.quick_create.button")}
+              class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
+              onPress={() => quickCreateOpen.set(true)}
+            >
+              <View class="flex-row items-center gap-2">
+                <Icon name="plus" />
+                <Text class="text-sm text-sidebar-foreground">{t("bot.quick_create.button")}</Text>
+              </View>
+            </Button>
+          </If>
           <Button
             testID="open-search"
             accessibilityLabel={t("sidebar.search")}
@@ -554,6 +563,14 @@ export function Sidebar(props: UiContext & {
         <View class="flex-row items-center gap-1 pl-3 pr-2 py-0.5">
           <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.bots_header")}</Text>
           <Button
+            testID="sidebar-bots-header-add"
+            accessibilityLabel={t("bot.quick_create.button")}
+            class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+            onPress={() => quickCreateOpen.set(true)}
+          >
+            <Icon name="plus" size={12} color={token("secondary-foreground")} />
+          </Button>
+          <Button
             testID="sidebar-manage-bots"
             accessibilityLabel={t("sidebar.manage_bots")}
             class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
@@ -565,57 +582,110 @@ export function Sidebar(props: UiContext & {
         <Scroll testID="bot-list" class="flex-1" contentClass="gap-1 px-2 pb-1">
           <Each of={store.bots()} key={(bot) => bot.bot_id}>
             {(bot) => {
-              const botSessions = () => sessionsForBot(bot().bot_id);
+              const threads = () => store.botThreads(bot().bot_id);
+              const latestThread = () => {
+                const list = threads();
+                if (list.length === 0) return null;
+                return [...list].sort((a, b) => b.updated_at - a.updated_at)[0] ?? null;
+              };
+              const running = () => threads().some((s) => store.running()[s.id]);
+              const waitingApproval = () => threads().some((s) => (store.approvals()[s.id] ?? []).length > 0);
               const selected = () => activeBotId() === bot().bot_id;
+              const subtitle = () => latestThread()?.title || bot().description || t("bot.contact.ready");
               return (
-                <View class="gap-0.5">
-                  <View class="group relative">
-                    <Button
-                      testID={`sidebar-bot-${bot().bot_id}`}
-                      selected={selected() && store.current() === null}
-                      class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-9 selected:bg-sidebar-accent"
-                      onPress={() => {
-                        if (botSessions().length === 0) {
-                          store.newTaskForBot(bot().bot_id);
-                        } else {
-                          store.selectHeroBot(bot().bot_id);
-                          toggleBotExpanded(bot().bot_id);
-                        }
-                      }}
-                    >
-                      <Icon
-                        name="bot"
-                        size={15}
-                        color={selected() ? token("primary") : token("muted-foreground")}
-                      />
-                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
-                        {bot().name}
-                      </Text>
-                      <If when={botSessions().length > 0}>
-                        <Text class="text-xs text-muted-foreground group-hover:hidden">
-                          {String(botSessions().length)}
-                        </Text>
-                      </If>
-                    </Button>
-                    <View class="absolute right-1 top-0 bottom-0 hidden items-center group-hover:flex">
+                <ContextMenu
+                  popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                  trigger={
+                    <View class="group relative">
                       <Button
-                        testID={`sidebar-bot-add-${bot().bot_id}`}
-                        accessibilityLabel={t("sidebar.new_bot_chat", { name: bot().name })}
-                        class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
-                        onPress={() => store.newTaskForBot(bot().bot_id)}
+                        testID={`sidebar-bot-${bot().bot_id}`}
+                        selected={selected()}
+                        class="w-full flex-row items-center gap-2.5 rounded-(--radius) px-2 py-2 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-9 selected:bg-sidebar-accent"
+                        onPress={() => store.openBotContact(bot().bot_id)}
                       >
-                        <Icon name="plus" size={14} color={token("muted-foreground")} />
+                        <View class="relative shrink-0">
+                          <BotAvatar bot={bot()} />
+                          <If when={waitingApproval()}>
+                            <View
+                              testID={`sidebar-bot-approval-${bot().bot_id}`}
+                              class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-sidebar"
+                              style={{ backgroundColor: token("warning") }}
+                            />
+                          </If>
+                        </View>
+                        <View class="min-w-0 flex-1 gap-0.5">
+                          <View class="flex-row items-center gap-1.5">
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm font-medium text-sidebar-foreground">
+                              {bot().name}
+                            </Text>
+                            <If when={running()}>
+                              <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("primary")} />
+                            </If>
+                            <If when={!running() && latestThread() !== null}>
+                              <Text class="shrink-0 text-[11px] text-muted-foreground group-hover:hidden">
+                                {formatSessionTime(latestThread()!.updated_at)}
+                              </Text>
+                            </If>
+                          </View>
+                          <View class="flex-row items-center gap-1.5">
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
+                              {subtitle()}
+                            </Text>
+                            <If when={threads().length > 1}>
+                              <Text class="shrink-0 rounded bg-foreground/10 px-1 text-[10px] text-muted-foreground group-hover:hidden">
+                                {String(threads().length)}
+                              </Text>
+                            </If>
+                          </View>
+                        </View>
                       </Button>
+                      <View class="absolute right-1.5 top-0 bottom-0 hidden items-center group-hover:flex">
+                        <Button
+                          testID={`sidebar-bot-inspect-${bot().bot_id}`}
+                          accessibilityLabel={t("bot.inspector.open_for", { name: bot().name })}
+                          class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                          onPress={() => {
+                            store.openBotContact(bot().bot_id);
+                            store.openBotInspector(bot().bot_id);
+                          }}
+                        >
+                          <Icon name="panel-right-open" size={13} color={token("muted-foreground")} />
+                        </Button>
+                      </View>
                     </View>
-                  </View>
-                  <If when={botSessions().length > 0 && isBotExpanded(bot().bot_id)}>
-                    <View class="gap-0.5">
-                      <Each of={botSessions()} key={(session) => session.id}>
-                        {(session) => renderSessionRow(session, () => false)}
-                      </Each>
-                    </View>
+                  }
+                >
+                  <MenuItem
+                    testID={`sidebar-bot-menu-inspect-${bot().bot_id}`}
+                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                    onSelect={() => {
+                      store.openBotContact(bot().bot_id);
+                      store.openBotInspector(bot().bot_id);
+                    }}
+                  >
+                    <Icon name="sliders-horizontal" size={13} color={token("muted-foreground")} />
+                    <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.open")}</Text>
+                  </MenuItem>
+                  <MenuItem
+                    testID={`sidebar-bot-menu-thread-${bot().bot_id}`}
+                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                    onSelect={() => store.newBotSideThread(bot().bot_id)}
+                  >
+                    <Icon name="plus" size={13} color={token("muted-foreground")} />
+                    <Text class="flex-1 text-sm text-foreground">{t("bot.side_thread.new")}</Text>
+                  </MenuItem>
+                  <If when={!bot().builtin}>
+                    <MenuSeparator class="my-0.5 h-px bg-border" />
+                    <MenuItem
+                      testID={`sidebar-bot-menu-delete-${bot().bot_id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => store.deleteBot(bot().bot_id)}
+                    >
+                      <Icon name="trash" size={13} color={token("destructive")} />
+                      <Text class="flex-1 text-sm text-destructive">{t("settings.bots.delete")}</Text>
+                    </MenuItem>
                   </If>
-                </View>
+                </ContextMenu>
               );
             }}
           </Each>
@@ -891,6 +961,11 @@ export function Sidebar(props: UiContext & {
           </View>
         </Button>
       </View>
+      <BotQuickCreateDialog
+        {...props}
+        open={quickCreateOpen()}
+        onClose={() => quickCreateOpen.set(false)}
+      />
     </View>
   );
 }

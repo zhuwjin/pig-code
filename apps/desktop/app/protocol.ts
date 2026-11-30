@@ -24,6 +24,35 @@ export interface BotProfile {
   updated_at_ms: number;
 }
 
+export interface BotMemoryBudget {
+  lines: number;
+  max_lines: number;
+  bytes: number;
+  max_bytes: number;
+  omitted_lines: number;
+  expired_entries: number;
+  over_budget: boolean;
+}
+
+export interface BotMemoryFile {
+  path: string;
+  content: string;
+  updated_at_ms: number;
+  deleted?: boolean;
+}
+
+export interface BotMemoryInspection {
+  bot_id: string;
+  budget: BotMemoryBudget;
+  files: BotMemoryFile[];
+}
+
+export interface BotMemorySaveResult {
+  redacted_count: number;
+  archived_entries: number;
+  budget: BotMemoryBudget;
+}
+
 export interface SessionMeta {
   id: string;
   title: string;
@@ -183,7 +212,8 @@ export type RightPanelRequest =
   | { kind: "file"; key: string; path: string; cwd: string; line?: number }
   | { kind: "subagent"; key: string; sessionId: string; agentId: string }
   | { kind: "task"; key: string; task: TaskSummary }
-  | { kind: "compact"; key: string; text: string };
+  | { kind: "compact"; key: string; text: string }
+  | { kind: "bot"; key: string; botId: string };
 
 export interface NoteItem {
   kind: "note";

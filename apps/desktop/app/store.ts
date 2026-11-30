@@ -11,6 +11,8 @@ import { t } from "./i18n";
 import {
   AppConfig,
   ApprovalDecision,
+  BotMemoryInspection,
+  BotMemorySaveResult,
   BotProfile,
   ChatItem,
   ComposerImage,
@@ -93,8 +95,14 @@ export class AgentStore {
   readonly workMode = signal<"project" | "bot">("project");
   readonly heroBotId = signal<string | null>(null);
   readonly heroGlobal = signal(false);
+  readonly botMainSessions = signal<Record<string, string>>({});
+  readonly botMemories = signal<Record<string, BotMemoryInspection>>({});
+  readonly botPromptHistory = signal<Record<string, string[]>>({});
+  readonly botSetupBanner = signal<{ botId: string; sessionId: string | null; previousPrompt: string; botName: string } | null>(null);
   readonly botSyncBusy = signal(false);
   readonly botSyncNotice = signal("");
+  private pendingBotMainSession: string | null = null;
+  private desiredBotId: string | null = null;
   readonly current = signal<string | null>(null);
   readonly currentTitle = signal(t("store.new_task"));
   readonly currentModel = signal("");
@@ -285,16 +293,280 @@ export class AgentStore {
     if (this.workMode() === mode) return;
     this.workMode.set(mode);
     if (mode === "bot") {
-      const botId = this.heroBotId() ?? this.bots()[0]?.bot_id ?? null;
+      const currentMeta = this.current()
+        ? this.sessions().find((s) => s.id === this.current())
+        : null;
+      const botId = currentMeta?.bot_id ?? this.heroBotId() ?? this.bots()[0]?.bot_id ?? null;
       this.heroBotId.set(botId);
       this.heroGlobal.set(true);
       this.heroCwd.set(null);
-      if (botId) this.applyBotHeroDefaults(botId);
+      if (botId) {
+        this.applyBotHeroDefaults(botId);
+        if (currentMeta && !currentMeta.bot_id) {
+          const main = this.mainSessionForBot(botId);
+          if (main) this.openSession(main.id);
+          else this.current.set(null);
+        }
+      }
     } else {
+      this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
       this.applyHeroDefaults();
     }
+  }
+
+  activeBot(): BotProfile | null {
+    const sid = this.current();
+    if (sid) {
+      const cfgBotId = this.configurations()[sid]?.botId;
+      const metaBotId = this.sessions().find((s) => s.id === sid)?.bot_id;
+      const resolved = cfgBotId ?? metaBotId ?? null;
+      if (resolved) return this.botById(resolved);
+    }
+    if (this.workMode() === "bot") {
+      return this.botById(this.heroBotId()) ?? this.bots()[0] ?? null;
+    }
+    return null;
+  }
+
+  mainSessionForBot(botId: string): SessionMeta | null {
+    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived);
+    if (active.length === 0) return null;
+    const remembered = this.botMainSessions()[botId];
+    if (remembered) {
+      const found = active.find((s) => s.id === remembered);
+      if (found) return found;
+    }
+    const sorted = [...active].sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
+    return sorted[0] ?? null;
+  }
+
+  botThreads(botId: string): SessionMeta[] {
+    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived);
+    if (active.length === 0) return [];
+    const main = this.mainSessionForBot(botId);
+    const others = active
+      .filter((s) => s.id !== main?.id)
+      .sort((a, b) => b.updated_at - a.updated_at);
+    return main ? [main, ...others] : others;
+  }
+
+  openBotContact(botId: string): void {
+    this.autoOpen = false;
+    this.pendingSubmission = null;
+    this.workMode.set("bot");
+    this.desiredBotId = botId;
+    this.heroBotId.set(botId);
+    this.heroCwd.set(null);
+    this.heroGlobal.set(true);
+    this.heroModelDirty = false;
+    this.applyBotHeroDefaults(botId);
+    this.globalError.set("");
+    const main = this.mainSessionForBot(botId);
+    if (main) {
+      this.botMainSessions.update((map) => ({ ...map, [botId]: main.id }));
+      if (this.current() !== main.id) this.openSession(main.id);
+      return;
+    }
+    if (this.pendingBotMainSession === botId) return;
+    const configuration = this.configuration();
+    this.current.set(null);
+    this.currentTitle.set(this.botById(botId)?.name ?? t("store.new_task"));
+    this.currentModel.set("");
+    this.pendingBotMainSession = botId;
+    if (!this.command({
+      NewSession: {
+        cwd: "",
+        provider_id: configuration.providerId,
+        model_id: configuration.modelId,
+        reasoning_level: configuration.reasoningLevel,
+        permissions: configuration.permissions,
+        plan_enabled: configuration.planEnabled,
+        bot_id: botId,
+        global: true,
+      },
+    })) {
+      this.pendingBotMainSession = null;
+    }
+  }
+
+  newBotSideThread(botId: string): void {
+    this.autoOpen = false;
+    this.pendingSubmission = null;
+    this.workMode.set("bot");
+    this.desiredBotId = botId;
+    this.heroBotId.set(botId);
+    this.heroCwd.set(null);
+    this.heroGlobal.set(true);
+    this.heroModelDirty = false;
+    this.applyBotHeroDefaults(botId);
+    this.globalError.set("");
+    const configuration = this.configuration();
+    this.current.set(null);
+    this.currentTitle.set(t("bot.side_thread.new_title"));
+    this.currentModel.set("");
+    this.command({
+      NewSession: {
+        cwd: "",
+        provider_id: configuration.providerId,
+        model_id: configuration.modelId,
+        reasoning_level: configuration.reasoningLevel,
+        permissions: configuration.permissions,
+        plan_enabled: configuration.planEnabled,
+        bot_id: botId,
+        global: true,
+      },
+    });
+  }
+
+  closeBotSideThread(botId: string, sessionId: string): void {
+    const main = this.mainSessionForBot(botId);
+    if (main?.id === sessionId) return;
+    this.setSessionArchived(sessionId, true);
+    if (this.current() === sessionId && main) {
+      this.openSession(main.id);
+    }
+  }
+
+  openBotInspector(botId: string): void {
+    void this.inspectBotMemory(botId);
+    this.rightPanelRequest.set({
+      kind: "bot",
+      key: `bot-${botId}-${Date.now()}`,
+      botId,
+    });
+  }
+
+  async inspectBotMemory(botId: string): Promise<BotMemoryInspection | null> {
+    try {
+      const result = await this.agent.inspectBotMemory(botId) as BotMemoryInspection;
+      if (result && typeof result.bot_id === "string") {
+        this.botMemories.update((all) => ({ ...all, [botId]: result }));
+        return result;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveBotMemory(botId: string, path: string, content: string): Promise<BotMemorySaveResult> {
+    const result = await this.agent.saveBotMemory(botId, path, content) as BotMemorySaveResult;
+    await this.inspectBotMemory(botId);
+    return result;
+  }
+
+  async deleteBotMemory(botId: string, path: string): Promise<boolean> {
+    const deleted = await this.agent.deleteBotMemory(botId, path);
+    await this.inspectBotMemory(botId);
+    return deleted;
+  }
+
+  updateBotPrompt(
+    botId: string,
+    nextPrompt: string,
+    options?: { fromSetup?: boolean; sessionId?: string | null },
+  ): boolean {
+    const existing = this.botById(botId);
+    if (!existing) return false;
+    const trimmed = nextPrompt.trim();
+    const prev = existing.system_prompt;
+    if (trimmed !== prev) {
+      this.botPromptHistory.update((map) => ({
+        ...map,
+        [botId]: [...(map[botId] ?? []).slice(-9), prev],
+      }));
+    }
+    this.upsertBot({
+      ...existing,
+      system_prompt: trimmed,
+      updated_at_ms: Date.now(),
+    });
+    if (options?.fromSetup) {
+      this.botSetupBanner.set({
+        botId,
+        sessionId: options.sessionId ?? this.current(),
+        previousPrompt: prev,
+        botName: existing.name,
+      });
+    }
+    return true;
+  }
+
+  canUndoBotPrompt(botId: string): boolean {
+    return (this.botPromptHistory()[botId]?.length ?? 0) > 0;
+  }
+
+  undoBotPrompt(botId: string): boolean {
+    const existing = this.botById(botId);
+    const stack = this.botPromptHistory()[botId] ?? [];
+    if (!existing || stack.length === 0) return false;
+    const previousPrompt = stack[stack.length - 1];
+    this.botPromptHistory.update((map) => ({
+      ...map,
+      [botId]: stack.slice(0, -1),
+    }));
+    this.upsertBot({
+      ...existing,
+      system_prompt: previousPrompt,
+      updated_at_ms: Date.now(),
+    });
+    if (this.botSetupBanner()?.botId === botId) {
+      this.botSetupBanner.set(null);
+    }
+    return true;
+  }
+
+  dismissBotSetupBanner(): void {
+    this.botSetupBanner.set(null);
+  }
+
+  quickCreateBot(input: {
+    name: string;
+    description?: string;
+    systemPrompt?: string;
+    capabilities?: BotProfile["capabilities"];
+  }): BotProfile | null {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) return null;
+    const baseSlug = trimmedName
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || `bot-${Date.now().toString(36)}`;
+    let botId = baseSlug;
+    let suffix = 2;
+    while (this.botById(botId)) {
+      botId = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+    const now = Date.now();
+    const profile: BotProfile = {
+      bot_id: botId,
+      name: trimmedName,
+      avatar: null,
+      description: input.description?.trim() ?? "",
+      system_prompt: input.systemPrompt?.trim() ?? "",
+      provider_id: null,
+      model_id: null,
+      reasoning_level: null,
+      capabilities: input.capabilities ?? {
+        workspace_tools: true,
+        control_plane: false,
+        mcp: true,
+        skills: true,
+        network: true,
+        subagents: true,
+      },
+      builtin: false,
+      created_at_ms: now,
+      updated_at_ms: now,
+    };
+    this.bots.update((list) => [...list, profile]);
+    this.upsertBot(profile);
+    this.openBotContact(profile.bot_id);
+    return profile;
   }
 
   newTask(): void {
@@ -311,6 +583,7 @@ export class AgentStore {
       this.heroGlobal.set(true);
       if (botId) this.applyBotHeroDefaults(botId);
     } else {
+      this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
       this.applyHeroDefaults();
@@ -422,7 +695,7 @@ export class AgentStore {
   selectHeroWorkspace(cwd: string | null): void {
     this.autoOpen = false;
     this.heroCwd.set(cwd);
-    this.heroGlobal.set(cwd === null);
+    this.heroGlobal.set(this.workMode() === "bot" && cwd === null);
     this.applyHeroDefaults();
   }
 
@@ -623,6 +896,26 @@ export class AgentStore {
         return;
       }
       text = instruction;
+    } else if (slash?.name === "/setup") {
+      if (running) {
+        this.globalError.set(t("store.error.stop_turn_first"));
+        return;
+      }
+      const bot = this.activeBot();
+      if (!bot) {
+        this.globalError.set(t("bot.setup.requires_bot"));
+        return;
+      }
+      const instruction = slash.instruction?.trim();
+      if (instruction) {
+        const merged = bot.system_prompt
+          ? `${bot.system_prompt}\n\n${instruction}`
+          : instruction;
+        this.updateBotPrompt(bot.bot_id, merged, { fromSetup: true, sessionId });
+        text = t("bot.setup.confirm_prompt", { name: bot.name, instruction });
+      } else {
+        text = t("bot.setup.interview_prompt", { name: bot.name });
+      }
     } else if (slash) {
       if (running) {
         this.globalError.set(t("store.error.stop_turn_first"));
@@ -661,6 +954,12 @@ export class AgentStore {
     }
     const inBotMode = this.workMode() === "bot";
     const resolvedBotId = inBotMode ? (this.heroBotId() ?? this.bots()[0]?.bot_id ?? null) : null;
+    if (inBotMode && resolvedBotId && this.pendingBotMainSession === resolvedBotId) {
+      this.pendingSubmission = { text, files, images, delivery: requestedDelivery };
+      this.clearDraft();
+      this.globalError.set("");
+      return;
+    }
     const global = this.heroGlobal();
     if (this.command({
       NewSession: {
@@ -1643,9 +1942,33 @@ export class AgentStore {
       }
       case "SessionConfigured": {
         this.autoOpen = false;
-        this.current.set(sessionId);
-        if (!data.global && typeof data.cwd === "string" && data.cwd.length > 0) {
-          this.cwd.set(data.cwd);
+        const configuredBotId = typeof data.bot_id === "string" && data.bot_id.length > 0 ? data.bot_id : null;
+        if (configuredBotId) {
+          if (this.pendingBotMainSession === configuredBotId) {
+            this.pendingBotMainSession = null;
+          }
+          const remembered = this.botMainSessions()[configuredBotId];
+          const exists = remembered ? this.sessions().some((s) => s.id === remembered && !s.archived) : false;
+          if (!remembered || !exists) {
+            this.botMainSessions.update((map) => ({ ...map, [configuredBotId]: sessionId! }));
+          }
+        }
+        // Ignore stale in-flight SessionConfigured responses from a Bot the user
+        // already navigated away from so rapid contact switching never hijacks focus.
+        const staleBotSwitch = Boolean(
+          configuredBotId
+          && this.workMode() === "bot"
+          && this.desiredBotId
+          && this.desiredBotId !== configuredBotId,
+        );
+        if (!staleBotSwitch) {
+          this.current.set(sessionId);
+          if (configuredBotId && this.workMode() === "bot") {
+            this.heroBotId.set(configuredBotId);
+          }
+          if (!data.global && typeof data.cwd === "string" && data.cwd.length > 0) {
+            this.cwd.set(data.cwd);
+          }
         }
         const cold = !this.configuredSessions.has(sessionId!);
         this.configuredSessions.add(sessionId!);
@@ -1670,6 +1993,7 @@ export class AgentStore {
             global: Boolean(data.global),
           },
         }));
+        if (staleBotSwitch) break;
         this.syncCurrentModelName(data.model || "");
         this.currentTitle.set(
           this.sessions().find((item) => item.id === sessionId)?.title ?? t("store.current_session"),

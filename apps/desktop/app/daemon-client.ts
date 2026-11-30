@@ -916,6 +916,18 @@ export class DaemonAgent {
     return this.rpc<boolean>("bot.delete", { bot_id: botId });
   }
 
+  inspectBotMemory(botId: string): Promise<unknown> {
+    return this.rpc<unknown>("bot.memory.inspect", { bot_id: botId });
+  }
+
+  saveBotMemory(botId: string, path: string, content: string): Promise<unknown> {
+    return this.rpc<unknown>("bot.memory.save", { bot_id: botId, path, content });
+  }
+
+  deleteBotMemory(botId: string, path: string): Promise<boolean> {
+    return this.rpc<boolean>("bot.memory.delete", { bot_id: botId, path });
+  }
+
   send(opJson: string): void {
     const op = JSON.parse(opJson) as Record<string, unknown>;
     if (op && typeof op === "object" && "OpenSession" in op) {

@@ -1,7 +1,10 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, token, View } from "nsh";
+import { Button } from "nsh/base";
+import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { Composer } from "./composer";
 import { EmptyWorkspace } from "./hero";
+import { Icon } from "./icon";
 import { MessageList } from "./messages";
 
 export function Workspace(props: UiContext) {
@@ -15,12 +18,60 @@ export function Workspace(props: UiContext) {
     const id = store.current();
     return (id && store.errors()[id]) || store.globalError();
   };
+  const setupBanner = () => {
+    const banner = store.botSetupBanner();
+    if (!banner) return null;
+    const activeBot = store.activeBot();
+    return activeBot?.bot_id === banner.botId ? banner : null;
+  };
   const hero = () => {
     const id = store.current();
     return items().length === 0 && !(id && store.running()[id]);
   };
   return (
     <View class="relative min-h-0 min-w-0 flex-1 bg-background">
+      <If when={setupBanner() !== null}>
+        <View class="shrink-0 px-4 pt-2">
+          <View
+            testID="bot-setup-banner"
+            class="mx-auto w-full max-w-3xl flex-row items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2"
+          >
+            <Icon name="sparkles" size={14} color={token("primary")} />
+            <Text class="min-w-0 flex-1 text-xs text-foreground">
+              {t("bot.setup.updated_banner", { name: setupBanner()!.botName })}
+            </Text>
+            <Button
+              testID="bot-setup-undo"
+              class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-accent"
+              onPress={() => {
+                const current = setupBanner();
+                if (current) store.undoBotPrompt(current.botId);
+              }}
+            >
+              <Icon name="undo-2" size={11} color={token("foreground")} />
+              <Text class="text-xs font-medium text-foreground">{t("bot.setup.undo")}</Text>
+            </Button>
+            <Button
+              testID="bot-setup-inspector"
+              class="rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-accent"
+              onPress={() => {
+                const current = setupBanner();
+                if (current) store.openBotInspector(current.botId);
+              }}
+            >
+              <Text class="text-xs text-foreground">{t("bot.inspector.open")}</Text>
+            </Button>
+            <Button
+              testID="bot-setup-dismiss"
+              accessibilityLabel={t("common.cancel")}
+              class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+              onPress={() => store.dismissBotSetupBanner()}
+            >
+              <Icon name="x" size={12} color={token("muted-foreground")} />
+            </Button>
+          </View>
+        </View>
+      </If>
       <If when={error()}>
         <View class="mx-auto mt-3 max-w-3xl rounded-(--radius) bg-destructive/10 px-3 py-2">
           <Text style={{ userSelect: "text" }} class="text-sm text-destructive">{error()}</Text>
