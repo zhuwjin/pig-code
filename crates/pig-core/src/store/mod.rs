@@ -22,6 +22,7 @@ mod routines;
 mod runtime;
 mod search;
 mod tasks;
+mod team;
 pub use search::{
     SearchBackfillReport, SessionSearchHit, SessionSearchQuery, backfill_session_search,
 };
@@ -30,7 +31,7 @@ pub use tasks::BackgroundTask;
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
 /// Bump this and append a transactional step to `MIGRATIONS` whenever tables
 /// or columns evolve.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 type MigrationFn = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
 
@@ -39,6 +40,7 @@ const MIGRATIONS: &[(u32, MigrationFn)] = &[
     (2, migrate_v2_session_search),
     (3, migrate_v3_bots),
     (4, migrate_v4_routines),
+    (5, migrate_v5_team_and_assignments),
 ];
 
 fn migrate_v1_baseline(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
@@ -58,6 +60,10 @@ fn migrate_v3_bots(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
 
 fn migrate_v4_routines(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     routines::create_schema(tx)
+}
+
+fn migrate_v5_team_and_assignments(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    team::create_schema(tx)
 }
 
 fn apply_migrations(conn: &mut Connection) -> Result<(), String> {

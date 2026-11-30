@@ -41,6 +41,7 @@ pub(super) struct Manager {
     default_cwd: PathBuf,
     config: Option<AppConfig>,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
+    control_plane: crate::control_plane::ControlPlaneHandle,
     pending: PendingApprovals,
     pending_questions: PendingQuestions,
     store: std::sync::Arc<std::sync::Mutex<Store>>,
@@ -94,6 +95,7 @@ impl Manager {
         default_cwd: PathBuf,
         data_dir: PathBuf,
         credentials: std::sync::Arc<crate::credentials::CredentialManager>,
+        control_plane: crate::control_plane::ControlPlaneHandle,
     ) -> Self {
         let config_path = config_path.unwrap_or_else(config::default_path);
         // First launch: write the sensitive-file deny groups into the user's own
@@ -147,6 +149,7 @@ impl Manager {
             default_cwd,
             config,
             credentials,
+            control_plane,
             pending,
             pending_questions,
             store,
@@ -665,6 +668,7 @@ pub async fn agent_loop(
     default_cwd: PathBuf,
     data_dir: PathBuf,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
+    control_plane: crate::control_plane::ControlPlaneHandle,
 ) {
     let mut manager = Manager::new(
         &event_tx,
@@ -673,6 +677,7 @@ pub async fn agent_loop(
         default_cwd,
         data_dir,
         credentials,
+        control_plane,
     );
     let search_store = manager.store.clone();
     let search_sessions_dir = manager.sessions_dir.clone();

@@ -730,6 +730,108 @@ export interface AppConfig {
   [key: string]: unknown;
 }
 
+export type AssignmentStatus =
+  | "queued"
+  | "running"
+  | "waiting"
+  | "needs_input"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type AssignmentKind =
+  | "control_plane_dispatch"
+  | "bot_delegation"
+  | "channel_member_turn";
+
+export interface Assignment {
+  assignment_id: string;
+  kind: AssignmentKind;
+  parent_assignment_id?: string | null;
+  channel_id?: string | null;
+  device_id?: string | null;
+  target_session_id?: string | null;
+  source_bot_id?: string | null;
+  target_bot_id?: string | null;
+  prompt: string;
+  status: AssignmentStatus;
+  depth: number;
+  hop: number;
+  has_external_side_effect: boolean;
+  stall_count: number;
+  consecutive_error_count: number;
+  last_error_signature?: string | null;
+  summary: string;
+  error?: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+  ended_at_ms?: number | null;
+}
+
+export interface AssignmentEvent {
+  event_id: string;
+  assignment_id: string;
+  from_status?: AssignmentStatus | null;
+  to_status: AssignmentStatus;
+  detail: string;
+  created_at_ms: number;
+}
+
+export interface TeamWorkspaceBinding {
+  device_id?: string | null;
+  cwd: string;
+}
+
+export interface TeamChannel {
+  channel_id: string;
+  name: string;
+  description: string;
+  member_bot_ids: string[];
+  workspaces: TeamWorkspaceBinding[];
+  shared_memory_scope: string;
+  max_mention_hops: number;
+  max_turns_per_trigger: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export type TeamSenderKind = "human" | "bot" | "system";
+
+export interface TeamMessage {
+  message_id: string;
+  channel_id: string;
+  sender_kind: TeamSenderKind;
+  sender_id: string;
+  sender_name: string;
+  content: string;
+  mentions: string[];
+  assignment_id?: string | null;
+  hop: number;
+  created_at_ms: number;
+}
+
+export type TeamTaskStatus = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
+
+export interface TeamTask {
+  task_id: string;
+  channel_id: string;
+  title: string;
+  description: string;
+  assignee_bot_id?: string | null;
+  status: TeamTaskStatus;
+  result_summary?: string | null;
+  assignment_id?: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface TeamSendOutcome {
+  human_message: TeamMessage;
+  bot_messages: TeamMessage[];
+  assignments: Assignment[];
+  halted_reason?: string | null;
+}
+
 export function eventKind(event: Payload): string {
   return Object.keys(event)[0] ?? "";
 }

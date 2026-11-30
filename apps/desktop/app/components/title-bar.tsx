@@ -19,7 +19,8 @@ export function TitleBar(props: UiContext & {
   onSaveTheme: () => void;
 }) {
   const { store, themeStore } = props;
-  const activeBot = () => store.activeBot();
+  const activeChannel = () => store.activeTeamChannel();
+  const activeBot = () => (activeChannel() ? null : store.activeBot());
   const botThreads = () => {
     const bot = activeBot();
     return bot ? store.botThreads(bot.bot_id) : [];
@@ -56,7 +57,18 @@ export function TitleBar(props: UiContext & {
             <Icon size={14} color={token("secondary-foreground")} name="panel-left" />
           </Button>
         </If>
-        <If when={activeBot() !== null}>
+        <If when={activeChannel() !== null}>
+          <View testID="title-team-channel" class="min-w-0 flex-1 flex-row items-center gap-2">
+            <Icon size={14} color={token("primary")} name="hash" />
+            <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
+              {activeChannel()!.name}
+            </Text>
+            <Text class="rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
+              {t("team.header.members_count", { count: String(activeChannel()!.member_bot_ids.length) })}
+            </Text>
+          </View>
+        </If>
+        <If when={activeChannel() === null && activeBot() !== null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
             <Button
               testID="title-bot-inspector"
@@ -122,7 +134,7 @@ export function TitleBar(props: UiContext & {
             </Button>
           </View>
         </If>
-        <If when={activeBot() === null}>
+        <If when={activeChannel() === null && activeBot() === null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
             <Text style={{ numberOfLines: 1 }} class="text-sm text-foreground">
               {store.current()

@@ -194,6 +194,7 @@ pub(super) fn make_child_session(
         session_start_source: "subagent",
         bot: None,
         global: false,
+        control_plane: Default::default(),
     }
 }
 

@@ -12,6 +12,7 @@ pub mod agent;
 mod api_usage;
 pub mod bots;
 pub mod config;
+pub mod control_plane;
 pub mod conversation_projection;
 pub mod credentials;
 pub mod files;
@@ -103,10 +104,18 @@ pub struct AgentHandle {
     pub events: async_channel::Receiver<Event>,
     pub journal: EventJournal,
     pub credentials: std::sync::Arc<crate::credentials::CredentialManager>,
+    pub control_plane: crate::control_plane::ControlPlaneHandle,
     thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 impl AgentHandle {
+    pub fn set_control_plane(
+        &self,
+        provider: std::sync::Arc<dyn crate::control_plane::ControlPlaneProvider>,
+    ) -> Result<(), String> {
+        self.control_plane.set(provider)
+    }
+
     pub fn shutdown(&self) {
         let _ = self.ops.send_blocking(Op::Shutdown);
     }
@@ -299,6 +308,8 @@ pub fn spawn_agent_with_data_dir_and_credentials(
     let (op_tx, op_rx) = async_channel::bounded::<Op>(256);
     let (event_tx, event_rx, journal, publisher) = EventJournal::channel();
     let agent_credentials = credentials.clone();
+    let control_plane = crate::control_plane::ControlPlaneHandle::new();
+    let loop_control_plane = control_plane.clone();
     let thread = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -315,6 +326,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
                     cwd,
                     data_dir,
                     agent_credentials,
+                    loop_control_plane,
                 ),
                 publication,
             );
@@ -328,6 +340,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
         events: event_rx,
         journal,
         credentials,
+        control_plane,
         thread: std::sync::Arc::new(std::sync::Mutex::new(Some(thread))),
     }
 }

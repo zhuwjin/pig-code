@@ -134,3 +134,42 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
   await app.press("text:立即试运行");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
 });
+
+test("creates a multi-bot team channel, tracks shared tasks, and runs @mention collaboration", async () => {
+  const app = await openApp();
+  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:sidebar-create-channel", { timeout: 10000 });
+
+  // 1. Create a Team Channel from the Bot-mode sidebar.
+  await app.press("id:sidebar-create-channel");
+  await app.waitFor("id:team-create-dialog", { timeout: 10000 });
+  await app.waitFor("id:team-create-member-pig-coder", { timeout: 10000 });
+  await app.type("id:team-create-name", "Release Room");
+  await app.type("id:team-create-description", "Coordinate coder and architect");
+  await app.press("id:team-create-submit");
+  await app.waitFor("id:team-create-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:team-workspace", { timeout: 10000 });
+  await app.waitFor("id:title-team-channel", { timeout: 10000 });
+  await app.waitFor("id:team-task-board", { timeout: 10000 });
+
+  // 2. Add a shared task and cycle its status on the Shared Task Board.
+  await app.type("id:team-task-title-input", "Verify release notes");
+  await app.press("id:team-task-add-btn");
+  await app.waitFor("Verify release notes", { timeout: 10000 });
+  await app.press("text:待办");
+  await app.waitFor("text:进行中", { timeout: 10000 });
+
+  // 3. Click @mention chip, send a message, and receive a real Bot reply from pig-daemon.
+  await app.press("id:team-mention-chip-pig-coder");
+  await app.type("id:team-composer-input", "please check status");
+  await app.press("id:team-composer-send");
+  await app.waitFor("id:team-msg-from-pig-coder", { timeout: 25000 });
+  expect(app.texts().some((text) => text.includes("MOCK_REPLY_OK"))).toBe(true);
+
+  // 4. Switching back to a single Bot closes TeamWorkspace cleanly.
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:team-workspace", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
+});

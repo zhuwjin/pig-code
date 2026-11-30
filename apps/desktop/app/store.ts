@@ -50,6 +50,10 @@ import {
   Routine,
   RoutineRun,
   SandboxConfig,
+  TeamChannel,
+  TeamMessage,
+  TeamSendOutcome,
+  TeamTask,
   ProviderConfig,
   ProviderCredentialStatus,
   QueueItem,
@@ -104,6 +108,12 @@ export class AgentStore {
   readonly routines = signal<Record<string, Routine[]>>({});
   readonly routineRuns = signal<Record<string, RoutineRun[]>>({});
   readonly routineRunning = signal<Record<string, boolean>>({});
+  readonly teamChannels = signal<TeamChannel[]>([]);
+  readonly activeTeamChannelId = signal<string | null>(null);
+  readonly teamMessages = signal<Record<string, TeamMessage[]>>({});
+  readonly teamTasks = signal<Record<string, TeamTask[]>>({});
+  readonly teamSending = signal<Record<string, boolean>>({});
+  readonly teamError = signal("");
   readonly botSyncBusy = signal(false);
   readonly botSyncNotice = signal("");
   private pendingBotMainSession: string | null = null;
@@ -298,6 +308,7 @@ export class AgentStore {
     if (this.workMode() === mode) return;
     this.workMode.set(mode);
     if (mode === "bot") {
+      void this.loadTeamChannels();
       const currentMeta = this.current()
         ? this.sessions().find((s) => s.id === this.current())
         : null;
@@ -314,6 +325,7 @@ export class AgentStore {
         }
       }
     } else {
+      this.activeTeamChannelId.set(null);
       this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
@@ -362,6 +374,7 @@ export class AgentStore {
   openBotContact(botId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.activeTeamChannelId.set(null);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -401,6 +414,7 @@ export class AgentStore {
   newBotSideThread(botId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.activeTeamChannelId.set(null);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -548,6 +562,95 @@ export class AgentStore {
     });
   }
 
+  activeTeamChannel(): TeamChannel | null {
+    if (this.workMode() !== "bot") return null;
+    const id = this.activeTeamChannelId();
+    if (!id) return null;
+    return this.teamChannels().find((ch) => ch.channel_id === id) ?? null;
+  }
+
+  async loadTeamChannels(): Promise<TeamChannel[]> {
+    try {
+      const list = await this.agent.listTeamChannels() as TeamChannel[];
+      this.teamChannels.set(list);
+      return list;
+    } catch {
+      return this.teamChannels();
+    }
+  }
+
+  async openTeamChannel(channelId: string): Promise<void> {
+    this.autoOpen = false;
+    this.workMode.set("bot");
+    this.activeTeamChannelId.set(channelId);
+    this.teamError.set("");
+    await this.refreshTeamChannel(channelId);
+  }
+
+  async refreshTeamChannel(channelId: string): Promise<void> {
+    try {
+      const [messages, tasks] = await Promise.all([
+        this.agent.listTeamMessages(channelId, 100) as Promise<TeamMessage[]>,
+        this.agent.listTeamTasks(channelId) as Promise<TeamTask[]>,
+      ]);
+      this.teamMessages.update((all) => ({ ...all, [channelId]: messages }));
+      this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
+    } catch (error) {
+      this.teamError.set(errorMessage(error));
+    }
+  }
+
+  async upsertTeamChannel(channel: TeamChannel, openAfter = true): Promise<TeamChannel> {
+    this.teamError.set("");
+    const saved = await this.agent.upsertTeamChannel(channel as unknown as Record<string, unknown>) as TeamChannel;
+    await this.loadTeamChannels();
+    if (openAfter) {
+      await this.openTeamChannel(saved.channel_id);
+    }
+    return saved;
+  }
+
+  async deleteTeamChannel(channelId: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTeamChannel(channelId);
+    if (this.activeTeamChannelId() === channelId) {
+      this.activeTeamChannelId.set(null);
+    }
+    await this.loadTeamChannels();
+    return deleted;
+  }
+
+  async sendTeamMessage(channelId: string, content: string): Promise<TeamSendOutcome | null> {
+    const trimmed = content.trim();
+    if (!trimmed) return null;
+    this.teamError.set("");
+    this.teamSending.update((all) => ({ ...all, [channelId]: true }));
+    try {
+      const outcome = await this.agent.sendTeamMessage(channelId, trimmed) as TeamSendOutcome;
+      await this.refreshTeamChannel(channelId);
+      return outcome;
+    } catch (error) {
+      this.teamError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.teamSending.update((all) => ({ ...all, [channelId]: false }));
+    }
+  }
+
+  async upsertTeamTask(task: TeamTask): Promise<TeamTask> {
+    this.teamError.set("");
+    const saved = await this.agent.upsertTeamTask(task as unknown as Record<string, unknown>) as TeamTask;
+    const tasks = await this.agent.listTeamTasks(task.channel_id) as TeamTask[];
+    this.teamTasks.update((all) => ({ ...all, [task.channel_id]: tasks }));
+    return saved;
+  }
+
+  async deleteTeamTask(channelId: string, taskId: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTeamTask(taskId);
+    const tasks = await this.agent.listTeamTasks(channelId) as TeamTask[];
+    this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
+    return deleted;
+  }
+
   updateBotPrompt(
     botId: string,
     nextPrompt: string,
@@ -657,6 +760,7 @@ export class AgentStore {
   newTask(): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.activeTeamChannelId.set(null);
     this.current.set(null);
     this.heroCwd.set(null);
     this.heroModelDirty = false;
@@ -679,6 +783,7 @@ export class AgentStore {
   newTaskForBot(botId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.activeTeamChannelId.set(null);
     this.workMode.set("bot");
     this.current.set(null);
     this.heroBotId.set(botId);
@@ -820,6 +925,7 @@ export class AgentStore {
   openSession(sessionId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.activeTeamChannelId.set(null);
     try {
       this.agent.openSession(sessionId);
     } catch (error) {

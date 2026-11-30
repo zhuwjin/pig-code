@@ -10,6 +10,7 @@ import { BotAvatar, BotQuickCreateDialog } from "./bot-quick-create";
 import { Icon } from "./icon";
 import { Segmented } from "./segmented";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
+import { TeamCreateDialog } from "./team-workspace";
 
 const WORKSPACE_PAGE_SIZE = 5;
 const workspaceExpanded = signal(true);
@@ -188,6 +189,7 @@ export function Sidebar(props: UiContext & {
   const deviceMenuOpen = signal(false);
   const workspaceMenuOpen = signal(false);
   const quickCreateOpen = signal(false);
+  const teamCreateOpen = signal(false);
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<{ kind: "workspace" | "session"; id: string } | null>(null);
   const renameValue = signal("");
@@ -594,7 +596,7 @@ export function Sidebar(props: UiContext & {
               };
               const running = () => threads().some((s) => store.running()[s.id]);
               const waitingApproval = () => threads().some((s) => (store.approvals()[s.id] ?? []).length > 0);
-              const selected = () => activeBotId() === bot().bot_id;
+              const selected = () => store.activeTeamChannelId() === null && activeBotId() === bot().bot_id;
               const subtitle = () => latestThread()?.title || bot().description || t("bot.contact.ready");
               return (
                 <ContextMenu
@@ -693,6 +695,66 @@ export function Sidebar(props: UiContext & {
               );
             }}
           </Each>
+          <View class="mt-2 border-t border-sidebar-border/70 pt-2">
+            <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
+              <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.channels")}</Text>
+              <Button
+                testID="sidebar-create-channel"
+                accessibilityLabel={t("team.create.title")}
+                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+                onPress={() => teamCreateOpen.set(true)}
+              >
+                <Icon name="plus" size={12} color={token("secondary-foreground")} />
+              </Button>
+            </View>
+            <View testID="team-channel-list" class="gap-0.5">
+              <If when={store.teamChannels().length === 0}>
+                <Button
+                  testID="sidebar-create-channel-empty"
+                  class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
+                  onPress={() => teamCreateOpen.set(true)}
+                >
+                  <Icon name="users" size={13} color={token("muted-foreground")} />
+                  <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
+                </Button>
+              </If>
+              <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
+                {(ch) => {
+                  const chSelected = () => store.activeTeamChannelId() === ch().channel_id;
+                  return (
+                    <ContextMenu
+                      popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      trigger={
+                        <Button
+                          testID={`sidebar-channel-${ch().channel_id}`}
+                          selected={chSelected()}
+                          class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent"
+                          onPress={() => void store.openTeamChannel(ch().channel_id)}
+                        >
+                          <Icon name="hash" size={13} color={chSelected() ? token("primary") : token("muted-foreground")} />
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
+                            {ch().name}
+                          </Text>
+                          <Text class="shrink-0 rounded bg-foreground/10 px-1 text-[10px] text-muted-foreground">
+                            {String(ch().member_bot_ids.length)}
+                          </Text>
+                        </Button>
+                      }
+                    >
+                      <MenuItem
+                        testID={`sidebar-channel-delete-${ch().channel_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                        onSelect={() => void store.deleteTeamChannel(ch().channel_id)}
+                      >
+                        <Icon name="trash" size={13} color={token("destructive")} />
+                        <Text class="flex-1 text-sm text-destructive">{t("team.channel.delete")}</Text>
+                      </MenuItem>
+                    </ContextMenu>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
         </Scroll>
       </If>
       <If when={props.mode === "workspace" && !isBotMode()}>
@@ -969,6 +1031,11 @@ export function Sidebar(props: UiContext & {
         {...props}
         open={quickCreateOpen()}
         onClose={() => quickCreateOpen.set(false)}
+      />
+      <TeamCreateDialog
+        {...props}
+        open={teamCreateOpen()}
+        onClose={() => teamCreateOpen.set(false)}
       />
     </View>
   );

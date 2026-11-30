@@ -1,0 +1,764 @@
+//! Orchestrator control-plane meta-tools, `@mention` routing, external side-effect
+//! detection, and loop/stall guards for Issue #14.
+//!
+//! `pig-core` stays pure (zero `pig-daemon` or `pig-relay` crate dependencies) via
+//! dependency inversion: `pig-daemon` attaches a concrete `ControlPlaneProvider` onto
+//! `AgentHandle::set_control_plane(...)`, and `Session` exposes the 8 `ControlPlane*`
+//! tools ONLY to Bots whose `BotCapabilities::control_plane == true`.
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+
+use pig_protocol::{BotProfile, ControlPlaneLimits, TeamTaskStatus};
+use serde_json::{Value, json};
+
+use crate::tool::{Tool, ToolContext, ToolEffect};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Dependency-inverted host interface implemented by `pig-daemon` (routing across
+/// both local sessions and remote `pig-relay` devices).
+pub trait ControlPlaneProvider: Send + Sync {
+    fn devices_list(&self) -> BoxFuture<'_, Result<Value, String>>;
+    fn workspaces_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>>;
+    fn sessions_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_create(
+        &self,
+        device_id: Option<String>,
+        cwd: String,
+        bot_id: Option<String>,
+        global: bool,
+    ) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_send(
+        &self,
+        device_id: Option<String>,
+        session_id: String,
+        content: String,
+        delivery: String,
+        depth: u32,
+    ) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_read(
+        &self,
+        device_id: Option<String>,
+        session_id: String,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_wait(
+        &self,
+        device_id: Option<String>,
+        session_id: String,
+        timeout_secs: u64,
+    ) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_stop(
+        &self,
+        device_id: Option<String>,
+        session_id: String,
+    ) -> BoxFuture<'_, Result<Value, String>>;
+}
+
+/// Shared late-bound handle so `pig-daemon` can bind its live `ControlPlaneService`
+/// immediately after spawning `AgentHandle`.
+#[derive(Clone, Default)]
+pub struct ControlPlaneHandle {
+    inner: Arc<OnceLock<Arc<dyn ControlPlaneProvider>>>,
+}
+
+impl ControlPlaneHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&self, provider: Arc<dyn ControlPlaneProvider>) -> Result<(), String> {
+        self.inner
+            .set(provider)
+            .map_err(|_| "control plane provider already registered".to_string())
+    }
+
+    pub fn get(&self) -> Option<Arc<dyn ControlPlaneProvider>> {
+        self.inner.get().cloned()
+    }
+}
+
+fn require_provider(handle: &ControlPlaneHandle) -> Result<Arc<dyn ControlPlaneProvider>, String> {
+    handle.get().ok_or_else(|| {
+        "Control plane service is unavailable in this runtime (start via pig-daemon).".to_string()
+    })
+}
+
+fn format_json_result(value: Value) -> ToolEffect {
+    ToolEffect::plain(serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()))
+}
+
+fn opt_str(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn req_str(args: &Value, key: &str) -> Result<String, String> {
+    opt_str(args, key).ok_or_else(|| format!("missing required string argument `{key}`"))
+}
+
+struct ControlPlaneDevicesList(ControlPlaneHandle);
+struct ControlPlaneWorkspacesList(ControlPlaneHandle);
+struct ControlPlaneSessionsList(ControlPlaneHandle);
+struct ControlPlaneSessionCreate(ControlPlaneHandle);
+struct ControlPlaneSessionSend(ControlPlaneHandle);
+struct ControlPlaneSessionRead(ControlPlaneHandle);
+struct ControlPlaneSessionWait(ControlPlaneHandle);
+struct ControlPlaneSessionStop(ControlPlaneHandle);
+
+impl Tool for ControlPlaneDevicesList {
+    fn name(&self) -> &str {
+        "ControlPlaneDevicesList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List this local device and all paired account devices (online status, OS, arch, workspaces).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        _args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            Ok(format_json_result(provider.devices_list().await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneWorkspacesList {
+    fn name(&self) -> &str {
+        "ControlPlaneWorkspacesList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List registered project workspaces on the local device or a target remote device_id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit or pass 'local' for this device." }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            Ok(format_json_result(provider.workspaces_list(device_id).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionsList {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionsList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List active and recent sessions on the local device or a remote device, including running/pending-approval status.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit or pass 'local' for this device." }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            Ok(format_json_result(provider.sessions_list(device_id).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionCreate {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionCreate"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Create a new session on a local or remote device under standard Auto sandbox permissions (never FullAccess).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
+                        "cwd": { "type": "string", "description": "Workspace directory path on the target device (empty for global session)." },
+                        "bot_id": { "type": "string", "description": "Optional Bot ID to run the session as." },
+                        "global": { "type": "boolean", "description": "Set true for a workspace-free global session." }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            let cwd = opt_str(&args, "cwd").unwrap_or_default();
+            let bot_id = opt_str(&args, "bot_id");
+            let global = args
+                .get("global")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| cwd.is_empty());
+            Ok(format_json_result(
+                provider.session_create(device_id, cwd, bot_id, global).await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionSend {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionSend"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Dispatch a task message or steer an in-flight session on a local or remote device. Enforces max dispatch depth and target sandbox approvals.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
+                        "session_id": { "type": "string", "description": "Target session_id." },
+                        "content": { "type": "string", "description": "Instruction or steer message to deliver." },
+                        "delivery": { "type": "string", "enum": ["queue", "steer"], "description": "Delivery mode: queue (default) or steer." },
+                        "depth": { "type": "integer", "description": "Current orchestration nesting depth (starts at 1)." }
+                    },
+                    "required": ["session_id", "content"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            let session_id = req_str(&args, "session_id")?;
+            let content = req_str(&args, "content")?;
+            let delivery = opt_str(&args, "delivery").unwrap_or_else(|| "queue".to_string());
+            let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(1) as u32;
+            Ok(format_json_result(
+                provider
+                    .session_send(device_id, session_id, content, delivery, depth)
+                    .await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionRead {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionRead"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Read recent messages, running state, and pending human approvals/questions from a target session.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
+                        "session_id": { "type": "string", "description": "Target session_id." },
+                        "limit": { "type": "integer", "description": "Max recent conversation items to return (default 20)." }
+                    },
+                    "required": ["session_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            let session_id = req_str(&args, "session_id")?;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+            Ok(format_json_result(
+                provider.session_read(device_id, session_id, limit).await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionWait {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionWait"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Wait for a target session to finish its active turn, pause for human approval/question (returns needs_input without ever auto-approving), or reach timeout_secs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
+                        "session_id": { "type": "string", "description": "Target session_id." },
+                        "timeout_secs": { "type": "integer", "description": "Max seconds to wait (default 60, max 300)." }
+                    },
+                    "required": ["session_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            let session_id = req_str(&args, "session_id")?;
+            let timeout_secs = args
+                .get("timeout_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(60)
+                .clamp(1, 300);
+            Ok(format_json_result(
+                provider
+                    .session_wait(device_id, session_id, timeout_secs)
+                    .await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionStop {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionStop"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Interrupt a running or runaway session on a local or remote device.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
+                        "session_id": { "type": "string", "description": "Target session_id to stop." }
+                    },
+                    "required": ["session_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let device_id = opt_str(&args, "device_id");
+            let session_id = req_str(&args, "session_id")?;
+            Ok(format_json_result(
+                provider.session_stop(device_id, session_id).await?,
+            ))
+        })
+    }
+}
+
+/// Build the full set of 8 Control-Plane meta-tools bound to `handle`.
+/// Callers must only expose these when `BotCapabilities::control_plane == true`.
+pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
+    vec![
+        Box::new(ControlPlaneDevicesList(handle.clone())),
+        Box::new(ControlPlaneWorkspacesList(handle.clone())),
+        Box::new(ControlPlaneSessionsList(handle.clone())),
+        Box::new(ControlPlaneSessionCreate(handle.clone())),
+        Box::new(ControlPlaneSessionSend(handle.clone())),
+        Box::new(ControlPlaneSessionRead(handle.clone())),
+        Box::new(ControlPlaneSessionWait(handle.clone())),
+        Box::new(ControlPlaneSessionStop(handle)),
+    ]
+}
+
+// ---- Runtime Safety Guards & Multi-Bot Routing Helpers ----
+
+/// Extract ordered, deduplicated `@mention` target Bot IDs from `text` matching either
+/// `@bot_id` or `@BotName` (case-insensitive) among `members`, excluding `exclude_bot_id`.
+pub fn parse_bot_mentions(
+    text: &str,
+    members: &[BotProfile],
+    exclude_bot_id: Option<&str>,
+) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for bot in members {
+        if exclude_bot_id.is_some_and(|ex| ex == bot.bot_id) {
+            continue;
+        }
+        let id_needle = format!("@{}", bot.bot_id.to_ascii_lowercase());
+        let name_needle = format!("@{}", bot.name.to_ascii_lowercase());
+        let compact_name = format!(
+            "@{}",
+            bot.name.to_ascii_lowercase().replace(' ', "")
+        );
+        let pos = [id_needle, name_needle, compact_name]
+            .into_iter()
+            .filter(|needle| needle.len() > 1)
+            .filter_map(|needle| find_mention_boundary(&lower, &needle))
+            .min();
+        if let Some(idx) = pos {
+            hits.push((idx, bot.bot_id.clone()));
+        }
+    }
+    hits.sort_by_key(|(idx, _)| *idx);
+    let mut seen = HashSet::new();
+    hits.into_iter()
+        .filter_map(|(_, id)| seen.insert(id.clone()).then_some(id))
+        .collect()
+}
+
+fn find_mention_boundary(haystack: &str, needle: &str) -> Option<usize> {
+    let mut offset = 0usize;
+    while let Some(rel) = haystack[offset..].find(needle) {
+        let pos = offset + rel;
+        let before_ok = pos == 0
+            || !haystack[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        let end = pos + needle.len();
+        let after_ok = end == haystack.len()
+            || !haystack[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if before_ok && after_ok {
+            return Some(pos);
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+/// Detect whether a tool call executes an irreversible external side effect
+/// (so restart recovery refuses to auto-replay it).
+pub fn is_external_side_effect(tool_name: &str, arguments: &str) -> bool {
+    if tool_name == "ControlPlaneSessionSend" {
+        return true;
+    }
+    let lower_args = arguments.to_ascii_lowercase();
+    if matches!(tool_name, "ExecCommand" | "Bash" | "Shell") {
+        let patterns = [
+            "git push",
+            "gh pr create",
+            "gh issue create",
+            "gh release create",
+            "cargo publish",
+            "npm publish",
+            "curl -x post",
+            "curl -x put",
+            "curl -x delete",
+            "curl --request post",
+            "sendmail",
+            "mail -s",
+        ];
+        if patterns.iter().any(|p| lower_args.contains(p)) {
+            return true;
+        }
+    }
+    if tool_name.starts_with("mcp__") {
+        let lower_tool = tool_name.to_ascii_lowercase();
+        if ["send", "post", "publish", "deploy", "email", "notify", "webhook"]
+            .iter()
+            .any(|k| lower_tool.contains(k))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Loop / Stall Guard enforcing runtime circuit-breaker constraints:
+/// - Trips when `stall_count >= max_stall_turns` (default 2 consecutive no-tool continuations)
+/// - Trips when `consecutive_error_count >= max_repeated_tool_errors` (default 3 identical errors)
+#[derive(Clone, Debug)]
+pub struct StallGuard {
+    limits: ControlPlaneLimits,
+    pub stall_count: u32,
+    pub consecutive_error_count: u32,
+    pub last_error_signature: Option<String>,
+}
+
+impl StallGuard {
+    pub fn new(limits: ControlPlaneLimits) -> Self {
+        Self {
+            limits,
+            stall_count: 0,
+            consecutive_error_count: 0,
+            last_error_signature: None,
+        }
+    }
+
+    pub fn record_turn_progress(&mut self, effective_tool_calls: u32) -> Result<(), String> {
+        if effective_tool_calls == 0 {
+            self.stall_count += 1;
+            if self.stall_count >= self.limits.max_stall_turns {
+                return Err(format!(
+                    "Stall guard tripped: {} consecutive continuation turns with no effective tool calls.",
+                    self.stall_count
+                ));
+            }
+        } else {
+            self.stall_count = 0;
+        }
+        Ok(())
+    }
+
+    pub fn record_tool_success(&mut self) {
+        self.consecutive_error_count = 0;
+        self.last_error_signature = None;
+    }
+
+    pub fn record_tool_error(&mut self, tool: &str, error: &str) -> Result<(), String> {
+        let sig = format!("{tool}:{}", error.trim().chars().take(160).collect::<String>());
+        if self.last_error_signature.as_deref() == Some(sig.as_str()) {
+            self.consecutive_error_count += 1;
+        } else {
+            self.last_error_signature = Some(sig.clone());
+            self.consecutive_error_count = 1;
+        }
+        if self.consecutive_error_count >= self.limits.max_repeated_tool_errors {
+            return Err(format!(
+                "Loop guard tripped: tool `{tool}` failed with the same error {} times consecutively.",
+                self.consecutive_error_count
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedTaskUpdate {
+    pub task_id: String,
+    pub status: TeamTaskStatus,
+    pub summary: Option<String>,
+}
+
+/// Parse optional structured `[TASK_UPDATE: id=<id> status=<status> summary=<text>]`
+/// directives from a Bot's channel reply so members can update the Shared Task Board.
+pub fn parse_task_updates(text: &str) -> Vec<ParsedTaskUpdate> {
+    let mut updates = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed
+            .strip_prefix("[TASK_UPDATE:")
+            .and_then(|s| s.strip_suffix(']'))
+        else {
+            continue;
+        };
+        let rest = rest.trim();
+        let mut task_id = String::new();
+        let mut status: Option<TeamTaskStatus> = None;
+        let mut summary: Option<String> = None;
+        if let Some((head, tail)) = rest.split_once("summary=") {
+            summary = Some(tail.trim().to_string()).filter(|s| !s.is_empty());
+            for tok in head.split_whitespace() {
+                if let Some(v) = tok.strip_prefix("id=") {
+                    task_id = v.trim().to_string();
+                } else if let Some(v) = tok.strip_prefix("status=") {
+                    status = parse_task_status(v.trim());
+                }
+            }
+        } else {
+            for tok in rest.split_whitespace() {
+                if let Some(v) = tok.strip_prefix("id=") {
+                    task_id = v.trim().to_string();
+                } else if let Some(v) = tok.strip_prefix("status=") {
+                    status = parse_task_status(v.trim());
+                }
+            }
+        }
+        if !task_id.is_empty()
+            && let Some(status) = status
+        {
+            updates.push(ParsedTaskUpdate {
+                task_id,
+                status,
+                summary,
+            });
+        }
+    }
+    updates
+}
+
+fn parse_task_status(raw: &str) -> Option<TeamTaskStatus> {
+    match raw.to_ascii_lowercase().as_str() {
+        "todo" => Some(TeamTaskStatus::Todo),
+        "in_progress" | "in-progress" => Some(TeamTaskStatus::InProgress),
+        "blocked" => Some(TeamTaskStatus::Blocked),
+        "done" | "completed" => Some(TeamTaskStatus::Done),
+        "cancelled" | "canceled" => Some(TeamTaskStatus::Cancelled),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pig_protocol::BotCapabilities;
+
+    fn sample_bot(id: &str, name: &str) -> BotProfile {
+        BotProfile {
+            bot_id: id.to_string(),
+            name: name.to_string(),
+            avatar: None,
+            description: String::new(),
+            system_prompt: String::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            capabilities: BotCapabilities::coding(),
+            builtin: false,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn parses_ordered_mentions_by_id_and_name_excluding_self() {
+        let members = vec![
+            sample_bot("pig-orchestrator", "Orchestrator"),
+            sample_bot("pig-coder", "Pig Coder"),
+            sample_bot("pig-architect", "Architect"),
+        ];
+        let found = parse_bot_mentions(
+            "Hi @Architect please review, then hand off to @pig-coder and @Orchestrator.",
+            &members,
+            Some("pig-orchestrator"),
+        );
+        assert_eq!(found, vec!["pig-architect", "pig-coder"]);
+    }
+
+    #[test]
+    fn detects_irreversible_external_side_effects() {
+        assert!(is_external_side_effect(
+            "ExecCommand",
+            r#"{"command":"git push origin main"}"#
+        ));
+        assert!(is_external_side_effect(
+            "mcp__slack__send_message",
+            r#"{"text":"done"}"#
+        ));
+        assert!(!is_external_side_effect(
+            "ExecCommand",
+            r#"{"command":"cargo test --workspace"}"#
+        ));
+    }
+
+    #[test]
+    fn stall_guard_trips_on_no_progress_and_repeated_identical_errors() {
+        let mut guard = StallGuard::new(ControlPlaneLimits::default());
+        assert!(guard.record_turn_progress(0).is_ok());
+        assert!(guard.record_turn_progress(0).is_err());
+
+        let mut err_guard = StallGuard::new(ControlPlaneLimits::default());
+        assert!(err_guard.record_tool_error("ExecCommand", "permission denied").is_ok());
+        assert!(err_guard.record_tool_error("ExecCommand", "permission denied").is_ok());
+        assert!(err_guard.record_tool_error("ExecCommand", "permission denied").is_err());
+
+        err_guard.record_tool_success();
+        assert_eq!(err_guard.consecutive_error_count, 0);
+    }
+
+    #[test]
+    fn parses_structured_task_board_updates() {
+        let parsed = parse_task_updates(
+            "Finished tests.\n[TASK_UPDATE: id=t-1 status=done summary=All 22 tests passed]\n",
+        );
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].task_id, "t-1");
+        assert_eq!(parsed[0].status, TeamTaskStatus::Done);
+        assert_eq!(parsed[0].summary.as_deref(), Some("All 22 tests passed"));
+    }
+}

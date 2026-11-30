@@ -952,6 +952,49 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("routine.runs", { routine_id: routineId, limit });
   }
 
+  listTeamChannels(): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.channel.list");
+  }
+
+  upsertTeamChannel(channel: Record<string, unknown>): Promise<unknown> {
+    return this.rpc<unknown>("team.channel.upsert", { channel });
+  }
+
+  deleteTeamChannel(channelId: string): Promise<boolean> {
+    return this.rpc<boolean>("team.channel.delete", { channel_id: channelId });
+  }
+
+  listTeamMessages(channelId: string, limit = 100): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.message.list", { channel_id: channelId, limit });
+  }
+
+  sendTeamMessage(channelId: string, content: string): Promise<unknown> {
+    return this.rpc<unknown>("team.message.send", { channel_id: channelId, content });
+  }
+
+  listTeamTasks(channelId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.task.list", { channel_id: channelId });
+  }
+
+  upsertTeamTask(task: Record<string, unknown>): Promise<unknown> {
+    return this.rpc<unknown>("team.task.upsert", { task });
+  }
+
+  deleteTeamTask(taskId: string): Promise<boolean> {
+    return this.rpc<boolean>("team.task.delete", { task_id: taskId });
+  }
+
+  listAssignments(channelId?: string | null, limit = 30): Promise<unknown[]> {
+    return this.rpc<unknown[]>("assignment.list", {
+      ...(channelId ? { channel_id: channelId } : {}),
+      limit,
+    });
+  }
+
+  listAssignmentEvents(assignmentId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("assignment.events", { assignment_id: assignmentId });
+  }
+
   send(opJson: string): void {
     const op = JSON.parse(opJson) as Record<string, unknown>;
     if (op && typeof op === "object" && "OpenSession" in op) {

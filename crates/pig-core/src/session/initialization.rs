@@ -218,6 +218,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         session_start_source: parts.session_start_source,
         bot: parts.bot,
         global: parts.global,
+        control_plane: crate::control_plane::ControlPlaneHandle::new(),
     };
     session.state.agents.register_root(session.agent.id.clone());
     session.state.agents.update_agent_context(

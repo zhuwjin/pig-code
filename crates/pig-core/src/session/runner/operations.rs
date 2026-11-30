@@ -122,6 +122,7 @@ impl Manager {
             session_runtime.clone(),
         ) {
             Ok(mut session) => {
+                session.control_plane = self.control_plane.clone();
                 session.state.agents.attach_event_journal(event_tx.clone());
                 session.set_permissions(meta.permissions);
                 session.set_plan_mode(meta.plan_enabled);
@@ -425,6 +426,7 @@ impl Manager {
             session_runtime.clone(),
         ) {
             Ok((mut session, records)) => {
+                session.control_plane = self.control_plane.clone();
                 session.state.agents.attach_event_journal(event_tx.clone());
                 // Restore persisted mode/model overrides (meta stays current via Set* write-through)
                 let meta = store.lock().expect("store lock").get_session(&session_id);

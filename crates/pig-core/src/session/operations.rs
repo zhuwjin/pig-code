@@ -34,6 +34,11 @@ impl Session {
             &self.profiles_summary,
             &self.plugin_tools.registry(),
         );
+        if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
+            tools.extend(crate::control_plane::control_plane_tools(
+                self.control_plane.clone(),
+            ));
+        }
         if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)
             && let Some(mcp) = &self.mcp
         {
@@ -51,14 +56,20 @@ impl Session {
     /// through the fixed `ToolSearch` + `CallTool` proxy pair so `tools[]`
     /// remains byte-identical across turns (zero prefix-cache invalidation).
     pub(crate) fn root_schemas(&self) -> Vec<serde_json::Value> {
-        let builtins: Vec<Box<dyn tool::Tool>> = tool::all_root_with_summary(
+        let mut builtins: Vec<Box<dyn tool::Tool>> = tool::all_root_with_summary(
             &self.agent.cwd,
             &self.profiles_summary,
             &self.plugin_tools.registry(),
-        )
-        .into_iter()
-        .filter(|tool| self.tool_allowed_by_bot(tool.name()))
-        .collect();
+        );
+        if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
+            builtins.extend(crate::control_plane::control_plane_tools(
+                self.control_plane.clone(),
+            ));
+        }
+        let builtins: Vec<Box<dyn tool::Tool>> = builtins
+            .into_iter()
+            .filter(|tool| self.tool_allowed_by_bot(tool.name()))
+            .collect();
         let mut runtime_tools: Vec<Box<dyn tool::Tool>> = Vec::new();
         if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)
             && let Some(mcp) = &self.mcp

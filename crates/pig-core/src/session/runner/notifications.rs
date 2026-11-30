@@ -408,6 +408,7 @@ mod tests {
             dir.clone(),
             dir.clone(),
             std::sync::Arc::new(crate::credentials::CredentialManager::mock()),
+            Default::default(),
         );
         let (task, notification) = terminal_task();
         manager.task_changed(
@@ -448,6 +449,7 @@ mod tests {
             dir.clone(),
             dir.clone(),
             std::sync::Arc::new(crate::credentials::CredentialManager::mock()),
+            Default::default(),
         );
         rusqlite::Connection::open(dir.join("store.sqlite"))
             .expect("open store")

@@ -276,6 +276,8 @@ pub struct Session {
     pub(crate) bot: Option<pig_protocol::BotProfile>,
     /// True when this session is a global (non-project) session with no bound workspace.
     pub(crate) global: bool,
+    /// Late-bound host control-plane provider (exposed ONLY when `bot.capabilities.control_plane`).
+    pub(crate) control_plane: crate::control_plane::ControlPlaneHandle,
 }
 
 impl Session {

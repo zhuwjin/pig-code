@@ -6,9 +6,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::code_highlight::highlight_spans;
+use crate::control_plane::ControlPlaneService;
 use crate::process_sample::ProcessSampler;
 use crate::relay::RelayManager;
 use crate::routines::RoutineManager;
+use crate::team::TeamManager;
 use crate::terminal::TerminalManager;
 use crate::{DAEMON_PROTOCOL_VERSION, DaemonMessage};
 
@@ -24,6 +26,8 @@ pub struct RpcContext {
     pub search_backfill_checked: Arc<AtomicBool>,
     pub relay: RelayManager,
     pub routines: RoutineManager,
+    pub control_plane: ControlPlaneService,
+    pub team: TeamManager,
     pub broadcast: Arc<dyn Fn(DaemonMessage) + Send + Sync>,
 }
 
@@ -602,6 +606,154 @@ pub async fn handle_rpc(
                 .trigger_webhook(routine_id, token, delivery_id, payload)
                 .await?;
             serde_json::to_value(result).map_err(|error| error.to_string())
+        }
+        "control_plane.devices" => ctx.control_plane.devices_list_json().await,
+        "control_plane.workspaces" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.control_plane.workspaces_list_json(device_id).await
+        }
+        "control_plane.sessions" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.control_plane.sessions_list_json(device_id).await
+        }
+        "control_plane.session_create" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let cwd = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let bot_id = params
+                .get("bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let global = params
+                .get("global")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| cwd.is_empty());
+            ctx.control_plane
+                .session_create_json(device_id, cwd, bot_id, global)
+                .await
+        }
+        "control_plane.session_send" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let content = required_str(&params, "content")?.to_string();
+            let delivery = params
+                .get("delivery")
+                .and_then(Value::as_str)
+                .unwrap_or("queue")
+                .to_string();
+            let depth = params.get("depth").and_then(Value::as_u64).unwrap_or(1) as u32;
+            ctx.control_plane
+                .session_send_json(device_id, session_id, content, delivery, depth)
+                .await
+        }
+        "control_plane.session_read" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+            ctx.control_plane
+                .session_read_json(device_id, session_id, limit)
+                .await
+        }
+        "control_plane.session_wait" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let timeout_secs = params
+                .get("timeout_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(60);
+            ctx.control_plane
+                .session_wait_json(device_id, session_id, timeout_secs)
+                .await
+        }
+        "control_plane.session_stop" => {
+            let device_id = params
+                .get("device_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = required_str(&params, "session_id")?.to_string();
+            ctx.control_plane
+                .session_stop_json(device_id, session_id)
+                .await
+        }
+        "team.channel.list" => {
+            let channels = ctx.team.list_channels().await?;
+            serde_json::to_value(channels).map_err(|error| error.to_string())
+        }
+        "team.channel.upsert" => {
+            let value = params.get("channel").cloned().unwrap_or(params);
+            let channel: pig_protocol::TeamChannel = serde_json::from_value(value)
+                .map_err(|error| format!("invalid team channel payload: {error}"))?;
+            let saved = ctx.team.upsert_channel(channel).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "team.channel.delete" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let deleted = ctx.team.delete_channel(channel_id).await?;
+            Ok(Value::Bool(deleted))
+        }
+        "team.message.list" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            let messages = ctx.team.list_messages(channel_id, limit).await?;
+            serde_json::to_value(messages).map_err(|error| error.to_string())
+        }
+        "team.message.send" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let content = required_str(&params, "content")?.to_string();
+            let outcome = ctx.team.send_human_message(channel_id, content).await?;
+            serde_json::to_value(outcome).map_err(|error| error.to_string())
+        }
+        "team.task.list" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let tasks = ctx.team.list_tasks(channel_id).await?;
+            serde_json::to_value(tasks).map_err(|error| error.to_string())
+        }
+        "team.task.upsert" => {
+            let value = params.get("task").cloned().unwrap_or(params);
+            let task: pig_protocol::TeamTask = serde_json::from_value(value)
+                .map_err(|error| format!("invalid team task payload: {error}"))?;
+            let saved = ctx.team.upsert_task(task).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "team.task.delete" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let deleted = ctx.team.delete_task(task_id).await?;
+            Ok(Value::Bool(deleted))
+        }
+        "assignment.list" => {
+            let channel_id = params
+                .get("channel_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let list = ctx.team.list_assignments(channel_id, limit).await?;
+            serde_json::to_value(list).map_err(|error| error.to_string())
+        }
+        "assignment.events" => {
+            let assignment_id = required_str(&params, "assignment_id")?.to_string();
+            let list = ctx.team.list_assignment_events(assignment_id).await?;
+            serde_json::to_value(list).map_err(|error| error.to_string())
         }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }

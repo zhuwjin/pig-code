@@ -52,6 +52,8 @@
     "bots_header": "Bots",
     "manage_bots": "管理 Bot",
     "new_bot_chat": "与 {name} 新建对话",
+    "channels": "协作群聊",
+    "channels_empty": "新建多 Bot 协作频道",
     "archive": "归档",
     "unarchive": "取消归档",
     "delete_session": "删除会话",
@@ -1080,6 +1082,59 @@
       "name_required": "请输入例行任务名称。",
       "prompt_required": "请输入执行指令。",
       "schedule_invalid": "请输入有效的触发计划表达式或数值。"
+    }
+  },
+  "team": {
+    "channel": {
+      "delete": "删除频道"
+    },
+    "header": {
+      "default_desc": "多 Bot 协作频道，支持 @mention 接力派发与共享任务板。",
+      "members_count": "{count} 位 Bot"
+    },
+    "empty": {
+      "title": "欢迎来到 #{name}",
+      "subtitle": "输入 @bot_id 指定 Bot 开始协作；成员间可在跳数上限内接力交接并同步更新共享任务板。"
+    },
+    "message": {
+      "hop": "接力 #{hop}"
+    },
+    "composer": {
+      "mention_label": "提及：",
+      "placeholder": "在频道中发言，或 @mention 指定 Bot…",
+      "send": "发送",
+      "sending": "协作中…"
+    },
+    "board": {
+      "title": "共享任务板",
+      "button": "任务板 ({count})",
+      "empty": "暂无共享任务。在这里添加任务，频道内所有 Bot 都能实时看到并更新状态。"
+    },
+    "task": {
+      "placeholder": "添加一条共享任务…",
+      "unassigned": "未指派",
+      "add": "添加",
+      "delete": "删除任务",
+      "status": {
+        "todo": "待办",
+        "in_progress": "进行中",
+        "blocked": "阻塞",
+        "done": "已完成",
+        "cancelled": "已取消"
+      }
+    },
+    "create": {
+      "title": "新建协作频道",
+      "subtitle": "将多个 Bot 拉入同一个群聊频道，支持 @mention 接力、共享任务板与 Team 共享记忆。",
+      "name_label": "频道名称",
+      "name_placeholder": "例如：发布作战室、架构评审群",
+      "desc_label": "频道说明（可选）",
+      "desc_placeholder": "简述这个协作频道负责的目标…",
+      "members_label": "参与成员 Bot",
+      "max_hops": "最大 @mention 接力跳数",
+      "submit": "创建频道",
+      "error_name_required": "请输入频道名称。",
+      "error_members_required": "请至少选择一位成员 Bot。"
     }
   }
 }

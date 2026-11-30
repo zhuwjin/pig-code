@@ -1,11 +1,13 @@
 mod client;
 pub mod code_highlight;
+pub mod control_plane;
 pub mod process_sample;
 mod protocol;
 pub mod relay;
 pub mod routines;
 mod rpc;
 mod server;
+pub mod team;
 pub mod terminal;
 
 pub use client::{DaemonClient, DaemonConnectConfig, RemoteConnectConfig};

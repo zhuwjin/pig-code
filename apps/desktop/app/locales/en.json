@@ -52,6 +52,8 @@
     "bots_header": "Bots",
     "manage_bots": "Manage Bots",
     "new_bot_chat": "New chat with {name}",
+    "channels": "Team Channels",
+    "channels_empty": "Create a Team Channel",
     "archive": "Archive",
     "unarchive": "Unarchive",
     "delete_session": "Delete session",
@@ -1080,6 +1082,59 @@
       "name_required": "Please enter a routine name.",
       "prompt_required": "Please enter a routine prompt.",
       "schedule_invalid": "Please enter a valid schedule expression or value."
+    }
+  },
+  "team": {
+    "channel": {
+      "delete": "Delete channel"
+    },
+    "header": {
+      "default_desc": "Multi-Bot collaboration channel with shared task board and @mention handoffs.",
+      "members_count": "{count} Bots"
+    },
+    "empty": {
+      "title": "Welcome to #{name}",
+      "subtitle": "Mention any Bot with @bot_id to start collaborating. Bots can hand off work to each other within the configured hop limit and update the shared task board."
+    },
+    "message": {
+      "hop": "Handoff #{hop}"
+    },
+    "composer": {
+      "mention_label": "Mention:",
+      "placeholder": "Message the team or @mention a Bot...",
+      "send": "Send",
+      "sending": "Running…"
+    },
+    "board": {
+      "title": "Shared Task Board",
+      "button": "Tasks ({count})",
+      "empty": "No shared tasks yet. Add tasks here so every Bot in this channel can track progress."
+    },
+    "task": {
+      "placeholder": "Add a shared task...",
+      "unassigned": "Unassigned",
+      "add": "Add",
+      "delete": "Delete task",
+      "status": {
+        "todo": "To do",
+        "in_progress": "In progress",
+        "blocked": "Blocked",
+        "done": "Done",
+        "cancelled": "Cancelled"
+      }
+    },
+    "create": {
+      "title": "New Team Channel",
+      "subtitle": "Bring multiple Bots together in a shared channel with @mention handoffs, a shared task board, and Team memory.",
+      "name_label": "Channel name",
+      "name_placeholder": "e.g. Release War Room, Frontend Review",
+      "desc_label": "Purpose (optional)",
+      "desc_placeholder": "Briefly describe what this team coordinates...",
+      "members_label": "Participating Bots",
+      "max_hops": "Max @mention hops",
+      "submit": "Create channel",
+      "error_name_required": "Please enter a channel name.",
+      "error_members_required": "Select at least one Bot."
     }
   }
 }

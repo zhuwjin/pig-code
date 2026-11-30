@@ -180,6 +180,42 @@ impl SharedState {
         self.workspaces.clone()
     }
 
+    pub(crate) fn session_live_status(
+        &self,
+        session_id: &str,
+    ) -> (
+        bool,
+        Vec<PendingApprovalRequest>,
+        Vec<PendingQuestionRequest>,
+    ) {
+        let running = self.projection.session_running(session_id);
+        let overlay = self.sessions.get(session_id);
+        let approvals = overlay.map_or_else(Vec::new, |state| {
+            let mut items: Vec<_> = state.approvals.values().cloned().collect();
+            items.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+            items
+        });
+        let questions = overlay.map_or_else(Vec::new, |state| {
+            let mut items: Vec<_> = state.questions.values().cloned().collect();
+            items.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+            items
+        });
+        (running, approvals, questions)
+    }
+
+    pub(crate) fn recent_session_messages(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Vec<serde_json::Value> {
+        let items = self.projection.session_items(session_id);
+        let start = items.len().saturating_sub(limit);
+        items[start..]
+            .iter()
+            .filter_map(|item| serde_json::to_value(item).ok())
+            .collect()
+    }
+
     fn cursor(&self) -> EventCursor {
         EventCursor {
             epoch: self.epoch.clone(),
@@ -824,6 +860,15 @@ pub async fn serve_with_ready(
         agent.clone(),
     );
     let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone());
+    let control_plane = crate::control_plane::ControlPlaneService::new(
+        config.data_dir.clone(),
+        config.cwd.clone(),
+        agent.ops.clone(),
+        relay.clone(),
+        state.clone(),
+    );
+    let _ = agent.set_control_plane(Arc::new(control_plane.clone()));
+    let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
     let rpc_ctx = crate::rpc::RpcContext {
         data_dir: config.data_dir.clone(),
         cwd: config.cwd.clone(),
@@ -835,6 +880,8 @@ pub async fn serve_with_ready(
         search_backfill_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         relay: relay.clone(),
         routines: routines.clone(),
+        control_plane: control_plane.clone(),
+        team: team.clone(),
         broadcast: Arc::new(move |message| {
             broadcast_state
                 .lock()
@@ -844,8 +891,16 @@ pub async fn serve_with_ready(
     };
     relay.start(rpc_ctx.clone());
     routines.start();
+    team.start();
     let _ = agent.ops.try_send(Op::ListWorkspaces);
-    tokio::spawn(run_core(agent.clone(), state.clone(), plugins, routines));
+    tokio::spawn(run_core(
+        agent.clone(),
+        state.clone(),
+        plugins,
+        routines,
+        control_plane,
+        team,
+    ));
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     loop {
@@ -873,11 +928,15 @@ async fn run_core(
     state: Arc<Mutex<SharedState>>,
     plugins: pig_plugin_host::PluginSystemManager,
     routines: crate::routines::RoutineManager,
+    control_plane: crate::control_plane::ControlPlaneService,
+    team: crate::team::TeamManager,
 ) {
     let journal = agent.journal.clone();
     while let Ok(envelope) = journal.recv().await {
         plugins.handle_core_event(&envelope.event);
         routines.handle_core_event(&envelope.event);
+        control_plane.handle_core_event(&envelope.event);
+        team.handle_core_event(&envelope.event);
         let resync = state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
