@@ -2916,8 +2916,7 @@ async fn nested_background_restart_recovers_lost_run_with_direct_lineage() {
         .as_str()
         .expect("grandchild run")
         .to_string();
-    agent.shutdown();
-    drop(agent);
+    agent.close().await.expect("close agent before restart");
 
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), cwd, data_dir);
     agent

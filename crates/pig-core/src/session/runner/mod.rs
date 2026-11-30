@@ -807,6 +807,11 @@ pub async fn agent_loop(
             }
         }
     }
+    for entry in manager.sessions.values() {
+        if let Some(runtime) = entry.state.agents.execution_runtime() {
+            let _ = runtime.shutdown().await;
+        }
+    }
 }
 
 #[cfg(test)]

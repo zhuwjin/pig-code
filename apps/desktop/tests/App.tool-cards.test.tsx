@@ -7,7 +7,7 @@ async function openCards() {
     platform: "macos",
     locale: "zh-CN",
     width: 1200,
-    height: 800,
+    height: 1200,
   });
   await app.setColorScheme("dark");
   return app;
@@ -24,8 +24,9 @@ test("shows agent states and orders swarm by completion sequence", async () => {
 
   const texts = app.texts();
   const order = ["Agent three", "Agent one", "Agent two", "Agent four"].map((name) => texts.findLastIndex((text) => text === name));
+  expect(order.every((index) => index >= 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  for (const row of ["01", "02", "03", "04"]) expect(app.texts()).toContain(row);
+  for (const row of ["01", "02", "03", "04"]) expect(texts).toContain(row);
 });
 
 test("switches a tool row to an agent card when the card arrives", async () => {

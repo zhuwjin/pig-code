@@ -201,6 +201,30 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         Event::SessionConfigured { session_id, .. } => session_id,
         _ => unreachable!(),
     };
+    // Wait until pig-tui has entered raw mode, received SessionConfigured, and
+    // rendered the session header before typing into the PTY (prevents Windows
+    // ConPTY from dropping early keystrokes before EventStream is ready).
+    let ready_deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if output
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(&session_id)
+        {
+            break;
+        }
+        assert!(
+            matches!(tui.child.try_wait(), Ok(None)),
+            "TUI exited before rendering session {session_id}: {}",
+            output.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        );
+        assert!(
+            Instant::now() < ready_deadline,
+            "timed out waiting for TUI to render session {session_id}: {}",
+            output.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     writer.write_all(b"SCENARIO_Q\r").unwrap();
     writer.flush().unwrap();
     let requested = until_event(&observer, |event| {
