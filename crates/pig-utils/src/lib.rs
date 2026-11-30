@@ -13,6 +13,7 @@
 pub mod image;
 pub mod paths;
 pub mod pdf;
+pub mod redact;
 pub mod skills;
 pub mod text;
 

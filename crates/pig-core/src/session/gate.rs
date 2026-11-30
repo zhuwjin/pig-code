@@ -1106,6 +1106,22 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
     // system prompt (zero prefix-cache invalidation).
     if !is_error {
         let mut accessed = tool::file_tool_targets(ctx.cwd, call);
+        // Post-write memory guard (#23): whenever Write/Edit/ApplyPatch updates
+        // a file inside a memory root, redact secrets and enforce MEMORY.md's
+        // hard line/byte budget (archiving expired/oldest entries atomically).
+        if matches!(call.name.as_str(), "Write" | "Edit") || call.name == tool::APPLY_PATCH_TOOL {
+            let today = prompt::today();
+            for path in &accessed {
+                if path_within_any_root(path, &ctx.state.extra_rw_roots)
+                    && let Some(note) = crate::memory::post_write_memory_guard(path, &today)
+                {
+                    if !output.is_empty() {
+                        output.push_str("\n\n");
+                    }
+                    output.push_str(&note);
+                }
+            }
+        }
         if tool::is_exec_command(&call.name)
             && let Some(workdir) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 .ok()

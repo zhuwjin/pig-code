@@ -804,6 +804,14 @@ impl RelayStore {
                 if existing_updated.is_some_and(|ts| (ts.max(0) as u64) >= file.updated_at_ms) {
                     continue;
                 }
+                // Defensive server-side secret redaction (#23): never persist
+                // raw API keys, tokens, passwords, or private keys even if an
+                // older or custom client uploads unredacted Bot memory.
+                let sanitized_content = if file.deleted {
+                    String::new()
+                } else {
+                    pig_utils::redact::redact_memory_secrets(&file.content).0
+                };
                 tx.execute(
                     r#"
                     INSERT INTO account_bot_memories (user_id, bot_id, path, content, updated_at_ms, deleted)
@@ -817,7 +825,7 @@ impl RelayStore {
                         user_id,
                         bot_id,
                         &file.path,
-                        &file.content,
+                        &sanitized_content,
                         file.updated_at_ms as i64,
                         i64::from(file.deleted)
                     ],
@@ -947,6 +955,40 @@ mod tests {
 
         assert!(store.revoke_session_token(&session).unwrap());
         assert!(store.verify_session_token(&session).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn merge_bot_sync_redacts_secrets_server_side() {
+        let (dir, mut store) = temp_store();
+        let user = store
+            .register_user("bob", "super-secret-pass")
+            .expect("register user");
+
+        let raw_secret = "sk-proj-SERVERREDACTGUARD1234567890";
+        let payload = BotSyncPayload {
+            bots: Vec::new(),
+            deletions: Vec::new(),
+            memories: std::collections::BTreeMap::from([(
+                "guard-bot".to_string(),
+                vec![BotMemoryFile {
+                    path: "MEMORY.md".to_string(),
+                    content: format!("# Bot Memory\n- key={raw_secret}\n"),
+                    updated_at_ms: 1_700_000_000_000,
+                    deleted: false,
+                }],
+            )]),
+        };
+        let merged = store
+            .merge_bot_sync(&user.user_id, &payload)
+            .expect("merge bot sync");
+        let synced = &merged.memories["guard-bot"][0].content;
+        assert!(
+            !synced.contains(raw_secret),
+            "relay store must defensively redact secrets: {synced}"
+        );
+        assert!(synced.contains("[redacted "));
 
         let _ = std::fs::remove_dir_all(dir);
     }

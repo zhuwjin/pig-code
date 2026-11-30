@@ -424,6 +424,17 @@ impl Session {
         // line, no prefix-cache damage
         if !notification_only {
             let mut user_text = pointer_file_references(&self.agent.cwd, &content, &files);
+            if self.memory_enabled
+                && let Some(bot_id) = self.bot_id()
+                && let Some(recall) = crate::memory::recall_bot_topics(
+                    &self.data_dir,
+                    bot_id,
+                    &content,
+                    &prompt::today(),
+                )
+            {
+                user_text = format!("{recall}\n\n{user_text}");
+            }
             if let Some(reminder) = reminder {
                 user_text = format!("{reminder}\n\n{user_text}");
             }

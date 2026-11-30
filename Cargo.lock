@@ -2661,6 +2661,7 @@ dependencies = [
  "encoding_rs",
  "image",
  "pig-protocol",
+ "regex",
  "serde",
  "serde_json",
 ]

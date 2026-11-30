@@ -474,9 +474,49 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     let personal_memory_marker = "BOT_PERSONAL_MEMORY_PREF_RUST_EXPLICIT_ERRORS";
+    let leaked_secret = "sk-proj-RELAYSECRETLEAKTEST1234567890";
+    // Exercise `bot.memory.save`, `bot.memory.inspect`, and `bot.memory.delete` RPCs on Device A.
+    let save_report = call_rpc(
+        &client_a,
+        "bot.memory.save",
+        json!({
+            "bot_id": "cross-device-bot",
+            "path": "topic-temp.md",
+            "content": format!("# Temp\n- token: {leaked_secret}\n"),
+        }),
+    )
+    .await
+    .expect("bot.memory.save on Device A");
+    assert!(
+        save_report["redacted_count"].as_u64().unwrap_or(0) >= 1,
+        "bot.memory.save must redact secrets: {save_report}"
+    );
+    let inspect_a: pig_protocol::BotMemoryInspection = serde_json::from_value(
+        call_rpc(
+            &client_a,
+            "bot.memory.inspect",
+            json!({ "bot_id": "cross-device-bot" }),
+        )
+        .await
+        .expect("bot.memory.inspect on Device A"),
+    )
+    .expect("parse BotMemoryInspection");
+    assert_eq!(inspect_a.bot_id, "cross-device-bot");
+    assert!(inspect_a.files.iter().any(|f| f.path == "topic-temp.md"));
+    let deleted_topic = call_rpc(
+        &client_a,
+        "bot.memory.delete",
+        json!({ "bot_id": "cross-device-bot", "path": "topic-temp.md" }),
+    )
+    .await
+    .expect("bot.memory.delete on Device A");
+    assert_eq!(deleted_topic, Value::Bool(true));
+
+    // Even if a raw secret is written directly to disk before sync, both client
+    // collection and relay server merge must redact it before persisting/forwarding.
     std::fs::write(
         bot_mem_a.join("MEMORY.md"),
-        format!("# Bot Personal Memory\n- {personal_memory_marker}\n"),
+        format!("# Bot Personal Memory\n- {personal_memory_marker}\n- leaked={leaked_secret}\n"),
     )
     .expect("write bot personal memory on Device A");
 
@@ -509,6 +549,14 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         synced_mem_b.contains(personal_memory_marker),
         "Device B must receive synced bot personal memory: {synced_mem_b}"
     );
+    assert!(
+        !synced_mem_b.contains(leaked_secret),
+        "Device B must NEVER receive unredacted secret: {synced_mem_b}"
+    );
+    assert!(
+        synced_mem_b.contains("[redacted "),
+        "Device B memory should carry redaction marker: {synced_mem_b}"
+    );
 
     // 8. Privacy boundary audit: relay.db must NEVER contain source code, tool output, conversation text, or API keys.
     let db_bytes = std::fs::read(relay_dir.0.join("relay.db")).expect("read relay.db");
@@ -518,6 +566,7 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         mock::MOCK_REPLY_MARKER,
         "Please check the mock fixture file.",
         "mock-key",
+        leaked_secret,
     ] {
         assert!(
             !db_lossy.contains(forbidden),

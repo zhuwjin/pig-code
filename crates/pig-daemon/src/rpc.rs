@@ -485,6 +485,57 @@ pub async fn handle_rpc(
             }
             Ok(Value::Bool(true))
         }
+        "bot.memory.inspect" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let inspection = tokio::task::spawn_blocking(move || {
+                let today = pig_core::memory::today();
+                pig_core::memory::inspect_bot_memory(&data_dir, &bot_id, &today)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            serde_json::to_value(inspection).map_err(|error| error.to_string())
+        }
+        "bot.memory.save" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let content = required_str(&params, "content")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let report = tokio::task::spawn_blocking(move || {
+                let today = pig_core::memory::today();
+                pig_core::memory::save_bot_memory_file(&data_dir, &bot_id, &path, &content, &today)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            if ctx.relay.status().configured {
+                let relay = ctx.relay.clone();
+                tokio::spawn(async move {
+                    let _ = relay.sync_bots().await;
+                });
+            }
+            Ok(serde_json::json!({
+                "redacted_count": report.redacted_count,
+                "archived_entries": report.archived_entries,
+                "budget": report.budget,
+            }))
+        }
+        "bot.memory.delete" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let deleted = tokio::task::spawn_blocking(move || {
+                pig_core::memory::delete_bot_memory_file(&data_dir, &bot_id, &path)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            if deleted && ctx.relay.status().configured {
+                let relay = ctx.relay.clone();
+                tokio::spawn(async move {
+                    let _ = relay.sync_bots().await;
+                });
+            }
+            Ok(Value::Bool(deleted))
+        }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }
 }

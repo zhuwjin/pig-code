@@ -114,6 +114,28 @@ pub struct BotMemoryFile {
     pub deleted: bool,
 }
 
+/// Usage & truncation metrics for a Bot's `MEMORY.md` index against the hard
+/// prompt budget (`MEMORY_MAX_LINES` / `MEMORY_MAX_BYTES`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotMemoryBudget {
+    pub lines: usize,
+    pub max_lines: usize,
+    pub bytes: usize,
+    pub max_bytes: usize,
+    pub omitted_lines: usize,
+    pub expired_entries: usize,
+    pub over_budget: bool,
+}
+
+/// Complete inspectable view of a Bot's personal memory directory for UI panels
+/// and management RPCs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotMemoryInspection {
+    pub bot_id: String,
+    pub budget: BotMemoryBudget,
+    pub files: Vec<BotMemoryFile>,
+}
+
 /// Tombstone entry for deleted custom bots during multi-device account sync.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotDeletionTombstone {
