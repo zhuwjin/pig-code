@@ -6,10 +6,19 @@ import { ModelSettings } from "./model-settings";
 import { PluginMarketplace } from "./marketplace";
 import { ThemePicker } from "../../theme-picker";
 import { DeveloperSettings } from "./developer-settings";
+import { RemoteDevicesSettings } from "./remote-devices-settings";
 import { RemoteSettings } from "./remote-settings";
 import { BotSettings } from "./bot-settings";
 
-export type SettingsPageId = "models" | "bots" | "appearance" | "plugins" | "marketplace" | "remote" | "developer";
+export type SettingsPageId =
+  | "models"
+  | "bots"
+  | "appearance"
+  | "plugins"
+  | "marketplace"
+  | "remote_devices"
+  | "remote"
+  | "developer";
 
 export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: IconName }[] = [
   { id: "models", titleKey: "settings.nav.models", icon: "settings" },
@@ -17,6 +26,7 @@ export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: I
   { id: "appearance", titleKey: "settings.nav.appearance", icon: "sun" },
   { id: "plugins", titleKey: "settings.nav.plugins", icon: "sliders-horizontal" },
   { id: "marketplace", titleKey: "settings.nav.marketplace", icon: "globe" },
+  { id: "remote_devices", titleKey: "settings.nav.remote_devices", icon: "server" },
   { id: "remote", titleKey: "settings.nav.remote", icon: "wifi" },
   { id: "developer", titleKey: "settings.nav.developer", icon: "code" },
 ];
@@ -74,6 +84,7 @@ export function SettingsPage(props: UiContext & { page: SettingsPageId }) {
         <If when={props.page === "appearance"}><ThemePicker {...pickerProps("appearance")} /></If>
         <If when={props.page === "plugins"}><ThemePicker {...pickerProps("plugins")} /></If>
         <If when={props.page === "marketplace"}><PluginMarketplace {...props} /></If>
+        <If when={props.page === "remote_devices"}><RemoteDevicesSettings {...props} /></If>
         <If when={props.page === "remote"}><RemoteSettings {...props} /></If>
         <If when={props.page === "developer"}><DeveloperSettings {...props} /></If>
       </View>

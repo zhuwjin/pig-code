@@ -4,6 +4,7 @@ pub mod control_plane;
 pub mod process_sample;
 mod protocol;
 pub mod relay;
+pub mod remote_devices;
 pub mod routines;
 mod rpc;
 mod server;

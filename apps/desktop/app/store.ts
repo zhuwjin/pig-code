@@ -6,6 +6,9 @@ import {
   type DirectoryListing,
   type RelayConnectionStatus,
   type RelayDeviceInfo,
+  type RemoteDeviceInput,
+  type RemoteDeviceRecord,
+  type RemoteDiscoveryResult,
 } from "./daemon-client";
 import { t } from "./i18n";
 import {
@@ -193,6 +196,15 @@ export class AgentStore {
   readonly relayError = signal("");
   readonly activeDevice = signal<RelayDeviceInfo | null>(null);
   readonly switchingDevice = signal(false);
+  readonly remoteDevices = signal<RemoteDeviceRecord[]>([]);
+  readonly remoteDiscovery = signal<RemoteDiscoveryResult>({
+    ssh_hosts: [],
+    wsl_distros: [],
+    docker_containers: [],
+  });
+  readonly remoteDevicesBusy = signal(false);
+  readonly remoteDevicesError = signal("");
+  private remoteDevicePollTimer: ReturnType<typeof setTimeout> | null = null;
   private autoOpen = true;
   private heroModelDirty = false;
   private pendingSubmission: PendingSubmission | null = null;
@@ -2877,6 +2889,112 @@ export class AgentStore {
       await this.agent.switchTarget({ kind: "local" }).catch(() => {});
     } finally {
       this.switchingDevice.set(false);
+    }
+  }
+
+  private scheduleRemoteDevicePoll(): void {
+    const hasPending = this.remoteDevices().some((device) =>
+      device.status === "connecting" ||
+      device.status === "downloading" ||
+      device.status === "uploading" ||
+      device.status === "verifying",
+    );
+    if (!hasPending) {
+      if (this.remoteDevicePollTimer) {
+        clearTimeout(this.remoteDevicePollTimer);
+        this.remoteDevicePollTimer = null;
+      }
+      return;
+    }
+    if (this.remoteDevicePollTimer) return;
+    this.remoteDevicePollTimer = setTimeout(() => {
+      this.remoteDevicePollTimer = null;
+      void this.refreshRemoteDevices(true);
+    }, 350);
+  }
+
+  async refreshRemoteDevices(silent = false): Promise<RemoteDeviceRecord[]> {
+    if (!silent) this.remoteDevicesError.set("");
+    try {
+      const list = await this.agent.listRemoteDevices();
+      this.remoteDevices.set(list);
+      this.scheduleRemoteDevicePoll();
+      return list;
+    } catch (error) {
+      if (!silent) this.remoteDevicesError.set(errorMessage(error));
+      return this.remoteDevices();
+    }
+  }
+
+  async discoverRemoteDevices(): Promise<RemoteDiscoveryResult> {
+    try {
+      const result = await this.agent.discoverRemoteDevices();
+      this.remoteDiscovery.set(result);
+      return result;
+    } catch {
+      return this.remoteDiscovery();
+    }
+  }
+
+  async addRemoteDevice(input: RemoteDeviceInput): Promise<RemoteDeviceRecord | null> {
+    this.remoteDevicesBusy.set(true);
+    this.remoteDevicesError.set("");
+    try {
+      const created = await this.agent.addRemoteDevice(input);
+      this.remoteDevices.update((prev) => [...prev.filter((d) => d.id !== created.id), created]);
+      this.scheduleRemoteDevicePoll();
+      return created;
+    } catch (error) {
+      this.remoteDevicesError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.remoteDevicesBusy.set(false);
+    }
+  }
+
+  async updateRemoteDevice(input: RemoteDeviceInput): Promise<RemoteDeviceRecord | null> {
+    this.remoteDevicesBusy.set(true);
+    this.remoteDevicesError.set("");
+    try {
+      const updated = await this.agent.updateRemoteDevice(input);
+      this.remoteDevices.update((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      this.scheduleRemoteDevicePoll();
+      return updated;
+    } catch (error) {
+      this.remoteDevicesError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.remoteDevicesBusy.set(false);
+    }
+  }
+
+  async deleteRemoteDevice(id: string): Promise<boolean> {
+    this.remoteDevicesBusy.set(true);
+    this.remoteDevicesError.set("");
+    try {
+      const removed = await this.agent.deleteRemoteDevice(id);
+      if (removed) {
+        this.remoteDevices.update((prev) => prev.filter((d) => d.id !== id));
+      }
+      return removed;
+    } catch (error) {
+      this.remoteDevicesError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.remoteDevicesBusy.set(false);
+    }
+  }
+
+  async connectRemoteDevice(id: string): Promise<RemoteDeviceRecord | null> {
+    this.remoteDevicesError.set("");
+    try {
+      const updated = await this.agent.connectRemoteDevice(id);
+      this.remoteDevices.update((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      this.scheduleRemoteDevicePoll();
+      return updated;
+    } catch (error) {
+      this.remoteDevicesError.set(errorMessage(error));
+      return null;
     }
   }
 }

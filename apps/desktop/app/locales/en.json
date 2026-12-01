@@ -84,6 +84,7 @@
       "appearance": "Appearance",
       "plugins": "Plugins",
       "marketplace": "Marketplace",
+      "remote_devices": "Remote Devices",
       "remote": "Remote",
       "developer": "Developer"
     },
@@ -131,6 +132,81 @@
         "network_desc": "Allow fetching external URLs.",
         "subagents": "Subagents",
         "subagents_desc": "Allow delegating work to child subagents."
+      }
+    },
+    "remote_devices": {
+      "title": "Remote devices",
+      "description": "Manage SSH servers, WSL distributions, and Docker containers. Adding a connection automatically provisions and uploads pig-exec-server.",
+      "refresh": "Refresh",
+      "new_connection": "New connection",
+      "empty_title": "No remote devices configured",
+      "empty_description": "Add an SSH host, WSL distribution, or Docker container to automatically upload pig-exec-server and run isolated remote workspaces.",
+      "binary_path": "Server binary",
+      "connect_and_upload": "Connect & upload",
+      "reconnect": "Reconnect",
+      "status": {
+        "idle": "Idle",
+        "connecting": "Connecting",
+        "downloading": "Downloading",
+        "uploading": "Uploading",
+        "verifying": "Verifying",
+        "connected": "Connected",
+        "error": "Failed"
+      },
+      "provision": {
+        "local_upload": "Local download & upload",
+        "remote_download": "Remote server download"
+      },
+      "auth": {
+        "password": "Password",
+        "private_key": "Private key"
+      },
+      "dialog": {
+        "new_title": "New connection",
+        "edit_title": "Edit connection",
+        "add_and_connect": "Add & connect",
+        "save_and_connect": "Save & connect",
+        "ssh_config_found": "SSH config Host ({count})",
+        "ssh_config_empty": "No SSH config Host found",
+        "wsl_found": "WSL distros ({count})",
+        "wsl_empty": "No WSL distros found",
+        "docker_found": "Running containers ({count})",
+        "docker_empty": "No running containers"
+      },
+      "field": {
+        "host": "Host",
+        "host_placeholder": "Enter hostname or IP, e.g. 192.168.1.100",
+        "port": "Port",
+        "username": "Username",
+        "username_placeholder": "Enter username, e.g. root",
+        "username_optional": "Username (optional)",
+        "username_optional_placeholder": "Leave blank to use default user",
+        "auth_method": "Authentication",
+        "password_placeholder": "Enter SSH password",
+        "password_saved_placeholder": "Leave blank to keep saved password",
+        "toggle_password": "Toggle password visibility",
+        "identity_file_placeholder": "~/.ssh/id_ed25519",
+        "distro": "WSL distribution",
+        "distro_placeholder": "e.g. Ubuntu",
+        "container": "Docker container",
+        "container_placeholder": "Enter running container name or ID"
+      },
+      "advanced": {
+        "title": "Advanced options",
+        "download_method": "Binary download method",
+        "download_hint": "Remote server download reduces upload wait time, but requires the remote host to reach GitHub Releases and have download, archive, and checksum tools installed.",
+        "display_name": "Display name (optional)",
+        "display_name_placeholder": "e.g. Production GPU Box",
+        "release_tag": "Release tag"
+      },
+      "error": {
+        "host_required": "Please enter a host address or IP.",
+        "username_required": "Please enter a username.",
+        "port_invalid": "Port must be between 1 and 65535.",
+        "password_required": "Please enter an SSH password.",
+        "distro_required": "Please enter a WSL distribution name.",
+        "container_required": "Please enter a Docker container name or ID.",
+        "save_failed": "Failed to save remote device."
       }
     },
     "remote": {

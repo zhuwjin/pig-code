@@ -78,6 +78,86 @@ export interface DeviceCodePollResult {
   relay?: RelayConnectionStatus;
 }
 
+export type RemoteDeviceKind = "ssh" | "wsl" | "docker";
+export type SshAuthMethod = "password" | "private_key";
+export type ProvisionMode = "local_upload" | "remote_download";
+export type RemoteDeviceStatus =
+  | "idle"
+  | "connecting"
+  | "downloading"
+  | "uploading"
+  | "verifying"
+  | "connected"
+  | "error";
+
+export interface RemoteDeviceRecord {
+  id: string;
+  name: string;
+  kind: RemoteDeviceKind;
+  host?: string | null;
+  port?: number | null;
+  username?: string | null;
+  auth_method: SshAuthMethod;
+  identity_file?: string | null;
+  has_password: boolean;
+  distro?: string | null;
+  container?: string | null;
+  default_path?: string | null;
+  provision_mode: ProvisionMode;
+  release_tag: string;
+  release_base_url?: string | null;
+  status: RemoteDeviceStatus;
+  status_detail?: string | null;
+  last_error?: string | null;
+  remote_os?: string | null;
+  remote_arch?: string | null;
+  server_version?: string | null;
+  binary_path?: string | null;
+  sandbox_backend?: string | null;
+  supports_sandbox: boolean;
+  created_at_ms: number;
+  last_connected_ms?: number | null;
+}
+
+export interface RemoteDeviceInput {
+  id?: string;
+  name?: string;
+  kind: RemoteDeviceKind;
+  host?: string;
+  port?: number;
+  username?: string;
+  auth_method?: SshAuthMethod;
+  password?: string;
+  identity_file?: string;
+  distro?: string;
+  container?: string;
+  default_path?: string;
+  provision_mode?: ProvisionMode;
+  release_tag?: string;
+  release_base_url?: string;
+  auto_connect?: boolean;
+}
+
+export interface SshConfigHostEntry {
+  alias: string;
+  hostname?: string | null;
+  port?: number | null;
+  user?: string | null;
+  identity_file?: string | null;
+}
+
+export interface DockerContainerEntry {
+  name: string;
+  image: string;
+  status: string;
+}
+
+export interface RemoteDiscoveryResult {
+  ssh_hosts: SshConfigHostEntry[];
+  wsl_distros: string[];
+  docker_containers: DockerContainerEntry[];
+}
+
 export type DaemonTarget =
   | { kind: "local" }
   | {
@@ -1132,6 +1212,30 @@ export class DaemonAgent {
       ...(indexUrl ? { index_url: indexUrl } : {}),
       ...(root ? { root } : {}),
     });
+  }
+
+  listRemoteDevices(): Promise<RemoteDeviceRecord[]> {
+    return this.rpc<RemoteDeviceRecord[]>("remote_devices.list");
+  }
+
+  discoverRemoteDevices(): Promise<RemoteDiscoveryResult> {
+    return this.rpc<RemoteDiscoveryResult>("remote_devices.discover");
+  }
+
+  addRemoteDevice(input: RemoteDeviceInput): Promise<RemoteDeviceRecord> {
+    return this.rpc<RemoteDeviceRecord>("remote_devices.add", input as unknown as Record<string, unknown>);
+  }
+
+  updateRemoteDevice(input: RemoteDeviceInput): Promise<RemoteDeviceRecord> {
+    return this.rpc<RemoteDeviceRecord>("remote_devices.update", input as unknown as Record<string, unknown>);
+  }
+
+  deleteRemoteDevice(id: string): Promise<boolean> {
+    return this.rpc<boolean>("remote_devices.delete", { id });
+  }
+
+  connectRemoteDevice(id: string): Promise<RemoteDeviceRecord> {
+    return this.rpc<RemoteDeviceRecord>("remote_devices.connect", { id });
   }
 
   dispose(): void {

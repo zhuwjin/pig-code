@@ -9,6 +9,7 @@ use crate::code_highlight::highlight_spans;
 use crate::control_plane::ControlPlaneService;
 use crate::process_sample::ProcessSampler;
 use crate::relay::RelayManager;
+use crate::remote_devices::{RemoteDeviceInput, RemoteDeviceManager};
 use crate::routines::RoutineManager;
 use crate::team::TeamManager;
 use crate::terminal::TerminalManager;
@@ -25,6 +26,7 @@ pub struct RpcContext {
     pub process_sampler: Arc<ProcessSampler>,
     pub search_backfill_checked: Arc<AtomicBool>,
     pub relay: RelayManager,
+    pub remote_devices: RemoteDeviceManager,
     pub routines: RoutineManager,
     pub control_plane: ControlPlaneService,
     pub team: TeamManager,
@@ -754,6 +756,39 @@ pub async fn handle_rpc(
             let assignment_id = required_str(&params, "assignment_id")?.to_string();
             let list = ctx.team.list_assignment_events(assignment_id).await?;
             serde_json::to_value(list).map_err(|error| error.to_string())
+        }
+        "remote_devices.list" => {
+            let list = ctx.remote_devices.list();
+            serde_json::to_value(list).map_err(|error| error.to_string())
+        }
+        "remote_devices.discover" => {
+            let mgr = ctx.remote_devices.clone();
+            let discovered = tokio::task::spawn_blocking(move || mgr.discover())
+                .await
+                .map_err(|error| error.to_string())?;
+            serde_json::to_value(discovered).map_err(|error| error.to_string())
+        }
+        "remote_devices.add" => {
+            let input: RemoteDeviceInput =
+                serde_json::from_value(params).map_err(|error| error.to_string())?;
+            let device = ctx.remote_devices.add(input)?;
+            serde_json::to_value(device).map_err(|error| error.to_string())
+        }
+        "remote_devices.update" => {
+            let input: RemoteDeviceInput =
+                serde_json::from_value(params).map_err(|error| error.to_string())?;
+            let device = ctx.remote_devices.update(input)?;
+            serde_json::to_value(device).map_err(|error| error.to_string())
+        }
+        "remote_devices.delete" => {
+            let id = required_str(&params, "id")?;
+            let removed = ctx.remote_devices.delete(id)?;
+            Ok(Value::Bool(removed))
+        }
+        "remote_devices.connect" => {
+            let id = required_str(&params, "id")?;
+            let device = ctx.remote_devices.trigger_connect(id)?;
+            serde_json::to_value(device).map_err(|error| error.to_string())
         }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }

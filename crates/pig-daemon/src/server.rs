@@ -869,6 +869,8 @@ pub async fn serve_with_ready(
     );
     let _ = agent.set_control_plane(Arc::new(control_plane.clone()));
     let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
+    let remote_devices =
+        crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
     let rpc_ctx = crate::rpc::RpcContext {
         data_dir: config.data_dir.clone(),
         cwd: config.cwd.clone(),
@@ -879,6 +881,7 @@ pub async fn serve_with_ready(
         process_sampler: Arc::new(crate::process_sample::ProcessSampler::new()),
         search_backfill_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         relay: relay.clone(),
+        remote_devices: remote_devices.clone(),
         routines: routines.clone(),
         control_plane: control_plane.clone(),
         team: team.clone(),

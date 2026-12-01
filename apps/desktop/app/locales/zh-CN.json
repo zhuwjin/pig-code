@@ -84,6 +84,7 @@
       "appearance": "外观",
       "plugins": "插件管理",
       "marketplace": "插件市场",
+      "remote_devices": "远程设备",
       "remote": "远程控制",
       "developer": "开发者选项"
     },
@@ -131,6 +132,81 @@
         "network_desc": "允许访问外部网页链接。",
         "subagents": "子 Agent 委托",
         "subagents_desc": "允许派生子 Agent 协助处理任务。"
+      }
+    },
+    "remote_devices": {
+      "title": "远程设备",
+      "description": "管理 SSH 服务器、WSL 发行版与 Docker 容器；添加连接后自动下载并上传对应系统与架构的 pig-exec-server。",
+      "refresh": "刷新",
+      "new_connection": "新建连接",
+      "empty_title": "尚未添加远程设备",
+      "empty_description": "添加 SSH 主机、WSL 发行版或 Docker 容器后，将自动上传 pig-exec-server 并完成连接校验。",
+      "binary_path": "服务端路径",
+      "connect_and_upload": "连接并上传",
+      "reconnect": "重新连接",
+      "status": {
+        "idle": "未连接",
+        "connecting": "连接中",
+        "downloading": "下载中",
+        "uploading": "上传中",
+        "verifying": "校验中",
+        "connected": "已连接",
+        "error": "连接失败"
+      },
+      "provision": {
+        "local_upload": "本地下载后上传",
+        "remote_download": "远端服务器下载"
+      },
+      "auth": {
+        "password": "密码",
+        "private_key": "私钥"
+      },
+      "dialog": {
+        "new_title": "新建连接",
+        "edit_title": "编辑连接",
+        "add_and_connect": "添加并连接",
+        "save_and_connect": "保存并连接",
+        "ssh_config_found": "SSH config Host ({count})",
+        "ssh_config_empty": "未发现 SSH config Host",
+        "wsl_found": "WSL 发行版 ({count})",
+        "wsl_empty": "未发现 WSL 发行版",
+        "docker_found": "运行中容器 ({count})",
+        "docker_empty": "未发现运行中容器"
+      },
+      "field": {
+        "host": "主机",
+        "host_placeholder": "输入主机地址或 IP，例如 192.168.1.100",
+        "port": "端口",
+        "username": "用户名",
+        "username_placeholder": "输入用户名，例如 root",
+        "username_optional": "用户名（可选）",
+        "username_optional_placeholder": "留空使用默认用户",
+        "auth_method": "认证方式",
+        "password_placeholder": "输入 SSH 密码",
+        "password_saved_placeholder": "留空则保留已保存的密码",
+        "toggle_password": "切换密码可见性",
+        "identity_file_placeholder": "~/.ssh/id_ed25519",
+        "distro": "WSL 发行版",
+        "distro_placeholder": "例如 Ubuntu",
+        "container": "Docker 容器",
+        "container_placeholder": "输入运行中的容器名称或 ID"
+      },
+      "advanced": {
+        "title": "高级选项",
+        "download_method": "资源下载方式",
+        "download_hint": "远端服务器下载可减少上传等待，但服务器需要能访问 GitHub Releases，并具备下载、解压和校验工具。",
+        "display_name": "备注名称（可选）",
+        "display_name_placeholder": "例如：开发服务器",
+        "release_tag": "发布版本"
+      },
+      "error": {
+        "host_required": "请输入主机地址或 IP。",
+        "username_required": "请输入用户名。",
+        "port_invalid": "端口必须在 1 到 65535 之间。",
+        "password_required": "请输入 SSH 密码。",
+        "distro_required": "请输入 WSL 发行版名称。",
+        "container_required": "请输入 Docker 容器名称或 ID。",
+        "save_failed": "保存远程设备失败。"
       }
     },
     "remote": {

@@ -8,7 +8,6 @@ pig-protocol = { path = "../pig-protocol" }
 base64 = "0.22"
 encoding_rs = "0.8"
 futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -16,6 +15,12 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", 
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 tokio-util = "0.7"
 tracing = "0.1"
+
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls", "system-proxy"] }
+
+[target.'cfg(target_env = "musl")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots", "system-proxy"] }
 
 # Unix: the kernel version via uname, for os.release() in the SDK user agent
 [target.'cfg(unix)'.dependencies]

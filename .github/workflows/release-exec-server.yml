@@ -37,6 +37,7 @@ jobs:
             archive: tar.gz
             cross: false
             is_windows: false
+            is_musl: false
           - label: macOS Intel
             runner: macos-latest
             target: x86_64-apple-darwin
@@ -44,6 +45,7 @@ jobs:
             archive: tar.gz
             cross: true
             is_windows: false
+            is_musl: false
           - label: Windows x86_64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -51,6 +53,7 @@ jobs:
             archive: zip
             cross: false
             is_windows: true
+            is_musl: false
           - label: Windows ARM64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
@@ -58,20 +61,39 @@ jobs:
             archive: zip
             cross: false
             is_windows: true
-          - label: Linux x86_64
+            is_musl: false
+          - label: Linux x86_64 (glibc)
             runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset_base: pig-exec-server-linux-x64
             archive: tar.gz
             cross: false
             is_windows: false
-          - label: Linux ARM64
+            is_musl: false
+          - label: Linux ARM64 (glibc)
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset_base: pig-exec-server-linux-arm64
             archive: tar.gz
             cross: false
             is_windows: false
+            is_musl: false
+          - label: Linux x86_64 (musl static)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset_base: pig-exec-server-linux-x64-musl
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: true
+          - label: Linux ARM64 (musl static)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset_base: pig-exec-server-linux-arm64-musl
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: true
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -85,16 +107,32 @@ jobs:
         with:
           key: exec-server-${{ matrix.target }}
 
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
+      - name: Install Linux system libraries (glibc)
+        if: runner.os == 'Linux' && !matrix.is_musl
         run: |
           sudo apt-get update
           sudo apt-get install --yes pkg-config libfontconfig-dev libssl-dev
 
-      - name: Build pig-exec-server (Unix)
-        if: "!matrix.is_windows"
+      - name: Install Linux musl toolchain
+        if: runner.os == 'Linux' && matrix.is_musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools file
+
+      - name: Build pig-exec-server (Unix glibc / macOS)
+        if: "!matrix.is_windows && !matrix.is_musl"
         run: |
           cargo build --release --locked --target ${{ matrix.target }} -p pig-exec-server --bin pig-exec-server
+
+      - name: Build pig-exec-server (Linux musl static)
+        if: matrix.is_musl
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-exec-server --bin pig-exec-server
+          file "target/${{ matrix.target }}/release/pig-exec-server"
 
       - name: Build pig-exec-server and sandbox helper (Windows)
         if: matrix.is_windows

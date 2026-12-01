@@ -5,6 +5,9 @@ use std::sync::OnceLock;
 fn names() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| {
+        #[cfg(target_env = "musl")]
+        let families: Vec<String> = Vec::new();
+        #[cfg(not(target_env = "musl"))]
         let families = match font_kit::source::SystemSource::new().all_families() {
             Ok(families) => families,
             Err(error) => {

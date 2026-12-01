@@ -1,0 +1,69 @@
+import { expect, open, test } from "nsh/test";
+
+function openApp() {
+  return open("./App.selftest.tsx", {
+    network: "live",
+    platform: "macos",
+    locale: "zh-CN",
+    width: 1280,
+    height: 840,
+  });
+}
+
+test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning", async () => {
+  const app = await openApp();
+  await app.waitFor("id:settings-open", { timeout: 10000 });
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-remote_devices", { timeout: 10000 });
+  await app.press("id:settings-remote_devices");
+  await app.waitFor("id:remote-devices-settings", { timeout: 10000 });
+  await app.waitFor("id:remote-devices-empty", { timeout: 10000 });
+
+  // 1. Open New Connection modal and verify SSH defaults + live preview.
+  await app.press("id:remote-devices-add");
+  await app.waitFor("id:remote-connection-dialog", { timeout: 10000 });
+  expect(app.texts()).toContain("新建连接");
+  expect(app.texts()).toContain("user@host:22");
+  expect(app.texts()).toContain("本地下载后上传");
+  expect(app.texts()).toContain("远端服务器下载");
+
+  // 2. Pick a discovered SSH config host to auto-fill Host, Port, User, and IdentityFile.
+  await app.waitFor("SSH config Host (1)", { timeout: 10000 });
+  await app.press("id:remote-conn-ssh-config-picker");
+  await app.waitFor("id:remote-conn-ssh-host-dev-box", { timeout: 10000 });
+  await app.press("id:remote-conn-ssh-host-dev-box");
+  expect(app.texts()).toContain("root@192.168.1.100:22");
+
+  // 3. Switch to Password auth, enter password, toggle visibility, and verify download mode switch.
+  await app.press("id:remote-conn-auth-password");
+  await app.waitFor("id:remote-conn-password", { timeout: 10000 });
+  await app.type("id:remote-conn-password", "test-ssh-secret");
+  await app.press("id:remote-conn-password-toggle");
+  await app.press("id:remote-conn-provision-remote");
+  await app.press("id:remote-conn-provision-local");
+
+  // 4. Submit "添加并连接" -> auto-upload runs and transitions device to Connected.
+  await app.press("id:remote-conn-submit");
+  await app.waitFor("id:remote-connection-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:remote-devices-list", { timeout: 10000 });
+  await app.waitFor("已连接", { timeout: 10000 });
+  expect(app.texts()).toContain("dev-box");
+  expect(app.texts()).toContain("linux/x86_64");
+  expect(app.texts().some((text) => text.includes("~/.pigcode/bin/pig-exec-server"))).toBe(true);
+  // Password must never appear in UI text.
+  expect(app.texts().some((text) => text.includes("test-ssh-secret"))).toBe(false);
+
+  // 5. Add a Docker container via the Docker tab + discovered container picker.
+  await app.press("id:remote-devices-add");
+  await app.waitFor("id:remote-connection-dialog", { timeout: 10000 });
+  await app.press("id:remote-conn-type-docker");
+  await app.waitFor("运行中容器 (1)", { timeout: 10000 });
+  await app.press("id:remote-conn-docker-picker");
+  await app.waitFor("id:remote-conn-docker-item-pig-dev", { timeout: 10000 });
+  await app.press("id:remote-conn-docker-item-pig-dev");
+  expect(app.texts()).toContain("docker://pig-dev");
+  await app.press("id:remote-conn-submit");
+  await app.waitFor("id:remote-connection-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("Docker · pig-dev", { timeout: 10000 });
+  await app.waitFor("docker-container", { timeout: 10000 });
+});
