@@ -71,8 +71,20 @@ impl RelayStore {
         let conn = Connection::open(&db_path).map_err(|error| error.to_string())?;
         conn.pragma_update(None, "busy_timeout", 5000u64)
             .map_err(|error| error.to_string())?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|error| error.to_string())?;
+        for attempt in 0..20u64 {
+            match conn.pragma_update(None, "journal_mode", "WAL") {
+                Ok(()) => break,
+                Err(rusqlite::Error::SqliteFailure(err, _))
+                    if matches!(
+                        err.code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    ) && attempt + 1 < 20 =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20 + (attempt % 5) * 15));
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
         conn.pragma_update(None, "foreign_keys", "ON")
             .map_err(|error| error.to_string())?;
         conn.execute_batch(

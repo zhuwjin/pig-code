@@ -232,25 +232,69 @@ pub struct Store {
     conn: Connection,
 }
 
+fn is_sqlite_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(err, _)
+            if matches!(
+                err.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            )
+    )
+}
+
 impl Store {
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|e| format!("Failed to create data directory: {e}"))?;
         let path = data_dir.join("store.sqlite");
-        let mut conn = Connection::open(&path)
-            .map_err(|e| format!("Failed to open store.sqlite {}: {e}", path.display()))?;
-        // Set busy_timeout BEFORE switching to WAL so concurrent openers
-        // (e.g. pig-daemon and pig-core) wait instead of immediately failing
-        // with SQLITE_BUSY ("database is locked").
+        // Concurrent openers (e.g. pig-daemon and pig-core) can hit SQLite's
+        // immediate SQLITE_BUSY deadlock when upgrading SHARED -> EXCLUSIVE
+        // during `PRAGMA journal_mode = WAL` or initial schema setup, which
+        // bypasses `busy_timeout`. Retry with short backoff.
+        let mut last_err = String::new();
+        for attempt in 0..30u64 {
+            match Self::open_once(&path) {
+                Ok(store) => return Ok(store),
+                Err((error, retryable)) if retryable && attempt + 1 < 30 => {
+                    last_err = error;
+                    std::thread::sleep(std::time::Duration::from_millis(20 + (attempt % 5) * 15));
+                }
+                Err((error, _)) => return Err(error),
+            }
+        }
+        Err(last_err)
+    }
+
+    fn open_once(path: &Path) -> Result<Self, (String, bool)> {
+        let mut conn = Connection::open(path).map_err(|e| {
+            (
+                format!("Failed to open store.sqlite {}: {e}", path.display()),
+                is_sqlite_busy(&e),
+            )
+        })?;
         conn.pragma_update(None, "busy_timeout", 5000u64)
             .and_then(|_| conn.pragma_update(None, "journal_mode", "WAL"))
-            .map_err(|e| format!("store.sqlite pragma failed: {e}"))?;
-        apply_migrations(&mut conn)?;
+            .map_err(|e| (format!("store.sqlite pragma failed: {e}"), is_sqlite_busy(&e)))?;
+        apply_migrations(&mut conn).map_err(|e| {
+            let busy = e.contains("database is locked") || e.contains("database is busy");
+            (e, busy)
+        })?;
         // Self-heal any missing baseline tables/indexes after migrations succeed.
-        conn.execute_batch(BASELINE_SCHEMA)
-            .map_err(|e| format!("store.sqlite ensure baseline schema failed: {e}"))?;
-        runtime::create_schema(&conn)?;
-        bots::create_schema(&conn)?;
+        conn.execute_batch(BASELINE_SCHEMA).map_err(|e| {
+            (
+                format!("store.sqlite ensure baseline schema failed: {e}"),
+                is_sqlite_busy(&e),
+            )
+        })?;
+        runtime::create_schema(&conn).map_err(|e| {
+            let busy = e.contains("database is locked") || e.contains("database is busy");
+            (e, busy)
+        })?;
+        bots::create_schema(&conn).map_err(|e| {
+            let busy = e.contains("database is locked") || e.contains("database is busy");
+            (e, busy)
+        })?;
         if let Err(error) = search::ensure_schema(&conn) {
             // Search is derived state: a damaged virtual table must not prevent
             // sessions, usage and other durable stores from opening.

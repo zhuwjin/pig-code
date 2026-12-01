@@ -132,7 +132,8 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
 
   // Trigger manual Run Now against real pig-daemon + mock provider.
   await app.press("text:立即试运行");
-  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+  await app.waitFor("成功 · manual", { timeout: 20000 });
+  expect(app.texts().some((text) => text.includes("MOCK_REPLY_OK"))).toBe(true);
 });
 
 test("creates a multi-bot team channel, tracks shared tasks, and runs @mention collaboration", async () => {
