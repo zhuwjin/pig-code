@@ -510,7 +510,7 @@ fn read_endpoint(data_dir: &std::path::Path) -> Option<DaemonEndpoint> {
 }
 
 fn probe(address: SocketAddr) -> bool {
-    std::net::TcpStream::connect_timeout(&address, Duration::from_millis(150)).is_ok()
+    std::net::TcpStream::connect_timeout(&address, Duration::from_millis(1000)).is_ok()
 }
 
 fn discover_or_spawn(config: &DaemonConnectConfig) -> Result<DaemonEndpoint, String> {

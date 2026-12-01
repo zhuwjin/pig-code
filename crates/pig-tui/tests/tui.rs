@@ -93,22 +93,50 @@ async fn endpoint(data_dir: &Path) -> DaemonEndpoint {
     }
 }
 
-async fn until_event(client: &DaemonClient, mut predicate: impl FnMut(&Event) -> bool) -> Event {
+async fn until_event(
+    stage: &str,
+    client: &DaemonClient,
+    tui: &mut TuiGuard,
+    output: &Arc<Mutex<String>>,
+    mut predicate: impl FnMut(&Event) -> bool,
+) -> Event {
     let deadline = Instant::now() + Duration::from_secs(20);
+    let mut seen = Vec::new();
     loop {
-        assert!(Instant::now() < deadline, "timed out waiting for TUI event");
-        let Ok(message) = tokio::time::timeout(Duration::from_secs(1), client.recv()).await else {
+        if let Some(status) = tui.child.try_wait().expect("inspect TUI child") {
+            panic!(
+                "pig-tui exited early ({status:?}) while waiting for {stage}; seen={seen:?}; pty_output={:?}",
+                output
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for TUI event ({stage}); seen={seen:?}; pty_output={:?}",
+            output
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        );
+        let Ok(message) = tokio::time::timeout(Duration::from_millis(250), client.recv()).await
+        else {
             continue;
         };
         match message.expect("observer event stream closed") {
             DaemonMessage::Batch(batch) => {
-                if let Some(event) = batch.events.into_iter().find(&mut predicate) {
-                    return event;
+                for event in batch.events {
+                    seen.push(format!("{event:?}"));
+                    if predicate(&event) {
+                        return event;
+                    }
                 }
             }
             DaemonMessage::Snapshot(snapshot) => {
-                if let Some(event) = snapshot_events(&snapshot).into_iter().find(&mut predicate) {
-                    return event;
+                for event in snapshot_events(&snapshot) {
+                    seen.push(format!("{event:?}"));
+                    if predicate(&event) {
+                        return event;
+                    }
                 }
             }
             DaemonMessage::Subscription { .. }
@@ -175,6 +203,7 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         .slave
         .spawn_command(command)
         .expect("spawn real pig-tui");
+    drop(pair.slave);
     let mut tui = TuiGuard { child };
     let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
     let mut writer = pair.master.take_writer().expect("take PTY writer");
@@ -193,9 +222,13 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         }
     });
 
-    let configured = until_event(&observer, |event| {
-        matches!(event, Event::SessionConfigured { .. })
-    })
+    let configured = until_event(
+        "SessionConfigured",
+        &observer,
+        &mut tui,
+        &output,
+        |event| matches!(event, Event::SessionConfigured { .. }),
+    )
     .await;
     let session_id = match configured {
         Event::SessionConfigured { session_id, .. } => session_id,
@@ -227,9 +260,13 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
     }
     writer.write_all(b"SCENARIO_Q\r").unwrap();
     writer.flush().unwrap();
-    let requested = until_event(&observer, |event| {
-        matches!(event, Event::QuestionRequested { .. })
-    })
+    let requested = until_event(
+        "QuestionRequested",
+        &observer,
+        &mut tui,
+        &output,
+        |event| matches!(event, Event::QuestionRequested { .. }),
+    )
     .await;
     let request_id = match requested {
         Event::QuestionRequested { request_id, .. } => request_id,
@@ -244,7 +281,7 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         .write_all(format!("/answer {request_id} Option A | Yes\r").as_bytes())
         .unwrap();
     writer.flush().unwrap();
-    until_event(&observer, |event| {
+    until_event("QuestionResolved", &observer, &mut tui, &output, |event| {
         matches!(
             event,
             Event::QuestionResolved { request_id: resolved, .. } if resolved == &request_id
