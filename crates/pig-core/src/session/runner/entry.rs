@@ -67,6 +67,8 @@ pub(super) struct SessionEntry {
     pub(super) state: crate::task::SessionToolState,
     /// Workspace root (usable while the Session is inside a turn future)
     pub(super) cwd: PathBuf,
+    /// Optional remote device ID hosting this session.
+    pub(super) remote_device_id: Option<String>,
     /// Effective layered runtime config for this workspace (trusted project
     /// layer included): one source for model resolution, provider expansion
     /// and endpoint normalization. Shared with the Session through an `Arc`,

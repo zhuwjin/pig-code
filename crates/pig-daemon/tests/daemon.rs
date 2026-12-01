@@ -208,6 +208,7 @@ fn new_session(cwd: &Path) -> Op {
         plan_enabled: Some(false),
         bot_id: None,
         global: false,
+        remote_device_id: None,
     }
 }
 

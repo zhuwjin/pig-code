@@ -301,6 +301,9 @@ pub struct WorkspaceMeta {
     /// is created in that workspace
     #[serde(default)]
     pub hidden: bool,
+    /// Optional remote device ID hosting this workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device_id: Option<String>,
 }
 
 /// Session list metadata (persisted in the store.sqlite sessions table)
@@ -339,6 +342,9 @@ pub struct SessionMeta {
     /// any workspace directory.
     #[serde(default)]
     pub global: bool,
+    /// Optional remote device ID executing this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device_id: Option<String>,
 }
 
 /// Todo item of the TodoList tool: session-level state, wholly replaced on write.

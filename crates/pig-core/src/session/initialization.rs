@@ -16,6 +16,7 @@ struct SessionFrozen {
 }
 
 impl SessionFrozen {
+    #[allow(clippy::too_many_arguments)]
     fn capture(
         session_id: &str,
         cwd: &Path,
@@ -24,6 +25,7 @@ impl SessionFrozen {
         runtime: Option<&crate::config::RuntimeConfig>,
         bot: Option<&pig_protocol::BotProfile>,
         global: bool,
+        env: &crate::task::ExecutionEnvironment,
     ) -> Self {
         let app_config = runtime.map(|runtime| runtime.config());
         let trust = runtime
@@ -34,7 +36,7 @@ impl SessionFrozen {
             crate::plugins::skills_section_with_trust(
                 cwd,
                 plugins,
-                !global && trust.admits(cwd),
+                !global && env.is_local() && trust.admits(cwd),
             )
         } else {
             String::new()
@@ -42,7 +44,7 @@ impl SessionFrozen {
         let agents_prompt = if global {
             String::new()
         } else {
-            prompt::agents_md(data_dir, cwd)
+            prompt::agents_md_with_env(env, data_dir, cwd)
         };
         let bot_id = bot.map(|b| b.bot_id.as_str());
         let workspace_cwd = (!global).then_some(cwd);
@@ -103,6 +105,7 @@ struct SessionParts {
     session_start_source: &'static str,
     bot: Option<pig_protocol::BotProfile>,
     global: bool,
+    env: crate::task::ExecutionEnvironment,
 }
 
 fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
@@ -126,7 +129,8 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         memory_rw_roots,
     )
     .with_notification_store(parts.store.clone(), HashMap::new())
-    .with_data_dir(parts.data_dir.clone());
+    .with_data_dir(parts.data_dir.clone())
+    .with_environment(parts.env.clone());
     {
         let mut known = state
             .known_agents_md
@@ -136,25 +140,37 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
             known.insert(path);
         }
     }
-    let session = Session {
-        delivery_receipts: state.delivery_receipts.clone(),
-        state,
-        permission_rules: Arc::new(Mutex::new(load_permissions(
-            &parts.cwd,
-            &parts.data_dir,
-            &trust,
-        ))),
-        git_snapshot: if parts.global {
-            None
-        } else {
-            prompt::git_snapshot(&parts.cwd)
-        },
-        hooks: crate::hooks::HookSet::load_with_plugins(
+    let git_snapshot = if parts.global {
+        None
+    } else {
+        prompt::git_snapshot_with_env(&parts.env, &parts.cwd)
+    };
+    let hooks = if parts.env.is_local() {
+        crate::hooks::HookSet::load_with_plugins(
             &parts.cwd,
             app_config,
             &plugin_tools.registry(),
             &trust,
-        ),
+        )
+    } else {
+        crate::hooks::HookSet::load_with_plugins(
+            &parts.data_dir,
+            app_config,
+            &plugin_tools.registry(),
+            &trust,
+        )
+    };
+    let permission_rules = if parts.env.is_local() {
+        load_permissions(&parts.cwd, &parts.data_dir, &trust)
+    } else {
+        load_permissions(&parts.data_dir, &parts.data_dir, &trust)
+    };
+    let session = Session {
+        delivery_receipts: state.delivery_receipts.clone(),
+        state,
+        permission_rules: Arc::new(Mutex::new(permission_rules)),
+        git_snapshot,
+        hooks,
         agent: Agent {
             id: parts.id,
             run: None,
@@ -243,6 +259,33 @@ impl Session {
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
     ) -> Result<Self, CoreError> {
+        Self::create_with_env(
+            meta,
+            pending,
+            pending_questions,
+            store,
+            sessions_dir,
+            data_dir,
+            task_notify,
+            plugins,
+            runtime,
+            crate::task::ExecutionEnvironment::local(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_with_env(
+        meta: SessionMeta,
+        pending: PendingApprovals,
+        pending_questions: PendingQuestions,
+        store: Arc<Mutex<Store>>,
+        sessions_dir: &Path,
+        data_dir: PathBuf,
+        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        plugins: &crate::plugins::SharedPluginRegistry,
+        runtime: Option<Arc<crate::config::RuntimeConfig>>,
+        env: crate::task::ExecutionEnvironment,
+    ) -> Result<Self, CoreError> {
         let rollout = Rollout::create(sessions_dir, &meta)?;
         let bot = meta
             .bot_id
@@ -256,6 +299,7 @@ impl Session {
             runtime.as_deref(),
             bot.as_ref(),
             meta.global,
+            &env,
         );
         Ok(assemble_session(
             SessionParts {
@@ -275,6 +319,7 @@ impl Session {
                 session_start_source: "startup",
                 bot,
                 global: meta.global,
+                env,
             },
             frozen,
         ))
@@ -295,6 +340,33 @@ impl Session {
         task_notify: async_channel::Sender<crate::task::TaskChange>,
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
+    ) -> Result<(Self, Vec<RolloutRecord>), CoreError> {
+        Self::load_with_env(
+            id,
+            sessions_dir,
+            pending,
+            pending_questions,
+            store,
+            data_dir,
+            task_notify,
+            plugins,
+            runtime,
+            crate::task::ExecutionEnvironment::local(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_with_env(
+        id: &str,
+        sessions_dir: &Path,
+        pending: PendingApprovals,
+        pending_questions: PendingQuestions,
+        store: Arc<Mutex<Store>>,
+        data_dir: PathBuf,
+        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        plugins: &crate::plugins::SharedPluginRegistry,
+        runtime: Option<Arc<crate::config::RuntimeConfig>>,
+        env: crate::task::ExecutionEnvironment,
     ) -> Result<(Self, Vec<RolloutRecord>), CoreError> {
         let mut records = Rollout::load(&sessions_dir.join(format!("{id}.jsonl")))?;
         let Some(RolloutRecord::Meta { cwd, .. }) = records.first() else {
@@ -340,6 +412,7 @@ impl Session {
             runtime.as_deref(),
             bot.as_ref(),
             global,
+            &env,
         );
         let selection = session_meta.as_ref().and_then(|meta| {
             Some(ModelSelection {
@@ -482,6 +555,7 @@ impl Session {
                 session_start_source: "resume",
                 bot,
                 global,
+                env,
             },
             frozen,
         );
@@ -541,12 +615,14 @@ impl Session {
         &mut self,
         new_cwd: Option<PathBuf>,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
+        env: crate::task::ExecutionEnvironment,
     ) {
         let global = new_cwd.is_none();
         let effective_cwd = new_cwd.unwrap_or_default();
         self.agent.cwd = effective_cwd.clone();
         self.global = global;
         self.runtime = runtime;
+        self.state.env = env.clone();
         let frozen = SessionFrozen::capture(
             &self.agent.id,
             &effective_cwd,
@@ -555,6 +631,7 @@ impl Session {
             self.runtime.as_deref(),
             self.bot.as_ref(),
             global,
+            &env,
         );
         self.trust = frozen.trust;
         self.skills_prompt = frozen.skills_prompt;
@@ -565,11 +642,15 @@ impl Session {
         self.git_snapshot = if global {
             None
         } else {
-            prompt::git_snapshot(&effective_cwd)
+            prompt::git_snapshot_with_env(&env, &effective_cwd)
         };
         let app_config = self.runtime.as_ref().map(|r| r.config());
         self.hooks = crate::hooks::HookSet::load_with_plugins(
-            &effective_cwd,
+            if env.is_local() {
+                &effective_cwd
+            } else {
+                &self.data_dir
+            },
             app_config,
             &self.plugin_tools.registry(),
             &self.trust,
@@ -577,8 +658,15 @@ impl Session {
         *self
             .permission_rules
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            load_permissions(&effective_cwd, &self.data_dir, &self.trust);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = load_permissions(
+            if env.is_local() {
+                &effective_cwd
+            } else {
+                &self.data_dir
+            },
+            &self.data_dir,
+            &self.trust,
+        );
         self.state.extra_rw_roots = frozen.memory_rw_roots;
         self.mcp = None;
         self.prompt_text = None;

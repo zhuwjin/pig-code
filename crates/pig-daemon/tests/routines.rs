@@ -105,6 +105,7 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
                         plan_enabled: false,
                         bot_id: Some("pig-coder".to_string()),
                         global: true,
+                        remote_device_id: None,
                     });
                 }
                 Op::SendMessage { session_id, .. } => {
@@ -191,6 +192,7 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
                         plan_enabled: false,
                         bot_id: None,
                         global: false,
+                        remote_device_id: None,
                     });
                 }
                 Op::SendMessage { session_id, .. } => {

@@ -103,6 +103,9 @@ pub enum Op {
         /// True to create a global (non-project) session without workspace binding.
         #[serde(default)]
         global: bool,
+        /// Optional remote device ID (SSH / WSL / Docker) executing this session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     ListBots,
     UpsertBot {
@@ -116,6 +119,8 @@ pub enum Op {
     BindSessionWorkspace {
         session_id: String,
         cwd: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     OpenSession {
         session_id: String,
@@ -131,16 +136,22 @@ pub enum Op {
     ListWorkspaces,
     AddWorkspace {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Remove the workspace from the sidebar: mark it hidden, keeping the entry and
     /// session data; automatically restored when a new session is created in that workspace
     RemoveWorkspace {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Rename the workspace display name; alias None restores the default directory name
     RenameWorkspace {
         path: PathBuf,
         alias: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     UpdateSessionMeta {
         session_id: String,
@@ -271,25 +282,35 @@ pub enum Op {
         /// yet; None = the session's/default directory)
         #[serde(default)]
         cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Sessionless: query a directory's git info (the hero branch selector)
     GitInfo {
         cwd: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     CheckoutBranch {
         cwd: PathBuf,
         branch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Sessionless: the workspace's git change list (unstaged + staged, with
     /// untracked line counts)
     GitStatus {
         cwd: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Sessionless: one file's raw git diff (staged=false unstaged / true staged)
     GitDiff {
         cwd: PathBuf,
         path: String,
         staged: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     /// Cancel one pending message by id (works on both lanes: the future-turn
     /// queue and the steer mailbox of the running turn)

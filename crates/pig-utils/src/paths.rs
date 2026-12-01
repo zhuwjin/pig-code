@@ -54,6 +54,72 @@ pub fn normalize_workspace_path(path: &Path) -> PathBuf {
     out
 }
 
+/// Normalize a workspace path on a remote host without touching the local OS
+/// working directory or converting POSIX `/` separators into Windows `\`.
+pub fn normalize_remote_workspace_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PathBuf::from("/");
+    }
+    // Windows drive-letter remote path (e.g. `C:\work` or `C:/work`)
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = &trimmed[..2];
+        let rest = &trimmed[2..];
+        let mut stack: Vec<&str> = Vec::new();
+        for seg in rest.split(['/', '\\']) {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    stack.pop();
+                }
+                other => stack.push(other),
+            }
+        }
+        return if stack.is_empty() {
+            PathBuf::from(format!("{drive}\\"))
+        } else {
+            PathBuf::from(format!("{drive}\\{}", stack.join("\\")))
+        };
+    }
+
+    let is_abs = trimmed.starts_with('/');
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if !stack.is_empty() {
+                    stack.pop();
+                }
+            }
+            other => stack.push(other),
+        }
+    }
+    if is_abs {
+        if stack.is_empty() {
+            PathBuf::from("/")
+        } else {
+            PathBuf::from(format!("/{}", stack.join("/")))
+        }
+    } else if stack.is_empty() {
+        PathBuf::from(".")
+    } else {
+        PathBuf::from(stack.join("/"))
+    }
+}
+
+/// Normalize either a local or remote workspace path depending on whether
+/// `remote_device_id` is set.
+pub fn normalize_workspace_path_for(path: &Path, remote_device_id: Option<&str>) -> PathBuf {
+    if remote_device_id.is_some_and(|id| !id.trim().is_empty()) {
+        normalize_remote_workspace_path(path)
+    } else {
+        normalize_workspace_path(path)
+    }
+}
+
 fn expand_tilde(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if text == "~" {
@@ -144,6 +210,31 @@ mod tests {
         assert_eq!(
             default_data_dir(),
             home_dir().unwrap_or_default().join(".pigcode")
+        );
+    }
+
+    #[test]
+    fn remote_workspace_paths_preserve_posix_and_windows_semantics() {
+        assert_eq!(
+            normalize_remote_workspace_path(Path::new("/home/jin/project/")),
+            PathBuf::from("/home/jin/project")
+        );
+        assert_eq!(
+            normalize_remote_workspace_path(Path::new("/home/jin//a/./b/../c/")),
+            PathBuf::from("/home/jin/a/c")
+        );
+        assert_eq!(
+            normalize_remote_workspace_path(Path::new("/")),
+            PathBuf::from("/")
+        );
+        assert_eq!(
+            normalize_remote_workspace_path(Path::new("C:/work/./app/")),
+            PathBuf::from(r"C:\work\app")
+        );
+        // Remote normalization must not prepend the local host's working directory on Windows.
+        assert_eq!(
+            normalize_workspace_path_for(Path::new("/home/jin/project"), Some("rdev-1")),
+            PathBuf::from("/home/jin/project")
         );
     }
 }

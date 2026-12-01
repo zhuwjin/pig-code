@@ -48,7 +48,7 @@ async fn git_status_lists_unstaged_staged_and_untracked() {
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), cwd.clone(), data_dir);
     agent
         .ops
-        .send(Op::GitStatus { cwd: cwd.clone() })
+        .send(Op::GitStatus { cwd: cwd.clone(), remote_device_id: None })
         .await
         .unwrap();
     let collected = recv_until(&agent.events, Duration::from_secs(5), |e| {
@@ -90,6 +90,7 @@ async fn git_status_lists_unstaged_staged_and_untracked() {
             cwd: cwd.clone(),
             path: "a.txt".to_string(),
             staged: false,
+            remote_device_id: None,
         })
         .await
         .unwrap();
@@ -114,6 +115,7 @@ async fn git_status_lists_unstaged_staged_and_untracked() {
             cwd: cwd.clone(),
             path: "c.txt".to_string(),
             staged: false,
+            remote_device_id: None,
         })
         .await
         .unwrap();
@@ -144,7 +146,7 @@ async fn git_status_non_repo_reports_not_git() {
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), cwd.clone(), data_dir);
     agent
         .ops
-        .send(Op::GitStatus { cwd: cwd.clone() })
+        .send(Op::GitStatus { cwd: cwd.clone(), remote_device_id: None })
         .await
         .unwrap();
     let collected = recv_until(&agent.events, Duration::from_secs(5), |e| {

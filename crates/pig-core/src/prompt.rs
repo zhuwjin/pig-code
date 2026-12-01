@@ -941,26 +941,70 @@ pub(crate) fn today() -> String {
 /// Git snapshot (branch + dirty) at session start. Computed once: the env block is rebuilt
 /// every turn, and a live dirty flag would flip the system prompt prefix cache in and out of
 /// validity with the first edit/commit.
+#[allow(dead_code)]
 pub fn git_snapshot(cwd: &Path) -> Option<String> {
-    let branch = std::process::Command::new("git")
-        .no_console()
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
-        .output()
+    git_snapshot_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+}
+
+/// Environment-aware git snapshot (branch + dirty) for local and remote sessions.
+pub fn git_snapshot_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+) -> Option<String> {
+    let hooks_null = match env.capabilities().path_style {
+        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+    };
+    let git_env = [
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_PAGER", "cat"),
+    ];
+    let timeout = std::time::Duration::from_secs(10);
+    let branch_out = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &[
+                "-c",
+                hooks_null,
+                "-c",
+                "core.fsmonitor=false",
+                "rev-parse",
+                "--abbrev-ref",
+                "HEAD",
+            ],
+            &git_env,
+            timeout,
+        )
         .ok()?;
-    if !branch.status.success() {
+    if !branch_out.success() {
         return None;
     }
-    let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+    let branch = String::from_utf8_lossy(&branch_out.stdout)
+        .trim()
+        .to_string();
     if branch.is_empty() {
         return None;
     }
-    let dirty = std::process::Command::new("git")
-        .no_console()
-        .args(["status", "--porcelain"])
-        .current_dir(cwd)
-        .output()
-        .map(|out| !out.stdout.is_empty())
+    let dirty = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &[
+                "-c",
+                hooks_null,
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain",
+            ],
+            &git_env,
+            timeout,
+        )
+        .map(|out| out.success() && !out.stdout.is_empty())
         .unwrap_or(false);
     Some(format!(
         "{branch}{}",

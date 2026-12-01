@@ -658,6 +658,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         }
     }
 

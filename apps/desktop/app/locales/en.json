@@ -736,6 +736,7 @@
     "select_workspace": "Select workspace",
     "search_workspace": "Search workspaces",
     "open_folder": "Open folder",
+    "open_remote_folder": "Open folder on {device}",
     "no_workspace": "Work without a workspace",
     "global_session": "Global (no workspace)",
     "no_matching_workspaces": "No matching workspaces",
@@ -1027,6 +1028,8 @@
   },
   "directory_picker": {
     "title": "Select folder",
+    "target_env": "Device",
+    "local": "This computer",
     "up": "Parent folder",
     "path_placeholder": "Enter folder path...",
     "go": "Go",

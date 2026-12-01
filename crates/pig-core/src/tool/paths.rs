@@ -1,17 +1,50 @@
 use super::*;
 
+pub(crate) fn is_posix_style_path(path: &Path) -> bool {
+    path.to_string_lossy().starts_with('/')
+}
+
+pub(crate) fn join_style_path(base: &Path, child: &str) -> PathBuf {
+    if is_posix_style_path(base) {
+        let child_norm = child.replace('\\', "/");
+        if child_norm.starts_with('/') {
+            return PathBuf::from(child_norm);
+        }
+        let base_str = base.to_string_lossy().replace('\\', "/");
+        let base_trimmed = base_str.trim_end_matches('/');
+        let child_trimmed = child_norm.trim_start_matches('/');
+        if base_trimmed.is_empty() {
+            PathBuf::from(format!("/{child_trimmed}"))
+        } else if child_trimmed.is_empty() {
+            PathBuf::from(base_trimmed)
+        } else {
+            PathBuf::from(format!("{base_trimmed}/{child_trimmed}"))
+        }
+    } else {
+        let raw = Path::new(child);
+        if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            base.join(raw)
+        }
+    }
+}
+
+fn join_style_name(parent: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    if is_posix_style_path(parent) {
+        join_style_path(parent, &name.to_string_lossy())
+    } else {
+        parent.join(name)
+    }
+}
+
 fn resolve_core_with_fs(
     fs: &dyn crate::task::ExecutorFileSystem,
     cwd: &Path,
     path: &str,
     create_parents: bool,
 ) -> Result<PathBuf, BoundFailure> {
-    let raw = Path::new(path);
-    let full = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else {
-        cwd.join(raw)
-    };
+    let full = join_style_path(cwd, path);
     let cwd_canonical = fs.canonicalize(cwd).map_err(|e| {
         BoundFailure::Other(format!("Invalid working directory {}: {e}", cwd.display()))
     })?;
@@ -35,13 +68,13 @@ fn resolve_core_with_fs(
             .file_name()
             .ok_or_else(|| BoundFailure::Other(format!("Invalid path: {path}")))?;
         return Err(BoundFailure::ParentOutside {
-            resolved: parent_canonical.join(file_name),
+            resolved: join_style_name(&parent_canonical, file_name),
         });
     }
     let file_name = full
         .file_name()
         .ok_or_else(|| BoundFailure::Other(format!("Invalid path: {path}")))?;
-    let resolved = parent_canonical.join(file_name);
+    let resolved = join_style_name(&parent_canonical, file_name);
     let is_symlink = fs
         .symlink_metadata(&resolved)
         .map(|m| m.is_symlink)
@@ -156,7 +189,7 @@ pub(crate) fn canonical_read_target_for_gate_with_fs(
     fs.canonicalize(path).unwrap_or_else(|_| {
         path.parent()
             .and_then(|parent| fs.canonicalize(parent).ok())
-            .and_then(|parent| path.file_name().map(|name| parent.join(name)))
+            .and_then(|parent| path.file_name().map(|name| join_style_name(&parent, name)))
             .unwrap_or_else(|| path.to_path_buf())
     })
 }
@@ -342,6 +375,9 @@ pub fn lexical_normalize_public(path: &Path) -> PathBuf {
 
 /// Lexical normalization (drop `.`, pop one level for `..`; no symlink resolution, no filesystem access)
 fn lexical_normalize(path: &Path) -> PathBuf {
+    if is_posix_style_path(path) {
+        return pig_utils::paths::normalize_remote_workspace_path(path);
+    }
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -503,12 +539,7 @@ fn check_single_path_outside(
                 return None;
             }
             let cwd_can = fs.canonicalize(cwd).ok()?;
-            let raw = Path::new(path);
-            let full = if raw.is_absolute() {
-                raw.to_path_buf()
-            } else {
-                cwd_can.join(raw)
-            };
+            let full = join_style_path(&cwd_can, path);
             let full = lexical_normalize(&full);
             (!full.starts_with(&cwd_can)).then_some(full)
         }

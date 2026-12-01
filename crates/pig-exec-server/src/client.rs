@@ -13,8 +13,8 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use pig_core::task::{
     CapturedOutput, EnvCapabilities, EnvironmentKind, ExecutionEnvironment, ExecutorFileSystem,
-    ForegroundOutcome, FsDirEntry, FsMetadata, ProcessBackgroundRequest, ProcessRunRequest,
-    ProcessService, SandboxProfile, SessionToolState,
+    ForegroundOutcome, FsDirEntry, FsMetadata, PathStyle, ProcessBackgroundRequest,
+    ProcessRunRequest, ProcessService, SandboxProfile, SessionToolState,
 };
 use serde_json::{Value, json};
 
@@ -203,6 +203,16 @@ impl ExecServerClient {
         &self.inner.label
     }
 
+    /// Returns true while the underlying transport child process has not exited.
+    pub fn is_alive(&self) -> bool {
+        self.inner
+            .child
+            .lock()
+            .ok()
+            .and_then(|mut child| child.try_wait().ok())
+            .is_some_and(|status| status.is_none())
+    }
+
     /// Wrap this connected client into a unified [`ExecutionEnvironment`].
     pub fn into_environment(self) -> ExecutionEnvironment {
         let kind = EnvironmentKind::ExecServer {
@@ -220,6 +230,10 @@ impl ExecServerClient {
             Duration::from_secs(5),
         )?;
         Ok(val.get("cancelled").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    fn wire_path(&self, path: &Path) -> String {
+        format_wire_path(path, self.inner.capabilities.path_style)
     }
 
     fn call_sync(&self, method: &str, params: Value, timeout: Duration) -> io::Result<Value> {
@@ -288,7 +302,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn read_bytes_bounded(&self, path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
         let val = self.call_sync(
             "fs.read_bytes_bounded",
-            json!({ "path": path.display().to_string(), "max_bytes": max_bytes }),
+            json!({ "path": self.wire_path(path), "max_bytes": max_bytes }),
             self.inner.default_timeout,
         )?;
         let b64 = val
@@ -301,7 +315,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn read_all(&self, path: &Path) -> io::Result<Vec<u8>> {
         let val = self.call_sync(
             "fs.read_all",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         let b64 = val
@@ -314,7 +328,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.call_sync(
             "fs.write_atomic",
-            json!({ "path": path.display().to_string(), "data_b64": b64_encode(bytes) }),
+            json!({ "path": self.wire_path(path), "data_b64": b64_encode(bytes) }),
             self.inner.default_timeout,
         )?;
         Ok(())
@@ -323,7 +337,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn metadata(&self, path: &Path) -> io::Result<FsMetadata> {
         let val = self.call_sync(
             "fs.metadata",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         let wire: WireFsMetadata = serde_json::from_value(val)
@@ -334,7 +348,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn symlink_metadata(&self, path: &Path) -> io::Result<FsMetadata> {
         let val = self.call_sync(
             "fs.symlink_metadata",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         let wire: WireFsMetadata = serde_json::from_value(val)
@@ -345,7 +359,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let val = self.call_sync(
             "fs.canonicalize",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         let resolved = val
@@ -358,7 +372,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         self.call_sync(
             "fs.create_dir_all",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         Ok(())
@@ -367,7 +381,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         self.call_sync(
             "fs.remove_file",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         Ok(())
@@ -376,7 +390,7 @@ impl ExecutorFileSystem for ExecServerClient {
     fn read_dir(&self, path: &Path) -> io::Result<Vec<FsDirEntry>> {
         let val = self.call_sync(
             "fs.read_dir",
-            json!({ "path": path.display().to_string() }),
+            json!({ "path": self.wire_path(path) }),
             self.inner.default_timeout,
         )?;
         let entries_val = val
@@ -403,8 +417,8 @@ impl ProcessService for ExecServerClient {
                 SandboxProfile::WorkspaceWrite => "workspace_write",
             };
             let params = RunForegroundParams {
-                workspace: request.workspace.display().to_string(),
-                workdir: request.workdir.display().to_string(),
+                workspace: client.wire_path(&request.workspace),
+                workdir: client.wire_path(&request.workdir),
                 command: request.command,
                 timeout_ms: request.timeout.as_millis().min(u64::MAX as u128) as u64,
                 sandbox_profile: profile.to_string(),
@@ -500,7 +514,7 @@ impl ProcessService for ExecServerClient {
         timeout: Duration,
     ) -> io::Result<CapturedOutput> {
         let params = RunCapturedParams {
-            workdir: workdir.display().to_string(),
+            workdir: self.wire_path(workdir),
             program: program.to_string(),
             args: args.iter().map(|s| (*s).to_string()).collect(),
             env_vars: env_vars
@@ -523,5 +537,31 @@ impl ProcessService for ExecServerClient {
             stderr: b64_decode(&wire.stderr_b64)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
         })
+    }
+}
+
+fn format_wire_path(path: &Path, style: PathStyle) -> String {
+    let raw = path.display().to_string();
+    match style {
+        PathStyle::Posix => raw.replace('\\', "/"),
+        PathStyle::Windows => raw,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_path_converts_windows_separators_for_posix_remotes() {
+        let joined = Path::new("/home/jin/pig-code").join("README.md");
+        assert_eq!(
+            format_wire_path(&joined, PathStyle::Posix),
+            "/home/jin/pig-code/README.md"
+        );
+        assert_eq!(
+            format_wire_path(Path::new(r"C:\work\app"), PathStyle::Windows),
+            r"C:\work\app"
+        );
     }
 }

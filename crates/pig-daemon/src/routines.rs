@@ -570,6 +570,7 @@ impl RoutineManager {
                 plan_enabled: Some(false),
                 bot_id: routine.bot_id.clone(),
                 global,
+                remote_device_id: None,
             })
             .await
             .map_err(|error| error.to_string())?;

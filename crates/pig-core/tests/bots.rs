@@ -25,6 +25,7 @@ async fn create_bot_session(
             plan_enabled: Some(false),
             bot_id: bot_id.map(str::to_string),
             global,
+            remote_device_id: None,
         })
         .await
         .expect("send NewSession");
@@ -393,6 +394,7 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         .send(Op::BindSessionWorkspace {
             session_id: sid.clone(),
             cwd: Some(ws.clone()),
+            remote_device_id: None,
         })
         .await
         .expect("bind workspace");

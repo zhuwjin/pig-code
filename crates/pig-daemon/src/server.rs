@@ -444,6 +444,7 @@ impl SharedState {
             plan_enabled,
             bot_id,
             global,
+            remote_device_id,
             ..
         } = event
         {
@@ -460,6 +461,7 @@ impl SharedState {
                 plan_enabled: *plan_enabled,
                 bot_id: bot_id.clone(),
                 global: *global,
+                remote_device_id: remote_device_id.clone(),
             };
             let overlay = self.sessions.entry(session_id.to_string()).or_default();
             // Core emits QueueChanged and SteerChanged right before SessionConfigured
@@ -871,6 +873,7 @@ pub async fn serve_with_ready(
     let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
     let remote_devices =
         crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
+    let _ = agent.set_environment_resolver(Arc::new(remote_devices.clone()));
     let rpc_ctx = crate::rpc::RpcContext {
         data_dir: config.data_dir.clone(),
         cwd: config.cwd.clone(),
@@ -1210,20 +1213,35 @@ fn is_placeholder_cwd(path: &Path) -> bool {
 
 fn normalize_default_cwd(op: &mut Op, default_cwd: &Path) {
     match op {
-        Op::NewSession { cwd, global, .. } => {
-            if !*global && is_placeholder_cwd(cwd) {
+        Op::NewSession {
+            cwd,
+            global,
+            remote_device_id,
+            ..
+        } => {
+            if !*global && remote_device_id.is_none() && is_placeholder_cwd(cwd) {
                 *cwd = default_cwd.to_path_buf();
             }
         }
-        Op::GitStatus { cwd } | Op::GitDiff { cwd, .. } => {
-            if is_placeholder_cwd(cwd) {
+        Op::GitStatus {
+            cwd,
+            remote_device_id,
+        }
+        | Op::GitDiff {
+            cwd,
+            remote_device_id,
+            ..
+        } => {
+            if remote_device_id.is_none() && is_placeholder_cwd(cwd) {
                 *cwd = default_cwd.to_path_buf();
             }
         }
         Op::SearchFiles {
-            cwd: Some(cwd), ..
+            cwd: Some(cwd),
+            remote_device_id,
+            ..
         } => {
-            if is_placeholder_cwd(Path::new(cwd.trim())) {
+            if remote_device_id.is_none() && is_placeholder_cwd(Path::new(cwd.trim())) {
                 *cwd = default_cwd.display().to_string();
             }
         }
@@ -1268,6 +1286,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         }
     }
 
@@ -1417,6 +1436,7 @@ mod tests {
             plan_enabled: None,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         });
         // Even if s-old configures before s-new, s-old stays loading until SessionReplayComplete.
         assert!(state.publish_envelope(&envelope(1, configured("s-old"))).is_none());

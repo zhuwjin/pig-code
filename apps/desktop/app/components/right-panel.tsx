@@ -92,6 +92,7 @@ function ChangesContent(props: UiContext) {
   const { store, themeStore } = props;
   effect(() => {
     store.cwd();
+    store.remoteDeviceId();
     store.closeGitDiff();
     store.refreshGitStatus();
   });
@@ -158,7 +159,11 @@ function FileContent(props: UiContext & { request: Extract<RightPanelRequest, { 
   effect(() => {
     props.request.key;
     let cancelled = false;
-    void props.store.readFile(props.request.path, props.request.cwd).then((result) => {
+    void props.store.readFile(
+      props.request.path,
+      props.request.cwd,
+      props.request.remoteDeviceId ?? props.store.remoteDeviceId(),
+    ).then((result) => {
       if (cancelled) return;
       content.set(result.content);
       truncated.set(result.truncated);

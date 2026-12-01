@@ -1064,6 +1064,7 @@ mod tests {
             .dispatcher(),
             state: state.clone(),
             cwd: std::path::PathBuf::new(),
+            remote_device_id: None,
             runtime: None,
             cancel: None,
             active_claim: None,

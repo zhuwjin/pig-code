@@ -33,18 +33,27 @@ async fn workspaces_add_list_remove() {
 
     agent
         .ops
-        .send(Op::AddWorkspace { path: p1.clone() })
+        .send(Op::AddWorkspace {
+            path: p1.clone(),
+            remote_device_id: None,
+        })
         .await
         .unwrap();
     agent
         .ops
-        .send(Op::AddWorkspace { path: p2.clone() })
+        .send(Op::AddWorkspace {
+            path: p2.clone(),
+            remote_device_id: None,
+        })
         .await
         .unwrap();
     // Duplicate add is idempotent
     agent
         .ops
-        .send(Op::AddWorkspace { path: p1.clone() })
+        .send(Op::AddWorkspace {
+            path: p1.clone(),
+            remote_device_id: None,
+        })
         .await
         .unwrap();
 
@@ -73,13 +82,17 @@ async fn workspaces_add_list_remove() {
     // Remove an existing path + a nonexistent one (must not blow up): remove = mark hidden, entry kept
     agent
         .ops
-        .send(Op::RemoveWorkspace { path: p1.clone() })
+        .send(Op::RemoveWorkspace {
+            path: p1.clone(),
+            remote_device_id: None,
+        })
         .await
         .unwrap();
     agent
         .ops
         .send(Op::RemoveWorkspace {
             path: cwd.join("nonexistent"),
+            remote_device_id: None,
         })
         .await
         .unwrap();
@@ -126,7 +139,10 @@ async fn workspaces_add_list_remove() {
     // Create a session under a hidden workspace -> visibility auto-restored
     agent
         .ops
-        .send(Op::RemoveWorkspace { path: cwd.clone() })
+        .send(Op::RemoveWorkspace {
+            path: cwd.clone(),
+            remote_device_id: None,
+        })
         .await
         .unwrap();
     let _sid2 = new_session(&agent, cwd.clone()).await;
@@ -141,6 +157,74 @@ async fn workspaces_add_list_remove() {
     assert!(
         collected.last().is_some(),
         "creating a session in a hidden workspace should restore visibility"
+    );
+
+    // Remote workspaces can share the same path spelling as a local workspace without colliding,
+    // and sessions bound to a remote_device_id resolve through the registered EnvironmentResolver.
+    let resolved_ids = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    struct StubResolver(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+    impl pig_core::task::EnvironmentResolver for StubResolver {
+        fn resolve(
+            &self,
+            remote_device_id: &str,
+        ) -> Result<pig_core::task::ExecutionEnvironment, String> {
+            self.0.lock().unwrap().push(remote_device_id.to_string());
+            Ok(pig_core::task::ExecutionEnvironment::local())
+        }
+    }
+    agent
+        .set_environment_resolver(std::sync::Arc::new(StubResolver(resolved_ids.clone())))
+        .expect("register environment resolver");
+
+    let remote_path = std::path::PathBuf::from("/home/jin/remote-app");
+    agent
+        .ops
+        .send(Op::AddWorkspace {
+            path: remote_path.clone(),
+            remote_device_id: Some("rdev-ssh-1".to_string()),
+        })
+        .await
+        .unwrap();
+    let collected = recv_until(&events, Duration::from_secs(5), |e| {
+        matches!(
+            e,
+            Event::WorkspaceList { workspaces }
+            if workspaces.iter().any(|w| w.path == remote_path && w.remote_device_id.as_deref() == Some("rdev-ssh-1"))
+        )
+    })
+    .await;
+    assert!(collected.last().is_some(), "remote workspace should appear in WorkspaceList");
+
+    agent
+        .ops
+        .send(Op::NewSession {
+            cwd: remote_path.clone(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: None,
+            plan_enabled: None,
+            bot_id: None,
+            global: false,
+            remote_device_id: Some("rdev-ssh-1".to_string()),
+        })
+        .await
+        .unwrap();
+    let configured = recv_until(&events, Duration::from_secs(5), |e| {
+        matches!(
+            e,
+            Event::SessionConfigured { cwd, remote_device_id, .. }
+            if *cwd == remote_path && remote_device_id.as_deref() == Some("rdev-ssh-1")
+        )
+    })
+    .await;
+    assert!(
+        configured.last().is_some(),
+        "remote session should emit SessionConfigured with preserved POSIX path and remote_device_id"
+    );
+    assert_eq!(
+        resolved_ids.lock().unwrap().as_slice(),
+        &["rdev-ssh-1".to_string()]
     );
 
     agent.shutdown();

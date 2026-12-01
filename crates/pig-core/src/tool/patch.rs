@@ -512,12 +512,17 @@ pub fn preview_patch_with_fs(
     for hunk in hunks {
         match hunk {
             PatchHunk::AddFile { path, content } => {
-                let change = per_edit_diff(cwd, &cwd.join(&path), "", &content);
+                let change = per_edit_diff(
+                    cwd,
+                    &super::paths::join_style_path(cwd, &path),
+                    "",
+                    &content,
+                );
                 parts.push(change.unified_diff);
             }
             PatchHunk::DeleteFile { path } => {
                 let full = super::paths::write_spelling(fs, cwd, &path)
-                    .unwrap_or_else(|| cwd.join(&path));
+                    .unwrap_or_else(|| super::paths::join_style_path(cwd, &path));
                 let before = fs
                     .read_all(&full)
                     .ok()
@@ -533,7 +538,7 @@ pub fn preview_patch_with_fs(
                 chunks,
             } => {
                 let full = super::paths::write_spelling(fs, cwd, &path)
-                    .unwrap_or_else(|| cwd.join(&path));
+                    .unwrap_or_else(|| super::paths::join_style_path(cwd, &path));
                 let before = fs
                     .read_all(&full)
                     .ok()
@@ -543,7 +548,7 @@ pub fn preview_patch_with_fs(
                 let after = apply_update_chunks(&path, &before, &chunks).unwrap_or_default();
                 let target = move_path
                     .as_deref()
-                    .map(|p| cwd.join(p))
+                    .map(|p| super::paths::join_style_path(cwd, p))
                     .unwrap_or(full);
                 let change = per_edit_diff(cwd, &target, &before, &after);
                 parts.push(change.unified_diff);
@@ -617,11 +622,7 @@ fn resolve_for_validation(
                 .canonicalize(ctx.cwd)
                 .map_err(|e| format!("Invalid working directory {}: {e}", ctx.cwd.display()))?;
             let raw = Path::new(path);
-            let joined = if raw.is_absolute() {
-                raw.to_path_buf()
-            } else {
-                cwd_can.join(raw)
-            };
+            let joined = super::paths::join_style_path(&cwd_can, path);
             let normalized = super::paths::lexical_normalize_public(&joined);
             let outside = !normalized.starts_with(&cwd_can);
             if outside && ctx.fs_grant != Some(FsAccess::Write) {

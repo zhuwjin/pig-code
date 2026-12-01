@@ -237,6 +237,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
                         plan_enabled: false,
                         bot_id,
                         global: false,
+                        remote_device_id: None,
                     });
                 }
                 Op::SendMessage { session_id, .. } => {

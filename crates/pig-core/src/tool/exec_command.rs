@@ -65,12 +65,7 @@ async fn resolve_workdir(
     let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(workspace.to_path_buf());
     };
-    let candidate = Path::new(raw);
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        workspace.join(candidate)
-    };
+    let joined = super::paths::join_style_path(workspace, raw);
     tokio::task::spawn_blocking(move || {
         let canonical = fs
             .canonicalize(&joined)

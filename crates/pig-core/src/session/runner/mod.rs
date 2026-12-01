@@ -42,6 +42,7 @@ pub(super) struct Manager {
     config: Option<AppConfig>,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     control_plane: crate::control_plane::ControlPlaneHandle,
+    environment_resolver: crate::task::EnvironmentResolverHandle,
     pending: PendingApprovals,
     pending_questions: PendingQuestions,
     store: std::sync::Arc<std::sync::Mutex<Store>>,
@@ -88,6 +89,7 @@ pub(super) fn emit(event_tx: &async_channel::Sender<Event>, event: Event) {
 }
 
 impl Manager {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         event_tx: &async_channel::Sender<Event>,
         op_rx: async_channel::Receiver<Op>,
@@ -96,6 +98,7 @@ impl Manager {
         data_dir: PathBuf,
         credentials: std::sync::Arc<crate::credentials::CredentialManager>,
         control_plane: crate::control_plane::ControlPlaneHandle,
+        environment_resolver: crate::task::EnvironmentResolverHandle,
     ) -> Self {
         let config_path = config_path.unwrap_or_else(config::default_path);
         // First launch: write the sensitive-file deny groups into the user's own
@@ -150,6 +153,7 @@ impl Manager {
             config,
             credentials,
             control_plane,
+            environment_resolver,
             pending,
             pending_questions,
             store,
@@ -226,6 +230,7 @@ impl Manager {
                 plan_enabled,
                 bot_id,
                 global,
+                remote_device_id,
             } => self.new_session(
                 event_tx,
                 cwd,
@@ -236,18 +241,31 @@ impl Manager {
                 plan_enabled,
                 bot_id,
                 global,
+                remote_device_id,
             ),
             Op::ListBots => self.list_bots(event_tx),
             Op::UpsertBot { bot } => self.upsert_bot(event_tx, bot),
             Op::DeleteBot { bot_id } => self.delete_bot(event_tx, bot_id),
-            Op::BindSessionWorkspace { session_id, cwd } => {
-                self.bind_session_workspace(event_tx, session_id, cwd)
-            }
+            Op::BindSessionWorkspace {
+                session_id,
+                cwd,
+                remote_device_id,
+            } => self.bind_session_workspace(event_tx, session_id, cwd, remote_device_id),
             Op::OpenSession { session_id } => self.open_session(event_tx, session_id),
             Op::ListWorkspaces => self.list_workspaces(event_tx),
-            Op::AddWorkspace { path } => self.add_workspace(event_tx, path),
-            Op::RemoveWorkspace { path } => self.remove_workspace(event_tx, path),
-            Op::RenameWorkspace { path, alias } => self.rename_workspace(event_tx, path, alias),
+            Op::AddWorkspace {
+                path,
+                remote_device_id,
+            } => self.add_workspace(event_tx, path, remote_device_id),
+            Op::RemoveWorkspace {
+                path,
+                remote_device_id,
+            } => self.remove_workspace(event_tx, path, remote_device_id),
+            Op::RenameWorkspace {
+                path,
+                alias,
+                remote_device_id,
+            } => self.rename_workspace(event_tx, path, alias, remote_device_id),
             Op::ListSessions => self.list_sessions(event_tx),
             Op::UpdateSessionMeta {
                 session_id,
@@ -310,10 +328,25 @@ impl Manager {
                 session_id,
                 disposition,
             } => self.resolve_held_queue(event_tx, session_id, disposition, turns),
-            Op::GitInfo { cwd } => self.git_info(event_tx, cwd),
-            Op::CheckoutBranch { cwd, branch } => self.checkout_branch(event_tx, cwd, branch),
-            Op::GitStatus { cwd } => self.git_status(event_tx, cwd),
-            Op::GitDiff { cwd, path, staged } => self.git_diff(event_tx, cwd, path, staged),
+            Op::GitInfo {
+                cwd,
+                remote_device_id,
+            } => self.git_info(event_tx, cwd, remote_device_id),
+            Op::CheckoutBranch {
+                cwd,
+                branch,
+                remote_device_id,
+            } => self.checkout_branch(event_tx, cwd, branch, remote_device_id),
+            Op::GitStatus {
+                cwd,
+                remote_device_id,
+            } => self.git_status(event_tx, cwd, remote_device_id),
+            Op::GitDiff {
+                cwd,
+                path,
+                staged,
+                remote_device_id,
+            } => self.git_diff(event_tx, cwd, path, staged, remote_device_id),
             Op::ListAgents { session_id } => self.list_agents(event_tx, session_id),
             Op::AgentOutput {
                 session_id,
@@ -348,7 +381,8 @@ impl Manager {
                 session_id,
                 query,
                 cwd,
-            } => self.search_files(event_tx, session_id, query, cwd),
+                remote_device_id,
+            } => self.search_files(event_tx, session_id, query, cwd, remote_device_id),
             Op::ModelLookup { id } => self.model_lookup(event_tx, id),
             Op::Compact {
                 session_id,
@@ -661,6 +695,7 @@ impl Manager {
 }
 
 /// Agent manager: multiple concurrent sessions, each with its own turn/cancel/approval table.
+#[allow(clippy::too_many_arguments)]
 pub async fn agent_loop(
     op_rx: async_channel::Receiver<Op>,
     event_tx: async_channel::Sender<Event>,
@@ -669,6 +704,7 @@ pub async fn agent_loop(
     data_dir: PathBuf,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     control_plane: crate::control_plane::ControlPlaneHandle,
+    environment_resolver: crate::task::EnvironmentResolverHandle,
 ) {
     let mut manager = Manager::new(
         &event_tx,
@@ -678,6 +714,7 @@ pub async fn agent_loop(
         data_dir,
         credentials,
         control_plane,
+        environment_resolver,
     );
     let search_store = manager.store.clone();
     let search_sessions_dir = manager.sessions_dir.clone();

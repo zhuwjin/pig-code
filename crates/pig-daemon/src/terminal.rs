@@ -129,6 +129,7 @@ struct SharedPty {
     writer: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
     exited: AtomicBool,
+    _cleanup: Option<Box<dyn Send + Sync>>,
 }
 
 impl SharedPty {
@@ -222,15 +223,30 @@ impl TerminalManager {
             None => default_shell_command(),
         };
         let shell_name = shell_name_of(&cmd);
-        let pair = native_pty_system()
-            .openpty(pty_size(80, 24))
-            .map_err(|error| error.to_string())?;
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "pig-code");
         #[cfg(unix)]
         cmd.env("PWD", cwd);
+        self.open_command(cmd, shell_name, None, on_output, on_exit)
+    }
+
+    pub fn open_command<FOut, FExit>(
+        &self,
+        cmd: CommandBuilder,
+        shell_name: String,
+        cleanup: Option<Box<dyn Send + Sync>>,
+        on_output: FOut,
+        on_exit: FExit,
+    ) -> Result<TerminalInfo, String>
+    where
+        FOut: Fn(String, String) + Send + 'static,
+        FExit: Fn(String) + Send + 'static,
+    {
+        let pair = native_pty_system()
+            .openpty(pty_size(80, 24))
+            .map_err(|error| error.to_string())?;
         let child = pair
             .slave
             .spawn_command(cmd)
@@ -249,6 +265,7 @@ impl TerminalManager {
             writer: Mutex::new(writer),
             child: Mutex::new(child),
             exited: AtomicBool::new(false),
+            _cleanup: cleanup,
         });
         let id_num = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let terminal_id = format!("term-{id_num}");

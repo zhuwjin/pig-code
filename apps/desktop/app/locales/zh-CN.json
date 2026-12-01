@@ -736,6 +736,7 @@
     "select_workspace": "选择工作区",
     "search_workspace": "搜索工作区",
     "open_folder": "打开文件夹",
+    "open_remote_folder": "在 {device} 上打开文件夹",
     "no_workspace": "不在工作区中工作",
     "global_session": "全局模式（无工作区）",
     "no_matching_workspaces": "没有匹配的工作区",
@@ -1027,6 +1028,8 @@
   },
   "directory_picker": {
     "title": "选择文件夹",
+    "target_env": "目标设备",
+    "local": "本机",
     "up": "上级目录",
     "path_placeholder": "输入文件夹路径…",
     "go": "前往",

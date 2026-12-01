@@ -698,6 +698,7 @@ async fn search_files_finds_real_files() {
             session_id,
             query: "hello".into(),
             cwd: None,
+            remote_device_id: None,
         })
         .await
         .unwrap();
@@ -919,6 +920,7 @@ async fn session_model_mode_persist_and_inherit() {
             plan_enabled: None,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         })
         .await
         .unwrap();
@@ -1312,6 +1314,7 @@ default_reasoning_level = "high"
         plan_enabled: None,
         bot_id: None,
         global: false,
+        remote_device_id: None,
     };
     async fn wait_configured(events: &async_channel::Receiver<Event>) -> Vec<Event> {
         recv_until(events, Duration::from_secs(5), |e| {

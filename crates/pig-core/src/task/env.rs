@@ -7,7 +7,7 @@
 
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -533,6 +533,51 @@ impl ProcessService for LocalProcessService {
             stdout: output.stdout,
             stderr: output.stderr,
         })
+    }
+}
+
+/// Dependency-inverted resolver implemented by the host runtime (`pig-daemon`)
+/// to materialize a live [`ExecutionEnvironment`] for a configured remote device ID.
+///
+/// Keeping only the abstract trait in `pig-core` preserves the architecture boundary
+/// between core session orchestration and concrete remote transports.
+pub trait EnvironmentResolver: Send + Sync {
+    fn resolve(&self, remote_device_id: &str) -> Result<ExecutionEnvironment, String>;
+}
+
+/// Shared late-bound handle so the daemon can attach its concrete remote-device
+/// resolver onto [`crate::AgentHandle`] right after spawning the core runtime.
+#[derive(Clone, Default)]
+pub struct EnvironmentResolverHandle {
+    inner: Arc<OnceLock<Arc<dyn EnvironmentResolver>>>,
+}
+
+impl EnvironmentResolverHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&self, resolver: Arc<dyn EnvironmentResolver>) -> Result<(), String> {
+        self.inner
+            .set(resolver)
+            .map_err(|_| "environment resolver already registered".to_string())
+    }
+
+    pub fn get(&self) -> Option<Arc<dyn EnvironmentResolver>> {
+        self.inner.get().cloned()
+    }
+
+    pub fn resolve(&self, remote_device_id: Option<&str>) -> Result<ExecutionEnvironment, String> {
+        let Some(id) = remote_device_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(ExecutionEnvironment::local());
+        };
+        let resolver = self.get().ok_or_else(|| {
+            format!("Remote device '{id}' requires an active daemon environment resolver")
+        })?;
+        resolver.resolve(id)
     }
 }
 

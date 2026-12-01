@@ -29,9 +29,10 @@ pub use access::{
     metadata_carve_outs, sandbox_read_denial,
 };
 pub use env::{
-    CapturedOutput, EnvCapabilities, EnvOs, EnvironmentKind, ExecutionEnvironment,
-    ExecutorFileSystem, FsDirEntry, FsMetadata, LocalFileSystem, LocalProcessService, PathStyle,
-    ProcessBackgroundRequest, ProcessRunRequest, ProcessService,
+    CapturedOutput, EnvCapabilities, EnvOs, EnvironmentKind, EnvironmentResolver,
+    EnvironmentResolverHandle, ExecutionEnvironment, ExecutorFileSystem, FsDirEntry, FsMetadata,
+    LocalFileSystem, LocalProcessService, PathStyle, ProcessBackgroundRequest, ProcessRunRequest,
+    ProcessService,
 };
 pub use notification::TaskChange;
 pub use output::OutputDeltaSink;

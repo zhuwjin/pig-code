@@ -310,6 +310,9 @@ pub enum Event {
         /// True when this session has no workspace binding (global session).
         #[serde(default)]
         global: bool,
+        /// Optional remote device ID (SSH / WSL / Docker) executing this session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote_device_id: Option<String>,
     },
     BotList {
         bots: Vec<BotProfile>,

@@ -40,7 +40,7 @@ async fn git_info_and_checkout() {
 
     agent
         .ops
-        .send(Op::GitInfo { cwd: cwd.clone() })
+        .send(Op::GitInfo { cwd: cwd.clone(), remote_device_id: None })
         .await
         .unwrap();
     let collected = recv_until(&events, Duration::from_secs(5), |e| {
@@ -70,6 +70,7 @@ async fn git_info_and_checkout() {
         .send(Op::CheckoutBranch {
             cwd: cwd.clone(),
             branch: "feature-x".into(),
+            remote_device_id: None,
         })
         .await
         .unwrap();

@@ -16,11 +16,23 @@ use super::trust::persist_workspace_trust;
 use super::{Manager, emit};
 
 impl Manager {
-    pub(super) fn git_info(&mut self, event_tx: async_channel::Sender<Event>, cwd: PathBuf) {
+    pub(super) fn git_info(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        cwd: PathBuf,
+        remote_device_id: Option<String>,
+    ) {
         let tx = event_tx.clone();
+        let resolver = self.environment_resolver.clone();
         tokio::spawn(async move {
             let cwd2 = cwd.clone();
-            let result = tokio::task::spawn_blocking(move || crate::git::git_info(&cwd2)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                let env = resolver
+                    .resolve(remote_device_id.as_deref())
+                    .unwrap_or_else(|_| crate::task::ExecutionEnvironment::local());
+                crate::git::git_info_with_env(&env, &cwd2)
+            })
+            .await;
             if let Ok((current_branch, branches)) = result {
                 let _ = tx
                     .send(Event::GitInfo {
@@ -37,13 +49,20 @@ impl Manager {
         event_tx: async_channel::Sender<Event>,
         cwd: PathBuf,
         branch: String,
+        remote_device_id: Option<String>,
     ) {
         let tx = event_tx.clone();
+        let resolver = self.environment_resolver.clone();
         tokio::spawn(async move {
             let cwd2 = cwd.clone();
             let branch2 = branch.clone();
-            let result =
-                tokio::task::spawn_blocking(move || crate::git::checkout(&cwd2, &branch2)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                let env = resolver
+                    .resolve(remote_device_id.as_deref())
+                    .map_err(|detail| CoreError::Internal { detail })?;
+                crate::git::checkout_with_env(&env, &cwd2, &branch2)
+            })
+            .await;
             match result {
                 Ok(Ok(())) => {
                     let _ = tx.send(Event::BranchChanged { cwd, branch }).await;
@@ -71,11 +90,21 @@ impl Manager {
             }
         });
     }
-    pub(super) fn git_status(&mut self, event_tx: async_channel::Sender<Event>, cwd: PathBuf) {
+    pub(super) fn git_status(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        cwd: PathBuf,
+        remote_device_id: Option<String>,
+    ) {
         let tx = event_tx.clone();
+        let resolver = self.environment_resolver.clone();
         tokio::spawn(async move {
             let cwd2 = cwd.clone();
-            let result = tokio::task::spawn_blocking(move || crate::git::git_status(&cwd2)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                let env = resolver.resolve(remote_device_id.as_deref()).ok()?;
+                crate::git::git_status_with_env(&env, &cwd2)
+            })
+            .await;
             if let Ok(result) = result {
                 let (is_git, unstaged, staged) = match result {
                     Some((unstaged, staged)) => (true, unstaged, staged),
@@ -98,14 +127,20 @@ impl Manager {
         cwd: PathBuf,
         path: String,
         staged: bool,
+        remote_device_id: Option<String>,
     ) {
         let tx = event_tx.clone();
+        let resolver = self.environment_resolver.clone();
         tokio::spawn(async move {
             let cwd2 = cwd.clone();
             let path2 = path.clone();
-            let result =
-                tokio::task::spawn_blocking(move || crate::git::git_diff(&cwd2, &path2, staged))
-                    .await;
+            let result = tokio::task::spawn_blocking(move || {
+                let Ok(env) = resolver.resolve(remote_device_id.as_deref()) else {
+                    return (String::new(), None);
+                };
+                crate::git::git_diff_with_env(&env, &cwd2, &path2, staged)
+            })
+            .await;
             if let Ok((diff, note)) = result {
                 let _ = tx
                     .send(Event::GitDiff {
@@ -460,22 +495,34 @@ impl Manager {
         session_id: String,
         query: String,
         cwd: Option<String>,
+        remote_device_id: Option<String>,
     ) {
         let sessions = &self.sessions;
         let default_cwd = self.default_cwd.clone();
+        let entry = sessions.get(&session_id);
+        let session_env = entry.map(|e| e.state.env.clone());
+        let effective_remote = remote_device_id
+            .or_else(|| entry.and_then(|e| e.remote_device_id.clone()));
         let cwd = cwd
             .map(std::path::PathBuf::from)
             .or_else(|| {
-                sessions
-                    .get(&session_id)
-                    .and_then(|e| e.session.as_ref().map(|s| s.agent.cwd.clone()))
+                entry.and_then(|e| e.session.as_ref().map(|s| s.agent.cwd.clone()))
             })
+            .or_else(|| entry.map(|e| e.cwd.clone()))
             .unwrap_or_else(|| default_cwd.clone());
+        let resolver = self.environment_resolver.clone();
         let tx = event_tx.clone();
         let query_for_search = query.clone();
         tokio::spawn(async move {
             let results = tokio::task::spawn_blocking(move || {
-                tool::search_files(&cwd, &query_for_search, 20)
+                let env = if let Some(id) = effective_remote.as_deref() {
+                    resolver
+                        .resolve(Some(id))
+                        .unwrap_or_else(|_| crate::task::ExecutionEnvironment::local())
+                } else {
+                    session_env.unwrap_or_else(crate::task::ExecutionEnvironment::local)
+                };
+                tool::search_files_with_env(&env, &cwd, &query_for_search, 20)
             })
             .await
             .unwrap_or_default();

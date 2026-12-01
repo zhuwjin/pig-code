@@ -169,17 +169,82 @@ pub fn git_info_with_env(
     (current, branches)
 }
 
+fn run_git_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+    args: &[&str],
+) -> Option<String> {
+    let hooks_null = match env.capabilities().path_style {
+        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+    };
+    let git_env = [
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_PAGER", "cat"),
+    ];
+    let mut full_args = Vec::with_capacity(args.len() + 4);
+    full_args.extend_from_slice(&["-c", hooks_null, "-c", "core.fsmonitor=false"]);
+    full_args.extend_from_slice(args);
+    let out = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &full_args,
+            &git_env,
+            std::time::Duration::from_secs(15),
+        )
+        .ok()
+        .filter(|out| out.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn join_env_path(
+    env: &crate::task::ExecutionEnvironment,
+    base: &Path,
+    rel: &str,
+) -> std::path::PathBuf {
+    match env.capabilities().path_style {
+        crate::task::PathStyle::Posix => {
+            let base_str = base.to_string_lossy();
+            let base_trimmed = base_str.trim_end_matches('/');
+            let rel_trimmed = rel.trim_start_matches('/');
+            if base_trimmed.is_empty() {
+                std::path::PathBuf::from(format!("/{rel_trimmed}"))
+            } else {
+                std::path::PathBuf::from(format!("{base_trimmed}/{rel_trimmed}"))
+            }
+        }
+        crate::task::PathStyle::Windows => base.join(rel),
+    }
+}
+
 /// Switch branches; failure forwards git stderr.
 pub fn checkout(cwd: &Path, branch: &str) -> Result<(), CoreError> {
-    let output = std::process::Command::new("git")
-        .no_console()
-        .args(["checkout", branch])
-        .current_dir(cwd)
-        .output()
+    checkout_with_env(&crate::task::ExecutionEnvironment::local(), cwd, branch)
+}
+
+/// Environment-aware version of [`checkout`].
+pub fn checkout_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+    branch: &str,
+) -> Result<(), CoreError> {
+    let git_env = [("GIT_TERMINAL_PROMPT", "0")];
+    let output = env
+        .process
+        .run_captured(
+            cwd,
+            "git",
+            &["checkout", branch],
+            &git_env,
+            std::time::Duration::from_secs(15),
+        )
         .map_err(|e| CoreError::GitSpawn {
             detail: e.to_string(),
         })?;
-    if output.status.success() {
+    if output.success() {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -191,11 +256,21 @@ pub fn checkout(cwd: &Path, branch: &str) -> Result<(), CoreError> {
 /// Same criteria as ZCode's gitCliRepo: porcelain for status, numstat for added/removed lines,
 /// untracked files read and line-counted per file (>1MB / binary with NUL counts as 0).
 pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)> {
-    let status_out = run_git(
+    git_status_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+}
+
+/// Environment-aware version of [`git_status`].
+pub fn git_status_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)> {
+    let status_out = run_git_with_env(
+        env,
         cwd,
         &["status", "--porcelain", "-z", "--untracked-files=all"],
     )?;
-    let unstaged_numstat = run_git(
+    let unstaged_numstat = run_git_with_env(
+        env,
         cwd,
         &[
             "diff",
@@ -208,7 +283,8 @@ pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)
         ],
     )
     .unwrap_or_default();
-    let staged_numstat = run_git(
+    let staged_numstat = run_git_with_env(
+        env,
         cwd,
         &[
             "diff",
@@ -223,7 +299,7 @@ pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)
     )
     .unwrap_or_default();
     // porcelain/numstat paths are both relative to the repository root
-    let root = run_git(cwd, &["rev-parse", "--show-toplevel"])
+    let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
         .map(|s| Path::new(s.trim()).to_path_buf())
         .unwrap_or_else(|| cwd.to_path_buf());
 
@@ -235,8 +311,9 @@ pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)
     let mut staged = Vec::new();
     for (x, y, path) in statuses {
         if x == '?' {
+            let full = join_env_path(env, &root, &path);
             unstaged.push(GitFileChange {
-                additions: count_file_lines(&root.join(&path)),
+                additions: count_file_lines_with_env(env, &full),
                 deletions: 0,
                 path,
                 status: "?".to_string(),
@@ -279,8 +356,19 @@ pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)
 /// get a hand-built /dev/null all-added diff), true means staged (git diff --cached).
 /// note = Some: diff unavailable/truncated (the UI localizes the placeholder text by kind); the diff field is truncated text or empty.
 pub fn git_diff(cwd: &Path, path: &str, staged: bool) -> (String, Option<GitDiffNote>) {
+    git_diff_with_env(&crate::task::ExecutionEnvironment::local(), cwd, path, staged)
+}
+
+/// Environment-aware version of [`git_diff`].
+pub fn git_diff_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+    path: &str,
+    staged: bool,
+) -> (String, Option<GitDiffNote>) {
     if staged {
-        return run_git(
+        return run_git_with_env(
+            env,
             cwd,
             &[
                 "diff",
@@ -295,7 +383,8 @@ pub fn git_diff(cwd: &Path, path: &str, staged: bool) -> (String, Option<GitDiff
         .map(truncate_diff)
         .unwrap_or_default();
     }
-    let out = run_git(
+    let out = run_git_with_env(
+        env,
         cwd,
         &[
             "diff",
@@ -311,7 +400,7 @@ pub fn git_diff(cwd: &Path, path: &str, staged: bool) -> (String, Option<GitDiff
         return truncate_diff(out);
     }
     // Empty git diff output = untracked file (or unchanged): build it as /dev/null -> all-added
-    untracked_diff(cwd, path).unwrap_or_default()
+    untracked_diff_with_env(env, cwd, path).unwrap_or_default()
 }
 
 fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
@@ -327,19 +416,32 @@ fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
 
 /// Synthesized diff for untracked files (same idea as ZCode's buildUntrackedTextDiffResult):
 /// empty -> full text. Binary/over-1MB yields no text diff (note placeholder).
-fn untracked_diff(cwd: &Path, path: &str) -> Option<(String, Option<GitDiffNote>)> {
-    let root = run_git(cwd, &["rev-parse", "--show-toplevel"])
+fn untracked_diff_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    cwd: &Path,
+    path: &str,
+) -> Option<(String, Option<GitDiffNote>)> {
+    let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
         .map(|s| Path::new(s.trim()).to_path_buf())
         .unwrap_or_else(|| cwd.to_path_buf());
-    untracked_diff_at(&root, &root.join(path))
+    let full = join_env_path(env, &root, path);
+    untracked_diff_at_with_env(env, &root, &full)
 }
 
 fn untracked_diff_at(base: &Path, full: &Path) -> Option<(String, Option<GitDiffNote>)> {
-    let meta = std::fs::metadata(full).ok()?;
-    if meta.len() > UNTRACKED_STAT_MAX_BYTES {
+    untracked_diff_at_with_env(&crate::task::ExecutionEnvironment::local(), base, full)
+}
+
+fn untracked_diff_at_with_env(
+    env: &crate::task::ExecutionEnvironment,
+    base: &Path,
+    full: &Path,
+) -> Option<(String, Option<GitDiffNote>)> {
+    let meta = env.fs.metadata(full).ok()?;
+    if meta.len > UNTRACKED_STAT_MAX_BYTES {
         return Some((String::new(), Some(GitDiffNote::TooLarge)));
     }
-    let bytes = std::fs::read(full).ok()?;
+    let bytes = env.fs.read_all(full).ok()?;
     if bytes.contains(&0) {
         return Some((String::new(), Some(GitDiffNote::Binary)));
     }
@@ -401,15 +503,20 @@ fn parse_numstat(out: &str) -> std::collections::HashMap<String, (u32, u32)> {
     map
 }
 
-/// Untracked file line count: >1MB or containing NUL (binary) counts as 0; a missing final line ending adds 1 line.
+#[cfg(test)]
 fn count_file_lines(path: &Path) -> u32 {
-    let Ok(meta) = std::fs::metadata(path) else {
+    count_file_lines_with_env(&crate::task::ExecutionEnvironment::local(), path)
+}
+
+/// Untracked file line count: >1MB or containing NUL (binary) counts as 0; a missing final line ending adds 1 line.
+fn count_file_lines_with_env(env: &crate::task::ExecutionEnvironment, path: &Path) -> u32 {
+    let Ok(meta) = env.fs.metadata(path) else {
         return 0;
     };
-    if !meta.is_file() || meta.len() > UNTRACKED_STAT_MAX_BYTES {
+    if !meta.is_file || meta.len > UNTRACKED_STAT_MAX_BYTES {
         return 0;
     }
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(bytes) = env.fs.read_all(path) else {
         return 0;
     };
     if bytes.contains(&0) {

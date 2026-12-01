@@ -347,6 +347,7 @@ impl Tui {
                 plan_enabled: Some(false),
                 bot_id: None,
                 global: false,
+                remote_device_id: None,
             });
         }
         if let Some(session_id) = input.strip_prefix("/open ") {
@@ -738,6 +739,7 @@ async fn main() {
                 plan_enabled: Some(false),
                 bot_id: None,
                 global: false,
+                remote_device_id: None,
             })?;
         } else if let Some(session_id) = &options.session_id {
             client.send_op(Op::OpenSession {
@@ -792,6 +794,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         }
     }
 

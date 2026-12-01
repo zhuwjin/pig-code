@@ -31,7 +31,7 @@ pub use tasks::BackgroundTask;
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
 /// Bump this and append a transactional step to `MIGRATIONS` whenever tables
 /// or columns evolve.
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 type MigrationFn = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
 
@@ -41,6 +41,7 @@ const MIGRATIONS: &[(u32, MigrationFn)] = &[
     (3, migrate_v3_bots),
     (4, migrate_v4_routines),
     (5, migrate_v5_team_and_assignments),
+    (6, migrate_v6_remote_devices),
 ];
 
 fn migrate_v1_baseline(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
@@ -64,6 +65,46 @@ fn migrate_v4_routines(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
 
 fn migrate_v5_team_and_assignments(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     team::create_schema(tx)
+}
+
+fn migrate_v6_remote_devices(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let has_session_remote: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'remote_device_id')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("store.sqlite v6 inspect sessions failed: {e}"))?;
+    if !has_session_remote {
+        tx.execute("ALTER TABLE sessions ADD COLUMN remote_device_id TEXT", [])
+            .map_err(|e| format!("store.sqlite v6 alter sessions failed: {e}"))?;
+    }
+
+    let has_workspace_remote: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspaces') WHERE name = 'remote_device_id')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("store.sqlite v6 inspect workspaces failed: {e}"))?;
+    if !has_workspace_remote {
+        tx.execute_batch(
+            "CREATE TABLE workspaces_v6 (
+                path TEXT NOT NULL,
+                remote_device_id TEXT NOT NULL DEFAULT '',
+                added_at INTEGER NOT NULL,
+                alias TEXT,
+                hidden INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (path, remote_device_id)
+            );
+            INSERT INTO workspaces_v6 (path, remote_device_id, added_at, alias, hidden)
+                SELECT path, '', added_at, alias, hidden FROM workspaces;
+            DROP TABLE workspaces;
+            ALTER TABLE workspaces_v6 RENAME TO workspaces;",
+        )
+        .map_err(|e| format!("store.sqlite v6 migrate workspaces failed: {e}"))?;
+    }
+    Ok(())
 }
 
 fn apply_migrations(conn: &mut Connection) -> Result<(), String> {
@@ -341,17 +382,18 @@ impl Store {
             permissions: Self::permissions_from_row(row)?,
             bot_id: row.get(13)?,
             global: row.get::<_, i64>(14)? != 0,
+            remote_device_id: row.get(15)?,
         })
     }
 
-    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global";
+    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id";
 
     pub fn upsert_session(&self, meta: &SessionMeta) {
         let permissions_raw =
             serde_json::to_string(&meta.permissions).unwrap_or_else(|_| "{}".to_string());
         let result = self.conn.execute(
-            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 title_custom = excluded.title_custom,
@@ -366,7 +408,8 @@ impl Store {
                 plan_enabled = excluded.plan_enabled,
                 permissions = excluded.permissions,
                 bot_id = excluded.bot_id,
-                global = excluded.global",
+                global = excluded.global,
+                remote_device_id = excluded.remote_device_id",
             params![
                 meta.id,
                 meta.title,
@@ -383,6 +426,7 @@ impl Store {
                 permissions_raw,
                 meta.bot_id,
                 meta.global,
+                meta.remote_device_id,
             ],
         );
         // Write failures must not be silent (a missing column once dropped whole batches of new sessions): at least log at error level
@@ -507,15 +551,24 @@ impl Store {
 
     /// The workspace's most recently active session (the seed for new-session model/mode/reasoning-level inheritance); archived sessions do not count as active
     pub fn latest_active_in_workspace(&self, cwd: &Path) -> Option<SessionMeta> {
+        self.latest_active_in_workspace_for(cwd, None)
+    }
+
+    pub fn latest_active_in_workspace_for(
+        &self,
+        cwd: &Path,
+        remote_device_id: Option<&str>,
+    ) -> Option<SessionMeta> {
+        let remote = remote_device_id.unwrap_or("");
         self.conn
             .query_row(
                 &format!(
                     "SELECT {} FROM sessions
-                     WHERE cwd = ?1 AND archived = 0
+                     WHERE cwd = ?1 AND COALESCE(remote_device_id, '') = ?2 AND archived = 0
                      ORDER BY updated_at DESC LIMIT 1",
                     Self::SESSION_COLUMNS
                 ),
-                params![cwd.display().to_string()],
+                params![cwd.display().to_string(), remote],
                 Self::session_from_row,
             )
             .ok()
@@ -524,19 +577,20 @@ impl Store {
     // ---- Workspace registry ----
 
     pub fn workspaces(&self) -> Vec<WorkspaceMeta> {
-        let mut stmt = match self
-            .conn
-            .prepare("SELECT path, added_at, alias, hidden FROM workspaces ORDER BY added_at")
-        {
+        let mut stmt = match self.conn.prepare(
+            "SELECT path, remote_device_id, added_at, alias, hidden FROM workspaces ORDER BY added_at",
+        ) {
             Ok(stmt) => stmt,
             Err(_) => return vec![],
         };
         let rows = stmt.query_map([], |row| {
+            let remote: String = row.get(1)?;
             Ok(WorkspaceMeta {
                 path: PathBuf::from(row.get::<_, String>(0)?),
-                added_at: row.get(1)?,
-                alias: row.get(2)?,
-                hidden: row.get(3)?,
+                remote_device_id: if remote.is_empty() { None } else { Some(remote) },
+                added_at: row.get(2)?,
+                alias: row.get(3)?,
+                hidden: row.get(4)?,
             })
         });
         match rows {
@@ -545,17 +599,20 @@ impl Store {
         }
     }
 
-    fn workspace(&self, path: &Path) -> Option<WorkspaceMeta> {
+    fn workspace(&self, path: &Path, remote_device_id: Option<&str>) -> Option<WorkspaceMeta> {
+        let remote = remote_device_id.unwrap_or("");
         self.conn
             .query_row(
-                "SELECT path, added_at, alias, hidden FROM workspaces WHERE path = ?1",
-                params![path.display().to_string()],
+                "SELECT path, remote_device_id, added_at, alias, hidden FROM workspaces WHERE path = ?1 AND remote_device_id = ?2",
+                params![path.display().to_string(), remote],
                 |row| {
+                    let remote: String = row.get(1)?;
                     Ok(WorkspaceMeta {
                         path: PathBuf::from(row.get::<_, String>(0)?),
-                        added_at: row.get(1)?,
-                        alias: row.get(2)?,
-                        hidden: row.get(3)?,
+                        remote_device_id: if remote.is_empty() { None } else { Some(remote) },
+                        added_at: row.get(2)?,
+                        alias: row.get(3)?,
+                        hidden: row.get(4)?,
                     })
                 },
             )
@@ -563,15 +620,17 @@ impl Store {
     }
 
     fn put_workspace(&self, meta: &WorkspaceMeta) {
+        let remote = meta.remote_device_id.as_deref().unwrap_or("");
         let _ = self.conn.execute(
-            "INSERT INTO workspaces (path, added_at, alias, hidden)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(path) DO UPDATE SET
+            "INSERT INTO workspaces (path, remote_device_id, added_at, alias, hidden)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(path, remote_device_id) DO UPDATE SET
                 added_at = excluded.added_at,
                 alias = excluded.alias,
                 hidden = excluded.hidden",
             params![
                 meta.path.display().to_string(),
+                remote,
                 meta.added_at,
                 meta.alias,
                 meta.hidden,
@@ -581,7 +640,11 @@ impl Store {
 
     /// Idempotent: if it already exists, only unhide it.
     pub fn add_workspace(&self, path: &Path) {
-        match self.workspace(path) {
+        self.add_workspace_for(path, None);
+    }
+
+    pub fn add_workspace_for(&self, path: &Path, remote_device_id: Option<&str>) {
+        match self.workspace(path, remote_device_id) {
             Some(meta) if meta.hidden => {
                 self.put_workspace(&WorkspaceMeta {
                     hidden: false,
@@ -594,19 +657,30 @@ impl Store {
                 added_at: now_secs(),
                 alias: None,
                 hidden: false,
+                remote_device_id: remote_device_id.map(str::to_string),
             }),
         }
     }
 
     /// Rename the display name; create the entry if missing. alias of None restores the default directory name.
     pub fn rename_workspace(&self, path: &Path, alias: Option<String>) {
-        let meta = match self.workspace(path) {
+        self.rename_workspace_for(path, None, alias);
+    }
+
+    pub fn rename_workspace_for(
+        &self,
+        path: &Path,
+        remote_device_id: Option<&str>,
+        alias: Option<String>,
+    ) {
+        let meta = match self.workspace(path, remote_device_id) {
             Some(meta) => WorkspaceMeta { alias, ..meta },
             None => WorkspaceMeta {
                 path: path.to_path_buf(),
                 added_at: now_secs(),
                 alias,
                 hidden: false,
+                remote_device_id: remote_device_id.map(str::to_string),
             },
         };
         self.put_workspace(&meta);
@@ -614,7 +688,11 @@ impl Store {
 
     /// Removing from the sidebar = mark hidden (entry and alias kept); create a hidden entry if missing.
     pub fn hide_workspace(&self, path: &Path) {
-        let meta = match self.workspace(path) {
+        self.hide_workspace_for(path, None);
+    }
+
+    pub fn hide_workspace_for(&self, path: &Path, remote_device_id: Option<&str>) {
+        let meta = match self.workspace(path, remote_device_id) {
             Some(meta) if !meta.hidden => WorkspaceMeta {
                 hidden: true,
                 ..meta
@@ -625,6 +703,7 @@ impl Store {
                 added_at: now_secs(),
                 alias: None,
                 hidden: true,
+                remote_device_id: remote_device_id.map(str::to_string),
             },
         };
         self.put_workspace(&meta);
@@ -632,7 +711,11 @@ impl Store {
 
     /// Unhide; returns whether anything changed.
     pub fn unhide_workspace(&self, path: &Path) -> bool {
-        match self.workspace(path) {
+        self.unhide_workspace_for(path, None)
+    }
+
+    pub fn unhide_workspace_for(&self, path: &Path, remote_device_id: Option<&str>) -> bool {
+        match self.workspace(path, remote_device_id) {
             Some(meta) if meta.hidden => {
                 self.put_workspace(&WorkspaceMeta {
                     hidden: false,
@@ -874,6 +957,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         store.upsert_session(&meta);
         store.record_api_usage(&crate::api_usage::ApiUsageRecord {
@@ -935,6 +1019,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         store.upsert_session(&meta);
         assert!(!store.get_session("s1").unwrap().title_custom);

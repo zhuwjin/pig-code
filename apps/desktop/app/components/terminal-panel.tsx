@@ -40,9 +40,10 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
     void props.store.agent.writeTerminal(tab.remoteId, text).catch(report);
   };
   const openTab = () => {
-    const cwd = props.store.cwd();
+    const cwd = props.store.current() ? props.store.cwd() : (props.store.heroCwd() ?? props.store.cwd());
+    const remoteDeviceId = props.store.activeRemoteDeviceId();
     const shell = (props.store.config()?.terminal_shell as string | null | undefined) ?? null;
-    void props.store.agent.openTerminal(cwd, shell).then((info) => {
+    void props.store.agent.openTerminal(cwd, shell, remoteDeviceId).then((info) => {
       if (disposed) {
         void props.store.agent.closeTerminal(info.terminal_id).catch(() => {});
         return;

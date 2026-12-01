@@ -314,6 +314,7 @@ fn compaction_test_session_with_format(
         plan_enabled: false,
         bot_id: None,
         global: false,
+        remote_device_id: None,
     };
     let store = Arc::new(Mutex::new(
         crate::store::Store::open(&data_dir).expect("store"),
@@ -790,6 +791,7 @@ fn swarm_test_session(name: &str) -> (Session, ResolvedModel, PathBuf) {
         plan_enabled: false,
         bot_id: None,
         global: false,
+        remote_device_id: None,
     };
     let store = Arc::new(Mutex::new(
         crate::store::Store::open(&data_dir).expect("store"),

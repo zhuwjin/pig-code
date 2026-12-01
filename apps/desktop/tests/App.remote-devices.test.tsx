@@ -66,4 +66,30 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("id:remote-connection-dialog", { state: "gone", timeout: 10000 });
   await app.waitFor("Docker · pig-dev", { timeout: 10000 });
   await app.waitFor("docker-container", { timeout: 10000 });
+
+  // 6. Return to main workspace, pick the connected remote device in the workspace
+  //    selector & DirectoryPicker, verify badges, and run a remote session.
+  await app.press("id:settings-back");
+  await app.waitFor("id:hero-cwd", { timeout: 10000 });
+  await app.press("id:hero-cwd");
+  await app.waitFor("id:hero-cwd-command", { timeout: 10000 });
+  await app.waitFor("在 dev-box 上打开文件夹 …", { timeout: 10000 });
+  await app.press("在 dev-box 上打开文件夹 …");
+  await app.waitFor("id:directory-picker-dialog", { timeout: 10000 });
+  await app.waitFor("id:directory-picker-env-bar", { timeout: 10000 });
+  await app.waitFor("id:directory-picker-env-local", { timeout: 10000 });
+  await app.waitFor("正在读取目录…", { state: "gone", timeout: 10000 });
+  await app.press("id:directory-picker-confirm");
+  await app.waitFor("id:directory-picker-dialog", { state: "gone", timeout: 10000 });
+
+  // Title bar should now display the remote device badge.
+  await app.waitFor("id:title-remote-device-badge", { timeout: 10000 });
+  expect(app.texts()).toContain("dev-box");
+
+  // Start a session on the remote workspace and verify the sidebar remote badge appears.
+  await app.waitFor("id:composer-input", { timeout: 10000 });
+  await app.type("id:composer-input", "hello remote");
+  await app.press("id:send-button");
+  await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });
+  await app.waitFor("id:title-remote-device-badge", { timeout: 10000 });
 });

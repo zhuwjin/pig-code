@@ -41,6 +41,8 @@ pub struct SessionConfigurationSnapshot {
     pub bot_id: Option<String>,
     #[serde(default)]
     pub global: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_device_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

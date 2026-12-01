@@ -195,7 +195,10 @@ export function Sidebar(props: UiContext & {
   const renameValue = signal("");
   const isBotMode = () => store.workMode() === "bot";
   const activeBotId = () => store.activeBot()?.bot_id ?? store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
-  const workspaceMeta = () => store.workspaces().find((workspace) => workspace.path === store.cwd());
+  const currentRemoteDevice = () => store.remoteDeviceById(store.remoteDeviceId());
+  const workspaceMeta = () => store.workspaces().find((workspace) =>
+    workspace.path === store.cwd() && (workspace.remote_device_id ?? null) === store.remoteDeviceId()
+  );
   const currentWorkspaceName = () => workspaceMeta()?.alias || workspaceName(store.cwd());
   const workspaceHidden = () => workspaceMeta()?.hidden ?? false;
   const startRename = (kind: "workspace" | "session", id: string, value: string) => {
@@ -208,7 +211,7 @@ export function Sidebar(props: UiContext & {
     const value = renameValue().trim();
     renaming.set(null);
     if (target.kind === "workspace") {
-      store.renameWorkspace(target.id, !value || value === workspaceName(target.id) ? null : value);
+      store.renameWorkspace(target.id, !value || value === workspaceName(target.id) ? null : value, store.remoteDeviceId());
     } else if (value) {
       store.renameSession(target.id, value);
     }
@@ -220,7 +223,12 @@ export function Sidebar(props: UiContext & {
     .filter((session) => session.global && !session.pinned)
     .sort((a, b) => b.updated_at - a.updated_at);
   const sessions = () => store.sessions()
-    .filter((session) => !session.global && session.cwd === store.cwd() && !session.pinned)
+    .filter((session) =>
+      !session.global
+      && session.cwd === store.cwd()
+      && (session.remote_device_id ?? null) === store.remoteDeviceId()
+      && !session.pinned
+    )
     .sort((a, b) => b.updated_at - a.updated_at);
   const flatSessions = () => [...store.sessions()].sort((a, b) =>
     Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at
@@ -245,7 +253,7 @@ export function Sidebar(props: UiContext & {
   };
   const workspaceItems = () => (
     <>
-      <MenuItem testID="workspace-new-task" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.newTaskInWorkspace(store.cwd())}>
+      <MenuItem testID="workspace-new-task" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.newTaskInWorkspace(store.cwd(), store.remoteDeviceId())}>
         <Icon testID="workspace-new-task-icon" name="plus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.new_task")}</Text>
       </MenuItem>
@@ -267,7 +275,7 @@ export function Sidebar(props: UiContext & {
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.rename")}</Text>
       </MenuItem>
       <MenuSeparator class="my-0.5 h-px bg-border" />
-      <MenuItem testID="workspace-remove" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.removeWorkspace(store.cwd())}>
+      <MenuItem testID="workspace-remove" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.removeWorkspace(store.cwd(), store.remoteDeviceId())}>
         <Icon testID="workspace-remove-icon" name="folder-minus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.remove_workspace")}</Text>
       </MenuItem>
@@ -337,12 +345,21 @@ export function Sidebar(props: UiContext & {
                 onPress={() => workspaceExpanded.update((expanded) => !expanded)}
               >
                 <Icon
-                  name={workspaceExpanded() ? "folder-open" : "folder-closed"}
-                  color={token("muted-foreground")}
+                  name={currentRemoteDevice() ? "server" : (workspaceExpanded() ? "folder-open" : "folder-closed")}
+                  color={currentRemoteDevice() ? token("primary") : token("muted-foreground")}
                 />
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
                   {currentWorkspaceName()}
                 </Text>
+                <If when={currentRemoteDevice() !== null}>
+                  <Text
+                    testID="sidebar-workspace-remote-badge"
+                    style={{ numberOfLines: 1 }}
+                    class="max-w-20 shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary group-hover:hidden"
+                  >
+                    {currentRemoteDevice()!.name}
+                  </Text>
+                </If>
               </Button>
               <View class={`absolute right-1 top-0 bottom-0 items-center gap-1 ${workspaceMenuOpen() ? "flex" : "hidden group-hover:flex"}`}>
                 <Menu
@@ -363,7 +380,7 @@ export function Sidebar(props: UiContext & {
                   testID="workspace-add"
                   accessibilityLabel={t("sidebar.new_task")}
                   class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
-                  onPress={() => store.newTaskInWorkspace(store.cwd())}
+                  onPress={() => store.newTaskInWorkspace(store.cwd(), store.remoteDeviceId())}
                 >
                   <Icon name="plus" size={14} color={token("muted-foreground")} />
                 </Button>
@@ -426,7 +443,11 @@ export function Sidebar(props: UiContext & {
                       </View>
                     </View>
                     <View class="flex-row items-center gap-1">
-                      <Icon name={session().global ? "globe" : "folder-closed"} size={12} color={token("muted-foreground")} />
+                      <Icon
+                        name={session().global ? "globe" : session().remote_device_id ? "server" : "folder-closed"}
+                        size={12}
+                        color={session().remote_device_id && !session().global ? token("primary") : token("muted-foreground")}
+                      />
                       <Text
                         testID={`session-workspace-${session().id}`}
                         style={{ numberOfLines: 1 }}
@@ -434,7 +455,9 @@ export function Sidebar(props: UiContext & {
                       >
                         {session().global
                           ? (store.botById(session().bot_id)?.name ?? t("sidebar.global_session"))
-                          : workspaceName(session().cwd)}
+                          : (session().remote_device_id && store.remoteDeviceById(session().remote_device_id)
+                            ? `${store.remoteDeviceById(session().remote_device_id)!.name} · ${workspaceName(session().cwd)}`
+                            : workspaceName(session().cwd))}
                       </Text>
                     </View>
                   </View>

@@ -19,6 +19,7 @@ impl Manager {
         plan_enabled: Option<bool>,
         bot_id: Option<String>,
         global: bool,
+        remote_device_id: Option<String>,
     ) {
         let config_path = self.config_path.clone();
         let sessions_dir = self.sessions_dir.clone();
@@ -27,13 +28,35 @@ impl Manager {
         let pending = self.pending.clone();
         let pending_questions = self.pending_questions.clone();
         let task_notify_tx = self.task_notify_tx.clone();
+        let env_resolver = self.environment_resolver.clone();
         let config = &mut self.config;
         let sessions = &mut self.sessions;
         let id_counter = &mut self.id_counter;
+        let remote_device_id = if global {
+            None
+        } else {
+            remote_device_id
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+        };
         let cwd = if global {
             PathBuf::new()
         } else {
-            normalize_workspace_path(&cwd)
+            pig_utils::paths::normalize_workspace_path_for(&cwd, remote_device_id.as_deref())
+        };
+        let env = match env_resolver.resolve(remote_device_id.as_deref()) {
+            Ok(env) => env,
+            Err(detail) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: None,
+                        error: CoreError::Internal { detail },
+                        fatal: false,
+                    },
+                );
+                return;
+            }
         };
         let bot = bot_id
             .as_deref()
@@ -48,7 +71,7 @@ impl Manager {
             store
                 .lock()
                 .expect("store lock")
-                .latest_active_in_workspace(&cwd)
+                .latest_active_in_workspace_for(&cwd, remote_device_id.as_deref())
         };
         let mut meta = SessionMeta {
             id: id.clone(),
@@ -76,10 +99,15 @@ impl Manager {
             plan_enabled: plan_enabled.unwrap_or(false),
             bot_id: resolved_bot_id,
             global,
+            remote_device_id: remote_device_id.clone(),
         };
         // UI left the reasoning level unset and the model config has a default -> adopt the default tier
         // (written into meta; SessionConfigured syncs it back to the UI's level chip)
-        let runtime_cwd = if meta.global { &data_dir } else { &meta.cwd };
+        let runtime_cwd = if meta.global || !env.is_local() {
+            &data_dir
+        } else {
+            &meta.cwd
+        };
         let session_runtime = layered_runtime(
             config.as_ref(),
             &config_path,
@@ -110,7 +138,7 @@ impl Manager {
                 meta.reasoning_level = Some(level);
             }
         }
-        match Session::create(
+        match Session::create_with_env(
             meta.clone(),
             pending.clone(),
             pending_questions.clone(),
@@ -120,6 +148,7 @@ impl Manager {
             task_notify_tx.clone(),
             &self.plugins,
             session_runtime.clone(),
+            env,
         ) {
             Ok(mut session) => {
                 session.control_plane = self.control_plane.clone();
@@ -151,6 +180,7 @@ impl Manager {
                         plugin_dispatcher,
                         state,
                         cwd: meta.cwd.clone(),
+                        remote_device_id: meta.remote_device_id.clone(),
                         runtime: entry_runtime,
                         cancel: None,
                         active_claim: None,
@@ -187,6 +217,7 @@ impl Manager {
                         plan_enabled: meta.plan_enabled,
                         bot_id: meta.bot_id.clone(),
                         global: meta.global,
+                        remote_device_id: meta.remote_device_id.clone(),
                     },
                 );
                 // New session: panels initialize to empty snapshots
@@ -215,7 +246,7 @@ impl Manager {
                     && store
                         .lock()
                         .expect("store lock")
-                        .unhide_workspace(&meta.cwd)
+                        .unhide_workspace_for(&meta.cwd, meta.remote_device_id.as_deref())
                 {
                     emit(
                         &event_tx,
@@ -319,6 +350,7 @@ impl Manager {
                         plan_enabled: meta.plan_enabled,
                         bot_id: meta.bot_id.clone(),
                         global: meta.global,
+                        remote_device_id: meta.remote_device_id.clone(),
                     },
                 );
                 // Switching back to an already-open session: re-emit panel snapshots so the UI resets its panels
@@ -396,6 +428,23 @@ impl Manager {
             return;
         }
         let resume_meta = store.lock().expect("store lock").get_session(&session_id);
+        let resume_remote_id = resume_meta
+            .as_ref()
+            .and_then(|meta| meta.remote_device_id.clone());
+        let env = match self.environment_resolver.resolve(resume_remote_id.as_deref()) {
+            Ok(env) => env,
+            Err(detail) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: Some(session_id),
+                        error: CoreError::Internal { detail },
+                        fatal: false,
+                    },
+                );
+                return;
+            }
+        };
         let resume_cwd = resume_meta
             .as_ref()
             .filter(|meta| !meta.global && !meta.cwd.as_os_str().is_empty())
@@ -407,14 +456,19 @@ impl Manager {
                     default_cwd.clone()
                 }
             });
+        let runtime_cwd = if !env.is_local() {
+            &data_dir
+        } else {
+            &resume_cwd
+        };
         let session_runtime = layered_runtime(
             config.as_ref(),
             &config_path,
-            &resume_cwd,
+            runtime_cwd,
             self.credentials.clone(),
             &self.plugins,
         );
-        match Session::load(
+        match Session::load_with_env(
             &session_id,
             &sessions_dir,
             pending.clone(),
@@ -424,6 +478,7 @@ impl Manager {
             task_notify_tx.clone(),
             &self.plugins,
             session_runtime.clone(),
+            env,
         ) {
             Ok((mut session, records)) => {
                 session.control_plane = self.control_plane.clone();
@@ -447,6 +502,7 @@ impl Manager {
                         plugin_dispatcher,
                         state,
                         cwd: cwd.clone(),
+                        remote_device_id: meta.as_ref().and_then(|m| m.remote_device_id.clone()),
                         runtime: entry_runtime,
                         cancel: None,
                         active_claim: None,
@@ -503,6 +559,7 @@ impl Manager {
                         plan_enabled: meta.as_ref().is_some_and(|m| m.plan_enabled),
                         bot_id: meta.as_ref().and_then(|m| m.bot_id.clone()),
                         global: meta.as_ref().is_some_and(|m| m.global),
+                        remote_device_id: meta.as_ref().and_then(|m| m.remote_device_id.clone()),
                     },
                 );
                 emit(
@@ -731,22 +788,48 @@ impl Manager {
         event_tx: async_channel::Sender<Event>,
         session_id: String,
         cwd: Option<PathBuf>,
+        remote_device_id: Option<String>,
     ) {
-        let normalized = cwd.map(|path| normalize_workspace_path(&path));
+        let remote_device_id = if cwd.is_none() {
+            None
+        } else {
+            remote_device_id
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+        };
+        let env = match self.environment_resolver.resolve(remote_device_id.as_deref()) {
+            Ok(env) => env,
+            Err(detail) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: Some(session_id),
+                        error: CoreError::Internal { detail },
+                        fatal: false,
+                    },
+                );
+                return;
+            }
+        };
+        let normalized = cwd.map(|path| {
+            pig_utils::paths::normalize_workspace_path_for(&path, remote_device_id.as_deref())
+        });
         let updated = {
             let store = self.store.lock().expect("store lock");
             store.update_session(&session_id, |meta| {
                 if let Some(path) = &normalized {
                     meta.cwd = path.clone();
                     meta.global = false;
+                    meta.remote_device_id = remote_device_id.clone();
                 } else {
                     meta.cwd = PathBuf::new();
                     meta.global = true;
+                    meta.remote_device_id = None;
                 }
                 meta.updated_at = now_secs();
             });
             if let Some(path) = &normalized {
-                store.add_workspace(path);
+                store.add_workspace_for(path, remote_device_id.as_deref());
             }
             store.get_session(&session_id)
         };
@@ -761,7 +844,7 @@ impl Manager {
             );
             return;
         };
-        let runtime_cwd = if meta.global {
+        let runtime_cwd = if meta.global || !env.is_local() {
             &self.data_dir
         } else {
             &meta.cwd
@@ -775,10 +858,11 @@ impl Manager {
         );
         if let Some(entry) = self.sessions.get_mut(&session_id) {
             entry.cwd = meta.cwd.clone();
+            entry.remote_device_id = meta.remote_device_id.clone();
             entry.runtime = session_runtime.clone();
             entry.mcp_status = None;
             if let Some(session) = entry.session.as_mut() {
-                session.rebind_workspace(normalized.clone(), session_runtime);
+                session.rebind_workspace(normalized.clone(), session_runtime, env);
             }
         }
         let (model, provider_name) = self
@@ -800,6 +884,7 @@ impl Manager {
                 plan_enabled: meta.plan_enabled,
                 bot_id: meta.bot_id.clone(),
                 global: meta.global,
+                remote_device_id: meta.remote_device_id.clone(),
             },
         );
         emit(
@@ -825,10 +910,21 @@ impl Manager {
             },
         );
     }
-    pub(super) fn add_workspace(&mut self, event_tx: async_channel::Sender<Event>, path: PathBuf) {
+    pub(super) fn add_workspace(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        path: PathBuf,
+        remote_device_id: Option<String>,
+    ) {
         let store = self.store.clone();
-        let path = normalize_workspace_path(&path);
-        store.lock().expect("store lock").add_workspace(&path);
+        let remote = remote_device_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        let path = pig_utils::paths::normalize_workspace_path_for(&path, remote.as_deref());
+        store
+            .lock()
+            .expect("store lock")
+            .add_workspace_for(&path, remote.as_deref());
         emit(
             &event_tx,
             Event::WorkspaceList {
@@ -840,10 +936,17 @@ impl Manager {
         &mut self,
         event_tx: async_channel::Sender<Event>,
         path: PathBuf,
+        remote_device_id: Option<String>,
     ) {
         let store = self.store.clone();
-        let path = normalize_workspace_path(&path);
-        store.lock().expect("store lock").hide_workspace(&path);
+        let remote = remote_device_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        let path = pig_utils::paths::normalize_workspace_path_for(&path, remote.as_deref());
+        store
+            .lock()
+            .expect("store lock")
+            .hide_workspace_for(&path, remote.as_deref());
         emit(
             &event_tx,
             Event::WorkspaceList {
@@ -856,13 +959,17 @@ impl Manager {
         event_tx: async_channel::Sender<Event>,
         path: PathBuf,
         alias: Option<String>,
+        remote_device_id: Option<String>,
     ) {
         let store = self.store.clone();
-        let path = normalize_workspace_path(&path);
+        let remote = remote_device_id
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        let path = pig_utils::paths::normalize_workspace_path_for(&path, remote.as_deref());
         store
             .lock()
             .expect("store lock")
-            .rename_workspace(&path, alias);
+            .rename_workspace_for(&path, remote.as_deref(), alias);
         emit(
             &event_tx,
             Event::WorkspaceList {

@@ -1,27 +1,37 @@
-import { effect, List, signal, Text, token, View } from "nsh";
+import { effect, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
-import type { DirectoryEntry, DirectoryListing } from "../daemon-client";
+import type { DirectoryEntry, DirectoryListing, RemoteDeviceRecord } from "../daemon-client";
 import { t } from "../i18n";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { Icon } from "./icon";
 
+function deviceKindTag(kind: RemoteDeviceRecord["kind"]): string {
+  switch (kind) {
+    case "ssh": return "SSH";
+    case "wsl": return "WSL";
+    case "docker": return "Docker";
+  }
+}
+
 export function DirectoryPicker(props: UiContext & {
   initialPath?: string | null;
-  onSelect: (path: string) => void;
+  initialRemoteDeviceId?: string | null;
+  onSelect: (path: string, remoteDeviceId?: string | null) => void;
   onClose: () => void;
 }) {
   const listing = signal<DirectoryListing | null>(null);
-  const pathInput = signal(props.initialPath || props.store.cwd());
+  const targetRemoteDeviceId = signal<string | null>(props.initialRemoteDeviceId ?? null);
+  const pathInput = signal(props.initialPath || (props.initialRemoteDeviceId ? "" : props.store.cwd()));
   const loading = signal(false);
   const error = signal("");
   let loadSeq = 0;
 
-  const navigate = (target?: string | null) => {
+  const navigate = (target?: string | null, remoteId: string | null = targetRemoteDeviceId()) => {
     const seq = ++loadSeq;
     loading.set(true);
     error.set("");
-    void props.store.listDirectory(target).then((result) => {
+    void props.store.listDirectory(target, remoteId).then((result) => {
       if (seq !== loadSeq) return;
       listing.set(result);
       pathInput.set(result.path);
@@ -34,13 +44,25 @@ export function DirectoryPicker(props: UiContext & {
   };
 
   effect(() => {
-    navigate(props.initialPath || props.store.cwd());
+    void props.store.refreshRemoteDevices();
+    const initialRemote = props.initialRemoteDeviceId ?? null;
+    targetRemoteDeviceId.set(initialRemote);
+    navigate(props.initialPath || (initialRemote ? null : props.store.cwd()), initialRemote);
   });
+
+  const switchTarget = (nextRemoteId: string | null) => {
+    if (targetRemoteDeviceId() === nextRemoteId && listing()) return;
+    targetRemoteDeviceId.set(nextRemoteId);
+    listing.set(null);
+    pathInput.set(nextRemoteId ? "" : props.store.cwd());
+    navigate(nextRemoteId ? null : props.store.cwd(), nextRemoteId);
+  };
 
   const currentPath = () => listing()?.path ?? pathInput().trim();
   const entries = (): DirectoryEntry[] => listing()?.entries ?? [];
   const roots = (): string[] => listing()?.roots ?? [];
   const parent = () => listing()?.parent ?? null;
+  const remoteDevices = () => props.store.remoteDevices();
 
   return (
     <Dialog
@@ -49,11 +71,11 @@ export function DirectoryPicker(props: UiContext & {
       backdropClass="bg-popover/90"
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
       testID="directory-picker-dialog"
-      class="mx-auto mt-[100px] w-[560px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+      class="mx-auto mt-[100px] w-[580px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
     >
       <View class="flex-row items-center justify-between border-b border-border px-4 py-3">
         <View class="flex-row items-center gap-2">
-          <Icon name="folder-open" size={16} color={token("muted-foreground")} />
+          <Icon name={targetRemoteDeviceId() ? "server" : "folder-open"} size={16} color={token("muted-foreground")} />
           <Text class="text-sm font-medium text-foreground">{t("directory_picker.title")}</Text>
         </View>
         <Button
@@ -65,6 +87,48 @@ export function DirectoryPicker(props: UiContext & {
           <Icon name="x" size={14} color={token("muted-foreground")} />
         </Button>
       </View>
+
+      <If when={remoteDevices().length > 0}>
+        <View testID="directory-picker-env-bar" class="flex-row items-center gap-2 border-b border-border bg-muted/20 px-4 py-2">
+          <Text class="shrink-0 text-[11px] text-muted-foreground">{t("directory_picker.target_env")}</Text>
+          <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1.5">
+            <Button
+              testID="directory-picker-env-local"
+              selected={targetRemoteDeviceId() === null}
+              class={`shrink-0 flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${targetRemoteDeviceId() === null ? "border-primary bg-primary/10" : "border-border bg-background hover:bg-accent"}`}
+              onPress={() => switchTarget(null)}
+            >
+              <Icon name="folder-closed" size={12} color={targetRemoteDeviceId() === null ? token("primary") : token("muted-foreground")} />
+              <Text class={`text-xs ${targetRemoteDeviceId() === null ? "font-medium text-primary" : "text-foreground"}`}>
+                {t("directory_picker.local")}
+              </Text>
+            </Button>
+            <Each of={remoteDevices()} key={(device) => device.id}>
+              {(device) => {
+                const active = () => targetRemoteDeviceId() === device().id;
+                const connected = () => device().status === "connected";
+                return (
+                  <Button
+                    testID={`directory-picker-env-${device().id}`}
+                    selected={active()}
+                    class={`shrink-0 flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${active() ? "border-primary bg-primary/10" : "border-border bg-background hover:bg-accent"}`}
+                    onPress={() => switchTarget(device().id)}
+                  >
+                    <View
+                      class="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: connected() ? token("success") : token("muted-foreground") }}
+                    />
+                    <Text class={`text-xs ${active() ? "font-medium text-primary" : "text-foreground"}`}>
+                      {device().name}
+                    </Text>
+                    <Text class="text-[10px] text-muted-foreground">{deviceKindTag(device().kind)}</Text>
+                  </Button>
+                );
+              }}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
 
       <View class="gap-2 border-b border-border px-4 py-2.5">
         <View class="flex-row items-center gap-2">
@@ -166,7 +230,7 @@ export function DirectoryPicker(props: UiContext & {
             class="rounded-(--radius) bg-primary px-3 py-1.5 disabled:opacity-40"
             onPress={() => {
               const target = currentPath();
-              if (target) props.onSelect(target);
+              if (target) props.onSelect(target, targetRemoteDeviceId());
             }}
           >
             <Text class="text-xs text-primary-foreground">{t("directory_picker.select")}</Text>

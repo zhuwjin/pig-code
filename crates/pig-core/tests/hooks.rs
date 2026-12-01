@@ -132,6 +132,7 @@ credential_dirs = []
                 plan_enabled: None,
                 bot_id: None,
                 global: false,
+                remote_device_id: None,
             })
             .await
             .unwrap();

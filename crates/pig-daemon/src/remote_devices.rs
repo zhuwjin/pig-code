@@ -122,6 +122,22 @@ pub struct RemoteDeviceRecord {
     pub last_connected_ms: Option<u64>,
 }
 
+impl RemoteDeviceRecord {
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            RemoteDeviceKind::Ssh => "ssh",
+            RemoteDeviceKind::Wsl => "wsl",
+            RemoteDeviceKind::Docker => "docker",
+        }
+    }
+}
+
+impl pig_core::task::EnvironmentResolver for RemoteDeviceManager {
+    fn resolve(&self, remote_device_id: &str) -> Result<pig_core::task::ExecutionEnvironment, String> {
+        self.resolve_environment(remote_device_id)
+    }
+}
+
 fn default_release_tag() -> String {
     DEFAULT_RELEASE_TAG.to_string()
 }
@@ -218,6 +234,12 @@ pub struct ReleaseAssetSpec {
     pub is_zip: bool,
 }
 
+struct CachedRemoteEnv {
+    client: pig_exec_server::ExecServerClient,
+    env: pig_core::task::ExecutionEnvironment,
+    home_dir: Option<String>,
+}
+
 #[derive(Default)]
 struct InnerState {
     devices: Vec<RemoteDeviceRecord>,
@@ -229,6 +251,7 @@ pub struct RemoteDeviceManager {
     data_dir: PathBuf,
     selftest: bool,
     state: Arc<Mutex<InnerState>>,
+    clients: Arc<Mutex<HashMap<String, CachedRemoteEnv>>>,
 }
 
 impl RemoteDeviceManager {
@@ -239,6 +262,270 @@ impl RemoteDeviceManager {
             data_dir,
             selftest,
             state: Arc::new(Mutex::new(InnerState { devices, secrets })),
+            clients: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn invalidate_client(&self, id: &str) {
+        self.clients
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+    }
+
+    /// Resolve (or lazily spawn and cache) a live [`ExecutionEnvironment`] backed
+    /// by `pig-exec-server` on the configured remote device.
+    pub fn resolve_environment(
+        &self,
+        id: &str,
+    ) -> Result<pig_core::task::ExecutionEnvironment, String> {
+        let device = self
+            .get(id)
+            .ok_or_else(|| format!("remote device `{id}` not found"))?;
+        if self.selftest {
+            let label = format!("selftest:{}", device.name);
+            let caps = pig_core::task::EnvCapabilities::local_host();
+            return Ok(pig_core::task::ExecutionEnvironment::custom_with_capabilities(
+                pig_core::task::EnvironmentKind::ExecServer { label },
+                caps,
+                Arc::new(pig_core::task::LocalFileSystem),
+                Arc::new(pig_core::task::LocalProcessService),
+            ));
+        }
+
+        if let Some(env) = {
+            let mut cache = self
+                .clients
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(cached) = cache.get(id) {
+                if cached.client.is_alive() {
+                    Some(cached.env.clone())
+                } else {
+                    cache.remove(id);
+                    None
+                }
+            } else {
+                None
+            }
+        } {
+            return Ok(env);
+        }
+
+        let password = self.secret_for(id);
+        let remote_script = format!("exec {REMOTE_POSIX_BINARY_PATH}");
+        let remote_cmd = match device.kind {
+            RemoteDeviceKind::Ssh => format!("sh -lc {}", posix_quote(&remote_script)),
+            RemoteDeviceKind::Wsl | RemoteDeviceKind::Docker => remote_script,
+        };
+        let (cmd, _askpass_guard) =
+            build_transport_command(&device, password.as_deref(), &remote_cmd)?;
+        let label = format!("{}:{}", device.kind_label(), device.name);
+        let client = pig_exec_server::ExecServerClient::spawn_command(cmd, label)
+            .map_err(|e| format!("failed to connect to remote device `{}`: {e}", device.name))?;
+        let env = client.clone().into_environment();
+        self.clients
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                id.to_string(),
+                CachedRemoteEnv {
+                    client,
+                    env: env.clone(),
+                    home_dir: None,
+                },
+            );
+        if device.status != RemoteDeviceStatus::Connected {
+            let _ = self.mutate_device(id, |d| {
+                d.status = RemoteDeviceStatus::Connected;
+                d.status_detail = Some("pig-exec-server ready".to_string());
+                d.last_error = None;
+                d.last_connected_ms = Some(now_ms());
+            });
+        }
+        Ok(env)
+    }
+
+    /// Query (and cache) the remote device's default home directory so directory
+    /// browsing starts in a useful location (e.g. `/home/jin`).
+    pub fn remote_home_dir(&self, id: &str) -> Result<String, String> {
+        let device = self
+            .get(id)
+            .ok_or_else(|| format!("remote device `{id}` not found"))?;
+        if let Some(default_path) = device
+            .default_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            return Ok(default_path.to_string());
+        }
+        if self.selftest {
+            return Ok(std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| self.data_dir.display().to_string()));
+        }
+        if let Some(home) = self
+            .clients
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .and_then(|c| c.home_dir.clone())
+        {
+            return Ok(home);
+        }
+        let env = self.resolve_environment(id)?;
+        let detected = env
+            .process
+            .run_captured(
+                Path::new("/"),
+                "sh",
+                &["-lc", "printf %s \"$HOME\""],
+                &[],
+                Duration::from_secs(5),
+            )
+            .ok()
+            .filter(|out| out.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/".to_string());
+        if let Some(cached) = self
+            .clients
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
+            cached.home_dir = Some(detected.clone());
+        }
+        Ok(detected)
+    }
+
+    /// Build an interactive PTY command to open a shell on the remote device at `cwd`.
+    pub fn build_interactive_terminal_command(
+        &self,
+        id: &str,
+        cwd: &Path,
+        shell: Option<&str>,
+    ) -> Result<(portable_pty::CommandBuilder, String, Option<Box<dyn Send + Sync>>), String> {
+        let device = self
+            .get(id)
+            .ok_or_else(|| format!("remote device `{id}` not found"))?;
+        let cwd_str = cwd.to_string_lossy().trim().to_string();
+        if self.selftest {
+            #[cfg(windows)]
+            let mut cmd = portable_pty::CommandBuilder::new("cmd.exe");
+            #[cfg(not(windows))]
+            let mut cmd = portable_pty::CommandBuilder::new("sh");
+            if Path::new(&cwd_str).is_dir() {
+                cmd.cwd(&cwd_str);
+            }
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            return Ok((cmd, format!("{} (remote)", device.name), None));
+        }
+
+        let password = self.secret_for(id);
+        let shell_exec = match shell.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => format!("exec {} -l", posix_quote(s)),
+            None => "exec \"${SHELL:-/bin/sh}\" -l".to_string(),
+        };
+        let cd_prefix = if !cwd_str.is_empty() && cwd_str != "." {
+            format!("cd {} 2>/dev/null || true; ", posix_quote(&cwd_str))
+        } else {
+            String::new()
+        };
+        let remote_shell_cmd = format!("{cd_prefix}{shell_exec}");
+
+        match device.kind {
+            RemoteDeviceKind::Ssh => {
+                let host = device
+                    .host
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "SSH host is required".to_string())?;
+                let target = match device.username.as_deref().filter(|s| !s.is_empty()) {
+                    Some(user) => format!("{user}@{host}"),
+                    None => host.to_string(),
+                };
+                let mut cmd = portable_pty::CommandBuilder::new("ssh");
+                cmd.args([
+                    "-tt",
+                    "-o",
+                    "StrictHostKeyChecking=accept-new",
+                    "-o",
+                    "ServerAliveInterval=15",
+                    "-o",
+                    "ServerAliveCountMax=3",
+                ]);
+                if let Some(port) = device.port {
+                    cmd.args(["-p", &port.to_string()]);
+                }
+                let cleanup: Option<Box<dyn Send + Sync>> =
+                    if device.auth_method == SshAuthMethod::Password {
+                        let secret = password.ok_or_else(|| {
+                            "SSH password is missing; edit the connection and re-enter the password."
+                                .to_string()
+                        })?;
+                        let guard = create_askpass_helper()?;
+                        cmd.args([
+                            "-o",
+                            "PubkeyAuthentication=no",
+                            "-o",
+                            "PreferredAuthentications=password,keyboard-interactive",
+                        ]);
+                        cmd.env("SSH_ASKPASS", &guard.path);
+                        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+                        cmd.env("DISPLAY", "pig:0");
+                        cmd.env("PIG_SSH_ASKPASS_SECRET", secret);
+                        Some(Box::new(guard))
+                    } else {
+                        if let Some(id_file) =
+                            device.identity_file.as_deref().filter(|s| !s.is_empty())
+                        {
+                            cmd.arg("-i");
+                            cmd.arg(expand_tilde(id_file));
+                        }
+                        None
+                    };
+                cmd.arg(&target);
+                cmd.arg(&remote_shell_cmd);
+                cmd.env("TERM", "xterm-256color");
+                cmd.env("COLORTERM", "truecolor");
+                Ok((cmd, format!("SSH · {}", device.name), cleanup))
+            }
+            RemoteDeviceKind::Wsl => {
+                let mut cmd = portable_pty::CommandBuilder::new("wsl.exe");
+                if let Some(distro) = device.distro.as_deref().filter(|s| !s.is_empty()) {
+                    cmd.args(["-d", distro]);
+                }
+                if let Some(user) = device.username.as_deref().filter(|s| !s.is_empty()) {
+                    cmd.args(["-u", user]);
+                }
+                cmd.args(["--", "sh", "-lc", &remote_shell_cmd]);
+                cmd.env("TERM", "xterm-256color");
+                cmd.env("COLORTERM", "truecolor");
+                Ok((cmd, format!("WSL · {}", device.name), None))
+            }
+            RemoteDeviceKind::Docker => {
+                let container = device
+                    .container
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "Docker container name is required".to_string())?;
+                let mut cmd = portable_pty::CommandBuilder::new("docker");
+                cmd.args(["exec", "-it"]);
+                if let Some(user) = device.username.as_deref().filter(|s| !s.is_empty()) {
+                    cmd.args(["-u", user]);
+                }
+                if !cwd_str.is_empty() && cwd_str != "." {
+                    cmd.args(["-w", &cwd_str]);
+                }
+                cmd.arg(container);
+                cmd.args(["sh", "-lc", &shell_exec]);
+                cmd.env("TERM", "xterm-256color");
+                cmd.env("COLORTERM", "truecolor");
+                Ok((cmd, format!("Docker · {}", device.name), None))
+            }
         }
     }
 
@@ -418,6 +705,7 @@ impl RemoteDeviceManager {
             save_secrets(&self.data_dir, &guard.secrets)?;
             snapshot
         };
+        self.invalidate_client(&id);
         if input.auto_connect {
             self.spawn_provision(id);
         }
@@ -425,6 +713,7 @@ impl RemoteDeviceManager {
     }
 
     pub fn delete(&self, id: &str) -> Result<bool, String> {
+        self.invalidate_client(id);
         let mut guard = self
             .state
             .lock()
@@ -441,6 +730,7 @@ impl RemoteDeviceManager {
     }
 
     pub fn trigger_connect(&self, id: &str) -> Result<RemoteDeviceRecord, String> {
+        self.invalidate_client(id);
         let updated = self.mutate_device(id, |device| {
             device.status = RemoteDeviceStatus::Connecting;
             device.status_detail = Some("Connecting to remote host...".to_string());

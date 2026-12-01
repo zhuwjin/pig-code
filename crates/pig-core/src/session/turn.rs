@@ -2723,6 +2723,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         let mut session = Session::create(
             meta,
@@ -2913,6 +2914,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         let mut session = Session::create(
             meta,
@@ -3011,6 +3013,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         let empty_session = Session::create(
             empty_meta,
@@ -3093,6 +3096,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         let mut session = Session::create(
             meta,
@@ -3417,6 +3421,7 @@ mod tests {
             plan_enabled: false,
             bot_id: None,
             global: false,
+            remote_device_id: None,
         };
         let mut session = Session::create(
             meta,

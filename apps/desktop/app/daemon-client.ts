@@ -1109,14 +1109,27 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("session.search_content", { query });
   }
 
-  readFile(path: string, cwd: string): Promise<{ content: string; truncated: boolean }> {
-    return this.rpc("fs.read_file", { path, cwd });
+  readFile(
+    path: string,
+    cwd: string,
+    remoteDeviceId?: string | null,
+  ): Promise<{ content: string; truncated: boolean }> {
+    return this.rpc("fs.read_file", {
+      path,
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
   }
 
-  listDirectory(path?: string | null, includeFiles = false): Promise<DirectoryListing> {
+  listDirectory(
+    path?: string | null,
+    includeFiles = false,
+    remoteDeviceId?: string | null,
+  ): Promise<DirectoryListing> {
     return this.rpc("fs.list_directory", {
       ...(path ? { path } : {}),
       include_files: includeFiles,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
     });
   }
 
@@ -1134,8 +1147,16 @@ export class DaemonAgent {
     });
   }
 
-  openTerminal(cwd: string, shell: string | null): Promise<TerminalInfo> {
-    return this.rpc<TerminalInfo>("terminal.open", { cwd, ...(shell ? { shell } : {}) });
+  openTerminal(
+    cwd: string,
+    shell: string | null,
+    remoteDeviceId?: string | null,
+  ): Promise<TerminalInfo> {
+    return this.rpc<TerminalInfo>("terminal.open", {
+      cwd,
+      ...(shell ? { shell } : {}),
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
   }
 
   writeTerminal(terminalId: string, data: string): Promise<boolean> {

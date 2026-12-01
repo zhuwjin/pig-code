@@ -117,6 +117,7 @@ export interface SessionMeta {
   permissions?: PermissionSettings;
   bot_id?: string | null;
   global?: boolean;
+  remote_device_id?: string | null;
 }
 
 export interface WorkspaceMeta {
@@ -124,6 +125,7 @@ export interface WorkspaceMeta {
   added_at: number;
   alias?: string | null;
   hidden: boolean;
+  remote_device_id?: string | null;
 }
 
 export interface SessionContentHit {
@@ -259,7 +261,7 @@ export interface ToolItem {
 
 export type RightPanelRequest =
   | { kind: "changes"; key: string }
-  | { kind: "file"; key: string; path: string; cwd: string; line?: number }
+  | { kind: "file"; key: string; path: string; cwd: string; remoteDeviceId?: string | null; line?: number }
   | { kind: "subagent"; key: string; sessionId: string; agentId: string }
   | { kind: "task"; key: string; task: TaskSummary }
   | { kind: "compact"; key: string; text: string }
@@ -477,6 +479,7 @@ export interface SessionConfiguration {
   planEnabled: boolean;
   botId?: string | null;
   global?: boolean;
+  remoteDeviceId?: string | null;
 }
 
 export type ApiFormat = "OpenAiChat" | "AnthropicMessages" | "OpenAiResponses";

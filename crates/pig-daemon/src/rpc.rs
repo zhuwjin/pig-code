@@ -129,30 +129,65 @@ pub async fn handle_rpc(
         }
         "fs.read_file" => {
             let path = required_str(&params, "path")?.to_string();
+            let remote_device_id = params
+                .get("remote_device_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let cwd = params
                 .get("cwd")
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
                 .unwrap_or_else(|| ctx.cwd.clone());
-            tokio::task::spawn_blocking(move || read_file_preview(&path, &cwd))
+            if let Some(device_id) = remote_device_id {
+                let remote_devices = ctx.remote_devices.clone();
+                tokio::task::spawn_blocking(move || {
+                    read_remote_file_preview(&remote_devices, &device_id, &path, &cwd)
+                })
                 .await
                 .map_err(|error| error.to_string())?
+            } else {
+                tokio::task::spawn_blocking(move || read_file_preview(&path, &cwd))
+                    .await
+                    .map_err(|error| error.to_string())?
+            }
         }
         "fs.list_directory" => {
+            let remote_device_id = params
+                .get("remote_device_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let requested = params
                 .get("path")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| ctx.cwd.clone());
+                .map(PathBuf::from);
             let include_files = params
                 .get("include_files")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            tokio::task::spawn_blocking(move || list_directory(&requested, include_files))
+            if let Some(device_id) = remote_device_id {
+                let remote_devices = ctx.remote_devices.clone();
+                tokio::task::spawn_blocking(move || {
+                    list_remote_directory(
+                        &remote_devices,
+                        &device_id,
+                        requested.as_deref(),
+                        include_files,
+                    )
+                })
                 .await
                 .map_err(|error| error.to_string())?
+            } else {
+                let requested = requested.unwrap_or_else(|| ctx.cwd.clone());
+                tokio::task::spawn_blocking(move || list_directory(&requested, include_files))
+                    .await
+                    .map_err(|error| error.to_string())?
+            }
         }
         "session.image_source" => {
             let session_id = required_str(&params, "session_id")?.to_string();
@@ -180,6 +215,12 @@ pub async fn handle_rpc(
             Ok(json!({ "bytes": bytes, "mime": mime }))
         }
         "terminal.open" => {
+            let remote_device_id = params
+                .get("remote_device_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let cwd = params
                 .get("cwd")
                 .and_then(Value::as_str)
@@ -194,19 +235,36 @@ pub async fn handle_rpc(
                 .and_then(Value::as_str)
                 .map(str::to_string);
             let terminals = ctx.terminals.clone();
+            let remote_devices = ctx.remote_devices.clone();
             let broadcast_out = ctx.broadcast.clone();
             let broadcast_exit = ctx.broadcast.clone();
             let info = tokio::task::spawn_blocking(move || {
-                terminals.open(
-                    &cwd,
-                    shell.as_deref(),
-                    move |terminal_id, data| {
-                        (broadcast_out)(DaemonMessage::TerminalOutput { terminal_id, data });
-                    },
-                    move |terminal_id| {
-                        (broadcast_exit)(DaemonMessage::TerminalExit { terminal_id });
-                    },
-                )
+                if let Some(device_id) = remote_device_id {
+                    let (cmd, shell_name, cleanup) = remote_devices
+                        .build_interactive_terminal_command(&device_id, &cwd, shell.as_deref())?;
+                    terminals.open_command(
+                        cmd,
+                        shell_name,
+                        cleanup,
+                        move |terminal_id, data| {
+                            (broadcast_out)(DaemonMessage::TerminalOutput { terminal_id, data });
+                        },
+                        move |terminal_id| {
+                            (broadcast_exit)(DaemonMessage::TerminalExit { terminal_id });
+                        },
+                    )
+                } else {
+                    terminals.open(
+                        &cwd,
+                        shell.as_deref(),
+                        move |terminal_id, data| {
+                            (broadcast_out)(DaemonMessage::TerminalOutput { terminal_id, data });
+                        },
+                        move |terminal_id| {
+                            (broadcast_exit)(DaemonMessage::TerminalExit { terminal_id });
+                        },
+                    )
+                }
             })
             .await
             .map_err(|error| error.to_string())??;
@@ -841,6 +899,144 @@ fn read_file_preview(path: &str, cwd: &Path) -> Result<Value, String> {
     let truncated = bytes.len() > LIMIT;
     let content = String::from_utf8_lossy(&bytes[..bytes.len().min(LIMIT)]).into_owned();
     Ok(json!({ "content": content, "truncated": truncated }))
+}
+
+fn read_remote_file_preview(
+    remote_devices: &crate::remote_devices::RemoteDeviceManager,
+    device_id: &str,
+    path: &str,
+    cwd: &Path,
+) -> Result<Value, String> {
+    let env = remote_devices.resolve_environment(device_id)?;
+    let full = match env.capabilities().path_style {
+        pig_core::task::PathStyle::Posix => {
+            if path.starts_with('/') {
+                PathBuf::from(path)
+            } else {
+                let base = cwd.to_string_lossy();
+                let base_trimmed = base.trim_end_matches('/');
+                let rel_trimmed = path.trim_start_matches('/');
+                if base_trimmed.is_empty() {
+                    PathBuf::from(format!("/{rel_trimmed}"))
+                } else {
+                    PathBuf::from(format!("{base_trimmed}/{rel_trimmed}"))
+                }
+            }
+        }
+        pig_core::task::PathStyle::Windows => {
+            let p = PathBuf::from(path);
+            if p.is_absolute() { p } else { cwd.join(p) }
+        }
+    };
+    const LIMIT: u64 = 2 * 1024 * 1024;
+    let bytes = env
+        .fs
+        .read_bytes_bounded(&full, LIMIT)
+        .map_err(|error| format!("{}: {error}", full.display()))?;
+    let truncated = bytes.len() > LIMIT as usize;
+    let content =
+        String::from_utf8_lossy(&bytes[..bytes.len().min(LIMIT as usize)]).into_owned();
+    Ok(json!({ "content": content, "truncated": truncated }))
+}
+
+fn list_remote_directory(
+    remote_devices: &crate::remote_devices::RemoteDeviceManager,
+    device_id: &str,
+    requested: Option<&Path>,
+    include_files: bool,
+) -> Result<Value, String> {
+    let env = remote_devices.resolve_environment(device_id)?;
+    let home = remote_devices.remote_home_dir(device_id).ok();
+    let target_str = match requested
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) if raw == "~" => home.clone().unwrap_or_else(|| "/".to_string()),
+        Some(raw) if raw.starts_with("~/") => {
+            let rest = raw.trim_start_matches("~/");
+            match home.as_deref() {
+                Some(h) if !h.is_empty() => format!("{}/{rest}", h.trim_end_matches('/')),
+                _ => format!("/{rest}"),
+            }
+        }
+        Some(raw) => raw,
+        None => home.clone().unwrap_or_else(|| "/".to_string()),
+    };
+    let target = pig_utils::paths::normalize_remote_workspace_path(Path::new(&target_str));
+    let resolved = env
+        .fs
+        .canonicalize(&target)
+        .unwrap_or_else(|_| target.clone());
+    let resolved_str = match env.capabilities().path_style {
+        pig_core::task::PathStyle::Posix => {
+            let s = resolved.to_string_lossy().replace('\\', "/");
+            if s.is_empty() { "/".to_string() } else { s }
+        }
+        pig_core::task::PathStyle::Windows => resolved.display().to_string(),
+    };
+    let dir_entries = env
+        .fs
+        .read_dir(&resolved)
+        .map_err(|error| format!("{resolved_str}: {error}"))?;
+    let mut entries = Vec::new();
+    for entry in dir_entries {
+        if !include_files && !entry.is_dir {
+            continue;
+        }
+        let entry_path = match env.capabilities().path_style {
+            pig_core::task::PathStyle::Posix => {
+                let raw = entry.path.to_string_lossy().replace('\\', "/");
+                if raw.starts_with('/') {
+                    raw
+                } else {
+                    let base = resolved_str.trim_end_matches('/');
+                    format!("{base}/{}", entry.name)
+                }
+            }
+            pig_core::task::PathStyle::Windows => entry.path.display().to_string(),
+        };
+        entries.push(DirectoryEntry {
+            name: entry.name,
+            path: entry_path,
+            is_dir: entry.is_dir,
+        });
+    }
+    entries.sort_by(|left, right| {
+        right
+            .is_dir
+            .cmp(&left.is_dir)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+    let parent = match env.capabilities().path_style {
+        pig_core::task::PathStyle::Posix => {
+            if resolved_str == "/" {
+                None
+            } else {
+                let trimmed = resolved_str.trim_end_matches('/');
+                match trimmed.rfind('/') {
+                    Some(0) => Some("/".to_string()),
+                    Some(idx) => Some(trimmed[..idx].to_string()),
+                    None => None,
+                }
+            }
+        }
+        pig_core::task::PathStyle::Windows => resolved
+            .parent()
+            .map(|parent| parent.display().to_string()),
+    };
+    let mut roots = match env.capabilities().path_style {
+        pig_core::task::PathStyle::Posix => vec!["/".to_string()],
+        pig_core::task::PathStyle::Windows => filesystem_roots(),
+    };
+    if let Some(h) = home.filter(|h| !h.is_empty() && !roots.contains(h)) {
+        roots.push(h);
+    }
+    Ok(json!({
+        "path": resolved_str,
+        "parent": parent,
+        "entries": entries,
+        "roots": roots,
+    }))
 }
 
 fn list_directory(path: &Path, include_files: bool) -> Result<Value, String> {

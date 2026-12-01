@@ -106,6 +106,7 @@ pub struct AgentHandle {
     pub journal: EventJournal,
     pub credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     pub control_plane: crate::control_plane::ControlPlaneHandle,
+    pub environment_resolver: crate::task::EnvironmentResolverHandle,
     thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
@@ -115,6 +116,13 @@ impl AgentHandle {
         provider: std::sync::Arc<dyn crate::control_plane::ControlPlaneProvider>,
     ) -> Result<(), String> {
         self.control_plane.set(provider)
+    }
+
+    pub fn set_environment_resolver(
+        &self,
+        resolver: std::sync::Arc<dyn crate::task::EnvironmentResolver>,
+    ) -> Result<(), String> {
+        self.environment_resolver.set(resolver)
     }
 
     pub fn shutdown(&self) {
@@ -197,6 +205,7 @@ pub fn net_test_full_turn(config_path: Option<PathBuf>) {
                 plan_enabled: None,
                 bot_id: None,
                 global: false,
+                remote_device_id: None,
             })
             .await
             .expect("send NewSession");
@@ -311,6 +320,8 @@ pub fn spawn_agent_with_data_dir_and_credentials(
     let agent_credentials = credentials.clone();
     let control_plane = crate::control_plane::ControlPlaneHandle::new();
     let loop_control_plane = control_plane.clone();
+    let environment_resolver = crate::task::EnvironmentResolverHandle::new();
+    let loop_environment_resolver = environment_resolver.clone();
     let thread = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -328,6 +339,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
                     data_dir,
                     agent_credentials,
                     loop_control_plane,
+                    loop_environment_resolver,
                 ),
                 publication,
             );
@@ -342,6 +354,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
         journal,
         credentials,
         control_plane,
+        environment_resolver,
         thread: std::sync::Arc::new(std::sync::Mutex::new(Some(thread))),
     }
 }

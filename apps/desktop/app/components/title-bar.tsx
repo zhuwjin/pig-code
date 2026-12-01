@@ -135,8 +135,19 @@ export function TitleBar(props: UiContext & {
           </View>
         </If>
         <If when={activeChannel() === null && activeBot() === null}>
-          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-            <Text style={{ numberOfLines: 1 }} class="text-sm text-foreground">
+          <View class="min-w-0 flex-1 flex-row items-center gap-2">
+            <If when={store.activeRemoteDevice() !== null}>
+              <View
+                testID="title-remote-device-badge"
+                class="shrink-0 flex-row items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5"
+              >
+                <Icon size={11} color={token("primary")} name="server" />
+                <Text style={{ numberOfLines: 1 }} class="max-w-36 text-[11px] font-medium text-primary">
+                  {store.activeRemoteDevice()!.name}
+                </Text>
+              </View>
+            </If>
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
               {store.current()
                 ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
                 : "Pig Code v0.1.0"}

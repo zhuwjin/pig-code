@@ -93,7 +93,9 @@ type PendingSubmission = {
 export class AgentStore {
   readonly agent: DaemonAgent;
   readonly cwd;
+  readonly remoteDeviceId = signal<string | null>(null);
   readonly heroCwd = signal<string | null>(null);
+  readonly heroRemoteDeviceId = signal<string | null>(null);
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
   readonly draftImages = signal<ComposerImage[]>([]);
@@ -267,6 +269,7 @@ export class AgentStore {
     this.refreshSandboxStatus();
     this.refreshPluginMarketplaces();
     void this.refreshRelayStatus();
+    void this.refreshRemoteDevices();
     void this.agent.listen((raw) => {
       try {
         const events = JSON.parse(raw);
@@ -775,6 +778,7 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.current.set(null);
     this.heroCwd.set(null);
+    this.heroRemoteDeviceId.set(null);
     this.heroModelDirty = false;
     this.currentTitle.set(t("store.new_task"));
     this.currentModel.set("");
@@ -894,9 +898,27 @@ export class AgentStore {
     }
   }
 
-  selectHeroWorkspace(cwd: string | null): void {
+  remoteDeviceById(id: string | null | undefined): RemoteDeviceRecord | null {
+    if (!id) return null;
+    return this.remoteDevices().find((device) => device.id === id) ?? null;
+  }
+
+  connectedRemoteDevices(): RemoteDeviceRecord[] {
+    return this.remoteDevices().filter((device) => device.status === "connected");
+  }
+
+  activeRemoteDeviceId(): string | null {
+    return this.current() ? this.remoteDeviceId() : (this.heroRemoteDeviceId() ?? this.remoteDeviceId());
+  }
+
+  activeRemoteDevice(): RemoteDeviceRecord | null {
+    return this.remoteDeviceById(this.activeRemoteDeviceId());
+  }
+
+  selectHeroWorkspace(cwd: string | null, remoteDeviceId: string | null = null): void {
     this.autoOpen = false;
     this.heroCwd.set(cwd);
+    this.heroRemoteDeviceId.set(cwd ? (remoteDeviceId ?? null) : null);
     this.heroGlobal.set(this.workMode() === "bot" && cwd === null);
     this.applyHeroDefaults();
   }
@@ -904,11 +926,25 @@ export class AgentStore {
   refreshGitStatus(): boolean {
     const diff = this.gitDiff();
     if (diff) this.openGitDiff(diff.path, diff.staged);
-    return this.command({ GitStatus: { cwd: this.cwd() } });
+    const remoteDeviceId = this.remoteDeviceId();
+    return this.command({
+      GitStatus: {
+        cwd: this.cwd(),
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
   }
 
   openGitDiff(path: string, staged: boolean): boolean {
-    return this.command({ GitDiff: { cwd: this.cwd(), path, staged } });
+    const remoteDeviceId = this.remoteDeviceId();
+    return this.command({
+      GitDiff: {
+        cwd: this.cwd(),
+        path,
+        staged,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
   }
 
   closeGitDiff(): void {
@@ -917,8 +953,13 @@ export class AgentStore {
 
   private applyHeroDefaults(): void {
     const cwd = this.heroCwd() ?? this.cwd();
+    const remoteDeviceId = this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId();
     const seed = this.sessions()
-      .filter((session) => !session.archived && session.cwd === cwd)
+      .filter((session) =>
+        !session.archived
+        && session.cwd === cwd
+        && (session.remote_device_id ?? null) === (remoteDeviceId ?? null)
+      )
       .sort((a, b) => b.updated_at - a.updated_at)[0];
     if (seed) {
       this.heroConfiguration.update((configuration) => ({
@@ -945,9 +986,9 @@ export class AgentStore {
     }
   }
 
-  newTaskInWorkspace(path: string): void {
+  newTaskInWorkspace(path: string, remoteDeviceId: string | null = null): void {
     this.newTask();
-    this.selectHeroWorkspace(path);
+    this.selectHeroWorkspace(path, remoteDeviceId);
   }
 
   setSessionPinned(sessionId: string, pinned: boolean): void {
@@ -970,12 +1011,23 @@ export class AgentStore {
     }
   }
 
-  removeWorkspace(path: string): void {
-    this.command({ RemoveWorkspace: { path } });
+  removeWorkspace(path: string, remoteDeviceId: string | null = null): void {
+    this.command({
+      RemoveWorkspace: {
+        path,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
   }
 
-  renameWorkspace(path: string, alias: string | null): void {
-    this.command({ RenameWorkspace: { path, alias } });
+  renameWorkspace(path: string, alias: string | null, remoteDeviceId: string | null = null): void {
+    this.command({
+      RenameWorkspace: {
+        path,
+        alias,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
   }
 
   private updateSessionMeta(
@@ -1164,6 +1216,7 @@ export class AgentStore {
       return;
     }
     const global = this.heroGlobal();
+    const remoteDeviceId = global ? null : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
     if (this.command({
       NewSession: {
         cwd: global ? "" : (this.heroCwd() ?? this.cwd()),
@@ -1174,6 +1227,7 @@ export class AgentStore {
         plan_enabled: configuration.planEnabled,
         bot_id: resolvedBotId,
         global,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
       },
     })) {
       this.pendingSubmission = { text, files, images, delivery: requestedDelivery };
@@ -1211,11 +1265,13 @@ export class AgentStore {
 
   searchFiles(query: string): void {
     const sessionId = this.current();
+    const remoteDeviceId = sessionId ? this.remoteDeviceId() : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
     this.command({
       SearchFiles: {
         session_id: sessionId ?? "",
         query,
         cwd: sessionId ? null : (this.heroCwd() ?? this.cwd()),
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
       },
     });
   }
@@ -1436,6 +1492,7 @@ export class AgentStore {
       key: `file-${path}-${line ?? 0}-${Date.now()}`,
       path,
       cwd: this.cwd(),
+      remoteDeviceId: this.remoteDeviceId(),
       line,
     });
   }
@@ -1455,12 +1512,19 @@ export class AgentStore {
     this.rightPanelRequest.set({ kind: "task", key: `task-${task.id}-${Date.now()}`, task });
   }
 
-  readFile(path: string, cwd: string): Promise<{ content: string; truncated: boolean }> {
-    return this.agent.readFile(path, cwd);
+  readFile(
+    path: string,
+    cwd: string,
+    remoteDeviceId?: string | null,
+  ): Promise<{ content: string; truncated: boolean }> {
+    return this.agent.readFile(path, cwd, remoteDeviceId ?? this.remoteDeviceId());
   }
 
-  listDirectory(path?: string | null): Promise<DirectoryListing> {
-    return this.agent.listDirectory(path, false);
+  listDirectory(
+    path?: string | null,
+    remoteDeviceId?: string | null,
+  ): Promise<DirectoryListing> {
+    return this.agent.listDirectory(path, false, remoteDeviceId ?? null);
   }
 
   sessionImageSource(sessionId: string, imageNumber: number): string {
@@ -2180,6 +2244,10 @@ export class AgentStore {
           if (!data.global && typeof data.cwd === "string" && data.cwd.length > 0) {
             this.cwd.set(data.cwd);
           }
+          const configuredRemote = typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
+            ? data.remote_device_id
+            : null;
+          this.remoteDeviceId.set(data.global ? null : configuredRemote);
         }
         const cold = !this.configuredSessions.has(sessionId!);
         this.configuredSessions.add(sessionId!);
@@ -2202,6 +2270,9 @@ export class AgentStore {
             planEnabled: data.plan_enabled ?? false,
             botId: data.bot_id ?? null,
             global: Boolean(data.global),
+            remoteDeviceId: typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
+              ? data.remote_device_id
+              : null,
           },
         }));
         if (staleBotSwitch) break;
