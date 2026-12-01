@@ -189,6 +189,39 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
             pixel_height: 0,
         })
         .expect("open TUI test PTY");
+    let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
+    let writer = Arc::new(Mutex::new(
+        pair.master.take_writer().expect("take PTY writer"),
+    ));
+    let output = Arc::new(Mutex::new(String::new()));
+    let output_reader = output.clone();
+    let dsr_writer = writer.clone();
+    std::thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        let mut answered_dsr = 0usize;
+        while let Ok(count) = reader.read(&mut buffer) {
+            if count == 0 {
+                break;
+            }
+            let total_dsr = {
+                let mut guard = output_reader
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.push_str(&String::from_utf8_lossy(&buffer[..count]));
+                guard.matches("\x1b[6n").count()
+            };
+            // Windows ConPTY created with PSEUDOCONSOLE_INHERIT_CURSOR emits
+            // DSR (`\x1b[6n`) and blocks conhost/child DllMain startup until
+            // the host replies with a cursor position report (`\x1b[row;colR`).
+            while answered_dsr < total_dsr {
+                answered_dsr += 1;
+                if let Ok(mut w) = dsr_writer.lock() {
+                    let _ = w.write_all(b"\x1b[1;1R");
+                    let _ = w.flush();
+                }
+            }
+        }
+    });
     let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_pig-tui"));
     command.arg("--data-dir");
     command.arg(data_dir.as_os_str());
@@ -205,22 +238,6 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         .expect("spawn real pig-tui");
     drop(pair.slave);
     let mut tui = TuiGuard { child };
-    let mut reader = pair.master.try_clone_reader().expect("clone PTY reader");
-    let mut writer = pair.master.take_writer().expect("take PTY writer");
-    let output = Arc::new(Mutex::new(String::new()));
-    let output_reader = output.clone();
-    std::thread::spawn(move || {
-        let mut buffer = [0_u8; 4096];
-        while let Ok(count) = reader.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
-            output_reader
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push_str(&String::from_utf8_lossy(&buffer[..count]));
-        }
-    });
 
     let configured = until_event(
         "SessionConfigured",
@@ -258,8 +275,11 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    writer.write_all(b"SCENARIO_Q\r").unwrap();
-    writer.flush().unwrap();
+    {
+        let mut w = writer.lock().unwrap();
+        w.write_all(b"SCENARIO_Q\r").unwrap();
+        w.flush().unwrap();
+    }
     let requested = until_event(
         "QuestionRequested",
         &observer,
@@ -277,10 +297,12 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
         "TUI exited early: {}",
         output.lock().unwrap()
     );
-    writer
-        .write_all(format!("/answer {request_id} Option A | Yes\r").as_bytes())
-        .unwrap();
-    writer.flush().unwrap();
+    {
+        let mut w = writer.lock().unwrap();
+        w.write_all(format!("/answer {request_id} Option A | Yes\r").as_bytes())
+            .unwrap();
+        w.flush().unwrap();
+    }
     until_event("QuestionResolved", &observer, &mut tui, &output, |event| {
         matches!(
             event,
@@ -289,8 +311,11 @@ async fn real_tui_shares_a_session_and_detaches_without_stopping_core() {
     })
     .await;
 
-    writer.write_all(b"/quit\r").unwrap();
-    writer.flush().unwrap();
+    {
+        let mut w = writer.lock().unwrap();
+        w.write_all(b"/quit\r").unwrap();
+        w.flush().unwrap();
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(status) = tui.child.try_wait().expect("inspect TUI process") {
