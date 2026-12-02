@@ -533,6 +533,36 @@ pub fn fs_intent_of_tool(name: &str) -> Option<FsAccess> {
     }
 }
 
+/// Canonicalize the nearest existing ancestor of `path` and re-attach any
+/// not-yet-created trailing components lexically. This keeps gate-side
+/// pre-checks aligned with canonicalized roots (`extra_rw_roots`, `cwd`) on
+/// platforms where temp/user dirs traverse symlinks (macOS `/var` ->
+/// `/private/var`) or Windows 8.3 short paths (`RUNNER~1` -> `runneradmin`).
+fn canonicalize_existing_prefix(
+    fs: &dyn crate::task::ExecutorFileSystem,
+    path: &Path,
+) -> PathBuf {
+    let normalized = lexical_normalize(path);
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut cur = normalized.as_path();
+    loop {
+        if let Ok(mut canon) = fs.canonicalize(cur) {
+            for part in tail.into_iter().rev() {
+                canon = join_style_name(&canon, part);
+            }
+            return canon;
+        }
+        let Some(name) = cur.file_name() else {
+            return normalized;
+        };
+        tail.push(name);
+        match cur.parent() {
+            Some(parent) if parent != cur => cur = parent,
+            _ => return normalized,
+        }
+    }
+}
+
 fn check_single_path_outside(
     state: &SessionToolState,
     cwd: &Path,
@@ -547,18 +577,19 @@ fn check_single_path_outside(
         // Always rejected regardless of policy; no popup
         Err(BoundFailure::DanglingSymlink) => return None,
         Err(BoundFailure::Other(message)) => {
-            // A Write into a not-yet-existing directory: lexical fallback so
-            // new outside directories still trigger the request
+            // A Write into a not-yet-existing directory: resolve the nearest
+            // existing ancestor so symlinked/short-path roots match
+            // canonicalized `cwd` and `extra_rw_roots` without creating dirs.
             if !message.starts_with("Directory does not exist") {
                 return None;
             }
             if cwd.as_os_str().is_empty() && Path::new(path).is_absolute() {
-                Some(lexical_normalize(Path::new(path)))
+                Some(canonicalize_existing_prefix(fs, Path::new(path)))
             } else {
                 let cwd_can = fs.canonicalize(cwd).ok()?;
                 let full = join_style_path(&cwd_can, path);
-                let full = lexical_normalize(&full);
-                (!full.starts_with(&cwd_can)).then_some(full)
+                let full = canonicalize_existing_prefix(fs, &full);
+                (!path_is_under(&full, &cwd_can)).then_some(full)
             }
         }
     }?;
