@@ -119,7 +119,8 @@ pub(crate) fn tool_execution_recoveries(
             | RolloutRecord::TaskNotificationBatch { .. }
             | RolloutRecord::Compact { .. }
             | RolloutRecord::HookContext { .. }
-            | RolloutRecord::Recall => {
+            | RolloutRecord::Recall
+            | RolloutRecord::ContextReset => {
                 ensure_settled(&pending)?;
                 pending = None;
             }

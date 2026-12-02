@@ -377,6 +377,7 @@ impl Manager {
             } => self.set_plan_mode(event_tx, session_id, enabled),
             Op::RevertFile { session_id, path } => self.revert_file(event_tx, session_id, path),
             Op::RecallLastMessage { session_id } => self.recall_last_message(event_tx, session_id),
+            Op::ClearContext { session_id } => self.clear_context(event_tx, session_id),
             Op::SearchFiles {
                 session_id,
                 query,

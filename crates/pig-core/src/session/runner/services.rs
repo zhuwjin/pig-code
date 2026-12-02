@@ -489,6 +489,50 @@ impl Manager {
         }
         self.refresh_notification_queue(&event_tx, &session_id);
     }
+
+    pub(super) fn clear_context(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+    ) {
+        let sessions = &mut self.sessions;
+        match sessions.get_mut(&session_id) {
+            Some(entry) if entry.session.is_some() => {
+                let resolved_window = resolve_entry(entry).ok().map(|r| r.context_window);
+                let session = entry.session.as_mut().expect("session");
+                session.clear_context(&event_tx);
+                if let Some(total) = resolved_window {
+                    emit(
+                        &event_tx,
+                        Event::ContextUsage {
+                            session_id: session_id.clone(),
+                            used: 0,
+                            total,
+                            cache_read_total: session.run_state.cache_read_total,
+                            input_total: session.run_state.input_total,
+                        },
+                    );
+                }
+            }
+            Some(_) => emit(
+                &event_tx,
+                Event::Error {
+                    session_id: Some(session_id.clone()),
+                    error: CoreError::RecallTurnInFlight,
+                    fatal: false,
+                },
+            ),
+            None => emit(
+                &event_tx,
+                Event::Error {
+                    session_id: Some(session_id.clone()),
+                    error: CoreError::SessionNotFound,
+                    fatal: false,
+                },
+            ),
+        }
+        self.refresh_notification_queue(&event_tx, &session_id);
+    }
     pub(super) fn search_files(
         &mut self,
         event_tx: async_channel::Sender<Event>,

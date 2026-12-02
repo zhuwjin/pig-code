@@ -240,6 +240,13 @@ impl Session {
                         tx,
                     );
                 }
+                RolloutRecord::ContextReset => {
+                    if in_assistant {
+                        in_assistant = false;
+                    }
+                    self.run_state.last_total_tokens = Some(0);
+                    self.emit(|session_id| Event::ContextCleared { session_id }, tx);
+                }
                 RolloutRecord::TurnStats {
                     input,
                     cache_read,

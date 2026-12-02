@@ -1258,10 +1258,10 @@ fn path_within_any_root(candidate: &Path, roots: &[PathBuf]) -> bool {
         {
             return canon_parent.join(name);
         }
-        candidate.to_path_buf()
+        tool::lexical_normalize_public(candidate)
     });
     roots.iter().any(|root| {
         let canon_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-        resolved.starts_with(&canon_root)
+        tool::path_is_under(&resolved, &canon_root)
     })
 }

@@ -628,3 +628,150 @@ fn memory_inspect_save_delete_enforces_redaction_and_archive_budget() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn clear_context_resets_model_history_keeps_memory_and_persists_divider_across_reopen() {
+    let (config_path, root_dir, data_dir, log) = common::setup_with_log("bot-clear-context");
+    let agent =
+        pig_core::spawn_agent_with_data_dir(Some(config_path.clone()), root_dir.clone(), data_dir.clone());
+
+    // 1. Start a global Orchestrator session and send a pre-clear message.
+    let (sid, _, _, _) =
+        create_bot_session(&agent, PathBuf::new(), Some("pig-orchestrator"), true).await;
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "Remember SECRET_PRE_CLEAR_FACT_888 for this turn.".to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: MessageDelivery::Queue,
+        })
+        .await
+        .expect("send pre-clear message");
+    common::recv_until(&agent.events, Duration::from_secs(15), |event| {
+        matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
+    })
+    .await;
+    let req_before = last_logged_json(&log).to_string();
+    assert!(req_before.contains("SECRET_PRE_CLEAR_FACT_888"));
+
+    // 2. Write a durable lesson into the Bot's personal MEMORY.md, then clear context.
+    memory::save_bot_memory_file(
+        &data_dir,
+        "pig-orchestrator",
+        "MEMORY.md",
+        "# Bot Memory (pig-orchestrator)\n- [2026-05-01] POST_CLEAR_MEMORY_FACT_999\n",
+        "2026-05-01",
+    )
+    .expect("save bot memory");
+
+    agent
+        .ops
+        .send(Op::ClearContext {
+            session_id: sid.clone(),
+        })
+        .await
+        .expect("send ClearContext");
+    common::recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(event, Event::ContextCleared { session_id } if session_id == &sid)
+    })
+    .await;
+
+    // 3. Send a post-clear message: model must NOT see pre-clear turns, MUST see refreshed MEMORY.md.
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "Fresh start question AFTER_CLEAR_111.".to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: MessageDelivery::Queue,
+        })
+        .await
+        .expect("send post-clear message");
+    common::recv_until(&agent.events, Duration::from_secs(15), |event| {
+        matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
+    })
+    .await;
+
+    let req_after_clear = last_logged_json(&log).to_string();
+    assert!(
+        !req_after_clear.contains("SECRET_PRE_CLEAR_FACT_888"),
+        "pre-clear conversation must not be sent after Op::ClearContext: {req_after_clear}"
+    );
+    assert!(
+        req_after_clear.contains("AFTER_CLEAR_111"),
+        "post-clear message must be sent: {req_after_clear}"
+    );
+    assert!(
+        req_after_clear.contains("POST_CLEAR_MEMORY_FACT_999"),
+        "Bot personal long-term memory must survive and refresh after Op::ClearContext"
+    );
+
+    agent.shutdown();
+
+    // 4. Reopen the session in a fresh agent instance: UI replay preserves earlier messages + divider,
+    // while the model still does NOT receive pre-clear history.
+    let agent2 =
+        pig_core::spawn_agent_with_data_dir(Some(config_path), root_dir.clone(), data_dir.clone());
+    agent2
+        .ops
+        .send(Op::OpenSession {
+            session_id: sid.clone(),
+        })
+        .await
+        .expect("reopen session");
+    let replayed = common::recv_until(&agent2.events, Duration::from_secs(10), |event| {
+        matches!(event, Event::SessionReplayComplete { session_id } if session_id == &sid)
+    })
+    .await;
+    let pre_idx = replayed
+        .iter()
+        .position(|e| matches!(e, Event::UserMessage { text, .. } if text.contains("SECRET_PRE_CLEAR_FACT_888")))
+        .expect("replayed transcript must keep pre-clear user message");
+    let cleared_idx = replayed
+        .iter()
+        .position(|e| matches!(e, Event::ContextCleared { session_id } if session_id == &sid))
+        .expect("replayed transcript must emit ContextCleared divider");
+    let post_idx = replayed
+        .iter()
+        .position(|e| matches!(e, Event::UserMessage { text, .. } if text.contains("AFTER_CLEAR_111")))
+        .expect("replayed transcript must keep post-clear user message");
+    assert!(
+        pre_idx < cleared_idx && cleared_idx < post_idx,
+        "expected pre-clear ({pre_idx}) < ContextCleared ({cleared_idx}) < post-clear ({post_idx})"
+    );
+
+    agent2
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "Third turn after restart.".to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: MessageDelivery::Queue,
+        })
+        .await
+        .expect("send turn after reopen");
+    common::recv_until(&agent2.events, Duration::from_secs(15), |event| {
+        matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
+    })
+    .await;
+
+    let req_after_reopen = last_logged_json(&log).to_string();
+    assert!(
+        !req_after_reopen.contains("SECRET_PRE_CLEAR_FACT_888"),
+        "pre-clear conversation must stay excluded after session reopen: {req_after_reopen}"
+    );
+    assert!(
+        req_after_reopen.contains("AFTER_CLEAR_111"),
+        "post-clear conversation must survive reopen: {req_after_reopen}"
+    );
+
+    agent2.shutdown();
+    let _ = std::fs::remove_dir_all(&root_dir);
+}

@@ -890,14 +890,14 @@ pub(crate) fn bot_memory_section_raw(bot_id: &str, root: &Path, index: &str) -> 
     format!(
         "## Bot personal memory (`{bot_id}`)\n\
          You keep a persistent personal long-term memory across all workspaces and devices at \
-         `{}/`. This directory already exists — read and write its markdown files directly with \
-         Read/Write/Edit (no approval needed). Store durable role methodology, cross-project user \
+         `{}/`. Prefer the dedicated `MemoryUpdate` and `MemorySearch` tools (scope `bot`) to \
+         record, update, search, or forget memories — they work identically in global, local, and \
+         remote sessions with automatic secret redaction, expiration (`until YYYY-MM-DD`), and \
+         archive rotation (no approval needed). Store durable role methodology, cross-project user \
          preferences, and lessons learned here; keep project-specific facts in Workspace memory. \
-         Never store secrets or API keys (credentials are automatically redacted before saving). \
-         Update `MEMORY.md` with concise dated pointers (`- [YYYY-MM-DD] [Title](file.md) — hook`, \
-         optionally ending with `· until YYYY-MM-DD` for temporary notes); `MEMORY.md` loads up to \
-         {MEMORY_MAX_LINES} lines / {MEMORY_MAX_BYTES} bytes and automatically archives expired or \
-         oldest dated entries into `{ARCHIVE_FILENAME}`.\n\
+         Never store secrets or API keys. `MEMORY.md` loads up to {MEMORY_MAX_LINES} lines / \
+         {MEMORY_MAX_BYTES} bytes and automatically archives expired or oldest dated entries into \
+         `{ARCHIVE_FILENAME}` (still searchable via `MemorySearch`).\n\
          {PROVENANCE_CONTRACT_LINE}\n\
          \n\
          The current personal memory index follows:\n\
@@ -1018,7 +1018,628 @@ fn is_safe_memory_filename(name: &str) -> bool {
         && !name.contains('/')
         && !name.contains('\\')
         && !name.contains("..")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         && name.ends_with(".md")
+}
+
+/// Normalize an optional topic name (`None`, `"MEMORY.md"`, `"foo"`, `"foo.md"`,
+/// `"memory/foo.md"`) into a safe single-segment markdown filename.
+pub fn normalize_memory_target_filename(
+    raw: Option<&str>,
+    allow_archive: bool,
+) -> Result<String, String> {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("MEMORY.md") {
+        return Ok("MEMORY.md".to_string());
+    }
+    let stripped = trimmed
+        .strip_prefix("memory/")
+        .or_else(|| trimmed.strip_prefix("memory\\"))
+        .unwrap_or(trimmed);
+    let candidate = if stripped.ends_with(".md") || stripped.ends_with(".MD") {
+        stripped.to_string()
+    } else {
+        format!("{stripped}.md")
+    };
+    if !allow_archive && candidate.eq_ignore_ascii_case(ARCHIVE_FILENAME) {
+        return Err(format!(
+            "`{ARCHIVE_FILENAME}` is managed automatically; update `MEMORY.md` or a topic file instead"
+        ));
+    }
+    if !is_safe_memory_filename(&candidate) {
+        return Err(format!(
+            "invalid memory filename `{trimmed}` — use `MEMORY.md` or a flat `<topic>.md` name"
+        ));
+    }
+    Ok(candidate)
+}
+
+fn validate_until_date(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let valid = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit);
+    if !valid {
+        return Err(format!(
+            "invalid `until` date `{trimmed}` — expected `YYYY-MM-DD`"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn format_dated_bullet(text: &str, today: &str, until: Option<&str>) -> String {
+    let mut lines = text.trim().lines();
+    let first = lines.next().unwrap_or("").trim();
+    let first_clean = first
+        .strip_prefix("- ")
+        .or_else(|| first.strip_prefix("* "))
+        .unwrap_or(first);
+    let suffix = match until {
+        Some(u) => format!(" · until {u}"),
+        None => String::new(),
+    };
+    let mut out = format!("- [{today}] {first_clean}{suffix}");
+    for extra in lines {
+        let trimmed = extra.trim_end();
+        if !trimmed.is_empty() {
+            out.push_str("\n  ");
+            out.push_str(trimmed);
+        }
+    }
+    out
+}
+
+fn strike_through_line(line: &str) -> String {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("- ") {
+        if rest.starts_with("~~") && rest.ends_with("~~") {
+            return line.to_string();
+        }
+        let indent = &line[..line.len() - line.trim_start().len()];
+        return format!("{indent}- ~~{rest}~~");
+    }
+    if let Some(rest) = trimmed.strip_prefix("* ") {
+        if rest.starts_with("~~") && rest.ends_with("~~") {
+            return line.to_string();
+        }
+        let indent = &line[..line.len() - line.trim_start().len()];
+        return format!("{indent}* ~~{rest}~~");
+    }
+    format!("~~{trimmed}~~")
+}
+
+/// Structured mutation request executed by the dedicated `MemoryUpdate` tool.
+#[derive(Clone, Debug)]
+pub struct MemoryUpdateRequest {
+    pub action: String,
+    pub text: Option<String>,
+    pub old_text: Option<String>,
+    pub topic: Option<String>,
+    pub until: Option<String>,
+}
+
+/// Structured result of applying a [`MemoryUpdateRequest`].
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct MemoryUpdateOutcome {
+    pub action: String,
+    pub file: String,
+    pub touched_files: Vec<String>,
+    pub removed_count: usize,
+    pub redacted_count: usize,
+    pub archived_entries: usize,
+    pub budget: BotMemoryBudget,
+}
+
+/// Apply a structured memory mutation (`append`, `replace`, `supersede`,
+/// `remove`, `forget`) directly to `root` with mandatory secret redaction,
+/// atomic writes, and `MEMORY.md` budget/expiry maintenance.
+pub fn apply_memory_update(
+    root: &Path,
+    heading: &str,
+    req: MemoryUpdateRequest,
+    today: &str,
+) -> Result<MemoryUpdateOutcome, String> {
+    ensure_memory_dir(root, heading);
+    let action = req.action.trim().to_ascii_lowercase();
+    let until = match req.until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => Some(validate_until_date(raw)?),
+        None => None,
+    };
+
+    if action == "forget" {
+        let needle = req
+            .old_text
+            .as_deref()
+            .or(req.text.as_deref())
+            .map(str::trim)
+            .filter(|s| s.chars().count() >= 2)
+            .ok_or_else(|| {
+                "`forget` requires `old_text` (at least 2 characters naming what to forget)".to_string()
+            })?;
+        let needle_lower = needle.to_ascii_lowercase();
+        let mut removed_count = 0usize;
+        let mut touched_files = Vec::new();
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return Err(format!("memory directory unavailable: {}", root.display()));
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_safe_memory_filename(&name) {
+                continue;
+            }
+            let path = entry.path();
+            let is_special =
+                name.eq_ignore_ascii_case("MEMORY.md") || name.eq_ignore_ascii_case(ARCHIVE_FILENAME);
+            let stem = name.trim_end_matches(".md").to_ascii_lowercase();
+            if !is_special && stem.contains(&needle_lower) {
+                if std::fs::remove_file(&path).is_ok() {
+                    removed_count += 1;
+                    touched_files.push(name);
+                }
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let blocks = parse_index_blocks(&raw);
+            let before = blocks.len();
+            let kept: Vec<IndexBlock> = blocks
+                .into_iter()
+                .filter(|b| !b.joined().to_ascii_lowercase().contains(&needle_lower))
+                .collect();
+            let diff = before.saturating_sub(kept.len());
+            if diff > 0 {
+                removed_count += diff;
+                touched_files.push(name.clone());
+                let next = render_blocks(&kept);
+                let has_non_heading = next
+                    .lines()
+                    .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+                if !is_special && !has_non_heading {
+                    let _ = std::fs::remove_file(&path);
+                } else {
+                    let final_text = if next.trim().is_empty() && name.eq_ignore_ascii_case("MEMORY.md") {
+                        format!("# {heading}\n")
+                    } else {
+                        next
+                    };
+                    write_memory_file_atomic(&path, &final_text)?;
+                }
+            }
+        }
+        let report = archive_overflow_and_expired(root, today)?;
+        touched_files.sort();
+        return Ok(MemoryUpdateOutcome {
+            action,
+            file: "*".to_string(),
+            touched_files,
+            removed_count,
+            redacted_count: report.redacted_count,
+            archived_entries: report.archived_entries,
+            budget: report.budget,
+        });
+    }
+
+    let file = normalize_memory_target_filename(req.topic.as_deref(), false)?;
+    let target_path = root.join(&file);
+    let is_index = file.eq_ignore_ascii_case("MEMORY.md");
+    let mut touched_files = vec![file.clone()];
+    let mut total_redacted = 0usize;
+    let mut removed_count = 0usize;
+
+    match action.as_str() {
+        "append" => {
+            let raw_text = req
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`append` requires non-empty `text`".to_string())?;
+            let max_chars = if is_index { 2_000 } else { 16_000 };
+            if raw_text.chars().count() > max_chars {
+                return Err(format!(
+                    "`text` is too long for `{file}` (max {max_chars} chars)"
+                ));
+            }
+            let (clean_text, redacted) = redact_memory_secrets(raw_text);
+            total_redacted += redacted;
+            let entry = if is_index || !clean_text.contains('\n') {
+                format_dated_bullet(&clean_text, today, until.as_deref())
+            } else {
+                let suffix = match until.as_deref() {
+                    Some(u) => format!(" · until {u}"),
+                    None => String::new(),
+                };
+                format!("## [{today}]{suffix}\n{clean_text}")
+            };
+
+            let mut existing = if target_path.exists() {
+                std::fs::read_to_string(&target_path).unwrap_or_default()
+            } else if is_index {
+                format!("# {heading}\n")
+            } else {
+                let title = file.trim_end_matches(".md");
+                format!("# {title}\n")
+            };
+            if !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push_str(&entry);
+            existing.push('\n');
+            write_memory_file_atomic(&target_path, &existing)?;
+
+            // When writing to a topic file, ensure MEMORY.md contains a concise dated pointer to it.
+            if !is_index {
+                let index_path = root.join("MEMORY.md");
+                let mut index_raw = read_index(&index_path);
+                if !index_raw.contains(&format!("({file})")) && !index_raw.contains(&file) {
+                    if index_raw.trim().is_empty() {
+                        index_raw = format!("# {heading}\n");
+                    }
+                    if !index_raw.ends_with('\n') {
+                        index_raw.push('\n');
+                    }
+                    let title = file.trim_end_matches(".md");
+                    let first_line = clean_text
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or(title)
+                        .trim()
+                        .trim_start_matches('#')
+                        .trim();
+                    let hook: String = first_line.chars().take(120).collect();
+                    let suffix = match until.as_deref() {
+                        Some(u) => format!(" · until {u}"),
+                        None => String::new(),
+                    };
+                    index_raw.push_str(&format!(
+                        "- [{today}] [{title}]({file}) — {hook}{suffix}\n"
+                    ));
+                    write_memory_file_atomic(&index_path, &index_raw)?;
+                    touched_files.push("MEMORY.md".to_string());
+                }
+            }
+        }
+        "replace" => {
+            let old_text = req
+                .old_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`replace` requires non-empty `old_text`".to_string())?;
+            let raw_text = req
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`replace` requires non-empty `text`".to_string())?;
+            let existing = std::fs::read_to_string(&target_path)
+                .map_err(|_| format!("memory file `{file}` does not exist"))?;
+            let matches = existing.matches(old_text).count();
+            if matches == 0 {
+                return Err(format!(
+                    "`old_text` was not found in `{file}`; call `MemorySearch` to inspect current memory"
+                ));
+            }
+            if matches > 1 {
+                return Err(format!(
+                    "`old_text` matched {matches} places in `{file}`; provide a more specific passage"
+                ));
+            }
+            let (clean_text, redacted) = redact_memory_secrets(raw_text);
+            total_redacted += redacted;
+            let updated = existing.replacen(old_text, &clean_text, 1);
+            write_memory_file_atomic(&target_path, &updated)?;
+        }
+        "supersede" => {
+            let old_text = req
+                .old_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`supersede` requires non-empty `old_text`".to_string())?;
+            let raw_text = req
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`supersede` requires non-empty `text`".to_string())?;
+            let existing = std::fs::read_to_string(&target_path)
+                .map_err(|_| format!("memory file `{file}` does not exist"))?;
+            let matched_lines: Vec<usize> = existing
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains(old_text))
+                .map(|(ix, _)| ix)
+                .collect();
+            if matched_lines.is_empty() {
+                return Err(format!(
+                    "`old_text` was not found in `{file}`; call `MemorySearch` to inspect current memory"
+                ));
+            }
+            if matched_lines.len() > 1 {
+                return Err(format!(
+                    "`old_text` matched {} lines in `{file}`; provide a more specific passage",
+                    matched_lines.len()
+                ));
+            }
+            let (clean_text, redacted) = redact_memory_secrets(raw_text);
+            total_redacted += redacted;
+            let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+            let ix = matched_lines[0];
+            lines[ix] = strike_through_line(&lines[ix]);
+            lines.push(format_dated_bullet(&clean_text, today, until.as_deref()));
+            let mut next = lines.join("\n");
+            next.push('\n');
+            write_memory_file_atomic(&target_path, &next)?;
+        }
+        "remove" => {
+            let old_text = req
+                .old_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "`remove` requires non-empty `old_text`".to_string())?;
+            let existing = std::fs::read_to_string(&target_path)
+                .map_err(|_| format!("memory file `{file}` does not exist"))?;
+            let matches = existing.matches(old_text).count();
+            if matches == 0 {
+                return Err(format!(
+                    "`old_text` was not found in `{file}`; call `MemorySearch` to inspect current memory"
+                ));
+            }
+            if matches > 1 {
+                return Err(format!(
+                    "`old_text` matched {matches} places in `{file}`; provide a more specific passage"
+                ));
+            }
+            let lines: Vec<&str> = existing.lines().collect();
+            let matching_line_ixs: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| line.contains(old_text))
+                .map(|(ix, _)| ix)
+                .collect();
+            let next = if matching_line_ixs.len() == 1 {
+                let mut kept: Vec<&str> = Vec::with_capacity(lines.len().saturating_sub(1));
+                for (ix, line) in lines.into_iter().enumerate() {
+                    if ix != matching_line_ixs[0] {
+                        kept.push(line);
+                    }
+                }
+                let mut s = kept.join("\n");
+                if !s.is_empty() {
+                    s.push('\n');
+                }
+                s
+            } else {
+                existing.replacen(old_text, "", 1)
+            };
+            removed_count = 1;
+            write_memory_file_atomic(&target_path, &next)?;
+        }
+        other => {
+            return Err(format!(
+                "unsupported MemoryUpdate action `{other}` — expected `append`, `replace`, `supersede`, `remove`, or `forget`"
+            ));
+        }
+    }
+
+    let report = archive_overflow_and_expired(root, today)?;
+    Ok(MemoryUpdateOutcome {
+        action,
+        file,
+        touched_files,
+        removed_count,
+        redacted_count: total_redacted + report.redacted_count,
+        archived_entries: report.archived_entries,
+        budget: report.budget,
+    })
+}
+
+/// Search or inspect memory files across one or more labeled memory roots
+/// (`("bot", bot_dir)`, `("workspace", ws_dir)`).
+pub fn search_memory_roots(
+    roots: &[(&str, &Path)],
+    query: Option<&str>,
+    file: Option<&str>,
+    include_archive: bool,
+    limit: usize,
+    today: &str,
+) -> Result<serde_json::Value, String> {
+    let limit = limit.clamp(1, 20);
+    if let Some(raw_file) = file.map(str::trim).filter(|s| !s.is_empty()) {
+        let target_name = normalize_memory_target_filename(Some(raw_file), true)?;
+        let mut results = Vec::new();
+        for (scope, root) in roots {
+            let path = root.join(&target_name);
+            if !path.is_file() {
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let (clean, _) = redact_memory_secrets(&raw);
+            let is_archive = target_name.eq_ignore_ascii_case(ARCHIVE_FILENAME);
+            let content = if is_archive {
+                clean
+            } else {
+                parse_index_blocks(&clean)
+                    .into_iter()
+                    .filter(|b| !(b.is_entry && b.is_expired(today)))
+                    .map(|b| b.joined())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let (_, budget) = compute_memory_budget(&read_index(&root.join("MEMORY.md")), today);
+            results.push(serde_json::json!({
+                "scope": scope,
+                "file": target_name,
+                "content": content,
+                "budget": budget,
+            }));
+        }
+        if results.is_empty() {
+            return Err(format!("memory file `{target_name}` not found"));
+        }
+        return Ok(serde_json::json!({ "files": results }));
+    }
+
+    let query_trimmed = query.map(str::trim).unwrap_or("");
+    if query_trimmed.is_empty() {
+        let mut scopes_out = Vec::new();
+        for (scope, root) in roots {
+            let index = read_index(&root.join("MEMORY.md"));
+            let (_, budget) = compute_memory_budget(&index, today);
+            let mut files = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(root) {
+                for entry in entries.filter_map(Result::ok) {
+                    if !entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !is_safe_memory_filename(&name) {
+                        continue;
+                    }
+                    if !include_archive && name.eq_ignore_ascii_case(ARCHIVE_FILENAME) {
+                        continue;
+                    }
+                    let raw = std::fs::read_to_string(entry.path()).unwrap_or_default();
+                    let (clean, _) = redact_memory_secrets(&raw);
+                    let preview: String = clean
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .chars()
+                        .take(120)
+                        .collect();
+                    files.push(serde_json::json!({
+                        "file": name,
+                        "bytes": clean.len(),
+                        "lines": clean.lines().count(),
+                        "preview": preview,
+                    }));
+                }
+            }
+            files.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+            scopes_out.push(serde_json::json!({
+                "scope": scope,
+                "budget": budget,
+                "files": files,
+            }));
+        }
+        return Ok(serde_json::json!({ "scopes": scopes_out }));
+    }
+
+    let query_lower = query_trimmed.to_ascii_lowercase();
+    let query_terms = extract_query_terms(query_trimmed);
+    let mut hits: Vec<(usize, String, String, String)> = Vec::new();
+
+    for (scope, root) in roots {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_safe_memory_filename(&name) {
+                continue;
+            }
+            let is_archive = name.eq_ignore_ascii_case(ARCHIVE_FILENAME);
+            if !include_archive && is_archive {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let (clean, _) = redact_memory_secrets(&raw);
+            let active_text = if is_archive {
+                clean
+            } else {
+                parse_index_blocks(&clean)
+                    .into_iter()
+                    .filter(|b| !(b.is_entry && b.is_expired(today)))
+                    .map(|b| b.joined())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            if active_text.trim().is_empty() {
+                continue;
+            }
+            let file_terms = extract_query_terms(&name);
+            let name_bonus = query_terms.intersection(&file_terms).count()
+                + usize::from(name.to_ascii_lowercase().contains(&query_lower));
+
+            if name.eq_ignore_ascii_case("MEMORY.md") || is_archive {
+                for block in parse_index_blocks(&active_text) {
+                    let text = block.joined();
+                    let lower = text.to_ascii_lowercase();
+                    let mut score = query_terms
+                        .intersection(&extract_query_terms(&text))
+                        .count();
+                    if lower.contains(&query_lower) {
+                        score += 3;
+                    }
+                    if score > 0 {
+                        hits.push((score + name_bonus, (*scope).to_string(), name.clone(), text));
+                    }
+                }
+            } else {
+                for section in split_topic_sections(&active_text) {
+                    let lower = section.to_ascii_lowercase();
+                    let mut score = query_terms
+                        .intersection(&extract_query_terms(&section))
+                        .count();
+                    if lower.contains(&query_lower) {
+                        score += 3;
+                    }
+                    if score > 0 || name_bonus > 0 {
+                        hits.push((
+                            score + name_bonus,
+                            (*scope).to_string(),
+                            name.clone(),
+                            section,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    hits.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let items: Vec<serde_json::Value> = hits
+        .into_iter()
+        .take(limit)
+        .map(|(score, scope, file, snippet)| {
+            let clipped: String = snippet.chars().take(1_500).collect();
+            serde_json::json!({
+                "scope": scope,
+                "file": file,
+                "score": score,
+                "snippet": clipped,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "query": query_trimmed,
+        "matches": items,
+    }))
 }
 
 /// Raw index content ("" when missing or unreadable).
@@ -1041,9 +1662,10 @@ pub(crate) fn memory_section_raw(root: &Path, index: &str) -> String {
     format!(
         "## Workspace memory\n\
          You keep a persistent file-based memory for this workspace at `{}/`. This directory \
-         already exists — read and write its files directly with the Read/Write/Edit tools (it \
-         sits outside the workspace but is always allowed for your memory files; no approval \
-         needed). Each memory is one file holding one fact, with frontmatter:\n\
+         already exists — prefer the dedicated `MemoryUpdate` and `MemorySearch` tools (scope \
+         `workspace`, no approval needed, works on local and remote workspaces alike; plain \
+         Read/Write/Edit also remain allowed for local memory files). Each memory is one file \
+         holding one fact, with frontmatter:\n\
          \n\
          ```markdown\n\
          ---\n\

@@ -361,6 +361,9 @@ async fn control_plane_and_team_rpcs_end_to_end_on_live_daemon() {
             r#"default_provider = "mock"
 default_model = "mock-model"
 
+[memory]
+enabled = true
+
 [[providers]]
 id = "mock"
 name = "Mock"
@@ -622,6 +625,435 @@ max_output_tokens = 8192
     )
     .await
     .expect("team.channel.delete");
+
+    drop(client);
+    daemon_task.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn sse_frame(delta: Value, finish_reason: Option<&str>) -> String {
+    let payload = json!({
+        "id": "chatcmpl-cp-test",
+        "object": "chat.completion.chunk",
+        "model": "mock-model",
+        "choices": [{
+            "index": 0,
+            "delta": delta,
+            "finish_reason": finish_reason,
+        }]
+    });
+    format!("data: {payload}\n\n")
+}
+
+async fn read_http_body(stream: &mut tokio::net::TcpStream) -> String {
+    use tokio::io::AsyncReadExt as _;
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let mut header_end = None;
+    let mut content_len = 0_usize;
+    loop {
+        let n = stream.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if header_end.is_none()
+            && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            header_end = Some(pos + 4);
+            let headers = String::from_utf8_lossy(&buf[..pos]);
+            for line in headers.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+            }
+        }
+        if let Some(end) = header_end
+            && buf.len() >= end + content_len
+        {
+            return String::from_utf8_lossy(&buf[end..end + content_len]).into_owned();
+        }
+    }
+    String::new()
+}
+
+fn start_scripted_orchestrator_server(
+    captured_tool_results: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) -> u16 {
+    use tokio::io::AsyncWriteExt as _;
+    let (port_tx, port_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("scripted mock rt");
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind scripted mock");
+            port_tx
+                .send(listener.local_addr().expect("addr").port())
+                .expect("send port");
+            let created_bot_id = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let captured = captured_tool_results.clone();
+                let bot_id_slot = created_bot_id.clone();
+                tokio::spawn(async move {
+                    let body = read_http_body(&mut stream).await;
+                    let req: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let tool_msgs: Vec<String> = req["messages"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|m| m["role"].as_str() == Some("tool"))
+                        .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+                        .collect();
+                    *captured.lock().expect("capture lock") = tool_msgs.clone();
+
+                    if tool_msgs.len() >= 3
+                        && bot_id_slot.lock().expect("bot id lock").is_empty()
+                        && let Ok(parsed) = serde_json::from_str::<Value>(&tool_msgs[2])
+                        && let Some(id) = parsed["bot"]["bot_id"].as_str()
+                    {
+                        *bot_id_slot.lock().expect("bot id lock") = id.to_string();
+                    }
+                    let custom_bot_id = bot_id_slot.lock().expect("bot id lock").clone();
+
+                    let mut sse = String::new();
+                    match tool_msgs.len() {
+                        0 => {
+                            let calls = [
+                                ("call_cp_1", "ControlPlaneDevicesList", json!({})),
+                                ("call_cp_2", "ControlPlaneBotsList", json!({})),
+                                (
+                                    "call_cp_3",
+                                    "ControlPlaneBotUpsert",
+                                    json!({
+                                        "name": "代码审查",
+                                        "description": "Reviews PRs carefully",
+                                        "system_prompt": "Focus on correctness and edge cases."
+                                    }),
+                                ),
+                            ];
+                            for (idx, (id, name, args)) in calls.iter().enumerate() {
+                                sse.push_str(&sse_frame(
+                                    json!({
+                                        "tool_calls": [{
+                                            "index": idx,
+                                            "id": id,
+                                            "type": "function",
+                                            "function": {
+                                                "name": name,
+                                                "arguments": args.to_string(),
+                                            }
+                                        }]
+                                    }),
+                                    None,
+                                ));
+                            }
+                            sse.push_str(&sse_frame(json!({}), Some("tool_calls")));
+                        }
+                        3 => {
+                            let calls = [
+                                (
+                                    "call_cp_4",
+                                    "ControlPlaneChannelUpsert",
+                                    json!({
+                                        "channel_id": "ch-orch-room",
+                                        "name": "Review Room",
+                                        "description": "Multi-bot review channel",
+                                        "member_bot_ids": ["pig-coder", custom_bot_id]
+                                    }),
+                                ),
+                                ("call_cp_5", "ControlPlaneChannelsList", json!({})),
+                            ];
+                            for (idx, (id, name, args)) in calls.iter().enumerate() {
+                                sse.push_str(&sse_frame(
+                                    json!({
+                                        "tool_calls": [{
+                                            "index": idx,
+                                            "id": id,
+                                            "type": "function",
+                                            "function": {
+                                                "name": name,
+                                                "arguments": args.to_string(),
+                                            }
+                                        }]
+                                    }),
+                                    None,
+                                ));
+                            }
+                            sse.push_str(&sse_frame(json!({}), Some("tool_calls")));
+                        }
+                        5 => {
+                            let calls = [
+                                (
+                                    "call_cp_6",
+                                    "ControlPlaneChannelDelete",
+                                    json!({ "channel_id": "ch-orch-room" }),
+                                ),
+                                (
+                                    "call_cp_7",
+                                    "ControlPlaneBotDelete",
+                                    json!({ "bot_id": custom_bot_id }),
+                                ),
+                                (
+                                    "call_mem_8",
+                                    "MemoryUpdate",
+                                    json!({
+                                        "action": "append",
+                                        "topic": "control-plane-lessons",
+                                        "text": "Always use ControlPlaneBotsList for authoritative bot inventory."
+                                    }),
+                                ),
+                            ];
+                            for (idx, (id, name, args)) in calls.iter().enumerate() {
+                                sse.push_str(&sse_frame(
+                                    json!({
+                                        "tool_calls": [{
+                                            "index": idx,
+                                            "id": id,
+                                            "type": "function",
+                                            "function": {
+                                                "name": name,
+                                                "arguments": args.to_string(),
+                                            }
+                                        }]
+                                    }),
+                                    None,
+                                ));
+                            }
+                            sse.push_str(&sse_frame(json!({}), Some("tool_calls")));
+                        }
+                        8 => {
+                            sse.push_str(&sse_frame(
+                                json!({
+                                    "tool_calls": [{
+                                        "index": 0,
+                                        "id": "call_mem_9",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "MemorySearch",
+                                            "arguments": json!({ "query": "ControlPlaneBotsList" }).to_string(),
+                                        }
+                                    }]
+                                }),
+                                None,
+                            ));
+                            sse.push_str(&sse_frame(json!({}), Some("tool_calls")));
+                        }
+                        _ => {
+                            sse.push_str(&sse_frame(
+                                json!({ "content": "Orchestrator verified all control-plane tools." }),
+                                None,
+                            ));
+                            sse.push_str(&sse_frame(json!({}), Some("stop")));
+                        }
+                    }
+                    sse.push_str("data: [DONE]\n\n");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+    });
+    port_rx.recv().expect("scripted mock port")
+}
+
+#[tokio::test]
+async fn orchestrator_session_executes_control_plane_bot_channel_and_remote_device_tools() {
+    let captured_results = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let port = start_scripted_orchestrator_server(captured_results.clone());
+
+    let root = temp_root("pig-orch-tools");
+    let workspace = root.join("workspace");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::create_dir_all(&data_dir).expect("data_dir");
+
+    let config_path = root.join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            r#"default_provider = "mock"
+default_model = "mock-model"
+
+[memory]
+enabled = true
+
+[[providers]]
+id = "mock"
+name = "Mock"
+base_url = "http://127.0.0.1:{port}/v1"
+api_key = "mock-key"
+api_format = "OpenAiChat"
+enabled = true
+
+[[providers.models]]
+id = "mock-model"
+context_window = 128000
+max_output_tokens = 8192
+"#
+        ),
+    )
+    .expect("config");
+
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let daemon_cfg = DaemonConfig {
+        data_dir: data_dir.clone(),
+        cwd: workspace.clone(),
+        config_path: Some(config_path.clone()),
+        selftest: true,
+    };
+    let daemon_task = tokio::spawn(async move { serve_with_ready(daemon_cfg, Some(ready_tx)).await });
+    let endpoint = ready_rx.await.expect("daemon ready");
+
+    let client = DaemonClient::connect(endpoint, None)
+        .await
+        .expect("connect daemon");
+
+    // Configure an SSH remote device so ControlPlaneDevicesList must surface it too.
+    let added_remote = call_rpc(
+        &client,
+        "remote_devices.add",
+        json!({
+            "name": "Staging Linux",
+            "kind": "ssh",
+            "host": "10.0.0.42",
+            "username": "jin",
+            "auto_connect": false
+        }),
+    )
+    .await
+    .expect("remote_devices.add");
+    let remote_id = added_remote["id"].as_str().expect("remote id").to_string();
+
+    // Create a real global Orchestrator session and drive a full LLM tool-call turn.
+    let created = call_rpc(
+        &client,
+        "control_plane.session_create",
+        json!({
+            "cwd": "",
+            "bot_id": "pig-orchestrator",
+            "global": true
+        }),
+    )
+    .await
+    .expect("create orchestrator session");
+    let orch_sid = created["session_id"]
+        .as_str()
+        .expect("orch session_id")
+        .to_string();
+
+    call_rpc(
+        &client,
+        "control_plane.session_send",
+        json!({
+            "session_id": orch_sid,
+            "content": "Inspect devices/bots and test managing bots and channels.",
+            "depth": 0
+        }),
+    )
+    .await
+    .expect("send to orchestrator");
+
+    let waited = call_rpc(
+        &client,
+        "control_plane.session_wait",
+        json!({
+            "session_id": orch_sid,
+            "timeout_secs": 30
+        }),
+    )
+    .await
+    .expect("wait for orchestrator");
+    assert_eq!(waited["status"], "completed", "unexpected wait result: {waited}");
+    assert!(
+        waited["reply"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Orchestrator verified all control-plane tools."),
+        "expected final reply, got: {waited}"
+    );
+
+    let results = captured_results.lock().expect("captured results").clone();
+    assert_eq!(results.len(), 9, "expected all 9 tool results: {results:?}");
+
+    let r0: Value = serde_json::from_str(&results[0]).expect("devices json");
+    let devices = r0["devices"].as_array().expect("devices array");
+    assert!(
+        devices.iter().any(|d| d["local"] == true),
+        "expected local host in ControlPlaneDevicesList: {r0}"
+    );
+    assert!(
+        devices
+            .iter()
+            .any(|d| d["device_id"].as_str() == Some(remote_id.as_str())
+                && d["transport"].as_str() == Some("ssh")
+                && d["name"].as_str() == Some("Staging Linux")),
+        "expected configured SSH remote device in ControlPlaneDevicesList: {r0}"
+    );
+
+    let r1: Value = serde_json::from_str(&results[1]).expect("bots json");
+    let bots = r1["bots"].as_array().expect("bots array");
+    assert!(
+        bots.iter()
+            .any(|b| b["bot_id"].as_str() == Some("pig-orchestrator")),
+        "expected builtin orchestrator in ControlPlaneBotsList: {r1}"
+    );
+
+    let r2: Value = serde_json::from_str(&results[2]).expect("bot upsert json");
+    assert_eq!(r2["bot"]["name"].as_str(), Some("代码审查"));
+    let created_bot_id = r2["bot"]["bot_id"].as_str().expect("created bot_id");
+    assert!(
+        created_bot_id.starts_with("bot-"),
+        "expected derived slug for non-ASCII name, got: {created_bot_id}"
+    );
+
+    let r3: Value = serde_json::from_str(&results[3]).expect("channel upsert json");
+    assert_eq!(r3["channel"]["channel_id"].as_str(), Some("ch-orch-room"));
+    assert_eq!(
+        r3["channel"]["member_bot_ids"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+
+    let r4: Value = serde_json::from_str(&results[4]).expect("channels list json");
+    assert!(
+        r4["channels"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|c| c["channel_id"] == "ch-orch-room")),
+        "expected ch-orch-room in ControlPlaneChannelsList: {r4}"
+    );
+
+    let r5: Value = serde_json::from_str(&results[5]).expect("channel delete json");
+    assert_eq!(r5["deleted"], true);
+
+    let r6: Value = serde_json::from_str(&results[6]).expect("bot delete json");
+    assert_eq!(r6["deleted"], true);
+
+    let r7: Value = serde_json::from_str(&results[7]).expect("memory update json");
+    assert_eq!(r7["scope"], "bot");
+    assert_eq!(r7["file"], "control-plane-lessons.md");
+
+    let r8: Value = serde_json::from_str(&results[8]).expect("memory search json");
+    assert!(
+        r8["matches"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "expected MemorySearch hit for newly written lesson: {r8}"
+    );
 
     drop(client);
     daemon_task.abort();

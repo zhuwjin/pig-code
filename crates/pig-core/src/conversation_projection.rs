@@ -656,6 +656,20 @@ impl ConversationProjection {
                 events.push(update(session_id, None, state, item));
                 Projected::only(events)
             }
+            Event::ContextCleared { session_id } => {
+                let state = self.state(session_id);
+                let id = state.next_id("note");
+                let item = ConversationItem::Note {
+                    id,
+                    text: String::new(),
+                    error: false,
+                    note_kind: Some("cleared".into()),
+                    used_before: None,
+                    used_after: None,
+                    summary: None,
+                };
+                Projected::only(vec![update(session_id, None, state, item)])
+            }
             Event::MessageRecalled { session_id } => {
                 let state = self.state(session_id);
                 let cut = state

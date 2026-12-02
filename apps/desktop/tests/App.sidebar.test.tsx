@@ -297,4 +297,5 @@ test("switches between project mode and bot mode in the sidebar", async () => {
   await app.press("id:sidebar-mode-project");
   await app.waitFor("id:workspace-row", { timeout: 10000 });
   expect(app.count("id:bot-list")).toBe(0);
+  expect(app.count("id:global-sessions")).toBe(0);
 });

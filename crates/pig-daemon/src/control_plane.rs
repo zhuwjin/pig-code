@@ -2,20 +2,24 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pig_core::bots::{normalize_bot_profile, validate_bot_id};
 use pig_core::control_plane::{BoxFuture, ControlPlaneProvider};
 use pig_core::store::Store;
 use pig_protocol::{
-    Assignment, AssignmentKind, AssignmentStatus, ControlPlaneLimits, DaemonMessage, Event,
-    ExecMode, MessageDelivery, Op,
+    Assignment, AssignmentKind, AssignmentStatus, BotCapabilities, BotProfile, ControlPlaneLimits,
+    DaemonMessage, Event, ExecMode, MessageDelivery, Op, TeamChannel, TeamWorkspaceBinding,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::client::{DaemonClient, RemoteConnectConfig};
 use crate::relay::{RelayManager, default_device_name, load_saved_relay_credentials};
+use crate::remote_devices::{RemoteDeviceManager, RemoteDeviceStatus};
 use crate::server::SharedState;
+use crate::team::TeamManager;
 
 const SESSION_CREATE_TIMEOUT: Duration = Duration::from_secs(15);
+const BOT_MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
 const REMOTE_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn now_ms() -> u64 {
@@ -25,12 +29,38 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn derive_bot_id(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            slug.push(lower);
+            last_dash = false;
+        } else if matches!(ch, '-' | '_' | ' ') && !slug.is_empty() && !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+        if slug.len() >= 48 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.len() >= 2 && slug.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+        slug
+    } else {
+        format!("bot-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+    }
+}
+
 #[derive(Clone)]
 pub struct ControlPlaneService {
     data_dir: PathBuf,
     cwd: PathBuf,
     agent_ops: async_channel::Sender<Op>,
     relay: RelayManager,
+    remote_devices: RemoteDeviceManager,
+    team: TeamManager,
     state: Arc<Mutex<SharedState>>,
     events: broadcast::Sender<Event>,
     creating_session: Arc<tokio::sync::Mutex<()>>,
@@ -43,6 +73,8 @@ impl ControlPlaneService {
         cwd: PathBuf,
         agent_ops: async_channel::Sender<Op>,
         relay: RelayManager,
+        remote_devices: RemoteDeviceManager,
+        team: TeamManager,
         state: Arc<Mutex<SharedState>>,
     ) -> Self {
         let (events, _) = broadcast::channel(512);
@@ -51,6 +83,8 @@ impl ControlPlaneService {
             cwd,
             agent_ops,
             relay,
+            remote_devices,
+            team,
             state,
             events,
             creating_session: Arc::new(tokio::sync::Mutex::new(())),
@@ -74,6 +108,15 @@ impl ControlPlaneService {
             .device_id
             .as_deref()
             .is_some_and(|local_id| local_id == raw)
+    }
+
+    fn resolve_exec_remote_device(&self, device_id: Option<&str>) -> Option<String> {
+        let raw = device_id.map(str::trim).filter(|s| !s.is_empty())?;
+        self.remote_devices.get(raw).map(|dev| dev.id)
+    }
+
+    fn is_local_daemon_managed(&self, device_id: Option<&str>) -> bool {
+        self.is_local_device(device_id) || self.resolve_exec_remote_device(device_id).is_some()
     }
 
     async fn call_remote_rpc(
@@ -145,6 +188,7 @@ impl ControlPlaneService {
             "device_id": local_id,
             "name": local_name,
             "local": true,
+            "transport": "local",
             "online": true,
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
@@ -161,6 +205,7 @@ impl ControlPlaneService {
                     "device_id": dev.device_id,
                     "name": dev.name,
                     "local": false,
+                    "transport": "relay",
                     "online": dev.online,
                     "os": dev.os,
                     "arch": dev.arch,
@@ -169,11 +214,33 @@ impl ControlPlaneService {
                 }));
             }
         }
+        for rdev in self.remote_devices.list() {
+            devices.push(json!({
+                "device_id": rdev.id,
+                "remote_device_id": rdev.id,
+                "name": rdev.name,
+                "local": false,
+                "transport": rdev.kind_label(),
+                "status": rdev.status,
+                "online": rdev.status == RemoteDeviceStatus::Connected,
+                "host": rdev.host,
+                "username": rdev.username,
+                "distro": rdev.distro,
+                "container": rdev.container,
+                "default_path": rdev.default_path,
+                "os": rdev.remote_os,
+                "arch": rdev.remote_arch,
+                "sandbox_backend": rdev.sandbox_backend,
+                "supports_sandbox": rdev.supports_sandbox,
+                "last_connected_ms": rdev.last_connected_ms,
+            }));
+        }
         Ok(json!({ "devices": devices }))
     }
 
     pub async fn workspaces_list_json(&self, device_id: Option<String>) -> Result<Value, String> {
-        if !self.is_local_device(device_id.as_deref()) {
+        let exec_remote = self.resolve_exec_remote_device(device_id.as_deref());
+        if !self.is_local_device(device_id.as_deref()) && exec_remote.is_none() {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(target, "control_plane.workspaces", json!({}), REMOTE_RPC_TIMEOUT)
@@ -181,44 +248,59 @@ impl ControlPlaneService {
         }
         let data_dir = self.data_dir.clone();
         let default_cwd = self.cwd.clone();
+        let filter_remote = exec_remote.clone();
         let list = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
             let store = Store::open(&data_dir)?;
             let mut out: Vec<Value> = store
                 .workspaces()
                 .into_iter()
                 .filter(|w| !w.hidden)
+                .filter(|w| {
+                    filter_remote
+                        .as_deref()
+                        .is_none_or(|rid| w.remote_device_id.as_deref() == Some(rid))
+                })
                 .map(|w| {
                     json!({
                         "path": w.path.display().to_string(),
                         "alias": w.alias,
                         "added_at": w.added_at,
+                        "remote_device_id": w.remote_device_id,
                     })
                 })
                 .collect();
-            let default_str = default_cwd.display().to_string();
-            if !default_str.is_empty()
-                && !out
-                    .iter()
-                    .any(|item| item["path"].as_str() == Some(default_str.as_str()))
-            {
-                out.push(json!({
-                    "path": default_str,
-                    "alias": Value::Null,
-                    "added_at": 0,
-                }));
+            if filter_remote.is_none() {
+                let default_str = default_cwd.display().to_string();
+                if !default_str.is_empty()
+                    && !out.iter().any(|item| {
+                        item["path"].as_str() == Some(default_str.as_str())
+                            && item["remote_device_id"].is_null()
+                    })
+                {
+                    out.push(json!({
+                        "path": default_str,
+                        "alias": Value::Null,
+                        "added_at": 0,
+                        "remote_device_id": Value::Null,
+                    }));
+                }
             }
             Ok(out)
         })
         .await
         .map_err(|error| error.to_string())??;
+        let reported_device_id = exec_remote
+            .or_else(|| self.relay.status().device_id)
+            .unwrap_or_else(|| "local".to_string());
         Ok(json!({
-            "device_id": self.relay.status().device_id.unwrap_or_else(|| "local".to_string()),
+            "device_id": reported_device_id,
             "workspaces": list,
         }))
     }
 
     pub async fn sessions_list_json(&self, device_id: Option<String>) -> Result<Value, String> {
-        if !self.is_local_device(device_id.as_deref()) {
+        let exec_remote = self.resolve_exec_remote_device(device_id.as_deref());
+        if !self.is_local_device(device_id.as_deref()) && exec_remote.is_none() {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(target, "control_plane.sessions", json!({}), REMOTE_RPC_TIMEOUT)
@@ -226,6 +308,7 @@ impl ControlPlaneService {
         }
         let data_dir = self.data_dir.clone();
         let state = self.state.clone();
+        let filter_remote = exec_remote.clone();
         let list = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
             let store = Store::open(&data_dir)?;
             let sessions = store.sorted_sessions();
@@ -235,6 +318,11 @@ impl ControlPlaneService {
             let items = sessions
                 .into_iter()
                 .filter(|s| !s.archived)
+                .filter(|s| {
+                    filter_remote
+                        .as_deref()
+                        .is_none_or(|rid| s.remote_device_id.as_deref() == Some(rid))
+                })
                 .map(|s| {
                     let (running, approvals, questions) = guard.session_live_status(&s.id);
                     json!({
@@ -243,6 +331,7 @@ impl ControlPlaneService {
                         "cwd": s.cwd.display().to_string(),
                         "bot_id": s.bot_id,
                         "global": s.global,
+                        "remote_device_id": s.remote_device_id,
                         "updated_at": s.updated_at,
                         "running": running,
                         "pending_approvals": approvals.len(),
@@ -254,8 +343,11 @@ impl ControlPlaneService {
         })
         .await
         .map_err(|error| error.to_string())??;
+        let reported_device_id = exec_remote
+            .or_else(|| self.relay.status().device_id)
+            .unwrap_or_else(|| "local".to_string());
         Ok(json!({
-            "device_id": self.relay.status().device_id.unwrap_or_else(|| "local".to_string()),
+            "device_id": reported_device_id,
             "sessions": list,
         }))
     }
@@ -267,7 +359,8 @@ impl ControlPlaneService {
         bot_id: Option<String>,
         global: bool,
     ) -> Result<Value, String> {
-        if !self.is_local_device(device_id.as_deref()) {
+        let exec_remote = self.resolve_exec_remote_device(device_id.as_deref());
+        if !self.is_local_device(device_id.as_deref()) && exec_remote.is_none() {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(
@@ -302,7 +395,7 @@ impl ControlPlaneService {
                 plan_enabled: Some(false),
                 bot_id: bot_id.clone(),
                 global: effective_global,
-                remote_device_id: None,
+                remote_device_id: exec_remote.clone(),
             })
             .await
             .map_err(|error| error.to_string())?;
@@ -319,14 +412,20 @@ impl ControlPlaneService {
                     cwd,
                     bot_id,
                     global,
+                    remote_device_id,
                     ..
                 })) => {
+                    let reported_device_id = remote_device_id
+                        .clone()
+                        .or_else(|| self.relay.status().device_id)
+                        .unwrap_or_else(|| "local".to_string());
                     return Ok(json!({
-                        "device_id": self.relay.status().device_id.unwrap_or_else(|| "local".to_string()),
+                        "device_id": reported_device_id,
                         "session_id": session_id,
                         "cwd": cwd.display().to_string(),
                         "bot_id": bot_id,
                         "global": global,
+                        "remote_device_id": remote_device_id,
                     }));
                 }
                 Ok(Ok(_)) => continue,
@@ -387,7 +486,7 @@ impl ControlPlaneService {
         })
         .await;
 
-        if !self.is_local_device(device_id.as_deref()) {
+        if !self.is_local_daemon_managed(device_id.as_deref()) {
             let target = device_id.as_deref().unwrap_or_default();
             let mut res = self
                 .call_remote_rpc(
@@ -441,7 +540,7 @@ impl ControlPlaneService {
         session_id: String,
         limit: usize,
     ) -> Result<Value, String> {
-        if !self.is_local_device(device_id.as_deref()) {
+        if !self.is_local_daemon_managed(device_id.as_deref()) {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(
@@ -478,7 +577,7 @@ impl ControlPlaneService {
         timeout_secs: u64,
     ) -> Result<Value, String> {
         let clamped = timeout_secs.clamp(1, 300);
-        if !self.is_local_device(device_id.as_deref()) {
+        if !self.is_local_daemon_managed(device_id.as_deref()) {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(
@@ -636,7 +735,7 @@ impl ControlPlaneService {
         device_id: Option<String>,
         session_id: String,
     ) -> Result<Value, String> {
-        if !self.is_local_device(device_id.as_deref()) {
+        if !self.is_local_daemon_managed(device_id.as_deref()) {
             let target = device_id.as_deref().unwrap_or_default();
             return self
                 .call_remote_rpc(
@@ -656,6 +755,323 @@ impl ControlPlaneService {
         Ok(json!({
             "stopped": true,
             "session_id": session_id,
+        }))
+    }
+
+    pub async fn bots_list_json(&self) -> Result<Value, String> {
+        let data_dir = self.data_dir.clone();
+        let bots = tokio::task::spawn_blocking(move || -> Result<Vec<BotProfile>, String> {
+            let store = Store::open(&data_dir)?;
+            Ok(store.list_bots())
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok(json!({ "bots": bots }))
+    }
+
+    pub async fn bot_upsert_json(&self, input: Value) -> Result<Value, String> {
+        let obj = input
+            .as_object()
+            .ok_or_else(|| "bot_upsert payload must be a JSON object".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing non-empty `name`".to_string())?
+            .to_string();
+        let bot_id = match obj
+            .get("bot_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => validate_bot_id(raw)?,
+            None => derive_bot_id(&name),
+        };
+
+        let data_dir = self.data_dir.clone();
+        let lookup_id = bot_id.clone();
+        let existing = tokio::task::spawn_blocking(move || -> Result<Option<BotProfile>, String> {
+            let store = Store::open(&data_dir)?;
+            Ok(store.get_bot(&lookup_id))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let mut bot = existing.unwrap_or_else(|| BotProfile {
+            bot_id: bot_id.clone(),
+            name: name.clone(),
+            avatar: None,
+            description: String::new(),
+            system_prompt: String::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            capabilities: BotCapabilities::coding(),
+            builtin: false,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        });
+        bot.bot_id = bot_id.clone();
+        bot.name = name;
+        bot.updated_at_ms = 0;
+
+        if let Some(description) = obj.get("description").and_then(Value::as_str) {
+            bot.description = description.to_string();
+        }
+        if let Some(system_prompt) = obj.get("system_prompt").and_then(Value::as_str) {
+            bot.system_prompt = system_prompt.to_string();
+        }
+        if let Some(val) = obj.get("avatar") {
+            bot.avatar = val.as_str().map(str::to_string);
+        }
+        if let Some(val) = obj.get("provider_id") {
+            bot.provider_id = val.as_str().map(str::to_string);
+        }
+        if let Some(val) = obj.get("model_id") {
+            bot.model_id = val.as_str().map(str::to_string);
+        }
+        if let Some(val) = obj.get("reasoning_level") {
+            bot.reasoning_level = val.as_str().map(str::to_string);
+        }
+        if let Some(flag) = obj.get("workspace_tools").and_then(Value::as_bool) {
+            bot.capabilities.workspace_tools = flag;
+        }
+        if let Some(flag) = obj.get("control_plane").and_then(Value::as_bool) {
+            bot.capabilities.control_plane = flag;
+        }
+        if let Some(flag) = obj.get("mcp").and_then(Value::as_bool) {
+            bot.capabilities.mcp = flag;
+        }
+        if let Some(flag) = obj.get("skills").and_then(Value::as_bool) {
+            bot.capabilities.skills = flag;
+        }
+        if let Some(flag) = obj.get("network").and_then(Value::as_bool) {
+            bot.capabilities.network = flag;
+        }
+        if let Some(flag) = obj.get("subagents").and_then(Value::as_bool) {
+            bot.capabilities.subagents = flag;
+        }
+
+        let normalized = normalize_bot_profile(bot)?;
+        let expected_id = normalized.bot_id.clone();
+
+        let mut rx = self.events.subscribe();
+        self.agent_ops
+            .send(Op::UpsertBot { bot: normalized })
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let deadline = tokio::time::Instant::now() + BOT_MUTATION_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("timed out saving bot `{expected_id}`"));
+            }
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Ok(Event::BotUpdated { bot })) if bot.bot_id == expected_id => {
+                    return Ok(json!({ "bot": bot }));
+                }
+                Ok(Ok(Event::Error {
+                    session_id: None,
+                    error,
+                    ..
+                })) => return Err(format!("{error:?}")),
+                Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) => {
+                    return Err("daemon event stream closed".to_string());
+                }
+                Err(_) => return Err(format!("timed out saving bot `{expected_id}`")),
+            }
+        }
+    }
+
+    pub async fn bot_delete_json(&self, bot_id: String) -> Result<Value, String> {
+        let target_id = bot_id.trim().to_string();
+        if target_id.is_empty() {
+            return Err("missing `bot_id`".to_string());
+        }
+        let data_dir = self.data_dir.clone();
+        let lookup_id = target_id.clone();
+        let existing = tokio::task::spawn_blocking(move || -> Result<Option<BotProfile>, String> {
+            let store = Store::open(&data_dir)?;
+            Ok(store.get_bot(&lookup_id))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let Some(existing) = existing else {
+            return Err(format!("bot `{target_id}` not found"));
+        };
+        if existing.builtin {
+            return Err(format!("cannot delete built-in bot `{target_id}`"));
+        }
+
+        let mut rx = self.events.subscribe();
+        self.agent_ops
+            .send(Op::DeleteBot {
+                bot_id: target_id.clone(),
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let deadline = tokio::time::Instant::now() + BOT_MUTATION_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("timed out deleting bot `{target_id}`"));
+            }
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Ok(Event::BotDeleted { bot_id })) if bot_id == target_id => {
+                    return Ok(json!({
+                        "deleted": true,
+                        "bot_id": target_id,
+                    }));
+                }
+                Ok(Ok(Event::Error {
+                    session_id: None,
+                    error,
+                    ..
+                })) => return Err(format!("{error:?}")),
+                Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) => {
+                    return Err("daemon event stream closed".to_string());
+                }
+                Err(_) => return Err(format!("timed out deleting bot `{target_id}`")),
+            }
+        }
+    }
+
+    pub async fn channels_list_json(&self) -> Result<Value, String> {
+        let channels = self.team.list_channels().await?;
+        Ok(json!({ "channels": channels }))
+    }
+
+    pub async fn channel_upsert_json(&self, input: Value) -> Result<Value, String> {
+        let obj = input
+            .as_object()
+            .ok_or_else(|| "channel_upsert payload must be a JSON object".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "missing non-empty `name`".to_string())?
+            .to_string();
+        let member_bot_ids: Vec<String> = obj
+            .get("member_bot_ids")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "missing `member_bot_ids` array".to_string())?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if member_bot_ids.is_empty() {
+            return Err("`member_bot_ids` must contain at least one bot_id".to_string());
+        }
+        let channel_id = obj
+            .get("channel_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let data_dir = self.data_dir.clone();
+        let lookup_cid = channel_id.clone();
+        let check_members = member_bot_ids.clone();
+        let existing =
+            tokio::task::spawn_blocking(move || -> Result<Option<TeamChannel>, String> {
+                let store = Store::open(&data_dir)?;
+                let bots = store.list_bots();
+                let missing: Vec<&String> = check_members
+                    .iter()
+                    .filter(|id| !bots.iter().any(|b| &b.bot_id == *id))
+                    .collect();
+                if !missing.is_empty() {
+                    let valid: Vec<&str> = bots.iter().map(|b| b.bot_id.as_str()).collect();
+                    return Err(format!(
+                        "unknown member_bot_ids: {:?}; available bots: {:?}",
+                        missing, valid
+                    ));
+                }
+                Ok(lookup_cid.and_then(|cid| store.get_team_channel(&cid)))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+
+        let mut channel = existing.unwrap_or_else(|| TeamChannel {
+            channel_id: channel_id.clone().unwrap_or_default(),
+            name: name.clone(),
+            description: String::new(),
+            member_bot_ids: member_bot_ids.clone(),
+            workspaces: Vec::new(),
+            shared_memory_scope: String::new(),
+            max_mention_hops: 0,
+            max_turns_per_trigger: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        });
+        channel.name = name;
+        channel.member_bot_ids = member_bot_ids;
+        if let Some(description) = obj.get("description").and_then(Value::as_str) {
+            channel.description = description.trim().to_string();
+        }
+        if let Some(ws_arr) = obj.get("workspaces").and_then(Value::as_array) {
+            let mut parsed = Vec::with_capacity(ws_arr.len());
+            for item in ws_arr {
+                let binding: TeamWorkspaceBinding = serde_json::from_value(item.clone())
+                    .map_err(|error| format!("invalid workspace binding: {error}"))?;
+                if !binding.cwd.trim().is_empty() {
+                    parsed.push(binding);
+                }
+            }
+            channel.workspaces = parsed;
+        }
+
+        let saved = self.team.upsert_channel(channel).await?;
+        Ok(json!({ "channel": saved }))
+    }
+
+    pub async fn channel_delete_json(&self, channel_id: String) -> Result<Value, String> {
+        let deleted = self.team.delete_channel(channel_id.clone()).await?;
+        Ok(json!({
+            "deleted": deleted,
+            "channel_id": channel_id,
+        }))
+    }
+
+    pub async fn channel_messages_json(
+        &self,
+        channel_id: String,
+        limit: usize,
+    ) -> Result<Value, String> {
+        let messages = self
+            .team
+            .list_messages(channel_id.clone(), limit.clamp(1, 200))
+            .await?;
+        Ok(json!({
+            "channel_id": channel_id,
+            "messages": messages,
+        }))
+    }
+
+    pub async fn channel_send_json(
+        &self,
+        channel_id: String,
+        content: String,
+    ) -> Result<Value, String> {
+        let outcome = self.team.send_human_message(channel_id, content).await?;
+        serde_json::to_value(outcome).map_err(|error| error.to_string())
+    }
+
+    pub async fn channel_tasks_json(&self, channel_id: String) -> Result<Value, String> {
+        let tasks = self.team.list_tasks(channel_id.clone()).await?;
+        Ok(json!({
+            "channel_id": channel_id,
+            "tasks": tasks,
         }))
     }
 }
@@ -721,5 +1137,49 @@ impl ControlPlaneProvider for ControlPlaneService {
         session_id: String,
     ) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { self.session_stop_json(device_id, session_id).await })
+    }
+
+    fn bots_list(&self) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.bots_list_json().await })
+    }
+
+    fn bot_upsert(&self, input: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.bot_upsert_json(input).await })
+    }
+
+    fn bot_delete(&self, bot_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.bot_delete_json(bot_id).await })
+    }
+
+    fn channels_list(&self) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channels_list_json().await })
+    }
+
+    fn channel_upsert(&self, input: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channel_upsert_json(input).await })
+    }
+
+    fn channel_delete(&self, channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channel_delete_json(channel_id).await })
+    }
+
+    fn channel_messages(
+        &self,
+        channel_id: String,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channel_messages_json(channel_id, limit).await })
+    }
+
+    fn channel_send(
+        &self,
+        channel_id: String,
+        content: String,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channel_send_json(channel_id, content).await })
+    }
+
+    fn channel_tasks(&self, channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.channel_tasks_json(channel_id).await })
     }
 }

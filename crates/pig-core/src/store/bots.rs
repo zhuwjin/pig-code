@@ -83,6 +83,28 @@ pub(super) fn seed_builtin_bots(conn: &Connection) -> Result<(), String> {
             ],
         )
         .map_err(|error| format!("store.sqlite seed builtin bot {} failed: {error}", bot.bot_id))?;
+        // Refresh untouched default built-in bot descriptions/prompts when the
+        // binary upgrades, without overwriting any user-edited built-in bot
+        // (user edits advance `updated_at_ms` past the initial seed stamp `1`).
+        conn.execute(
+            r#"
+            UPDATE bots
+            SET description = ?2, system_prompt = ?3, capabilities_json = ?4
+            WHERE bot_id = ?1 AND builtin = 1 AND updated_at_ms = 1
+            "#,
+            params![
+                bot.bot_id,
+                bot.description,
+                bot.system_prompt,
+                capabilities_json,
+            ],
+        )
+        .map_err(|error| {
+            format!(
+                "store.sqlite refresh builtin bot {} failed: {error}",
+                bot.bot_id
+            )
+        })?;
     }
     Ok(())
 }

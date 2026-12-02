@@ -4,7 +4,7 @@ import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { workspaceName } from "../ui-context";
+import { workspaceIdentityKey, workspaceName } from "../ui-context";
 import { SidebarBrand } from "./brand";
 import { BotAvatar, BotQuickCreateDialog } from "./bot-quick-create";
 import { Icon } from "./icon";
@@ -14,9 +14,22 @@ import { TeamCreateDialog } from "./team-workspace";
 
 const WORKSPACE_PAGE_SIZE = 5;
 const workspaceExpanded = signal(true);
-const workspaceShown = signal(WORKSPACE_PAGE_SIZE);
-const workspacePageOpen = signal(false);
+const workspaceCollapsedMap = signal<Record<string, boolean>>({});
+const workspaceShownByKey = signal<Record<string, number>>({});
+const workspacePageOpenByKey = signal<Record<string, boolean>>({});
 const sidebarView = signal<"workspace" | "flat">("workspace");
+
+type SidebarWorkspaceGroup = {
+  key: string;
+  path: string;
+  remoteDeviceId: string | null;
+  alias: string | null;
+  isCurrent: boolean;
+};
+
+function sidebarWorkspaceKey(path: string, remoteDeviceId: string | null): string {
+  return workspaceIdentityKey(path, remoteDeviceId);
+}
 
 export function formatSessionTime(updatedAt: number, nowSeconds = Math.floor(Date.now() / 1000)): string {
   const diff = Math.max(0, Math.floor(nowSeconds - updatedAt));
@@ -187,22 +200,66 @@ export function Sidebar(props: UiContext & {
   const { store, themeStore } = props;
   const manageOpen = signal(false);
   const deviceMenuOpen = signal(false);
-  const workspaceMenuOpen = signal(false);
+  const openWorkspaceMenuKey = signal<string | null>(null);
   const quickCreateOpen = signal(false);
   const teamCreateOpen = signal(false);
   const hoveredSession = signal<string | null>(null);
-  const renaming = signal<{ kind: "workspace" | "session"; id: string } | null>(null);
+  const renaming = signal<
+    | { kind: "workspace"; id: string; remoteDeviceId: string | null; key: string }
+    | { kind: "session"; id: string }
+    | null
+  >(null);
   const renameValue = signal("");
   const isBotMode = () => store.workMode() === "bot";
   const activeBotId = () => store.activeBot()?.bot_id ?? store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
-  const currentRemoteDevice = () => store.remoteDeviceById(store.remoteDeviceId());
-  const workspaceMeta = () => store.workspaces().find((workspace) =>
-    workspace.path === store.cwd() && (workspace.remote_device_id ?? null) === store.remoteDeviceId()
-  );
-  const currentWorkspaceName = () => workspaceMeta()?.alias || workspaceName(store.cwd());
-  const workspaceHidden = () => workspaceMeta()?.hidden ?? false;
-  const startRename = (kind: "workspace" | "session", id: string, value: string) => {
-    renaming.set({ kind, id });
+
+  const workspaceGroups = (): SidebarWorkspaceGroup[] => {
+    const metaByKey = new Map(
+      store.workspaces()
+        .map((w) => [sidebarWorkspaceKey(w.path, w.remote_device_id ?? null), w] as const)
+        .filter(([key]) => Boolean(key)),
+    );
+    const seen = new Set<string>();
+    const list: SidebarWorkspaceGroup[] = [];
+    const currentKey = sidebarWorkspaceKey(store.cwd(), store.remoteDeviceId());
+    const push = (path: string, remoteDeviceId: string | null) => {
+      const remote = remoteDeviceId || null;
+      const key = sidebarWorkspaceKey(path, remote);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const meta = metaByKey.get(key);
+      if (meta?.hidden) return;
+      list.push({
+        key,
+        path: meta?.path ?? path,
+        remoteDeviceId: remote,
+        alias: meta?.alias ?? null,
+        isCurrent: key === currentKey,
+      });
+    };
+    for (const w of store.workspaces()) {
+      push(w.path, w.remote_device_id ?? null);
+    }
+    for (const session of store.sessions()) {
+      if (!session.global && !session.bot_id && session.cwd) {
+        push(session.cwd, session.remote_device_id ?? null);
+      }
+    }
+    if (store.cwd() !== "." || list.length === 0) {
+      push(store.cwd(), store.remoteDeviceId());
+    }
+    if (store.localCwd() && store.localCwd() !== ".") {
+      push(store.localCwd(), null);
+    }
+    return list;
+  };
+
+  const startWorkspaceRename = (group: SidebarWorkspaceGroup, value: string) => {
+    renaming.set({ kind: "workspace", id: group.path, remoteDeviceId: group.remoteDeviceId, key: group.key });
+    renameValue.set(value);
+  };
+  const startSessionRename = (id: string, value: string) => {
+    renaming.set({ kind: "session", id });
     renameValue.set(value);
   };
   const commitRename = () => {
@@ -211,71 +268,77 @@ export function Sidebar(props: UiContext & {
     const value = renameValue().trim();
     renaming.set(null);
     if (target.kind === "workspace") {
-      store.renameWorkspace(target.id, !value || value === workspaceName(target.id) ? null : value, store.remoteDeviceId());
+      store.renameWorkspace(target.id, !value || value === workspaceName(target.id) ? null : value, target.remoteDeviceId);
     } else if (value) {
       store.renameSession(target.id, value);
     }
   };
   const pinnedSessions = () => store.sessions()
-    .filter((session) => session.pinned)
+    .filter((session) => !session.bot_id && session.pinned)
     .sort((a, b) => b.updated_at - a.updated_at);
   const globalSessions = () => store.sessions()
-    .filter((session) => session.global && !session.pinned)
+    .filter((session) => !session.bot_id && session.global && !session.pinned)
     .sort((a, b) => b.updated_at - a.updated_at);
-  const sessions = () => store.sessions()
+  const sessionsForGroup = (group: SidebarWorkspaceGroup) => store.sessions()
     .filter((session) =>
-      !session.global
-      && session.cwd === store.cwd()
-      && (session.remote_device_id ?? null) === store.remoteDeviceId()
+      !session.bot_id
+      && !session.global
       && !session.pinned
+      && sidebarWorkspaceKey(session.cwd, session.remote_device_id ?? null) === group.key
     )
     .sort((a, b) => b.updated_at - a.updated_at);
-  const flatSessions = () => [...store.sessions()].sort((a, b) =>
-    Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at
-  );
-  const firstPageSessions = () => sessions().slice(0, WORKSPACE_PAGE_SIZE);
-  const morePages = () => {
-    const remaining = sessions().slice(WORKSPACE_PAGE_SIZE);
-    const pages: SessionMeta[][] = [];
-    for (let index = 0; index < remaining.length; index += WORKSPACE_PAGE_SIZE) {
-      pages.push(remaining.slice(index, index + WORKSPACE_PAGE_SIZE));
+  const flatSessions = () => store.sessions()
+    .filter((session) => !session.bot_id)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
+  const isGroupExpanded = (key: string) => {
+    const override = workspaceCollapsedMap()[key];
+    return override === undefined ? workspaceExpanded() : !override;
+  };
+  const toggleGroupExpanded = (key: string) => {
+    const next = !isGroupExpanded(key);
+    if (workspaceGroups().length <= 1) {
+      workspaceExpanded.set(next);
+      workspaceCollapsedMap.set({});
+    } else {
+      workspaceCollapsedMap.update((map) => ({ ...map, [key]: !next }));
     }
-    return pages;
   };
-  const canShowMore = () => sessions().length > workspaceSessionLimit(workspaceShown(), workspacePageOpen());
-  const showMore = () => {
-    workspaceShown.set(nextWorkspaceSessionLimit(workspaceShown(), workspacePageOpen()));
-    workspacePageOpen.set(true);
+  const groupShown = (key: string) => workspaceShownByKey()[key] ?? WORKSPACE_PAGE_SIZE;
+  const groupPageOpen = (key: string) => workspacePageOpenByKey()[key] ?? false;
+  const showMoreForGroup = (key: string) => {
+    const next = nextWorkspaceSessionLimit(groupShown(key), groupPageOpen(key));
+    workspaceShownByKey.update((map) => ({ ...map, [key]: next }));
+    workspacePageOpenByKey.update((map) => ({ ...map, [key]: true }));
   };
-  const collapseSessions = () => {
-    workspacePageOpen.set(false);
-    workspaceShown.set(WORKSPACE_PAGE_SIZE);
+  const collapseSessionsForGroup = (key: string) => {
+    workspacePageOpenByKey.update((map) => ({ ...map, [key]: false }));
+    workspaceShownByKey.update((map) => ({ ...map, [key]: WORKSPACE_PAGE_SIZE }));
   };
-  const workspaceItems = () => (
+  const workspaceItems = (group: () => SidebarWorkspaceGroup) => (
     <>
-      <MenuItem testID="workspace-new-task" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.newTaskInWorkspace(store.cwd(), store.remoteDeviceId())}>
+      <MenuItem testID="workspace-new-task" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.newTaskInWorkspace(group().path, group().remoteDeviceId)}>
         <Icon testID="workspace-new-task-icon" name="plus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.new_task")}</Text>
       </MenuItem>
-      <MenuItem testID="workspace-routines" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openProjectRoutines(store.cwd())}>
+      <MenuItem testID="workspace-routines" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openProjectRoutines(group().path)}>
         <Icon testID="workspace-routines-icon" name="clock" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.routines")}</Text>
       </MenuItem>
       <MenuSeparator class="my-0.5 h-px bg-border" />
-      <MenuItem testID="workspace-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(store.cwd())}>
+      <MenuItem testID="workspace-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(group().path)}>
         <Icon testID="workspace-copy-path-icon" name="copy" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.copy_path")}</Text>
       </MenuItem>
       <MenuItem
         testID="workspace-rename"
         class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
-        onSelect={() => startRename("workspace", store.cwd(), currentWorkspaceName())}
+        onSelect={() => startWorkspaceRename(group(), group().alias || workspaceName(group().path))}
       >
         <Icon testID="workspace-rename-icon" name="pencil" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.rename")}</Text>
       </MenuItem>
       <MenuSeparator class="my-0.5 h-px bg-border" />
-      <MenuItem testID="workspace-remove" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.removeWorkspace(store.cwd(), store.remoteDeviceId())}>
+      <MenuItem testID="workspace-remove" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.removeWorkspace(group().path, group().remoteDeviceId)}>
         <Icon testID="workspace-remove-icon" name="folder-minus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.remove_workspace")}</Text>
       </MenuItem>
@@ -286,7 +349,7 @@ export function Sidebar(props: UiContext & {
       <MenuItem
         testID={`session-rename-${session().id}`}
         class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
-        onSelect={() => startRename("session", session().id, session().title)}
+        onSelect={() => startSessionRename(session().id, session().title)}
       >
         <Icon testID="session-rename-icon" name="pencil" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.rename")}</Text>
@@ -318,81 +381,92 @@ export function Sidebar(props: UiContext & {
       </MenuItem>
     </>
   );
-  const renderWorkspaceRow = () => (
-    <>
-      <If when={renaming()?.kind === "workspace"}>
-        <View class="mb-0 flex-row items-center rounded-(--radius) px-2 py-1.5">
-          <Input
-            testID="workspace-rename-input"
-            autoFocus
-            value={renameValue()}
-            onChange={({ value }) => renameValue.set(value)}
-            onSubmit={commitRename}
-            onBlur={commitRename}
-            class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-          />
-        </View>
-      </If>
-      <If when={renaming()?.kind !== "workspace"}>
-        <ContextMenu
-          popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
-          trigger={
-            <View class="group relative mb-0">
-              <Button
-                testID="workspace-row"
-                accessibilityLabel={t(workspaceExpanded() ? "sidebar.collapse_current_workspace" : "sidebar.expand_current_workspace")}
-                class={`w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 ${workspaceMenuOpen() ? "bg-sidebar-accent pr-14" : "hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-14"}`}
-                onPress={() => workspaceExpanded.update((expanded) => !expanded)}
-              >
-                <Icon
-                  name={currentRemoteDevice() ? "server" : (workspaceExpanded() ? "folder-open" : "folder-closed")}
-                  color={currentRemoteDevice() ? token("primary") : token("muted-foreground")}
-                />
-                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
-                  {currentWorkspaceName()}
-                </Text>
-                <If when={currentRemoteDevice() !== null}>
-                  <Text
-                    testID="sidebar-workspace-remote-badge"
-                    style={{ numberOfLines: 1 }}
-                    class="max-w-20 shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary group-hover:hidden"
-                  >
-                    {currentRemoteDevice()!.name}
-                  </Text>
-                </If>
-              </Button>
-              <View class={`absolute right-1 top-0 bottom-0 items-center gap-1 ${workspaceMenuOpen() ? "flex" : "hidden group-hover:flex"}`}>
-                <Menu
-                  open={workspaceMenuOpen()}
-                  onOpenChange={({ open: value }) => workspaceMenuOpen.set(value)}
-                  placement="bottom"
-                  align="end"
-                  popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                  trigger={
-                    <View role="button" testID="workspace-menu" accessibilityLabel={t("sidebar.workspace_menu")} class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10">
-                      <Icon name="ellipsis" size={14} color={token("muted-foreground")} />
-                    </View>
-                  }
-                >
-                  {workspaceItems()}
-                </Menu>
+  const renderWorkspaceRow = (group: () => SidebarWorkspaceGroup, index: () => number) => {
+    const isRenamingThis = () => {
+      const current = renaming();
+      return current?.kind === "workspace" && current.key === group().key;
+    };
+    const menuOpen = () => openWorkspaceMenuKey() === group().key;
+    const expanded = () => isGroupExpanded(group().key);
+    const remoteDevice = () => store.remoteDeviceById(group().remoteDeviceId);
+    const displayName = () => group().alias || workspaceName(group().path);
+    const suffix = () => (group().isCurrent ? "" : `-${index()}`);
+    return (
+      <>
+        <If when={isRenamingThis()}>
+          <View class="mb-0 flex-row items-center rounded-(--radius) px-2 py-1.5">
+            <Input
+              testID="workspace-rename-input"
+              autoFocus
+              value={renameValue()}
+              onChange={({ value }) => renameValue.set(value)}
+              onSubmit={commitRename}
+              onBlur={commitRename}
+              class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+            />
+          </View>
+        </If>
+        <If when={!isRenamingThis()}>
+          <ContextMenu
+            popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            trigger={
+              <View class="group relative mb-0">
                 <Button
-                  testID="workspace-add"
-                  accessibilityLabel={t("sidebar.new_task")}
-                  class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
-                  onPress={() => store.newTaskInWorkspace(store.cwd(), store.remoteDeviceId())}
+                  testID={`workspace-row${suffix()}`}
+                  accessibilityLabel={t(expanded() ? "sidebar.collapse_current_workspace" : "sidebar.expand_current_workspace")}
+                  class={`w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 ${menuOpen() ? "bg-sidebar-accent pr-14" : "hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-14"}`}
+                  onPress={() => toggleGroupExpanded(group().key)}
                 >
-                  <Icon name="plus" size={14} color={token("muted-foreground")} />
+                  <Icon
+                    name={remoteDevice() ? "server" : (expanded() ? "folder-open" : "folder-closed")}
+                    color={remoteDevice() ? token("primary") : token("muted-foreground")}
+                  />
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
+                    {displayName()}
+                  </Text>
+                  <If when={remoteDevice() !== null}>
+                    <Text
+                      testID={`sidebar-workspace-remote-badge${suffix()}`}
+                      style={{ numberOfLines: 1 }}
+                      class="max-w-20 shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary group-hover:hidden"
+                    >
+                      {remoteDevice()!.name}
+                    </Text>
+                  </If>
                 </Button>
+                <View class={`absolute right-1 top-0 bottom-0 items-center gap-1 ${menuOpen() ? "flex" : "hidden group-hover:flex"}`}>
+                  <Menu
+                    open={menuOpen()}
+                    onOpenChange={({ open: value }) => openWorkspaceMenuKey.set(value ? group().key : null)}
+                    placement="bottom"
+                    align="end"
+                    popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    trigger={
+                      <View role="button" testID={`workspace-menu${suffix()}`} accessibilityLabel={t("sidebar.workspace_menu")} class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10">
+                        <Icon name="ellipsis" size={14} color={token("muted-foreground")} />
+                      </View>
+                    }
+                  >
+                    {workspaceItems(group)}
+                  </Menu>
+                  <Button
+                    testID={`workspace-add${suffix()}`}
+                    accessibilityLabel={t("sidebar.new_task")}
+                    class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                    onPress={() => store.newTaskInWorkspace(group().path, group().remoteDeviceId)}
+                  >
+                    <Icon name="plus" size={14} color={token("muted-foreground")} />
+                  </Button>
+                </View>
               </View>
-            </View>
-          }
-        >
-          {workspaceItems()}
-        </ContextMenu>
-      </If>
-    </>
-  );
+            }
+          >
+            {workspaceItems(group)}
+          </ContextMenu>
+        </If>
+      </>
+    );
+  };
   const renderSessionRow = (session: () => SessionMeta, detailed: () => boolean) => (
     <>
       <If when={renaming()?.kind === "session" && renaming()?.id === session().id}>
@@ -788,7 +862,11 @@ export function Sidebar(props: UiContext & {
             testID="toggle-workspace"
             accessibilityLabel={t(workspaceExpanded() ? "sidebar.collapse_workspace" : "sidebar.expand_workspace")}
             class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-            onPress={() => workspaceExpanded.update((expanded) => !expanded)}
+            onPress={() => {
+              const next = !workspaceExpanded();
+              workspaceExpanded.set(next);
+              workspaceCollapsedMap.set({});
+            }}
           >
             <Icon
               name={workspaceExpanded() ? "fold-vertical" : "unfold-vertical"}
@@ -855,68 +933,86 @@ export function Sidebar(props: UiContext & {
         </List>
       </If>
       <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "workspace"}>
-        <Scroll testID="session-list" class="flex-1" contentClass="gap-0.5 px-2 pb-1">
-          <If when={!workspaceHidden()}>
-            <Collapsible
-              open={workspaceExpanded()}
-              reveal
-              content={
-                <View>
-                  <View class="gap-0.5 pt-0.5">
-                    <Each of={firstPageSessions()} key={(session) => session.id}>
-                      {(session) => renderSessionRow(session, () => false)}
-                    </Each>
-                  </View>
-                  <Each of={morePages()} key="index">
-                    {(page, index) => (
-                      <Collapsible
-                        open={workspacePageOpen() && workspaceShown() >= (index() + 2) * WORKSPACE_PAGE_SIZE}
-                        reveal
-                        content={<View class="gap-0.5 pt-0.5">
-                          <Each of={page()} key={(session) => session.id}>
-                            {(session) => renderSessionRow(session, () => false)}
-                          </Each>
-                        </View>}
-                      />
-                    )}
-                  </Each>
-                  <If when={canShowMore() || workspacePageOpen()}>
-                    <View class="pl-5 pt-0.5">
-                      <View class="flex-row items-center gap-3 px-2 py-0.5">
-                        <If when={canShowMore()}>
-                          <Button
-                            testID="workspace-more"
-                            accessibilityLabel={t("sidebar.show_more")}
-                            class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
-                            onPress={showMore}
-                          >
-                            <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
-                            <Text class="text-xs text-muted-foreground">{t("sidebar.show_more")}</Text>
-                          </Button>
-                        </If>
-                        <If when={canShowMore() && workspacePageOpen()}>
-                          <Text class="text-xs text-muted-foreground">·</Text>
-                        </If>
-                        <If when={workspacePageOpen()}>
-                          <Button
-                            testID="workspace-collapse"
-                            accessibilityLabel={t("sidebar.collapse_sessions")}
-                            class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
-                            onPress={collapseSessions}
-                          >
-                            <Icon name="chevron-up" size={12} color={token("muted-foreground")} />
-                            <Text class="text-xs text-muted-foreground">{t("sidebar.collapse_sessions")}</Text>
-                          </Button>
-                        </If>
+        <Scroll testID="session-list" class="flex-1" contentClass="gap-1 px-2 pb-1">
+          <Each of={workspaceGroups()} key={(group) => group.key}>
+            {(group, groupIndex) => {
+              const groupSessions = () => sessionsForGroup(group());
+              const firstPage = () => groupSessions().slice(0, WORKSPACE_PAGE_SIZE);
+              const pages = () => {
+                const remaining = groupSessions().slice(WORKSPACE_PAGE_SIZE);
+                const result: SessionMeta[][] = [];
+                for (let idx = 0; idx < remaining.length; idx += WORKSPACE_PAGE_SIZE) {
+                  result.push(remaining.slice(idx, idx + WORKSPACE_PAGE_SIZE));
+                }
+                return result;
+              };
+              const shown = () => groupShown(group().key);
+              const pageOpen = () => groupPageOpen(group().key);
+              const canShowMore = () => groupSessions().length > workspaceSessionLimit(shown(), pageOpen());
+              const suffix = () => (group().isCurrent ? "" : `-${groupIndex()}`);
+              return (
+                <Collapsible
+                  open={isGroupExpanded(group().key)}
+                  reveal
+                  content={
+                    <View>
+                      <View class="gap-0.5 pt-0.5">
+                        <Each of={firstPage()} key={(session) => session.id}>
+                          {(session) => renderSessionRow(session, () => false)}
+                        </Each>
                       </View>
+                      <Each of={pages()} key="index">
+                        {(page, index) => (
+                          <Collapsible
+                            open={pageOpen() && shown() >= (index() + 2) * WORKSPACE_PAGE_SIZE}
+                            reveal
+                            content={<View class="gap-0.5 pt-0.5">
+                              <Each of={page()} key={(session) => session.id}>
+                                {(session) => renderSessionRow(session, () => false)}
+                              </Each>
+                            </View>}
+                          />
+                        )}
+                      </Each>
+                      <If when={canShowMore() || pageOpen()}>
+                        <View class="pl-5 pt-0.5">
+                          <View class="flex-row items-center gap-3 px-2 py-0.5">
+                            <If when={canShowMore()}>
+                              <Button
+                                testID={`workspace-more${suffix()}`}
+                                accessibilityLabel={t("sidebar.show_more")}
+                                class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
+                                onPress={() => showMoreForGroup(group().key)}
+                              >
+                                <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
+                                <Text class="text-xs text-muted-foreground">{t("sidebar.show_more")}</Text>
+                              </Button>
+                            </If>
+                            <If when={canShowMore() && pageOpen()}>
+                              <Text class="text-xs text-muted-foreground">·</Text>
+                            </If>
+                            <If when={pageOpen()}>
+                              <Button
+                                testID={`workspace-collapse${suffix()}`}
+                                accessibilityLabel={t("sidebar.collapse_sessions")}
+                                class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
+                                onPress={() => collapseSessionsForGroup(group().key)}
+                              >
+                                <Icon name="chevron-up" size={12} color={token("muted-foreground")} />
+                                <Text class="text-xs text-muted-foreground">{t("sidebar.collapse_sessions")}</Text>
+                              </Button>
+                            </If>
+                          </View>
+                        </View>
+                      </If>
                     </View>
-                  </If>
-                </View>
-              }
-            >
-              {renderWorkspaceRow()}
-            </Collapsible>
-          </If>
+                  }
+                >
+                  {renderWorkspaceRow(group, groupIndex)}
+                </Collapsible>
+              );
+            }}
+          </Each>
         </Scroll>
       </If>
       <If when={props.mode === "settings"}>

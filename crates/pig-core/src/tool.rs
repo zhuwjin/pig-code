@@ -201,6 +201,7 @@ mod edit;
 mod exec_command;
 mod fetch;
 mod media;
+mod memory_tools;
 mod misc;
 mod patch;
 mod paths;
@@ -216,6 +217,7 @@ pub(crate) use write::atomic_write;
 // external API visibility stays as before, pinned by the explicit pub use below (zero call-site changes).
 pub(crate) use fetch::*;
 pub(crate) use media::*;
+pub(crate) use memory_tools::*;
 pub(crate) use misc::*;
 pub(crate) use paths::*;
 pub(crate) use read::*;
@@ -618,8 +620,9 @@ pub fn schemas_root(
 /// rejects dangerous commands at the session layer.
 pub fn requires_approval(tool: &dyn Tool, permissions: PermissionSettings) -> bool {
     // Agent/AgentSwarm are always approval-free: each write operation inside the subagent goes through its own approval gate,
-    // so the delegated call itself is not approved twice (dialog copy could not describe the whole subtask anyway)
-    if tool.name() == "Agent" || tool.name() == "AgentSwarm" {
+    // so the delegated call itself is not approved twice (dialog copy could not describe the whole subtask anyway).
+    // MemoryUpdate is strictly bounded to the session's own memory directory with mandatory secret redaction and budget archiving.
+    if matches!(tool.name(), "Agent" | "AgentSwarm" | "MemoryUpdate") {
         return false;
     }
     if permissions.approval == ApprovalPolicy::Never {
@@ -686,6 +689,30 @@ pub fn summarize(call: &ToolCall) -> String {
             .map(|items| format!("update todos ({} items)", items.len()))
             .unwrap_or_else(|| "view todos".to_string()),
         "FetchURL" => args["url"].as_str().unwrap_or("?").to_string(),
+        "MemoryUpdate" => {
+            let action = args["action"].as_str().unwrap_or("?");
+            let topic = args["topic"].as_str().unwrap_or("MEMORY.md");
+            match args["text"]
+                .as_str()
+                .or_else(|| args["old_text"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                Some(preview) => {
+                    let short: String = preview.chars().take(60).collect();
+                    format!("{action} {topic}: {short}")
+                }
+                None => format!("{action} {topic}"),
+            }
+        }
+        "MemorySearch" => {
+            if let Some(file) = args["file"].as_str().filter(|s| !s.is_empty()) {
+                format!("read {file}")
+            } else if let Some(query) = args["query"].as_str().filter(|s| !s.is_empty()) {
+                format!("search {query}")
+            } else {
+                "list memory files".to_string()
+            }
+        }
         "Skill" => args["skill"].as_str().unwrap_or("?").to_string(),
         "TaskList" => "list background tasks".to_string(),
         "TaskOutput" | "TaskStop" => args["task_id"].as_str().unwrap_or("?").to_string(),

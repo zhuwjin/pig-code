@@ -585,7 +585,7 @@
     "bot_plan_prompt": "Help me organize today's top priorities and next steps."
   },
   "commands": {
-    "clear": "Clear the current message display",
+    "clear": "Clear model context (keeps chat messages and memory)",
     "clear_label": "Clear",
     "compact": "Compact the context, optionally with a focus",
     "compact_label": "Compact",
@@ -964,6 +964,7 @@
     "sources": "Sources",
     "compacted": "Context compacted ({before} → {after} tokens)",
     "compacted_plain": "Context compacted",
+    "context_cleared": "Context cleared · New context starts below",
     "view_summary": "View summary",
     "activity": {
       "grep": {

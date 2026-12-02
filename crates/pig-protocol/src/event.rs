@@ -639,6 +639,12 @@ pub enum Event {
         #[serde(default)]
         summary: Option<String>,
     },
+    /// Model conversation context was cleared non-destructively: earlier UI
+    /// messages remain visible above a divider, while subsequent turns start
+    /// from a fresh context (preserving Bot persona & long-term memory).
+    ContextCleared {
+        session_id: String,
+    },
     /// core blocks waiting for Op::ApprovalReply (same request_id)
     ApprovalRequested {
         session_id: String,
@@ -963,6 +969,7 @@ impl Event {
             | Self::ContextBreakdownChanged { session_id, .. }
             | Self::CompactStarted { session_id, .. }
             | Self::ContextCompacted { session_id, .. }
+            | Self::ContextCleared { session_id }
             | Self::ApprovalRequested { session_id, .. }
             | Self::ApprovalResolved { session_id, .. }
             | Self::PermissionsChanged { session_id, .. }

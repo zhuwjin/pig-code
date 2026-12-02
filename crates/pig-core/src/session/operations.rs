@@ -23,6 +23,23 @@ impl Session {
         .is_ok()
     }
 
+    pub(super) fn memory_tool_scope(&self) -> Option<tool::MemoryToolScope> {
+        if !self.memory_enabled {
+            return None;
+        }
+        let bot_id = self.bot_id().map(str::to_string);
+        let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
+            .then(|| self.agent.cwd.clone());
+        if bot_id.is_none() && workspace_cwd.is_none() {
+            return None;
+        }
+        Some(tool::MemoryToolScope {
+            data_dir: self.data_dir.clone(),
+            bot_id,
+            workspace_cwd,
+        })
+    }
+
     /// Root session tool set: built-ins + Agent/AgentSwarm + MCP + plugins,
     /// projected through the active Bot's capability boundaries and global-session
     /// workspace isolation.
@@ -34,6 +51,9 @@ impl Session {
             &self.profiles_summary,
             &self.plugin_tools.registry(),
         );
+        if let Some(scope) = self.memory_tool_scope() {
+            tools.extend(tool::memory_tools(scope));
+        }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             tools.extend(crate::control_plane::control_plane_tools(
                 self.control_plane.clone(),
@@ -61,6 +81,9 @@ impl Session {
             &self.profiles_summary,
             &self.plugin_tools.registry(),
         );
+        if let Some(scope) = self.memory_tool_scope() {
+            builtins.extend(tool::memory_tools(scope));
+        }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             builtins.extend(crate::control_plane::control_plane_tools(
                 self.control_plane.clone(),
@@ -340,6 +363,68 @@ impl Session {
         self.emit(|session_id| Event::MessageRecalled { session_id }, tx);
         self.report_rollout_failure(tx);
         Ok(())
+    }
+
+    /// Clear the model's conversation context non-destructively while keeping
+    /// visible transcript history and Bot long-term memory intact.
+    ///
+    /// Persists an append-only `RolloutRecord::ContextReset` so UI replay
+    /// restores the divider above subsequent messages while model rebuild
+    /// discards everything before the last reset.
+    pub fn clear_context(&mut self, tx: &async_channel::Sender<Event>) {
+        self.agent.history.clear();
+        self.agent.provider_session.reset();
+        self.user_ixs.clear();
+        self.io_last_input = Vec::new();
+        self.run_state.usage_anchor = None;
+        self.run_state.last_total_tokens = Some(0);
+
+        // Refresh frozen prompt surfaces (including latest Bot/workspace MEMORY.md)
+        // since the prefix cache is intentionally starting fresh anyway.
+        self.prompt_text = None;
+        self.prompt_memory_enabled = None;
+        self.prompt_skills_state = None;
+        self.recorded_prompt = None;
+        self.date_frozen = prompt::today();
+        if self.memory_enabled {
+            let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
+                .then_some(self.agent.cwd.as_path());
+            self.memory_prompt = crate::memory::layered_memory_section_raw(
+                &self.data_dir,
+                self.bot_id(),
+                workspace_cwd,
+                None,
+            );
+        }
+        self.permissions_reminded = None;
+        self.date_reminded = self.date_frozen.clone();
+        self.agents_reminded = self.agents_prompt.clone();
+        self.memory_reminded.clear();
+        {
+            let mut known = self
+                .state
+                .known_agents_md
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            known.clear();
+            for path in prompt::baseline_agents_md_paths(&self.data_dir, &self.agent.cwd) {
+                known.insert(path);
+            }
+        }
+        self.notification_reconcile_required = true;
+        self.record(&RolloutRecord::ContextReset);
+        self.sync_rollout();
+        self.emit(|session_id| Event::ContextCleared { session_id }, tx);
+        let breakdown =
+            crate::session::estimate::context_breakdown(&self.agent.history, &self.root_schemas());
+        self.emit(
+            |session_id| Event::ContextBreakdownChanged {
+                session_id,
+                breakdown,
+            },
+            tx,
+        );
+        self.report_rollout_failure(tx);
     }
 
     /// Unified wrap-up for mid-tool cancellation (user hits stop): the

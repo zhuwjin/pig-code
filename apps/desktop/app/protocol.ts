@@ -273,7 +273,7 @@ export interface NoteItem {
   id: string;
   text: string;
   error: boolean;
-  noteKind?: "plain" | "compacting" | "compacted";
+  noteKind?: "plain" | "compacting" | "compacted" | "cleared";
   usedBefore?: number | null;
   usedAfter?: number | null;
   summary?: string | null;

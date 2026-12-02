@@ -45,9 +45,18 @@ fn resolve_core_with_fs(
     create_parents: bool,
 ) -> Result<PathBuf, BoundFailure> {
     let full = join_style_path(cwd, path);
-    let cwd_canonical = fs.canonicalize(cwd).map_err(|e| {
-        BoundFailure::Other(format!("Invalid working directory {}: {e}", cwd.display()))
-    })?;
+    // Global (non-workspace) sessions intentionally carry an empty `cwd`, while
+    // still permitting absolute-path memory I/O under `extra_rw_roots`. Resolve
+    // the absolute target (including symlink checks) and classify it as
+    // `ParentOutside` so `resolve_with_access` applies the exact same root
+    // exemptions without failing on `canonicalize("")`.
+    let cwd_canonical = if cwd.as_os_str().is_empty() && Path::new(path).is_absolute() {
+        None
+    } else {
+        Some(fs.canonicalize(cwd).map_err(|e| {
+            BoundFailure::Other(format!("Invalid working directory {}: {e}", cwd.display()))
+        })?)
+    };
     let parent = full.parent().unwrap_or(cwd);
     if create_parents {
         fs.create_dir_all(parent).map_err(|e| {
@@ -63,14 +72,6 @@ fn resolve_core_with_fs(
             parent.display()
         ))
     })?;
-    if !parent_canonical.starts_with(&cwd_canonical) {
-        let file_name = full
-            .file_name()
-            .ok_or_else(|| BoundFailure::Other(format!("Invalid path: {path}")))?;
-        return Err(BoundFailure::ParentOutside {
-            resolved: join_style_name(&parent_canonical, file_name),
-        });
-    }
     let file_name = full
         .file_name()
         .ok_or_else(|| BoundFailure::Other(format!("Invalid path: {path}")))?;
@@ -81,11 +82,16 @@ fn resolve_core_with_fs(
         .unwrap_or(false);
     if is_symlink || fs.exists(&resolved) {
         match fs.canonicalize(&resolved) {
-            Ok(full_canonical) => {
-                if !full_canonical.starts_with(&cwd_canonical) {
+            Ok(full_canonical) => match cwd_canonical.as_ref() {
+                Some(cwd_can) if !parent_canonical.starts_with(cwd_can) => {
+                    return Err(BoundFailure::ParentOutside { resolved });
+                }
+                Some(cwd_can) if !full_canonical.starts_with(cwd_can) => {
                     return Err(BoundFailure::TargetOutside { resolved });
                 }
-            }
+                None => return Err(BoundFailure::ParentOutside { resolved }),
+                Some(_) => {}
+            },
             Err(_) if is_symlink => return Err(BoundFailure::DanglingSymlink),
             Err(e) => {
                 return Err(BoundFailure::Other(format!(
@@ -94,6 +100,11 @@ fn resolve_core_with_fs(
                 )));
             }
         }
+    } else if cwd_canonical
+        .as_ref()
+        .is_none_or(|cwd_can| !parent_canonical.starts_with(cwd_can))
+    {
+        return Err(BoundFailure::ParentOutside { resolved });
     }
     Ok(resolved)
 }
@@ -238,6 +249,9 @@ pub fn is_plan_file_write(cwd: &Path, arguments: &str) -> bool {
 /// The plan-directory exemption for a raw `path` argument (shared by the gate
 /// and the file tools).
 pub fn is_plan_file_path(cwd: &Path, path: &str) -> bool {
+    if cwd.as_os_str().is_empty() {
+        return false;
+    }
     let cwd_canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let raw = Path::new(path);
     let full = if raw.is_absolute() {
@@ -315,7 +329,7 @@ pub fn metadata_write_rejection(
     raw_path: &str,
     target: &Path,
 ) -> Option<String> {
-    if is_plan_file_path(cwd, raw_path) {
+    if cwd.as_os_str().is_empty() || is_plan_file_path(cwd, raw_path) {
         return None;
     }
     let mut roots = vec![cwd.to_path_buf()];
@@ -473,7 +487,7 @@ pub fn resolve_with_access(
                 && state
                     .extra_read_roots
                     .iter()
-                    .any(|root| resolved.starts_with(root))
+                    .any(|root| path_is_under(&resolved, root))
             {
                 return canonical_read_target_with_fs(fs, resolved, path);
             }
@@ -486,7 +500,7 @@ pub fn resolve_with_access(
                 && state
                     .extra_rw_roots
                     .iter()
-                    .any(|root| resolved.starts_with(root))
+                    .any(|root| path_is_under(&resolved, root))
             {
                 return Ok(resolved);
             }
@@ -538,10 +552,14 @@ fn check_single_path_outside(
             if !message.starts_with("Directory does not exist") {
                 return None;
             }
-            let cwd_can = fs.canonicalize(cwd).ok()?;
-            let full = join_style_path(&cwd_can, path);
-            let full = lexical_normalize(&full);
-            (!full.starts_with(&cwd_can)).then_some(full)
+            if cwd.as_os_str().is_empty() && Path::new(path).is_absolute() {
+                Some(lexical_normalize(Path::new(path)))
+            } else {
+                let cwd_can = fs.canonicalize(cwd).ok()?;
+                let full = join_style_path(&cwd_can, path);
+                let full = lexical_normalize(&full);
+                (!full.starts_with(&cwd_can)).then_some(full)
+            }
         }
     }?;
     if state.env.is_local() && is_tmp_absolute_path(path) {
@@ -553,7 +571,7 @@ fn check_single_path_outside(
         && state
             .extra_rw_roots
             .iter()
-            .any(|root| blocked.starts_with(root))
+            .any(|root| path_is_under(&blocked, root))
     {
         return None;
     }
@@ -669,6 +687,101 @@ pub(crate) fn sensitive_file_error(path: &Path) -> String {
     format!(
         "Refused access to sensitive file: {name} (.env / private keys / cloud credentials never enter the model context)"
     )
+}
+
+#[cfg(test)]
+mod global_memory_path_tests {
+    use super::*;
+    use crate::task::SessionToolState;
+
+    #[test]
+    fn global_session_empty_cwd_allows_extra_rw_root_memory_io_and_rejects_outside() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "pig-global-mem-paths-{}-{stamp}",
+            std::process::id()
+        ));
+        let mem_dir = root.join("memories").join("bots").join("pig-orchestrator");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(&mem_dir).expect("mem dir");
+        std::fs::create_dir_all(&outside_dir).expect("outside dir");
+
+        let mut state = SessionToolState::for_test();
+        state
+            .extra_rw_roots
+            .push(mem_dir.canonicalize().unwrap_or_else(|_| mem_dir.clone()));
+
+        let mut tracker = ChangeTracker::default();
+        let ctx = ToolContext {
+            cwd: Path::new(""),
+            tracker: &mut tracker,
+            state: &state,
+            fs_grant: None,
+            sandbox_override: Default::default(),
+            sandbox_profile: Default::default(),
+            additional_permissions: Default::default(),
+        };
+
+        // Direct file and nested subdir inside personal memory root must succeed without outside-write prompt.
+        let direct_target = mem_dir.join("control-plane-tools.md");
+        let direct_str = direct_target.display().to_string();
+        assert!(
+            fs_outside_intent(
+                &state,
+                Path::new(""),
+                "Write",
+                &serde_json::json!({ "path": direct_str }).to_string(),
+            )
+            .is_none(),
+            "memory root write must not trigger out-of-workspace approval"
+        );
+        let resolved_write =
+            resolve_with_access(&ctx, &direct_str, true, FsAccess::Write).expect("write in memory");
+        assert!(path_is_under(&resolved_write, &mem_dir));
+
+        let nested_target = mem_dir.join("topics").join("notes.md");
+        let nested_str = nested_target.display().to_string();
+        assert!(
+            fs_outside_intent(
+                &state,
+                Path::new(""),
+                "Write",
+                &serde_json::json!({ "path": nested_str }).to_string(),
+            )
+            .is_none(),
+            "nested memory subdir write must not trigger out-of-workspace approval"
+        );
+        let resolved_nested = resolve_with_access(&ctx, &nested_str, true, FsAccess::Write)
+            .expect("nested write in memory");
+        std::fs::write(&resolved_nested, "# Lesson\n").expect("write file");
+        let resolved_read = resolve_with_access(&ctx, &nested_str, false, FsAccess::Read)
+            .expect("read in memory");
+        assert!(path_is_under(&resolved_read, &mem_dir));
+
+        // Relative paths in empty-cwd global session must still be rejected.
+        let rel_err = resolve_with_access(&ctx, "README.md", false, FsAccess::Write)
+            .expect_err("relative path must fail with empty cwd");
+        assert!(rel_err.contains("Invalid working directory"), "got: {rel_err}");
+
+        // Absolute path outside extra_rw_roots (and outside tmp) is still blocked by resolve_with_access.
+        // Note: temp_dir itself is exempt via is_tmp_absolute_path, so verify check_single_path_outside
+        // for a non-tmp absolute path.
+        #[cfg(target_os = "windows")]
+        let non_tmp_outside = r"C:\Windows\System32\should-not-write.txt";
+        #[cfg(not(target_os = "windows"))]
+        let non_tmp_outside = "/etc/should-not-write.txt";
+        let out_err = resolve_with_access(&ctx, non_tmp_outside, false, FsAccess::Write)
+            .expect_err("outside write must be rejected");
+        assert!(
+            out_err.contains("Path escapes the working directory"),
+            "unexpected error: {out_err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]

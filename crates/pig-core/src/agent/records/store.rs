@@ -266,7 +266,8 @@ pub(crate) fn read_agent_stored(path: &Path) -> Result<(AgentMeta, Vec<StoredAge
             | RolloutRecord::TurnStats { .. }
             | RolloutRecord::StepUsage { .. }
             | RolloutRecord::AgentRun { .. }
-            | RolloutRecord::Recall => {}
+            | RolloutRecord::Recall
+            | RolloutRecord::ContextReset => {}
         }
     }
     Ok((meta, stored))

@@ -93,6 +93,7 @@ type PendingSubmission = {
 export class AgentStore {
   readonly agent: DaemonAgent;
   readonly cwd;
+  readonly localCwd = signal<string>("");
   readonly remoteDeviceId = signal<string | null>(null);
   readonly heroCwd = signal<string | null>(null);
   readonly heroRemoteDeviceId = signal<string | null>(null);
@@ -228,8 +229,15 @@ export class AgentStore {
   constructor(selftest = false) {
     this.agent = new DaemonAgent(null, selftest);
     this.cwd = signal(this.agent.cwd);
+    if (this.agent.cwd && this.agent.cwd !== ".") this.localCwd.set(this.agent.cwd);
     this.agent.onCwdChange((next) => {
-      if (next && this.cwd() === ".") this.cwd.set(next);
+      if (next && next !== ".") {
+        if (!this.localCwd()) this.localCwd.set(next);
+        if (this.cwd() === ".") {
+          this.cwd.set(next);
+          this.remoteDeviceId.set(null);
+        }
+      }
       this.checkReady();
     });
   }
@@ -344,6 +352,20 @@ export class AgentStore {
       this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
+      const currentSid = this.current();
+      const currentIsBot = Boolean(
+        currentSid && (
+          this.configurations()[currentSid]?.botId
+          || this.sessions().find((s) => s.id === currentSid)?.bot_id
+        ),
+      );
+      if (currentIsBot) {
+        const latestProject = this.sessions()
+          .filter((s) => !s.bot_id && !s.archived)
+          .sort((a, b) => b.updated_at - a.updated_at)[0];
+        if (latestProject) this.openSession(latestProject.id);
+        else this.current.set(null);
+      }
       this.applyHeroDefaults();
     }
   }
@@ -908,7 +930,14 @@ export class AgentStore {
   }
 
   activeRemoteDeviceId(): string | null {
-    return this.current() ? this.remoteDeviceId() : (this.heroRemoteDeviceId() ?? this.remoteDeviceId());
+    const currentId = this.current();
+    if (currentId) {
+      const cfg = this.configurations()[currentId];
+      if (cfg?.global) return null;
+      return cfg?.remoteDeviceId ?? this.remoteDeviceId();
+    }
+    if (this.heroGlobal()) return null;
+    return this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId();
   }
 
   activeRemoteDevice(): RemoteDeviceRecord | null {
@@ -1177,8 +1206,13 @@ export class AgentStore {
         return;
       }
       if (slash.name === "/clear") {
-        this.clearDraft();
-        this.clearTranscript();
+        if (!sessionId) {
+          this.clearDraft();
+          return;
+        }
+        if (this.command({ ClearContext: { session_id: sessionId } }, sessionId)) {
+          this.clearDraft();
+        }
         return;
       }
       if (!sessionId) {
@@ -1287,6 +1321,21 @@ export class AgentStore {
 
   sendWithOppositeDelivery(): void {
     this.send(oppositeDelivery(this.config()?.default_delivery ?? "queue"));
+  }
+
+  clearContext(): void {
+    const sessionId = this.current();
+    if (!sessionId) {
+      this.clearDraft();
+      return;
+    }
+    if (this.running()) {
+      this.globalError.set(t("store.error.stop_turn_first"));
+      return;
+    }
+    if (this.command({ ClearContext: { session_id: sessionId } }, sessionId)) {
+      this.clearDraft();
+    }
   }
 
   clearTranscript(): void {
@@ -2236,6 +2285,9 @@ export class AgentStore {
           && this.desiredBotId
           && this.desiredBotId !== configuredBotId,
         );
+        const configuredRemote = typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
+          ? data.remote_device_id
+          : (data.global ? null : (this.sessions().find((s) => s.id === sessionId)?.remote_device_id ?? null));
         if (!staleBotSwitch) {
           this.current.set(sessionId);
           if (configuredBotId && this.workMode() === "bot") {
@@ -2243,11 +2295,8 @@ export class AgentStore {
           }
           if (!data.global && typeof data.cwd === "string" && data.cwd.length > 0) {
             this.cwd.set(data.cwd);
+            this.remoteDeviceId.set(configuredRemote);
           }
-          const configuredRemote = typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
-            ? data.remote_device_id
-            : null;
-          this.remoteDeviceId.set(data.global ? null : configuredRemote);
         }
         const cold = !this.configuredSessions.has(sessionId!);
         this.configuredSessions.add(sessionId!);
@@ -2270,9 +2319,7 @@ export class AgentStore {
             planEnabled: data.plan_enabled ?? false,
             botId: data.bot_id ?? null,
             global: Boolean(data.global),
-            remoteDeviceId: typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
-              ? data.remote_device_id
-              : null,
+            remoteDeviceId: configuredRemote,
           },
         }));
         if (staleBotSwitch) break;
@@ -2913,7 +2960,10 @@ export class AgentStore {
         this.configuredSessions.clear();
         this.current.set(null);
         this.heroCwd.set(null);
+        this.heroRemoteDeviceId.set(null);
         this.cwd.set(".");
+        this.localCwd.set("");
+        this.remoteDeviceId.set(null);
         this.currentTitle.set(t("store.new_task"));
         this.currentModel.set("");
         this.sessions.set([]);

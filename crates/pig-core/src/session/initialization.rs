@@ -703,6 +703,10 @@ pub(super) fn surviving_prompt_snapshot(
                     candidates.push((user, snapshot.clone()));
                 }
             }
+            RolloutRecord::ContextReset => {
+                user_stack.clear();
+                candidates.clear();
+            }
             _ => {}
         }
     }

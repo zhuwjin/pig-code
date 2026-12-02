@@ -28,3 +28,24 @@ export function workspaceName(path: string): string {
   const normalized = path.replace(/[\\/]+$/, "");
   return normalized.split(/[\\/]/).filter(Boolean).pop() || path;
 }
+
+export function normalizeWorkspacePathKey(path: string, remoteDeviceId?: string | null): string {
+  const trimmed = path.trim();
+  if (!trimmed) return "";
+  if (!remoteDeviceId) {
+    const unprefixed = trimmed.startsWith("\\\\?\\") ? trimmed.slice(4) : trimmed;
+    if (/^[a-zA-Z]:[\\/]/.test(unprefixed) || unprefixed.includes("\\")) {
+      const normalized = unprefixed.replace(/\//g, "\\").replace(/\\+$/, "");
+      const withRoot = /^[a-zA-Z]:$/.test(normalized) ? `${normalized}\\` : normalized;
+      return withRoot.toLowerCase();
+    }
+  }
+  const collapsed = trimmed.replace(/\/+/g, "/");
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+}
+
+export function workspaceIdentityKey(path: string, remoteDeviceId?: string | null): string {
+  const normalizedPath = normalizeWorkspacePathKey(path, remoteDeviceId);
+  if (!normalizedPath) return "";
+  return `${remoteDeviceId || ""}\0${normalizedPath}`;
+}

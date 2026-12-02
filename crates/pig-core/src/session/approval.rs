@@ -42,6 +42,8 @@ pub(super) struct SessionGateSnapshot {
     timing: Option<Arc<TurnTiming>>,
     bot_capabilities: Option<pig_protocol::BotCapabilities>,
     global_session: bool,
+    control_plane: crate::control_plane::ControlPlaneHandle,
+    memory_scope: Option<tool::MemoryToolScope>,
 }
 
 impl SessionGateSnapshot {
@@ -67,6 +69,14 @@ impl SessionGateSnapshot {
         // Root-only stateless tools reach the generic executor through the
         // extra channel (all_root is schema-side only)
         extra.push(Box::new(tool::SendMessageTool));
+        if let Some(scope) = self.memory_scope.clone() {
+            extra.extend(tool::memory_tools(scope));
+        }
+        if self.bot_capabilities.is_some_and(|c| c.control_plane) {
+            extra.extend(crate::control_plane::control_plane_tools(
+                self.control_plane.clone(),
+            ));
+        }
         extra.extend(self.plugin_tools.tools_filtered(&self.plugin_tool_filter));
         self.plugin_tools.dispatcher().set_event_sender(tx.clone());
         let event_session_id = self.session_id.clone();
@@ -128,6 +138,8 @@ impl Session {
                 .clone(),
             bot_capabilities: self.bot_capabilities(),
             global_session: self.global,
+            control_plane: self.control_plane.clone(),
+            memory_scope: self.memory_tool_scope(),
         }
     }
 

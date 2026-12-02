@@ -56,6 +56,44 @@ pub trait ControlPlaneProvider: Send + Sync {
         device_id: Option<String>,
         session_id: String,
     ) -> BoxFuture<'_, Result<Value, String>>;
+
+    fn bots_list(&self) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneBotsList is not supported by this runtime".into()) })
+    }
+    fn bot_upsert(&self, _input: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneBotUpsert is not supported by this runtime".into()) })
+    }
+    fn bot_delete(&self, _bot_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneBotDelete is not supported by this runtime".into()) })
+    }
+    fn channels_list(&self) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneChannelsList is not supported by this runtime".into()) })
+    }
+    fn channel_upsert(&self, _input: Value) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneChannelUpsert is not supported by this runtime".into()) })
+    }
+    fn channel_delete(&self, _channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneChannelDelete is not supported by this runtime".into()) })
+    }
+    fn channel_messages(
+        &self,
+        _channel_id: String,
+        _limit: usize,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async {
+            Err("ControlPlaneChannelMessages is not supported by this runtime".into())
+        })
+    }
+    fn channel_send(
+        &self,
+        _channel_id: String,
+        _content: String,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneChannelSend is not supported by this runtime".into()) })
+    }
+    fn channel_tasks(&self, _channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneChannelTasks is not supported by this runtime".into()) })
+    }
 }
 
 /// Shared late-bound handle so `pig-daemon` can bind its live `ControlPlaneService`
@@ -111,6 +149,15 @@ struct ControlPlaneSessionSend(ControlPlaneHandle);
 struct ControlPlaneSessionRead(ControlPlaneHandle);
 struct ControlPlaneSessionWait(ControlPlaneHandle);
 struct ControlPlaneSessionStop(ControlPlaneHandle);
+struct ControlPlaneBotsList(ControlPlaneHandle);
+struct ControlPlaneBotUpsert(ControlPlaneHandle);
+struct ControlPlaneBotDelete(ControlPlaneHandle);
+struct ControlPlaneChannelsList(ControlPlaneHandle);
+struct ControlPlaneChannelUpsert(ControlPlaneHandle);
+struct ControlPlaneChannelDelete(ControlPlaneHandle);
+struct ControlPlaneChannelMessages(ControlPlaneHandle);
+struct ControlPlaneChannelSend(ControlPlaneHandle);
+struct ControlPlaneChannelTasks(ControlPlaneHandle);
 
 impl Tool for ControlPlaneDevicesList {
     fn name(&self) -> &str {
@@ -446,7 +493,374 @@ impl Tool for ControlPlaneSessionStop {
     }
 }
 
-/// Build the full set of 8 Control-Plane meta-tools bound to `handle`.
+impl Tool for ControlPlaneBotsList {
+    fn name(&self) -> &str {
+        "ControlPlaneBotsList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List all configured Bots (builtin and custom), including their bot_id, name, description, default model, and capability flags.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        _args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            Ok(format_json_result(provider.bots_list().await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneBotUpsert {
+    fn name(&self) -> &str {
+        "ControlPlaneBotUpsert"
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Create a new Bot or update an existing Bot profile (name, description, system_prompt, model, and capability flags).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "bot_id": { "type": "string", "description": "Optional stable bot_id slug (lowercase letters, digits, '-' or '_'). Omit when creating to derive from name." },
+                        "name": { "type": "string", "description": "Display name of the Bot." },
+                        "description": { "type": "string", "description": "Short summary of the Bot's role." },
+                        "system_prompt": { "type": "string", "description": "Persona and instructions for the Bot." },
+                        "avatar": { "type": "string", "description": "Optional icon/avatar identifier." },
+                        "provider_id": { "type": "string", "description": "Optional default provider ID." },
+                        "model_id": { "type": "string", "description": "Optional default model ID." },
+                        "reasoning_level": { "type": "string", "description": "Optional default reasoning level." },
+                        "workspace_tools": { "type": "boolean", "description": "Allow workspace file/shell tools (default true)." },
+                        "control_plane": { "type": "boolean", "description": "Allow ControlPlane* orchestration tools (default false)." },
+                        "mcp": { "type": "boolean", "description": "Allow MCP tools (default true)." },
+                        "skills": { "type": "boolean", "description": "Allow Skill tool (default true)." },
+                        "network": { "type": "boolean", "description": "Allow FetchURL tool (default true)." },
+                        "subagents": { "type": "boolean", "description": "Allow Agent/AgentSwarm subagents (default true)." }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            Ok(format_json_result(provider.bot_upsert(args).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneBotDelete {
+    fn name(&self) -> &str {
+        "ControlPlaneBotDelete"
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Delete a custom (non-builtin) Bot by bot_id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "bot_id": { "type": "string", "description": "Target custom bot_id to delete." }
+                    },
+                    "required": ["bot_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let bot_id = req_str(&args, "bot_id")?;
+            Ok(format_json_result(provider.bot_delete(bot_id).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelsList {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelsList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List all multi-Bot team collaboration channels (group chats), including channel_id, name, member_bot_ids, and workspaces.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        _args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            Ok(format_json_result(provider.channels_list().await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelUpsert {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelUpsert"
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Create or update a multi-Bot team collaboration channel (group chat) with member_bot_ids and optional bound workspaces.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "channel_id": { "type": "string", "description": "Optional existing channel_id to update; omit to create a new channel." },
+                        "name": { "type": "string", "description": "Channel display name." },
+                        "description": { "type": "string", "description": "Optional description of the channel's goal." },
+                        "member_bot_ids": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "List of member bot_ids participating in this group chat."
+                        },
+                        "workspaces": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "device_id": { "type": "string" },
+                                    "cwd": { "type": "string" }
+                                },
+                                "required": ["cwd"]
+                            },
+                            "description": "Optional workspace bindings for this channel."
+                        }
+                    },
+                    "required": ["name", "member_bot_ids"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            Ok(format_json_result(provider.channel_upsert(args).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelDelete {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelDelete"
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Delete a multi-Bot team channel by channel_id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "channel_id": { "type": "string", "description": "Target channel_id to delete." }
+                    },
+                    "required": ["channel_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let channel_id = req_str(&args, "channel_id")?;
+            Ok(format_json_result(
+                provider.channel_delete(channel_id).await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelMessages {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelMessages"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Read recent messages posted in a multi-Bot team channel.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "channel_id": { "type": "string", "description": "Target channel_id." },
+                        "limit": { "type": "integer", "description": "Max recent messages to return (default 30)." }
+                    },
+                    "required": ["channel_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let channel_id = req_str(&args, "channel_id")?;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(30) as usize;
+            Ok(format_json_result(
+                provider.channel_messages(channel_id, limit).await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelSend {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelSend"
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Post a message into a multi-Bot team channel and trigger @mention collaboration among member Bots.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "channel_id": { "type": "string", "description": "Target channel_id." },
+                        "content": { "type": "string", "description": "Message content (include @bot_id or @BotName to mention specific member Bots)." }
+                    },
+                    "required": ["channel_id", "content"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let channel_id = req_str(&args, "channel_id")?;
+            let content = req_str(&args, "content")?;
+            Ok(format_json_result(
+                provider.channel_send(channel_id, content).await?,
+            ))
+        })
+    }
+}
+
+impl Tool for ControlPlaneChannelTasks {
+    fn name(&self) -> &str {
+        "ControlPlaneChannelTasks"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List shared tasks tracked in a multi-Bot team channel.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "channel_id": { "type": "string", "description": "Target channel_id." }
+                    },
+                    "required": ["channel_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let channel_id = req_str(&args, "channel_id")?;
+            Ok(format_json_result(
+                provider.channel_tasks(channel_id).await?,
+            ))
+        })
+    }
+}
+
+/// Build the full set of Control-Plane meta-tools bound to `handle`.
 /// Callers must only expose these when `BotCapabilities::control_plane == true`.
 pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
     vec![
@@ -457,7 +871,16 @@ pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
         Box::new(ControlPlaneSessionSend(handle.clone())),
         Box::new(ControlPlaneSessionRead(handle.clone())),
         Box::new(ControlPlaneSessionWait(handle.clone())),
-        Box::new(ControlPlaneSessionStop(handle)),
+        Box::new(ControlPlaneSessionStop(handle.clone())),
+        Box::new(ControlPlaneBotsList(handle.clone())),
+        Box::new(ControlPlaneBotUpsert(handle.clone())),
+        Box::new(ControlPlaneBotDelete(handle.clone())),
+        Box::new(ControlPlaneChannelsList(handle.clone())),
+        Box::new(ControlPlaneChannelUpsert(handle.clone())),
+        Box::new(ControlPlaneChannelDelete(handle.clone())),
+        Box::new(ControlPlaneChannelMessages(handle.clone())),
+        Box::new(ControlPlaneChannelSend(handle.clone())),
+        Box::new(ControlPlaneChannelTasks(handle)),
     ]
 }
 
@@ -524,7 +947,10 @@ fn find_mention_boundary(haystack: &str, needle: &str) -> Option<usize> {
 /// Detect whether a tool call executes an irreversible external side effect
 /// (so restart recovery refuses to auto-replay it).
 pub fn is_external_side_effect(tool_name: &str, arguments: &str) -> bool {
-    if tool_name == "ControlPlaneSessionSend" {
+    if matches!(
+        tool_name,
+        "ControlPlaneSessionSend" | "ControlPlaneChannelSend"
+    ) {
         return true;
     }
     let lower_args = arguments.to_ascii_lowercase();

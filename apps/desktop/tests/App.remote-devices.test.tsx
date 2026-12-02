@@ -86,10 +86,20 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("id:title-remote-device-badge", { timeout: 10000 });
   expect(app.texts()).toContain("dev-box");
 
-  // Start a session on the remote workspace and verify the sidebar remote badge appears.
+  // Start a session on the remote workspace and verify BOTH the remote workspace
+  // badge and the local workspace remain visible side-by-side in the sidebar.
   await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.type("id:composer-input", "hello remote");
   await app.press("id:send-button");
   await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });
   await app.waitFor("id:title-remote-device-badge", { timeout: 10000 });
+  expect(app.count("id:session-list >> text:workspace")).toBe(1);
+
+  // 7. Switching into a global/Bot session and back to Project mode must NOT strip
+  //    remote_device_id from the remote workspace and duplicate it as a local workspace.
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:bot-list", { timeout: 10000 });
+  await app.press("id:sidebar-mode-project");
+  await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });
+  expect(app.count("id:session-list >> text:workspace")).toBe(1);
 });

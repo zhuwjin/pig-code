@@ -418,6 +418,11 @@ pub enum RolloutRecord {
     /// statistics; multiple Recall records stack, each recalling one more preceding
     /// user message
     Recall,
+    /// Non-destructive context reset marker (append-only): UI replay renders a
+    /// divider while keeping all prior messages visible, and model history
+    /// rebuild truncates all conversation messages before this marker so
+    /// subsequent turns start from a fresh context (with latest Bot memory).
+    ContextReset,
 }
 
 impl RolloutRecord {

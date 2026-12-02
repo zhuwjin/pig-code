@@ -430,12 +430,14 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
 
 function NoteRow(props: UiContext & { item: Accessor<NoteItem> }) {
   const item = () => props.item();
-  if (item().noteKind === "compacting" || item().noteKind === "compacted") {
+  if (item().noteKind === "compacting" || item().noteKind === "compacted" || item().noteKind === "cleared") {
     const label = () => item().noteKind === "compacting"
       ? t("store.compacting")
-      : item().usedBefore != null && item().usedAfter != null
-        ? t("messages.compacted", { before: formatTokens(item().usedBefore!), after: formatTokens(item().usedAfter!) })
-        : t("messages.compacted_plain");
+      : item().noteKind === "cleared"
+        ? t("messages.context_cleared")
+        : item().usedBefore != null && item().usedAfter != null
+          ? t("messages.compacted", { before: formatTokens(item().usedBefore!), after: formatTokens(item().usedAfter!) })
+          : t("messages.compacted_plain");
     return (
       <View class="w-full flex-row items-center gap-3 py-2">
         <View class="h-px flex-1 bg-border" />

@@ -103,13 +103,6 @@ test("dispatches clear and compact instead of sending them as chat", async () =>
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   await app.waitFor("id:stop-button", { state: "gone", timeout: 10000 });
 
-  await app.type("id:composer-input", "/clear");
-  await app.keyboard.press("enter");
-  expect(app.count("id:composer-chip-command")).toBe(1);
-  await app.keyboard.press("enter");
-  await app.waitFor("Conclusion: MOCK_REPLY_OK", { state: "gone" });
-  expect(app.count("id:hero-cwd")).toBe(1);
-
   await app.type("id:composer-input", "/compact");
   await app.keyboard.press("enter");
   expect(app.count("id:composer-chip-command")).toBe(1);
@@ -118,6 +111,14 @@ test("dispatches clear and compact instead of sending them as chat", async () =>
   await app.waitFor("查看摘要", { timeout: 20000 });
   await app.press("查看摘要");
   expect(app.texts().some((text) => text.includes("MOCK_SUMMARY_OK"))).toBe(true);
+  expect(app.value("id:composer-input")).toBe("");
+
+  await app.type("id:composer-input", "/clear");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer-chip-command")).toBe(1);
+  await app.keyboard.press("enter");
+  await app.waitFor("上下文已清空 · 以下为新上下文", { timeout: 10000 });
+  expect(app.texts().some((text) => text.includes("Conclusion: MOCK_REPLY_OK"))).toBe(true);
   expect(app.value("id:composer-input")).toBe("");
 });
 

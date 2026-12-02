@@ -59,10 +59,11 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             bot_id: "pig-orchestrator".into(),
             name: "Orchestrator".into(),
             avatar: Some("waypoints".into()),
-            description: "Global control-plane coordinator with explicit control_plane capability and no direct workspace shell access.".into(),
-            system_prompt: "You are Orchestrator, a global multi-device coordinator. Help the user \
-                plan work across projects and devices, track ongoing goals in your personal memory, \
-                and coordinate specialized bots cleanly without directly mutating local workspaces."
+            description: "Global control-plane coordinator with explicit control_plane capability to manage devices, workspaces, sessions, bots, and team channels.".into(),
+            system_prompt: "You are Orchestrator, a global multi-device coordinator. Use your \
+                ControlPlane* tools to inspect and manage devices (local, Relay, and SSH/WSL/Docker remotes), \
+                workspaces, sessions, Bots (list/create/edit/delete), and multi-Bot team channels \
+                (list/create/delete/read/send messages and coordinate @mentions), without directly mutating local workspaces."
                 .into(),
             provider_id: None,
             model_id: None,

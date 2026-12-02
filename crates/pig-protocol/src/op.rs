@@ -181,6 +181,14 @@ pub enum Op {
     RecallLastMessage {
         session_id: String,
     },
+    /// Clear the model's conversation context for this session while keeping
+    /// visible transcript messages and Bot long-term memory intact. Append-only
+    /// on disk (`ContextReset` rollout marker) so reopening the session preserves
+    /// the divider in the UI while starting model context cleanly from after the
+    /// last reset. Rejected while a turn is in flight.
+    ClearContext {
+        session_id: String,
+    },
     SendMessage {
         session_id: String,
         content: String,

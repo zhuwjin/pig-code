@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { composerImage } from "../media";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { workspaceName } from "../ui-context";
+import { workspaceIdentityKey, workspaceName } from "../ui-context";
 import { ApprovalCard } from "./approval-card";
 import { ComposerAux } from "./composer-aux";
 import { ModelPicker, PermissionPicker, SlashCandidates } from "./composer-popups";
@@ -45,23 +45,25 @@ function WorkspaceSelector(props: UiContext) {
     const seen = new Set<string>();
     const list: WorkspaceCandidate[] = [];
     const push = (path: string, remoteDeviceId: string | null) => {
-      if (!path) return;
       const normalizedRemote = remoteDeviceId || null;
-      const key = `${normalizedRemote ?? ""}\0${path}`;
-      if (seen.has(key)) return;
+      const key = workspaceIdentityKey(path, normalizedRemote);
+      if (!key || seen.has(key)) return;
       seen.add(key);
       list.push({ path, remoteDeviceId: normalizedRemote, key });
     };
-    push(props.store.cwd(), props.store.remoteDeviceId());
+    for (const ws of props.store.workspaces()) {
+      if (!ws.hidden && ws.path) {
+        push(ws.path, ws.remote_device_id ?? null);
+      }
+    }
     for (const session of props.store.sessions()) {
       if (!session.global && session.cwd) {
         push(session.cwd, session.remote_device_id ?? null);
       }
     }
-    for (const ws of props.store.workspaces()) {
-      if (!ws.hidden && ws.path) {
-        push(ws.path, ws.remote_device_id ?? null);
-      }
+    push(props.store.cwd(), props.store.remoteDeviceId());
+    if (props.store.localCwd()) {
+      push(props.store.localCwd(), null);
     }
     if (selected()) push(selected()!, selectedRemoteId());
     return list;
@@ -72,13 +74,12 @@ function WorkspaceSelector(props: UiContext) {
     ...workspaces().map((entry) => {
       const device = props.store.remoteDeviceById(entry.remoteDeviceId);
       const label = device ? `${workspaceName(entry.path)} · ${device.name}` : workspaceName(entry.path);
+      const selectedKey = selected() ? workspaceIdentityKey(selected()!, selectedRemoteId()) : "";
       return {
         id: `workspace:${entry.key}`,
         label,
         keywords: [entry.path, ...(device ? [device.name, device.kind] : [])],
-        checked: !isGlobal()
-          && selected() === entry.path
-          && (selectedRemoteId() ?? null) === entry.remoteDeviceId,
+        checked: !isGlobal() && Boolean(selectedKey) && selectedKey === entry.key,
         group: "workspaces",
       };
     }),
@@ -189,11 +190,11 @@ function WorkspaceSelector(props: UiContext) {
             onCancel={() => open.set(false)}
             onSelect={({ id }) => {
               if (id.startsWith("workspace:")) {
-                const raw = id.slice("workspace:".length);
-                const sep = raw.indexOf("\0");
-                const remoteId = sep > 0 ? raw.slice(0, sep) : null;
-                const path = sep >= 0 ? raw.slice(sep + 1) : raw;
-                props.store.selectHeroWorkspace(path, remoteId);
+                const wsKey = id.slice("workspace:".length);
+                const found = workspaces().find((w) => w.key === wsKey);
+                if (found) {
+                  props.store.selectHeroWorkspace(found.path, found.remoteDeviceId);
+                }
                 open.set(false);
                 return;
               }

@@ -862,18 +862,20 @@ pub async fn serve_with_ready(
         agent.clone(),
     );
     let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone());
+    let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
+    let remote_devices =
+        crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
+    let _ = agent.set_environment_resolver(Arc::new(remote_devices.clone()));
     let control_plane = crate::control_plane::ControlPlaneService::new(
         config.data_dir.clone(),
         config.cwd.clone(),
         agent.ops.clone(),
         relay.clone(),
+        remote_devices.clone(),
+        team.clone(),
         state.clone(),
     );
     let _ = agent.set_control_plane(Arc::new(control_plane.clone()));
-    let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
-    let remote_devices =
-        crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
-    let _ = agent.set_environment_resolver(Arc::new(remote_devices.clone()));
     let rpc_ctx = crate::rpc::RpcContext {
         data_dir: config.data_dir.clone(),
         cwd: config.cwd.clone(),

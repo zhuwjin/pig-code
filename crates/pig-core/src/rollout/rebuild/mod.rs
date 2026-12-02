@@ -539,6 +539,15 @@ fn rebuild_records(
                     }
                 }
             }
+            RolloutRecord::ContextReset => {
+                finalize_active_replay(&mut history, &mut active_replay);
+                let keep = usize::from(history.first().is_some_and(|m| m.role == "system"));
+                history.truncate(keep);
+                provenance.truncate(keep);
+                user_ixs.clear();
+                notification_receipts
+                    .retain(|_, (index, _)| index.is_none_or(|ix| ix < keep));
+            }
         }
     }
     finalize_active_replay(&mut history, &mut active_replay);
