@@ -709,10 +709,9 @@ mod global_memory_path_tests {
         std::fs::create_dir_all(&mem_dir).expect("mem dir");
         std::fs::create_dir_all(&outside_dir).expect("outside dir");
 
+        let canonical_mem_dir = mem_dir.canonicalize().unwrap_or_else(|_| mem_dir.clone());
         let mut state = SessionToolState::for_test();
-        state
-            .extra_rw_roots
-            .push(mem_dir.canonicalize().unwrap_or_else(|_| mem_dir.clone()));
+        state.extra_rw_roots.push(canonical_mem_dir.clone());
 
         let mut tracker = ChangeTracker::default();
         let ctx = ToolContext {
@@ -740,7 +739,7 @@ mod global_memory_path_tests {
         );
         let resolved_write =
             resolve_with_access(&ctx, &direct_str, true, FsAccess::Write).expect("write in memory");
-        assert!(path_is_under(&resolved_write, &mem_dir));
+        assert!(path_is_under(&resolved_write, &canonical_mem_dir));
 
         let nested_target = mem_dir.join("topics").join("notes.md");
         let nested_str = nested_target.display().to_string();
@@ -759,7 +758,7 @@ mod global_memory_path_tests {
         std::fs::write(&resolved_nested, "# Lesson\n").expect("write file");
         let resolved_read = resolve_with_access(&ctx, &nested_str, false, FsAccess::Read)
             .expect("read in memory");
-        assert!(path_is_under(&resolved_read, &mem_dir));
+        assert!(path_is_under(&resolved_read, &canonical_mem_dir));
 
         // Relative paths in empty-cwd global session must still be rejected.
         let rel_err = resolve_with_access(&ctx, "README.md", false, FsAccess::Write)
