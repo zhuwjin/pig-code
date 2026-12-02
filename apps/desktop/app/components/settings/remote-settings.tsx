@@ -108,7 +108,7 @@ export function RemoteSettings(props: UiContext) {
                   value={serverUrl()}
                   placeholder={t("settings.remote.server_url_placeholder")}
                   onChange={({ value }) => serverUrl.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                 />
               </View>
               <View class="gap-1.5">
@@ -128,7 +128,7 @@ export function RemoteSettings(props: UiContext) {
                     testID="remote-username"
                     value={username()}
                     onChange={({ value }) => username.set(value)}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
                 <View class="min-w-0 flex-1 gap-1.5">
@@ -139,7 +139,7 @@ export function RemoteSettings(props: UiContext) {
                     value={password()}
                     onChange={({ value }) => password.set(value)}
                     onSubmit={() => void submitAuth("login")}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
               </View>

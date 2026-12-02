@@ -199,7 +199,7 @@ export function PluginMarketplace(props: UiContext) {
                 onChange={({ value }) => url.set(value)}
                 onSubmit={() => void previewSource()}
                 placeholder={t("settings.marketplace.add.url_placeholder")}
-                class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 py-2 text-sm text-foreground selection:bg-foreground placeholder:text-muted-foreground"
+                class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 py-2 font-mono text-sm text-foreground selection:bg-foreground placeholder:text-muted-foreground"
               />
               <Button
                 testID="marketplace-preview"

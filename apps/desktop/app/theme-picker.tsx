@@ -513,14 +513,14 @@ export function ThemePicker(props: ThemePickerProps) {
                   value={packagePath()}
                   onChange={({ value: text }) => packagePath.set(text)}
                   placeholder={t("settings.plugins.signed.package_path")}
-                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground text-sm text-foreground placeholder:text-muted-foreground"
+                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground font-mono text-sm text-foreground placeholder:text-muted-foreground"
                 />
                 <Input
                   testID="plugin-root-path"
                   value={rootPath()}
                   onChange={({ value: text }) => rootPath.set(text)}
                   placeholder={t("settings.plugins.signed.root_path")}
-                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground text-sm text-foreground placeholder:text-muted-foreground"
+                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground font-mono text-sm text-foreground placeholder:text-muted-foreground"
                 />
                 <Button
                   testID="plugin-install"

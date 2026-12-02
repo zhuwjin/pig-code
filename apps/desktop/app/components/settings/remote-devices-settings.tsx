@@ -639,7 +639,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                         host.set(value);
                         if (formError()) formError.set("");
                       }}
-                      class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                     />
                   </View>
                   <View class="w-28 gap-1.5">
@@ -664,7 +664,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                       username.set(value);
                       if (formError()) formError.set("");
                     }}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
 
@@ -712,7 +712,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                           if (formError()) formError.set("");
                         }}
                         onSubmit={() => void submitForm()}
-                        class="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-foreground"
+                        class="min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-sm text-foreground"
                       />
                       <Button
                         testID="remote-conn-password-toggle"
@@ -753,7 +753,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                       distro.set(value);
                       if (formError()) formError.set("");
                     }}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
                 <View class="gap-1.5">
@@ -763,7 +763,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                     value={username()}
                     placeholder={t("settings.remote_devices.field.username_optional_placeholder")}
                     onChange={({ value }) => username.set(value)}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
               </If>
@@ -790,7 +790,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                     value={username()}
                     placeholder={t("settings.remote_devices.field.username_optional_placeholder")}
                     onChange={({ value }) => username.set(value)}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
                   />
                 </View>
               </If>

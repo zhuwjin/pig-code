@@ -562,7 +562,7 @@ export function TeamCreateDialog(props: UiContext & {
               testID="team-create-hops"
               value={maxHops()}
               onChange={({ value }) => maxHops.set(value)}
-              class="w-20 rounded-(--radius) border border-border bg-background px-2.5 py-1 text-center text-xs text-foreground"
+              class="w-20 rounded-(--radius) border border-border bg-background px-2.5 py-1 text-center font-mono text-xs text-foreground"
             />
           </View>
 

@@ -150,7 +150,7 @@ export function DirectoryPicker(props: UiContext & {
               if (target) navigate(target);
             }}
             placeholder={t("directory_picker.path_placeholder")}
-            class="h-8 min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 text-xs text-foreground placeholder:text-muted-foreground"
+            class="h-8 min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground"
           />
           <Button
             testID="directory-picker-go"

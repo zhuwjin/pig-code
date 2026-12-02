@@ -200,7 +200,11 @@ export function PluginConfigEditor(props: {
                               : text,
                         }))
                       }
-                      class="rounded-(--radius) border border-input bg-background px-3 py-2 text-xs text-foreground"
+                      class={
+                        kind === "number" || kind === "integer"
+                          ? "rounded-(--radius) border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"
+                          : "rounded-(--radius) border border-input bg-background px-3 py-2 text-xs text-foreground"
+                      }
                     />
                   </If>
                   <If when={(kind === "number" || kind === "integer") && options.length === 0}>
@@ -297,7 +301,7 @@ export function PluginCredentialEditor(props: {
                   onChange={({ value: text }) =>
                     values.update((all) => ({ ...all, [credential().id]: text }))
                   }
-                  class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-3 py-2 text-xs text-foreground"
+                  class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
                 />
                 <Button
                   testID={`plugin-credential-save-${props.plugin().id}-${credential().id}`}
