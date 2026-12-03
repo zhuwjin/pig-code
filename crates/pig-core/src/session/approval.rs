@@ -246,6 +246,11 @@ impl Session {
     /// — including `None`, which clears a stale token and project overlay —
     /// goes through the one [`Self::apply_trust`] boundary instead.
     pub(crate) fn set_runtime(&mut self, runtime: Option<Arc<crate::config::RuntimeConfig>>) {
+        if let Some(rt) = runtime.as_ref() {
+            self.state
+                .browser
+                .set_defaults(tool::browser_defaults_from_config(&rt.config().browser));
+        }
         let trusted = runtime
             .as_ref()
             .is_some_and(|runtime| runtime.trust().admits(&self.agent.cwd));

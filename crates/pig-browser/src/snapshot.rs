@@ -284,3 +284,97 @@ pub fn locate_target_script(ref_id: Option<&str>, selector: Option<&str>) -> Str
 }})()"#
     )
 }
+
+/// Select an `<option>` inside a `<select>` element matching `value` by option
+/// value or trimmed visible label, dispatching native `input` and `change` events.
+pub fn select_option_script(
+    ref_id: Option<&str>,
+    selector: Option<&str>,
+    value: &str,
+) -> String {
+    let ref_json = serde_json::to_string(&ref_id).unwrap_or_else(|_| "null".to_string());
+    let sel_json = serde_json::to_string(&selector).unwrap_or_else(|_| "null".to_string());
+    let val_json = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(() => {{
+  const refId = {ref_json};
+  const selector = {sel_json};
+  const wanted = {val_json};
+  let el = null;
+  if (refId) {{
+    const map = window.__pigBrowserRefs;
+    const key = refId.startsWith("@") ? refId : `@${{refId}}`;
+    el = map && map.get ? map.get(key) : null;
+    if (!el) return {{ error: `Element ref ${{key}} not found. Run snapshot first to refresh element refs.` }};
+    if (!el.isConnected) return {{ error: `Element ref ${{key}} is detached from the DOM. Run snapshot to refresh refs.` }};
+  }} else if (selector) {{
+    try {{ el = document.querySelector(selector); }} catch (err) {{ return {{ error: `Invalid CSS selector ${{selector}}: ${{err}}` }}; }}
+    if (!el) return {{ error: `No element matched selector: ${{selector}}` }};
+  }} else {{
+    return {{ error: "Provide either `ref` or `selector` for `select`." }};
+  }}
+  if (el.tagName !== "SELECT") {{
+    return {{ error: `Target element <${{el.tagName.toLowerCase()}}> is not a <select> dropdown.` }};
+  }}
+  const options = Array.from(el.options || []);
+  const match = options.find((opt) => opt.value === wanted)
+    || options.find((opt) => (opt.text || "").trim() === wanted)
+    || options.find((opt) => (opt.text || "").trim().toLowerCase() === wanted.toLowerCase());
+  if (!match) {{
+    const available = options.slice(0, 20).map((o) => `${{o.value}} (${{(o.text || "").trim()}})`).join(", ");
+    return {{ error: `Option ${{JSON.stringify(wanted)}} not found. Available: ${{available}}` }};
+  }}
+  el.value = match.value;
+  el.dispatchEvent(new Event("input", {{ bubbles: true }}));
+  el.dispatchEvent(new Event("change", {{ bubbles: true }}));
+  return {{
+    value: match.value,
+    label: (match.text || "").trim()
+  }};
+}})()"#
+    )
+}
+
+/// Probe whether target text or a visible element selector/ref is present on
+/// the current page (used by `wait_for`).
+pub fn wait_probe_script(
+    text: Option<&str>,
+    selector: Option<&str>,
+    ref_id: Option<&str>,
+) -> String {
+    let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "null".to_string());
+    let sel_json = serde_json::to_string(&selector).unwrap_or_else(|_| "null".to_string());
+    let ref_json = serde_json::to_string(&ref_id).unwrap_or_else(|_| "null".to_string());
+    format!(
+        r#"(() => {{
+  const wantedText = {text_json};
+  const selector = {sel_json};
+  const refId = {ref_json};
+  const visible = (el) => {{
+    if (!el || !el.isConnected) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }};
+  let elOk = true;
+  if (refId) {{
+    const map = window.__pigBrowserRefs;
+    const key = refId.startsWith("@") ? refId : `@${{refId}}`;
+    elOk = visible(map && map.get ? map.get(key) : null);
+  }} else if (selector) {{
+    try {{
+      elOk = visible(document.querySelector(selector));
+    }} catch (err) {{
+      return {{ error: `Invalid CSS selector ${{selector}}: ${{err}}` }};
+    }}
+  }}
+  let textOk = true;
+  if (wantedText) {{
+    const bodyText = (document.body?.innerText || document.documentElement?.textContent || "");
+    textOk = bodyText.includes(wantedText);
+  }}
+  return {{ matched: elOk && textOk, url: window.location.href || "" }};
+}})()"#
+    )
+}

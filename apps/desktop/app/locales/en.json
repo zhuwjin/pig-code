@@ -275,6 +275,19 @@
         "status_ready": "Supported ({backend})",
         "status_unsupported": "Unsupported on this host ({backend}) — commands will be blocked while enabled.",
         "status_disabled": "OS sandbox disabled — shell commands run without OS-level confinement."
+      },
+      "browser": {
+        "title": "Browser automation",
+        "description": "Default mode for the built-in CDP Browser tool. Changes apply immediately to active sessions.",
+        "mode_label": "Default mode",
+        "mode_headless": "Headless",
+        "mode_attach": "Attach existing",
+        "mode_headed": "Visible window",
+        "cdp_url_label": "CDP endpoint (optional)",
+        "cdp_url_placeholder": "auto (Chrome 136+ DevToolsActivePort or 127.0.0.1:9222)",
+        "cdp_url_hint": "Leave blank to auto-discover Chrome 136+ remote debugging or localhost:9222. Loopback only.",
+        "executable_label": "Browser executable path (optional)",
+        "executable_placeholder": "Auto-detect Chrome, Edge, Chromium, or Brave"
       }
     },
     "appearance": {
@@ -676,7 +689,8 @@
     "plan_approved": "Plan approved",
     "plan_waiting": "Waiting for plan approval",
     "plan_not_approved": "Plan not approved",
-    "waiting_approval": "Waiting for approval"
+    "waiting_approval": "Waiting for approval",
+    "screenshot_label": "Tool image {index}"
   },
   "store": {
     "new_task": "New task",

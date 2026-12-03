@@ -1,4 +1,4 @@
-import { Accessor, Clipboard, List, Text, token, View } from "nsh";
+import { Accessor, Clipboard, Image, List, Text, token, View } from "nsh";
 import { Button, ContextMenu, DiffView, MenuItem, TextView, Tooltip } from "nsh/base";
 import { t } from "../i18n";
 import type { AgentCard, ToolItem } from "../protocol";
@@ -19,7 +19,10 @@ import { Icon } from "./icon";
 import { CodeView, type CodeViewLine } from "./code-view";
 import { ShimmerText } from "./shimmer-text";
 
-type ToolContext = UiContext & { activityPreview?: boolean };
+type ToolContext = UiContext & {
+  activityPreview?: boolean;
+  onImage?: (source: string, label: string) => void;
+};
 
 function copyText(props: UiContext, id: string, text: string): void {
   void Clipboard.writeText(text).then(() => props.store.markCopied(id));
@@ -471,6 +474,40 @@ function PlanCard(props: ToolContext & { item: Accessor<ToolItem> }) {
   );
 }
 
+function ToolImagePreviews(props: ToolContext & { item: Accessor<ToolItem> }) {
+  const item = () => props.item();
+  const imageNums = () => item().imageNums ?? [];
+  return (
+    <If when={!props.activityPreview && imageNums().length > 0}>
+      <View class="flex-row flex-wrap gap-2 pl-6 pt-1.5">
+        <Each of={imageNums()} key={(number) => number}>
+          {(number, index) => {
+            const source = () => props.store.current()
+              ? props.store.sessionImageSource(props.store.current()!, number())
+              : "";
+            const label = () => t("tools.screenshot_label", { index: index() + 1 });
+            return (
+              <Button
+                testID={`tool-image-${item().id}-${number()}`}
+                accessibilityLabel={label()}
+                class="h-24 w-40 overflow-hidden rounded-lg border border-border bg-tool-surface hover:border-foreground/40"
+                onPress={() => {
+                  const src = source();
+                  if (src) props.onImage?.(src, label());
+                }}
+              >
+                <If when={source()}>
+                  <Image src={source()} style={{ objectFit: "cover" }} class="h-24 w-40" fadeDuration={150} />
+                </If>
+              </Button>
+            );
+          }}
+        </Each>
+      </View>
+    </If>
+  );
+}
+
 export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
   const item = () => props.item();
   const open = () => !props.activityPreview && props.store.isExpanded(item().id);
@@ -629,6 +666,7 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
               <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{item().liveNote}</Text>
             </View>
           </If>
+          <ToolImagePreviews {...props} />
           <If when={open()}>
             <ToolBody {...props} />
           </If>

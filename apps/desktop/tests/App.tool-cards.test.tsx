@@ -195,3 +195,39 @@ test("promotes a pending tool to running without regressing a finished row", () 
   update(base);
   expect(row("t1-0").status).toBe("done");
 });
+
+test("renders inline tool screenshot thumbnail and opens the image viewer", async () => {
+  const app = await openCards();
+  await app.waitFor("id:tool-image-browser-shot-1");
+  expect(app.shows("id:tool-image-browser-shot-1")).toBe(true);
+  await app.press("id:tool-image-browser-shot-1");
+  await app.waitFor("id:image-viewer-close");
+  expect(app.texts()).toContain("工具截图 1");
+  await app.press("id:image-viewer-close");
+  await app.waitFor("id:image-viewer-close", { state: "gone" });
+});
+
+test("preserves tool imageNums across live conversation updates", () => {
+  const store = new AgentStore(true);
+  const reducer = store as unknown as { reduce(event: Record<string, unknown>): void };
+  const base: Extract<ChatItem, { kind: "tool" }> = {
+    kind: "tool",
+    id: "b1",
+    tool: "Browser",
+    summary: "screenshot",
+    detail: '{"action":"screenshot"}',
+    output: "Captured viewport screenshot",
+    status: "done",
+    imageNums: [1],
+  };
+  reducer.reduce({
+    ConversationUpdate: { session_id: "session", agent_id: "a1", item: base },
+  });
+  reducer.reduce({
+    ConversationUpdate: { session_id: "session", agent_id: "a1", item: { ...base, imageNums: [] } },
+  });
+  const merged = store.subagents()["session:a1"].items[0];
+  expect(merged.kind).toBe("tool");
+  if (merged.kind !== "tool") throw new Error("expected tool row");
+  expect(merged.imageNums).toEqual([1]);
+});

@@ -74,8 +74,19 @@ const items: ChatItem[] = [
     summary: '{"task_ids":["b1"],"timeout_ms":30000}',
     detail: '{"task_ids":["b1"],"timeout_ms":30000}',
   }),
+  tool("browser-shot", "Browser", "done", {
+    summary: "screenshot",
+    detail: '{"action":"screenshot"}',
+    output: "Captured viewport screenshot",
+    imageNums: [1],
+  }),
 ];
+const ONE_PIXEL_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 store.current.set("tool-cards");
+(store as unknown as { imageSources: { set(value: Record<string, string>): void } }).imageSources.set({
+  "tool-cards:1": ONE_PIXEL_PNG,
+});
 store.items.set({ "tool-cards": items });
 store.turns.set({ "tool-cards": [] });
 store.running.set({ "tool-cards": false });

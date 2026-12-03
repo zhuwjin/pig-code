@@ -94,6 +94,7 @@ fn spawn_with_writer(
                 is_error: result.is_error(),
                 stopped: result.is_cancelled(),
                 edit: None,
+                image_nums: vec![],
             });
         }
     });

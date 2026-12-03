@@ -611,6 +611,7 @@ impl Session {
                     live_note: None,
                     agents: Vec::new(),
                     approval_pending: false,
+                    image_nums: Vec::new(),
                 },
             );
         }
@@ -791,6 +792,7 @@ impl Session {
                     live_note: None,
                     agents: Vec::new(),
                     approval_pending: false,
+                    image_nums: Vec::new(),
                 },
             );
             let child_item_id = rt.step_item_ids[call_ix].clone();

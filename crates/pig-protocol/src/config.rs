@@ -529,9 +529,40 @@ pub struct AppConfig {
     /// Windows-specific execution settings (see WindowsConfig)
     #[serde(default)]
     pub windows: WindowsConfig,
+    /// Built-in CDP browser automation defaults (see BrowserConfig)
+    #[serde(default)]
+    pub browser: BrowserConfig,
     /// Developer options (UI diagnostics); off by default
     #[serde(default)]
     pub developer: DeveloperConfig,
+}
+
+/// Default launch/connection mode for the built-in CDP `Browser` tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserMode {
+    /// Launch an isolated headless Chrome/Edge instance (default).
+    #[default]
+    Headless,
+    /// Launch a visible Chrome/Edge window (handy for interactive sign-in).
+    Headed,
+    /// Attach to an already-open local Chrome/Edge browser via CDP
+    /// (Chrome 136+ `DevToolsActivePort` or `--remote-debugging-port`).
+    Attach,
+}
+
+/// User-level configuration for the built-in CDP `Browser` tool (`[browser]`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserConfig {
+    #[serde(default)]
+    pub mode: BrowserMode,
+    /// Optional loopback CDP URL or port when `mode == Attach`
+    /// (`None` / `"auto"` auto-discovers Chrome 136+ `DevToolsActivePort` or `127.0.0.1:9222`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cdp_url: Option<String>,
+    /// Optional explicit Chrome/Edge/Chromium executable path (`None` = auto-detect).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<String>,
 }
 
 impl AppConfig {
@@ -558,6 +589,35 @@ mod agents_config_tests {
         .expect("agents config");
         assert_eq!(config.agents.max_delegation_depth, 2);
         assert_eq!(config.agents.max_agents_per_session, 32);
+    }
+
+    #[test]
+    fn browser_config_defaults_and_roundtrips() {
+        let default_cfg = AppConfig::default();
+        assert_eq!(default_cfg.browser.mode, BrowserMode::Headless);
+        assert!(default_cfg.browser.cdp_url.is_none());
+        assert!(default_cfg.browser.executable.is_none());
+
+        let config: AppConfig = serde_json::from_value(serde_json::json!({
+            "providers": [],
+            "default_provider": "",
+            "default_model": "",
+            "browser": {
+                "mode": "attach",
+                "cdp_url": "http://127.0.0.1:9222",
+                "executable": "C:/Program Files/Google/Chrome/Application/chrome.exe"
+            }
+        }))
+        .expect("browser config");
+        assert_eq!(config.browser.mode, BrowserMode::Attach);
+        assert_eq!(
+            config.browser.cdp_url.as_deref(),
+            Some("http://127.0.0.1:9222")
+        );
+        assert_eq!(
+            config.browser.executable.as_deref(),
+            Some("C:/Program Files/Google/Chrome/Application/chrome.exe")
+        );
     }
 }
 

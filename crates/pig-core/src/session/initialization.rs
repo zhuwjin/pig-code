@@ -131,6 +131,11 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
     .with_notification_store(parts.store.clone(), HashMap::new())
     .with_data_dir(parts.data_dir.clone())
     .with_environment(parts.env.clone());
+    if let Some(cfg) = app_config {
+        state
+            .browser
+            .set_defaults(tool::browser_defaults_from_config(&cfg.browser));
+    }
     if let Some(bot) = &parts.bot {
         state.browser.set_profile(pig_browser::BrowserProfileConfig {
             profile_dir: parts

@@ -275,6 +275,19 @@
         "status_ready": "当前主机支持（{backend}）",
         "status_unsupported": "当前主机不支持（{backend}）——开启期间将拒绝执行沙盒命令。",
         "status_disabled": "已显式关闭系统沙盒——命令将不经操作系统沙盒隔离运行。"
+      },
+      "browser": {
+        "title": "浏览器自动化",
+        "description": "内置 CDP 浏览器工具的默认启动/连接方式，修改后立即对活跃会话生效。",
+        "mode_label": "默认模式",
+        "mode_headless": "无头隔离",
+        "mode_attach": "接管已打开浏览器",
+        "mode_headed": "可见窗口",
+        "cdp_url_label": "CDP 调试地址（可选）",
+        "cdp_url_placeholder": "auto（自动发现 Chrome 136+ 或 127.0.0.1:9222）",
+        "cdp_url_hint": "留空将自动发现 Chrome 136+ 远程调试或本机 9222 端口，仅允许本机回环地址。",
+        "executable_label": "浏览器可执行文件路径（可选）",
+        "executable_placeholder": "留空自动检测 Chrome / Edge / Chromium / Brave"
       }
     },
     "appearance": {
@@ -676,7 +689,8 @@
     "plan_approved": "计划已批准",
     "plan_waiting": "等待计划确认",
     "plan_not_approved": "计划未批准",
-    "waiting_approval": "等待批准"
+    "waiting_approval": "等待批准",
+    "screenshot_label": "工具截图 {index}"
   },
   "store": {
     "new_task": "新任务",

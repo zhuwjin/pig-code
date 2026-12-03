@@ -255,3 +255,23 @@ test("opens bots settings and creates a custom bot with capability boundaries", 
   await app.press("id:bot-delete-security-auditor");
   await app.waitFor("id:bot-card-security-auditor", { state: "gone", timeout: 10000 });
 });
+
+
+test("configures browser automation defaults in developer settings", async () => {
+  const app = await openApp();
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-navigation");
+  await app.waitFor("id:settings-developer");
+  await app.press("id:settings-developer");
+  await app.waitFor("id:developer-browser-section");
+  expect(app.texts()).toContain("浏览器自动化");
+  expect(app.count("id:developer-browser-cdp-url")).toBe(0);
+
+  await app.press("id:developer-browser-mode-attach");
+  await app.waitFor("id:developer-browser-cdp-url");
+  await app.type("id:developer-browser-cdp-url", "http://127.0.0.1:9222");
+  await app.press("id:developer-browser-mode-headed");
+  await app.waitFor("id:developer-browser-cdp-url", { state: "gone" });
+
+  await app.press("id:developer-browser-mode-headless");
+});

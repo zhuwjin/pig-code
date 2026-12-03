@@ -126,6 +126,7 @@ impl Session {
                     edit,
                     agent_card,
                     agent_cards,
+                    images,
                     ..
                 } => {
                     if !in_assistant {
@@ -192,6 +193,7 @@ impl Session {
                             tx,
                         );
                     }
+                    let image_nums = crate::rollout::image_nums(images);
                     self.emit(
                         |session_id| Event::ToolCallEnd {
                             session_id,
@@ -200,6 +202,7 @@ impl Session {
                             is_error,
                             stopped,
                             edit,
+                            image_nums,
                         },
                         tx,
                     );

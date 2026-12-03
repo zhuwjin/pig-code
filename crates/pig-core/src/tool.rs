@@ -224,6 +224,7 @@ pub(crate) use paths::*;
 pub(crate) use read::*;
 pub(crate) use tracker::*;
 
+pub(crate) use browser::browser_defaults_from_config;
 pub use browser::BROWSER_TOOL;
 pub use danger::{DangerReason, is_dangerous_command};
 pub use edit::{EditMatchError, EditOutcome, compute_edit};
@@ -710,6 +711,32 @@ pub fn summarize(call: &ToolCall) -> String {
                         .or_else(|| args["selector"].as_str())
                         .unwrap_or("?")
                 ),
+                "hover" => format!(
+                    "hover {}",
+                    args["ref"]
+                        .as_str()
+                        .or_else(|| args["selector"].as_str())
+                        .unwrap_or("?")
+                ),
+                "select" => format!(
+                    "select {} = {}",
+                    args["ref"]
+                        .as_str()
+                        .or_else(|| args["selector"].as_str())
+                        .unwrap_or("?"),
+                    args["value"]
+                        .as_str()
+                        .or_else(|| args["text"].as_str())
+                        .unwrap_or("?")
+                ),
+                "wait_for" => format!(
+                    "wait_for {}",
+                    args["text"]
+                        .as_str()
+                        .or_else(|| args["selector"].as_str())
+                        .or_else(|| args["ref"].as_str())
+                        .unwrap_or("?")
+                ),
                 "type" => format!(
                     "type {}",
                     args["ref"]
@@ -719,7 +746,25 @@ pub fn summarize(call: &ToolCall) -> String {
                 ),
                 "press" => format!("press {}", args["key"].as_str().unwrap_or("?")),
                 "scroll" => format!("scroll {}", args["direction"].as_str().unwrap_or("down")),
+                "new_tab" => match args["url"].as_str().filter(|s| !s.is_empty()) {
+                    Some(url) => format!("new_tab {url}"),
+                    None => "new_tab".to_string(),
+                },
                 "switch_tab" => format!("switch_tab #{}", args["tab_index"].as_u64().unwrap_or(0)),
+                "close_tab" => match args["tab_index"].as_u64() {
+                    Some(idx) => format!("close_tab #{idx}"),
+                    None => "close_tab".to_string(),
+                },
+                "console" => if args["only_errors"].as_bool().unwrap_or(false) {
+                    "console (errors)".to_string()
+                } else {
+                    "console".to_string()
+                },
+                "network" => if args["only_errors"].as_bool().unwrap_or(false) {
+                    "network (errors)".to_string()
+                } else {
+                    "network".to_string()
+                },
                 other => other.to_string(),
             }
         }

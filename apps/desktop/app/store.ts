@@ -17,6 +17,7 @@ import {
   BotMemoryInspection,
   BotMemorySaveResult,
   BotProfile,
+  BrowserConfig,
   ChatItem,
   ComposerImage,
   ConnectionTestResult,
@@ -2113,6 +2114,11 @@ export class AgentStore {
     if (config) this.saveConfig({ ...config, sandbox: { ...config.sandbox, ...options } });
   }
 
+  saveBrowserOptions(options: Partial<BrowserConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, browser: { ...config.browser, ...options } });
+  }
+
   refreshSandboxStatus(): void {
     void this.agent.sandboxStatus().then((parsed) => {
       const status = parsed as Partial<PlatformSandboxStatus>;
@@ -3215,6 +3221,7 @@ export class AgentStore {
         output: next.output || previous.output,
         detail: next.detail || previous.detail,
         edit: next.edit ?? previous.edit,
+        imageNums: (next.imageNums?.length ?? 0) > 0 ? next.imageNums : previous.imageNums,
         // A terminal row never regresses; otherwise the real transition wins
         // (an input card becomes the executing card, then done).
         status: previous.status === "done" || previous.status === "error" || previous.status === "stopped"

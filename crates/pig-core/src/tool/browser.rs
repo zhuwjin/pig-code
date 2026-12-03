@@ -3,6 +3,33 @@ use pig_utils::image::{base64_encode, encode_image_for_model};
 
 pub const BROWSER_TOOL: &str = "Browser";
 
+pub(crate) fn browser_defaults_from_config(
+    config: &pig_protocol::BrowserConfig,
+) -> pig_browser::BrowserSessionDefaults {
+    let mode = match config.mode {
+        pig_protocol::BrowserMode::Headless => pig_browser::BrowserLaunchMode::Headless,
+        pig_protocol::BrowserMode::Headed => pig_browser::BrowserLaunchMode::Headed,
+        pig_protocol::BrowserMode::Attach => pig_browser::BrowserLaunchMode::Attach,
+    };
+    let cdp_url = config
+        .cdp_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let executable = config
+        .executable
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    pig_browser::BrowserSessionDefaults {
+        mode,
+        cdp_url,
+        executable,
+    }
+}
+
 pub(crate) struct BrowserTool;
 
 impl Tool for BrowserTool {
@@ -30,23 +57,30 @@ impl Tool for BrowserTool {
                                 "navigate",
                                 "snapshot",
                                 "click",
+                                "hover",
+                                "select",
                                 "type",
                                 "press",
                                 "scroll",
+                                "wait_for",
                                 "back",
                                 "forward",
                                 "reload",
                                 "screenshot",
                                 "evaluate",
+                                "console",
+                                "network",
                                 "tabs",
+                                "new_tab",
                                 "switch_tab",
+                                "close_tab",
                                 "close"
                             ],
                             "description": "Browser action to perform."
                         },
                         "url": {
                             "type": "string",
-                            "description": "Target http:// or https:// URL (required for `navigate`)."
+                            "description": "Target http:// or https:// URL (required for `navigate`, optional for `new_tab`)."
                         },
                         "cdp_url": {
                             "type": "string",
@@ -58,19 +92,31 @@ impl Tool for BrowserTool {
                         },
                         "ref": {
                             "type": "string",
-                            "description": "Short element reference from the latest `snapshot` (e.g. \"@e1\") for `click` or `type`."
+                            "description": "Short element reference from the latest `snapshot` (e.g. \"@e1\") for `click`, `hover`, `select`, `type`, or `wait_for`."
                         },
                         "selector": {
                             "type": "string",
-                            "description": "Optional CSS selector fallback when `ref` is not used for `click` or `type`."
+                            "description": "Optional CSS selector fallback for `click`, `hover`, `select`, `type`, or `wait_for`."
+                        },
+                        "value": {
+                            "type": "string",
+                            "description": "Option value or visible label to pick in a <select> dropdown (for `select`)."
                         },
                         "text": {
                             "type": "string",
-                            "description": "Text to type (for `type`)."
+                            "description": "Text to type (for `type`) or visible text substring to wait for (for `wait_for`)."
                         },
                         "clear": {
                             "type": "boolean",
-                            "description": "Clear existing input text before typing (for `type`, default false)."
+                            "description": "Clear existing input text before typing (for `type`), or clear captured diagnostic logs after reading (`console`/`network`)."
+                        },
+                        "only_errors": {
+                            "type": "boolean",
+                            "description": "When true for `console` or `network`, return only errors / failed or 4xx/5xx requests."
+                        },
+                        "timeout_ms": {
+                            "type": "integer",
+                            "description": "Maximum wait time in milliseconds for `wait_for` (default 5000, max 30000)."
                         },
                         "submit": {
                             "type": "boolean",
@@ -166,6 +212,38 @@ impl Tool for BrowserTool {
                     let out = ctx.state.browser.click(ref_id, selector).await?;
                     Ok(ToolEffect::plain(out))
                 }
+                "hover" => {
+                    let ref_id = args["ref"].as_str();
+                    let selector = args["selector"].as_str();
+                    let out = ctx.state.browser.hover(ref_id, selector).await?;
+                    Ok(ToolEffect::plain(out))
+                }
+                "select" => {
+                    let ref_id = args["ref"].as_str();
+                    let selector = args["selector"].as_str();
+                    let value = args["value"]
+                        .as_str()
+                        .or_else(|| args["text"].as_str())
+                        .ok_or_else(|| "Browser `select` requires `value`".to_string())?;
+                    let out = ctx
+                        .state
+                        .browser
+                        .select_option(ref_id, selector, value)
+                        .await?;
+                    Ok(ToolEffect::plain(out))
+                }
+                "wait_for" => {
+                    let text = args["text"].as_str();
+                    let selector = args["selector"].as_str();
+                    let ref_id = args["ref"].as_str();
+                    let timeout_ms = args["timeout_ms"].as_u64();
+                    let out = ctx
+                        .state
+                        .browser
+                        .wait_for(text, selector, ref_id, timeout_ms)
+                        .await?;
+                    Ok(ToolEffect::plain(out))
+                }
                 "type" => {
                     let ref_id = args["ref"].as_str();
                     let selector = args["selector"].as_str();
@@ -237,8 +315,26 @@ impl Tool for BrowserTool {
                     let out = ctx.state.browser.evaluate(script).await?;
                     Ok(ToolEffect::plain(out))
                 }
+                "console" => {
+                    let only_errors = args["only_errors"].as_bool().unwrap_or(false);
+                    let clear = args["clear"].as_bool().unwrap_or(false);
+                    let out = ctx.state.browser.console(only_errors, clear).await?;
+                    Ok(ToolEffect::plain(out))
+                }
+                "network" => {
+                    let only_errors = args["only_errors"].as_bool().unwrap_or(false);
+                    let clear = args["clear"].as_bool().unwrap_or(false);
+                    let out = ctx.state.browser.network(only_errors, clear).await?;
+                    Ok(ToolEffect::plain(out))
+                }
                 "tabs" => {
                     let out = ctx.state.browser.tabs().await?;
+                    Ok(ToolEffect::plain(out))
+                }
+                "new_tab" => {
+                    let url = args["url"].as_str();
+                    let wait_ms = args["wait_ms"].as_u64();
+                    let out = ctx.state.browser.new_tab(url, wait_ms).await?;
                     Ok(ToolEffect::plain(out))
                 }
                 "switch_tab" => {
@@ -247,6 +343,11 @@ impl Tool for BrowserTool {
                         .ok_or_else(|| "Browser `switch_tab` requires `tab_index`".to_string())?
                         as usize;
                     let out = ctx.state.browser.switch_tab(index).await?;
+                    Ok(ToolEffect::plain(out))
+                }
+                "close_tab" => {
+                    let index = args["tab_index"].as_u64().map(|n| n as usize);
+                    let out = ctx.state.browser.close_tab(index).await?;
                     Ok(ToolEffect::plain(out))
                 }
                 other => Err(format!("Unsupported Browser action: `{other}`")),

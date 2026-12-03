@@ -346,6 +346,7 @@ impl ConversationProjection {
                     edit: None,
                     live_note: None,
                     agents: Vec::new(),
+                    image_nums: Vec::new(),
                     approval_pending: false,
                 };
                 events.push(update(session_id, None, state, item));
@@ -395,6 +396,7 @@ impl ConversationProjection {
                     edit: None,
                     live_note: None,
                     agents: Vec::new(),
+                    image_nums: Vec::new(),
                     approval_pending: false,
                 };
                 events.push(update(session_id, None, state, item));
@@ -441,6 +443,7 @@ impl ConversationProjection {
                 is_error,
                 stopped,
                 edit,
+                image_nums,
             } => {
                 let state = self.state(session_id);
                 let Some(existing) = state.items.iter_mut().find(|item| item.id() == item_id)
@@ -452,6 +455,7 @@ impl ConversationProjection {
                     status,
                     edit: current_edit,
                     live_note,
+                    image_nums: current_images,
                     approval_pending,
                     ..
                 } = existing
@@ -466,6 +470,7 @@ impl ConversationProjection {
                     };
                     *current_edit = edit.clone();
                     *live_note = None;
+                    *current_images = image_nums.clone();
                     *approval_pending = false;
                 }
                 let item = existing.clone();
@@ -1038,6 +1043,7 @@ mod tests {
             live_note: None,
             agents: Vec::new(),
             approval_pending: false,
+            image_nums: Vec::new(),
         };
         let snapshot = projection.project(&Event::ConversationSnapshot {
             session_id: "s1".into(),
@@ -1082,6 +1088,7 @@ mod tests {
             live_note: None,
             agents: Vec::new(),
             approval_pending: false,
+            image_nums: Vec::new(),
         };
         projection.project(&Event::ConversationUpdate {
             session_id: "s1".into(),
@@ -1194,6 +1201,7 @@ mod tests {
                 live_note: None,
                 agents: Vec::new(),
                 approval_pending: false,
+                image_nums: Vec::new(),
             },
         });
         let added = projection.project(&Event::SubagentCard {
@@ -1303,12 +1311,14 @@ mod tests {
                 finished_seq: Some(1),
                 live_note: Some("note".into()),
             }],
+            image_nums: vec![1],
             approval_pending: true,
         };
         let value = serde_json::to_value(item).expect("serialize");
         assert_eq!(value["kind"], "tool");
         assert_eq!(value["turnId"], "turn");
         assert_eq!(value["liveNote"], "working");
+        assert_eq!(value["imageNums"], serde_json::json!([1]));
         assert_eq!(value["approvalPending"], true);
         assert_eq!(value["agents"][0]["agent_id"], "a1");
         assert_eq!(value["agents"][0]["finishedSeq"], 1);
@@ -1486,6 +1496,7 @@ mod tests {
             is_error: false,
             stopped: false,
             edit: None,
+            image_nums: vec![],
         });
         assert!(matches!(
             &done.events[0],
@@ -1502,5 +1513,33 @@ mod tests {
             delta: "late".into(),
         });
         assert!(late.events.is_empty());
+    }
+
+    #[test]
+    fn tool_call_end_projects_image_nums_onto_tool_item() {
+        let mut projection = ConversationProjection::new();
+        projection.project(&Event::ToolCallBegin {
+            session_id: "s1".into(),
+            item_id: "b1".into(),
+            tool: "Browser".into(),
+            input_summary: "screenshot".into(),
+            detail: r#"{"action":"screenshot"}"#.into(),
+        });
+        let done = projection.project(&Event::ToolCallEnd {
+            session_id: "s1".into(),
+            item_id: "b1".into(),
+            output: "Captured screenshot".into(),
+            is_error: false,
+            stopped: false,
+            edit: None,
+            image_nums: vec![1, 2],
+        });
+        assert!(matches!(
+            &done.events[0],
+            Event::ConversationUpdate {
+                item: ConversationItem::Tool { image_nums, status: ConversationToolStatus::Done, .. },
+                ..
+            } if image_nums == &vec![1, 2]
+        ));
     }
 }

@@ -396,6 +396,7 @@ impl AttemptSink for SessionAttemptSink<'_> {
                     live_note: None,
                     agents: Vec::new(),
                     approval_pending: false,
+                    image_nums: Vec::new(),
                 },
             );
             return;
@@ -442,6 +443,7 @@ impl AttemptSink for SessionAttemptSink<'_> {
                     live_note: None,
                     agents: Vec::new(),
                     approval_pending: false,
+                    image_nums: Vec::new(),
                 },
             );
             return;

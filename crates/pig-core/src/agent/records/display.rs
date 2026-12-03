@@ -162,6 +162,7 @@ fn project_stored_items_with_background(
                         live_note: None,
                         agents: Vec::new(),
                         approval_pending: false,
+                        image_nums: Vec::new(),
                     });
                 }
             }

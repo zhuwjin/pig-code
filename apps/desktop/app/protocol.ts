@@ -258,6 +258,7 @@ export interface ToolItem {
   liveNote?: string | null;
   agents?: AgentCard[];
   approvalPending?: boolean;
+  imageNums?: number[];
 }
 
 export type RightPanelRequest =
@@ -696,6 +697,14 @@ export interface DeveloperConfig {
   show_fps?: boolean;
 }
 
+export type BrowserMode = "headless" | "headed" | "attach";
+
+export interface BrowserConfig {
+  mode?: BrowserMode;
+  cdp_url?: string | null;
+  executable?: string | null;
+}
+
 export interface SandboxConfig {
   enabled?: boolean;
   [key: string]: unknown;
@@ -730,6 +739,7 @@ export interface AppConfig {
   theme?: string | null;
   theme_mode?: "system" | "light" | "dark" | null;
   sandbox?: SandboxConfig;
+  browser?: BrowserConfig;
   developer?: DeveloperConfig;
   [key: string]: unknown;
 }

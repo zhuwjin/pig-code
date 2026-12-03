@@ -213,6 +213,8 @@ pub enum ConversationItem {
         live_note: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         agents: Vec<ConversationAgentCard>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        image_nums: Vec<u32>,
         #[serde(default)]
         approval_pending: bool,
     },
@@ -526,6 +528,10 @@ pub enum Event {
         /// rendering; cumulative session diffs go through FileChanged)
         #[serde(default)]
         edit: Option<EditDiff>,
+        /// Media file numbers persisted for images returned by this tool
+        /// (e.g. `Browser(screenshot)`, `ReadMediaFile`) for inline UI preview.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        image_nums: Vec<u32>,
     },
     /// Live-only (never persisted, replay never emits it): the model started
     /// streaming a tool call's arguments — a pending tool card shows the

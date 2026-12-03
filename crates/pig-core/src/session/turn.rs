@@ -1234,6 +1234,7 @@ impl Session {
                         is_error,
                         stopped: false,
                         edit: None,
+                        image_nums: vec![],
                     },
                     tx,
                 );
@@ -1303,6 +1304,7 @@ impl Session {
                         is_error,
                         stopped: false,
                         edit: None,
+                        image_nums: vec![],
                     },
                     tx,
                 );
@@ -1359,6 +1361,7 @@ impl Session {
                                 is_error,
                                 stopped: false,
                                 edit: None,
+                                image_nums: vec![],
                             },
                             tx,
                         );
@@ -1430,6 +1433,7 @@ impl Session {
                                 is_error,
                                 stopped: false,
                                 edit: None,
+                                image_nums: vec![],
                             },
                             tx,
                         );
@@ -1490,6 +1494,7 @@ impl Session {
                         is_error: true,
                         stopped: false,
                         edit: None,
+                        image_nums: vec![],
                     },
                     tx,
                 );
@@ -1536,6 +1541,7 @@ impl Session {
                         is_error: true,
                         stopped: false,
                         edit: None,
+                        image_nums: vec![],
                     },
                     tx,
                 );
@@ -1580,6 +1586,7 @@ impl Session {
                                 is_error: true,
                                 stopped: false,
                                 edit: None,
+                                image_nums: vec![],
                             },
                             tx,
                         );
@@ -1689,6 +1696,7 @@ impl Session {
                         is_error: false,
                         stopped: false,
                         edit: None,
+                        image_nums: vec![],
                     },
                     tx,
                 );
@@ -1744,6 +1752,7 @@ impl Session {
                             is_error: true,
                             stopped: false,
                             edit: None,
+                            image_nums: vec![],
                         },
                         tx,
                     );
@@ -1797,6 +1806,7 @@ impl Session {
                                 },
                             )
                         }));
+                    let image_nums = crate::rollout::image_nums(&image_refs);
                     self.record(&RolloutRecord::ToolCall {
                         execution_id: item_id.clone(),
                         tool: call.name.clone(),
@@ -1821,6 +1831,7 @@ impl Session {
                             is_error,
                             stopped: false,
                             edit,
+                            image_nums,
                         },
                         tx,
                     );
@@ -2002,6 +2013,7 @@ impl Session {
                 if !out.stopped {
                     super::repeat::append_reminder(repeat_streaks[index], &mut out.output);
                 }
+                let image_nums = crate::rollout::image_nums(&out.image_refs);
                 self.emit(
                     |session_id| Event::ToolCallEnd {
                         session_id,
@@ -2010,6 +2022,7 @@ impl Session {
                         is_error: out.is_error,
                         stopped: out.stopped,
                         edit: out.edit.clone(),
+                        image_nums,
                     },
                     tx,
                 );
@@ -2108,6 +2121,7 @@ impl Session {
                             is_error: true,
                             stopped: false,
                             edit: None,
+                            image_nums: vec![],
                         },
                         tx,
                     );

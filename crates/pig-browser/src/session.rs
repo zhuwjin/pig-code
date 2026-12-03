@@ -11,13 +11,33 @@ use crate::cdp::CdpClient;
 use crate::discovery::find_browser_executable;
 use crate::policy::{validate_navigation_url_resolved, validate_post_navigation_url};
 use crate::process::{BrowserProcess, LaunchOptions};
-use crate::snapshot::{PageSnapshot, SNAPSHOT_SCRIPT, locate_target_script};
+use crate::snapshot::{
+    PageSnapshot, SNAPSHOT_SCRIPT, locate_target_script, select_option_script, wait_probe_script,
+};
 
 const DEFAULT_VIEWPORT_WIDTH: u32 = 1280;
 const DEFAULT_VIEWPORT_HEIGHT: u32 = 800;
 const NAVIGATE_LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const SETTLE_AFTER_ACTION_MS: u64 = 250;
 const MAX_EVAL_OUTPUT_CHARS: usize = 16_000;
+const DEFAULT_WAIT_FOR_TIMEOUT_MS: u64 = 5_000;
+const MAX_WAIT_FOR_TIMEOUT_MS: u64 = 30_000;
+const WAIT_FOR_POLL_MS: u64 = 150;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowserLaunchMode {
+    #[default]
+    Headless,
+    Headed,
+    Attach,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BrowserSessionDefaults {
+    pub mode: BrowserLaunchMode,
+    pub cdp_url: Option<String>,
+    pub executable: Option<PathBuf>,
+}
 
 #[derive(Clone, Debug)]
 pub struct BrowserProfileConfig {
@@ -61,15 +81,30 @@ impl LiveBrowser {
         matches!(self.kind, ConnectionKind::Managed { headless: true })
     }
 
-    async fn launch(profile: Option<BrowserProfileConfig>, headed_override: Option<bool>) -> Result<Self, String> {
-        let executable = find_browser_executable()?;
-        let (profile_dir, cleanup_profile, default_headless) = match profile {
+    async fn launch(
+        profile: Option<BrowserProfileConfig>,
+        defaults: &BrowserSessionDefaults,
+        headed_override: Option<bool>,
+    ) -> Result<Self, String> {
+        let executable = match &defaults.executable {
+            Some(path) if path.is_file() => path.clone(),
+            Some(path) => {
+                return Err(format!(
+                    "Configured browser executable was not found: {}",
+                    path.display()
+                ));
+            }
+            None => find_browser_executable()?,
+        };
+        let default_headed =
+            defaults.mode == BrowserLaunchMode::Headed || env_headed_default();
+        let (profile_dir, cleanup_profile, profile_headless) = match profile {
             Some(cfg) => (cfg.profile_dir, !cfg.persistent, cfg.headless),
-            None => (ephemeral_profile_dir(), true, !env_headed_default()),
+            None => (ephemeral_profile_dir(), true, !default_headed),
         };
         let headless = match headed_override {
             Some(headed) => !headed,
-            None => default_headless && !env_headed_default(),
+            None => profile_headless && !default_headed,
         };
         let process = BrowserProcess::launch(
             LaunchOptions {
@@ -310,6 +345,9 @@ async fn attach_page_target(
     let _ = cdp
         .send("Runtime.enable", json!({}), Some(&session_id))
         .await;
+    let _ = cdp
+        .send("Network.enable", json!({}), Some(&session_id))
+        .await;
     if override_viewport {
         let _ = cdp
             .send(
@@ -334,6 +372,7 @@ async fn attach_page_target(
 /// the browser process cleanly when `close()` is called or the session drops.
 pub struct BrowserSession {
     profile: StdMutex<Option<BrowserProfileConfig>>,
+    defaults: StdMutex<BrowserSessionDefaults>,
     live: Mutex<Option<LiveBrowser>>,
 }
 
@@ -347,6 +386,7 @@ impl BrowserSession {
     pub fn new() -> Self {
         Self {
             profile: StdMutex::new(None),
+            defaults: StdMutex::new(BrowserSessionDefaults::default()),
             live: Mutex::new(None),
         }
     }
@@ -356,6 +396,13 @@ impl BrowserSession {
             .profile
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile);
+    }
+
+    pub fn set_defaults(&self, defaults: BrowserSessionDefaults) {
+        *self
+            .defaults
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = defaults;
     }
 
     async fn ensure_live<'a>(
@@ -371,6 +418,12 @@ impl BrowserSession {
         headed_override: Option<bool>,
         cdp_url_override: Option<&str>,
     ) -> Result<&'a mut LiveBrowser, String> {
+        let defaults = self
+            .defaults
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+
         let desired_cdp = cdp_url_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -393,7 +446,21 @@ impl BrowserSession {
             }
         }
 
-        let effective_cdp = desired_cdp.or_else(env_cdp_url);
+        let default_attach_cdp = if defaults.mode == BrowserLaunchMode::Attach {
+            Some(
+                defaults
+                    .cdp_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("auto")
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+
+        let effective_cdp = desired_cdp.or_else(env_cdp_url).or(default_attach_cdp);
         let launched = if let Some(cdp_url) = effective_cdp {
             LiveBrowser::attach_external(&cdp_url).await?
         } else {
@@ -402,7 +469,7 @@ impl BrowserSession {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone();
-            LiveBrowser::launch(profile, headed_override).await?
+            LiveBrowser::launch(profile, &defaults, headed_override).await?
         };
         *guard = Some(launched);
         Ok(guard.as_mut().expect("just launched"))
@@ -771,6 +838,202 @@ impl BrowserSession {
         Ok(snapshot.render_for_model(dialog.as_deref()))
     }
 
+    pub async fn hover(
+        &self,
+        ref_id: Option<&str>,
+        selector: Option<&str>,
+    ) -> Result<String, String> {
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let located = browser
+            .eval_value(&locate_target_script(ref_id, selector))
+            .await?;
+        if let Some(err) = located.get("error").and_then(Value::as_str) {
+            return Err(err.to_string());
+        }
+        let x = located.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let y = located.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+        let tag = located.get("tag").and_then(Value::as_str).unwrap_or("element");
+        let label = located.get("text").and_then(Value::as_str).unwrap_or("");
+        browser
+            .cdp
+            .send(
+                "Input.dispatchMouseEvent",
+                json!({ "type": "mouseMoved", "x": x, "y": y }),
+                Some(&browser.active_session_id),
+            )
+            .await?;
+        tokio::time::sleep(Duration::from_millis(SETTLE_AFTER_ACTION_MS)).await;
+        Ok(format!("Hovered <{tag}> {label:?} at ({x:.0}, {y:.0})."))
+    }
+
+    pub async fn select_option(
+        &self,
+        ref_id: Option<&str>,
+        selector: Option<&str>,
+        value: &str,
+    ) -> Result<String, String> {
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let result = browser
+            .eval_value(&select_option_script(ref_id, selector, value))
+            .await?;
+        if let Some(err) = result.get("error").and_then(Value::as_str) {
+            return Err(err.to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(SETTLE_AFTER_ACTION_MS)).await;
+        browser.enforce_post_navigation_policy().await?;
+        let chosen_val = result.get("value").and_then(Value::as_str).unwrap_or(value);
+        let chosen_label = result.get("label").and_then(Value::as_str).unwrap_or("");
+        Ok(format!("Selected option {:?} (value={:?}).", chosen_label, chosen_val))
+    }
+
+    pub async fn wait_for(
+        &self,
+        text: Option<&str>,
+        selector: Option<&str>,
+        ref_id: Option<&str>,
+        timeout_ms: Option<u64>,
+    ) -> Result<String, String> {
+        if text.is_none() && selector.is_none() && ref_id.is_none() {
+            return Err("Browser `wait_for` requires `text`, `selector`, or `ref`.".to_string());
+        }
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let budget = Duration::from_millis(
+            timeout_ms
+                .unwrap_or(DEFAULT_WAIT_FOR_TIMEOUT_MS)
+                .clamp(100, MAX_WAIT_FOR_TIMEOUT_MS),
+        );
+        let deadline = tokio::time::Instant::now() + budget;
+        let script = wait_probe_script(text, selector, ref_id);
+        loop {
+            let result = browser.eval_value(&script).await?;
+            if let Some(err) = result.get("error").and_then(Value::as_str) {
+                return Err(err.to_string());
+            }
+            if result.get("matched").and_then(Value::as_bool) == Some(true) {
+                let url = result.get("url").and_then(Value::as_str).unwrap_or("");
+                return Ok(format!("Condition matched.\nURL: {url}"));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "Timed out after {}ms waiting for condition (text={text:?}, selector={selector:?}, ref={ref_id:?})",
+                    budget.as_millis()
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(WAIT_FOR_POLL_MS)).await;
+        }
+    }
+
+    pub async fn new_tab(&self, url: Option<&str>, wait_ms: Option<u64>) -> Result<String, String> {
+        let target_url = match url.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => validate_navigation_url_resolved(raw).await?.to_string(),
+            None => "about:blank".to_string(),
+        };
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let created = browser
+            .cdp
+            .send("Target.createTarget", json!({ "url": target_url }), None)
+            .await?;
+        let target_id = created
+            .get("targetId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "CDP Target.createTarget did not return a targetId".to_string())?
+            .to_string();
+        let session_id =
+            attach_page_target(&browser.cdp, &target_id, browser.override_viewport()).await?;
+        let _ = browser
+            .cdp
+            .send("Target.activateTarget", json!({ "targetId": target_id }), None)
+            .await;
+        browser.active_target_id = target_id;
+        browser.active_session_id = session_id;
+        if target_url != "about:blank" {
+            let settle = wait_ms.unwrap_or(500).min(10_000);
+            if settle > 0 {
+                tokio::time::sleep(Duration::from_millis(settle)).await;
+            }
+            browser.enforce_post_navigation_policy().await?;
+        }
+        let snapshot = browser.snapshot().await?;
+        let dialog = browser.cdp.take_last_dialog().await;
+        Ok(snapshot.render_for_model(dialog.as_deref()))
+    }
+
+    pub async fn close_tab(&self, index: Option<usize>) -> Result<String, String> {
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let tabs = browser.list_tabs().await?;
+        let target = match index {
+            Some(idx) => tabs.get(idx).ok_or_else(|| {
+                format!(
+                    "Tab index {idx} out of range (there are {} open tabs)",
+                    tabs.len()
+                )
+            })?,
+            None => tabs
+                .iter()
+                .find(|t| t.active)
+                .or_else(|| tabs.first())
+                .ok_or_else(|| "No open tab to close".to_string())?,
+        };
+        let closing_id = target.target_id.clone();
+        let closing_url = target.url.clone();
+        browser
+            .cdp
+            .send("Target.closeTarget", json!({ "targetId": closing_id }), None)
+            .await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        browser.ensure_active_page().await?;
+        let (url, title) = browser.current_url_and_title().await;
+        Ok(format!(
+            "Closed tab ({closing_url}).\nActive tab: {title} — {url}"
+        ))
+    }
+
+    pub async fn console(&self, only_errors: bool, clear: bool) -> Result<String, String> {
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let entries = browser.cdp.console_entries(only_errors, clear).await;
+        if entries.is_empty() {
+            return Ok(if only_errors {
+                "No console errors recorded.".to_string()
+            } else {
+                "No console messages recorded.".to_string()
+            });
+        }
+        let mut out = format!("Console entries ({}):\n", entries.len());
+        for entry in entries {
+            out.push_str(&format!("  [{}] {}\n", entry.level, entry.text));
+        }
+        Ok(out.trim_end().to_string())
+    }
+
+    pub async fn network(&self, only_errors: bool, clear: bool) -> Result<String, String> {
+        let mut guard = self.live.lock().await;
+        let browser = self.ensure_live(&mut guard).await?;
+        let entries = browser.cdp.network_entries(only_errors, clear).await;
+        if entries.is_empty() {
+            return Ok(if only_errors {
+                "No failed or 4xx/5xx network requests recorded.".to_string()
+            } else {
+                "No network requests recorded.".to_string()
+            });
+        }
+        let mut out = format!("Network requests ({}):\n", entries.len());
+        for entry in entries {
+            let status = match (&entry.error_text, entry.status) {
+                (Some(err), _) => format!("FAILED({err})"),
+                (None, Some(code)) => code.to_string(),
+                (None, None) => "?".to_string(),
+            };
+            out.push_str(&format!("  {} {} -> {}\n", entry.method, entry.url, status));
+        }
+        Ok(out.trim_end().to_string())
+    }
+
     pub async fn close(&self) -> String {
         let mut guard = self.live.lock().await;
         if let Some(mut browser) = guard.take() {
@@ -1009,5 +1272,108 @@ mod tests {
         assert!(still_alive.is_ok(), "external browser must stay running after detach");
 
         external.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn wait_for_select_hover_tabs_console_and_network_diagnostics_work_end_to_end() {
+        if find_browser_executable().is_err() {
+            eprintln!("skipping phase 2 browser test: no Chromium/Chrome/Edge installed");
+            return;
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = tokio::spawn(async move {
+            let html = r#"<!doctype html>
+<html>
+<head><title>Phase 2 Test</title></head>
+<body>
+  <main>
+    <select id="color" onchange="document.getElementById('picked').textContent = 'Picked:' + this.value">
+      <option value="red">Red</option>
+      <option value="blue">Blue</option>
+    </select>
+    <p id="picked">None</p>
+    <div id="delayed"></div>
+    <script>
+      console.error("simulated-boom-error");
+      fetch("/missing-endpoint").catch(() => {});
+      setTimeout(() => {
+        document.getElementById("delayed").textContent = "ASYNC_READY_OK";
+      }, 250);
+    </script>
+  </main>
+</body>
+</html>"#;
+            for _ in 0..16 {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let page_html = html.to_string();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let resp = if req.starts_with("GET /missing-endpoint") {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found".to_string()
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            page_html.len(),
+                            page_html
+                        )
+                    };
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        let session = BrowserSession::new();
+        let url = format!("http://127.0.0.1:{port}/");
+        session.navigate(&url, Some(100)).await.expect("navigate");
+
+        // wait_for catches async DOM updates
+        let waited = session
+            .wait_for(Some("ASYNC_READY_OK"), None, None, Some(5000))
+            .await
+            .expect("wait_for delayed text");
+        assert!(waited.contains("Condition matched"), "got: {waited}");
+
+        // select_option changes dropdown & fires onchange
+        let selected = session
+            .select_option(Some("@e1"), None, "Blue")
+            .await
+            .expect("select option");
+        assert!(selected.contains("blue"), "got: {selected}");
+        let snap = session.snapshot().await.expect("snapshot");
+        assert!(snap.contains("Picked:blue"), "got: {snap}");
+
+        // hover succeeds
+        let hovered = session.hover(Some("@e1"), None).await.expect("hover");
+        assert!(hovered.contains("Hovered <select>"), "got: {hovered}");
+
+        // console captures console.error
+        let console_out = session.console(true, false).await.expect("console");
+        assert!(
+            console_out.contains("simulated-boom-error"),
+            "expected console error: {console_out}"
+        );
+
+        // network captures 404 request
+        let net_out = session.network(true, false).await.expect("network");
+        assert!(
+            net_out.contains("/missing-endpoint") && net_out.contains("404"),
+            "expected 404 network entry: {net_out}"
+        );
+
+        // new_tab & close_tab
+        let tab2 = session.new_tab(Some(&url), Some(150)).await.expect("new_tab");
+        assert!(tab2.contains("Phase 2 Test"), "got: {tab2}");
+        let closed = session.close_tab(None).await.expect("close_tab");
+        assert!(closed.contains("Closed tab"), "got: {closed}");
+
+        let _ = session.close().await;
+        server.abort();
     }
 }

@@ -472,6 +472,7 @@ impl Session {
                 is_error: true,
                 stopped: true,
                 edit: None,
+                image_nums: vec![],
             },
             tx,
         );
@@ -524,6 +525,7 @@ impl Session {
                     is_error: true,
                     stopped: true,
                     edit: None,
+                    image_nums: vec![],
                 },
                 tx,
             );
