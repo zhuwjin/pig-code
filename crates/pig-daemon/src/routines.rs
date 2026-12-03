@@ -8,8 +8,8 @@ use pig_core::routines::{
 };
 use pig_core::store::Store;
 use pig_protocol::{
-    ApprovalDecision, Event, ExecMode, MessageDelivery, Op, Routine, RoutineChannel, RoutineRun,
-    RoutineRunStatus, RoutineSchedule,
+    ApprovalDecision, DaemonMessage, Event, ExecMode, MessageDelivery, Op, Routine, RoutineChannel,
+    RoutineRun, RoutineRunStatus, RoutineSchedule,
 };
 use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
@@ -30,6 +30,7 @@ pub struct RoutineManager {
     data_dir: PathBuf,
     agent_ops: async_channel::Sender<Op>,
     events: broadcast::Sender<Event>,
+    broadcast: Option<Arc<dyn Fn(DaemonMessage) + Send + Sync>>,
     in_flight: Arc<Mutex<HashSet<String>>>,
     creating_session: Arc<tokio::sync::Mutex<()>>,
     wake: Arc<Notify>,
@@ -60,10 +61,16 @@ impl RoutineManager {
             data_dir,
             agent_ops,
             events,
+            broadcast: None,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
             creating_session: Arc::new(tokio::sync::Mutex::new(())),
             wake: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn with_broadcast(mut self, broadcast: Arc<dyn Fn(DaemonMessage) + Send + Sync>) -> Self {
+        self.broadcast = Some(broadcast);
+        self
     }
 
     pub fn handle_core_event(&self, event: &Event) {
@@ -613,16 +620,119 @@ impl RoutineManager {
         let rid = routine.routine_id.clone();
         let status = run.status;
         let ended = run.ended_at_ms.unwrap_or_else(now_ms);
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(store) = Store::open(&data_dir)
-                && let Some(mut latest) = store.get_routine(&rid)
-            {
-                latest.last_run_at_ms = Some(ended);
-                latest.last_status = Some(status);
-                latest.updated_at_ms = ended;
-                let _ = store.upsert_routine(&latest);
-            }
+        let updated = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir).ok()?;
+            let mut latest = store.get_routine(&rid)?;
+            latest.last_run_at_ms = Some(ended);
+            latest.last_status = Some(status);
+            latest.updated_at_ms = ended;
+            let _ = store.upsert_routine(&latest);
+            Some(latest)
         })
-        .await;
+        .await
+        .ok()
+        .flatten();
+        if let Some(latest) = updated {
+            *routine = latest;
+        } else {
+            routine.last_run_at_ms = Some(ended);
+            routine.last_status = Some(status);
+            routine.updated_at_ms = ended;
+        }
+        if let Some(broadcast) = &self.broadcast {
+            broadcast(DaemonMessage::RoutineRunFinished {
+                routine: routine.clone(),
+                run: run.clone(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn finish_run_persists_and_broadcasts_routine_run_finished() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let data_dir = std::env::temp_dir().join(format!(
+            "pig-daemon-routine-finish-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&data_dir).expect("data dir");
+
+        let mut routine = Routine {
+            routine_id: "rt_notify".to_string(),
+            name: "Daily Digest".to_string(),
+            prompt: "Summarize updates".to_string(),
+            bot_id: Some("bot_daily".to_string()),
+            cwd: None,
+            target_session_id: None,
+            schedule: RoutineSchedule::Interval { every_secs: 3600 },
+            channel: RoutineChannel::Alongside,
+            quiet_when_no_update: true,
+            approval_timeout_secs: 1800,
+            expires_at_ms: None,
+            enabled: true,
+            next_run_at_ms: None,
+            last_run_at_ms: None,
+            last_status: None,
+            created_at_ms: 1000,
+            updated_at_ms: 1000,
+        };
+        {
+            let store = Store::open(&data_dir).expect("store");
+            store.upsert_routine(&routine).expect("upsert routine");
+        }
+
+        let captured: Arc<Mutex<Vec<DaemonMessage>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured_clone = captured.clone();
+        let (ops_tx, _ops_rx) = async_channel::unbounded();
+        let manager = RoutineManager::new(data_dir.clone(), ops_tx).with_broadcast(Arc::new(
+            move |message| {
+                captured_clone
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(message);
+            },
+        ));
+
+        let run = RoutineRun {
+            run_id: "run_1".to_string(),
+            routine_id: routine.routine_id.clone(),
+            trigger: "schedule".to_string(),
+            delivery_id: None,
+            session_id: Some("sess_1".to_string()),
+            status: RoutineRunStatus::Succeeded,
+            quiet: false,
+            summary: "All checks green".to_string(),
+            error: None,
+            started_at_ms: 2000,
+            ended_at_ms: Some(2500),
+        };
+        manager.finish_run(&mut routine, &run).await;
+
+        let messages = captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        match &messages[0] {
+            DaemonMessage::RoutineRunFinished {
+                routine: pushed_routine,
+                run: pushed_run,
+            } => {
+                assert_eq!(pushed_routine.routine_id, "rt_notify");
+                assert_eq!(pushed_routine.last_status, Some(RoutineRunStatus::Succeeded));
+                assert_eq!(pushed_routine.last_run_at_ms, Some(2500));
+                assert_eq!(pushed_run.run_id, "run_1");
+                assert_eq!(pushed_run.summary, "All checks green");
+            }
+            other => panic!("unexpected daemon message: {other:?}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

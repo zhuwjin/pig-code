@@ -1,4 +1,4 @@
-import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
+import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, lifecycle, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
 import type { JSX, Signal, Theme } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
@@ -155,6 +155,22 @@ function App(props: UiContext) {
   effect(() => {
     store.start();
   });
+  effect(() => {
+    store.setAppForeground(lifecycle() === "active" && !settingsVisible());
+  });
+  effect(() => {
+    store.notifications.syncBadge(store.totalBadgeCount());
+  });
+  effect(() => store.notifications.listenPress((id, target) => {
+    searchVisible.set(false);
+    settingsVisible.set(false);
+    try {
+      currentWindow()?.focus();
+    } catch {
+      // Ignore focus errors in headless tests or unsupported hosts.
+    }
+    store.openNotificationTarget(id, target);
+  }));
   effect(() => {
     void store.agent.setPluginLocale(appLocale()).catch(() => {});
   });

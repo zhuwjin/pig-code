@@ -51,7 +51,9 @@ import {
   RetryStatus,
   RightPanelRequest,
   Routine,
+  RoutineChannel,
   RoutineRun,
+  RoutineRunStatus,
   SandboxConfig,
   TeamChannel,
   TeamMessage,
@@ -78,6 +80,25 @@ import { composerImage, updateImageMentionsAfterRemoval } from "./media";
 import { PluginThemeDefinition } from "./themes";
 import { PluginSequencer, pluginInstance, validatePluginEnvelope } from "./plugins/runtime";
 import { pluginProviderConfigs } from "./plugins/providers";
+import {
+  DesktopNotificationBridge,
+  type NotificationTarget,
+  compactNotificationBody,
+  notificationIdForTarget,
+} from "./notifications";
+import { workspaceIdentityKey } from "./ui-context";
+
+export interface UnreadRoutineAlert {
+  routineId: string;
+  routineName: string;
+  botId: string | null;
+  cwd: string | null;
+  sessionId: string | null;
+  channel: RoutineChannel;
+  status: RoutineRunStatus;
+  count: number;
+  updatedAtMs: number;
+}
 
 let generatedId = 0;
 
@@ -114,6 +135,10 @@ export class AgentStore {
   readonly routines = signal<Record<string, Routine[]>>({});
   readonly routineRuns = signal<Record<string, RoutineRun[]>>({});
   readonly routineRunning = signal<Record<string, boolean>>({});
+  readonly unreadSessions = signal<Record<string, number>>({});
+  readonly unreadRoutines = signal<Record<string, UnreadRoutineAlert>>({});
+  readonly appForeground = signal(true);
+  readonly notifications: DesktopNotificationBridge;
   readonly teamChannels = signal<TeamChannel[]>([]);
   readonly activeTeamChannelId = signal<string | null>(null);
   readonly teamMessages = signal<Record<string, TeamMessage[]>>({});
@@ -225,9 +250,12 @@ export class AgentStore {
   private rateStartedAt = 0;
   private rateCharacters = 0;
   private rateRenderedAt = 0;
+  private isSnapshotBatch = false;
+  private readonly notifiedRequests = new Set<string>();
 
   constructor(selftest = false) {
     this.agent = new DaemonAgent(null, selftest);
+    this.notifications = new DesktopNotificationBridge(!selftest);
     this.cwd = signal(this.agent.cwd);
     if (this.agent.cwd && this.agent.cwd !== ".") this.localCwd.set(this.agent.cwd);
     this.agent.onCwdChange((next) => {
@@ -281,12 +309,22 @@ export class AgentStore {
     void this.agent.listen((raw) => {
       try {
         const events = JSON.parse(raw);
+        const snapshotBatch = Array.isArray(events)
+          && events.some((event) => eventKind(event)[0] === "ConversationSnapshot");
         batch(() => {
-          for (const event of events) this.reduce(event);
+          this.isSnapshotBatch = snapshotBatch;
+          try {
+            for (const event of events) this.reduce(event);
+          } finally {
+            this.isSnapshotBatch = false;
+          }
         });
       } catch (error) {
         this.globalError.set(t("store.error.event_parse", { error: errorMessage(error) }));
       }
+    });
+    this.agent.onRoutineRunFinished((routine, run) => {
+      this.handleRoutineRunFinished(routine as Routine, run as RoutineRun);
     });
     void this.agent.listenPlugins((raw) => {
       try {
@@ -420,10 +458,12 @@ export class AgentStore {
     this.heroModelDirty = false;
     this.applyBotHeroDefaults(botId);
     this.globalError.set("");
+    this.markBotRoutinesRead(botId);
     const main = this.mainSessionForBot(botId);
     if (main) {
       this.botMainSessions.update((map) => ({ ...map, [botId]: main.id }));
       if (this.current() !== main.id) this.openSession(main.id);
+      else this.markSessionRead(main.id);
       return;
     }
     if (this.pendingBotMainSession === botId) return;
@@ -488,6 +528,7 @@ export class AgentStore {
   }
 
   openBotInspector(botId: string): void {
+    this.markBotRoutinesRead(botId);
     void this.inspectBotMemory(botId);
     this.rightPanelRequest.set({
       kind: "bot",
@@ -591,12 +632,362 @@ export class AgentStore {
 
   openProjectRoutines(cwd?: string): void {
     const target = cwd ?? this.cwd();
+    this.markProjectRoutinesRead(target);
     void this.loadRoutines({ cwd: target, projectOnly: true });
     this.rightPanelRequest.set({
       kind: "routines",
       key: `routines-${target}-${Date.now()}`,
       cwd: target,
     });
+  }
+
+  setAppForeground(foreground: boolean): void {
+    this.appForeground.set(foreground);
+    if (foreground && this.activeTeamChannelId() === null) {
+      const current = this.current();
+      if (current) this.markSessionRead(current);
+    }
+  }
+
+  sessionPendingAttention(sessionId: string): number {
+    const approvals = this.approvals()[sessionId]?.length ?? 0;
+    const question = this.questions()[sessionId] ? 1 : 0;
+    return approvals + question;
+  }
+
+  sessionUnreadCount(sessionId: string): number {
+    return this.unreadSessions()[sessionId] ?? 0;
+  }
+
+  private extraRoutineUnreadCount(predicate: (alert: UnreadRoutineAlert) => boolean): number {
+    const unreadSessions = this.unreadSessions();
+    let total = 0;
+    for (const alert of Object.values(this.unreadRoutines())) {
+      if (!predicate(alert)) continue;
+      if (alert.channel === "in_chat" && alert.sessionId && (unreadSessions[alert.sessionId] ?? 0) > 0) {
+        continue;
+      }
+      total += alert.count;
+    }
+    return total;
+  }
+
+  botPendingAttention(botId: string): number {
+    let total = 0;
+    for (const session of this.botThreads(botId)) {
+      total += this.sessionPendingAttention(session.id);
+    }
+    return total;
+  }
+
+  botUnreadCount(botId: string): number {
+    let total = 0;
+    for (const session of this.botThreads(botId)) {
+      total += this.sessionUnreadCount(session.id);
+    }
+    total += this.extraRoutineUnreadCount((alert) => alert.botId === botId);
+    return total;
+  }
+
+  workspacePendingAttention(cwd: string, remoteDeviceId: string | null = null): number {
+    const targetKey = workspaceIdentityKey(cwd, remoteDeviceId);
+    if (!targetKey) return 0;
+    let total = 0;
+    for (const session of this.sessions()) {
+      if (session.bot_id || session.global) continue;
+      if (workspaceIdentityKey(session.cwd, session.remote_device_id ?? null) === targetKey) {
+        total += this.sessionPendingAttention(session.id);
+      }
+    }
+    return total;
+  }
+
+  workspaceUnreadCount(cwd: string, remoteDeviceId: string | null = null): number {
+    const targetKey = workspaceIdentityKey(cwd, remoteDeviceId);
+    if (!targetKey) return 0;
+    let total = 0;
+    for (const session of this.sessions()) {
+      if (session.bot_id || session.global) continue;
+      if (workspaceIdentityKey(session.cwd, session.remote_device_id ?? null) === targetKey) {
+        total += this.sessionUnreadCount(session.id);
+      }
+    }
+    if (!remoteDeviceId) {
+      total += this.extraRoutineUnreadCount(
+        (alert) => !alert.botId && Boolean(alert.cwd) && workspaceIdentityKey(alert.cwd!, null) === targetKey,
+      );
+    }
+    return total;
+  }
+
+  modeAttention(mode: "project" | "bot"): { pending: number; unread: number } {
+    const isBot = mode === "bot";
+    let pending = 0;
+    let unread = 0;
+    const knownSessions = new Set<string>();
+    for (const session of this.sessions()) {
+      knownSessions.add(session.id);
+      if (Boolean(session.bot_id) !== isBot) continue;
+      pending += this.sessionPendingAttention(session.id);
+      unread += this.sessionUnreadCount(session.id);
+    }
+    if (!isBot) {
+      // Include active/unlisted session ids (e.g. brand-new turns before session list refresh).
+      const unlisted = new Set<string>([
+        ...Object.keys(this.approvals()),
+        ...Object.keys(this.questions()),
+        ...Object.keys(this.unreadSessions()),
+      ]);
+      for (const sessionId of unlisted) {
+        if (knownSessions.has(sessionId)) continue;
+        pending += this.sessionPendingAttention(sessionId);
+        unread += this.sessionUnreadCount(sessionId);
+      }
+    }
+    unread += this.extraRoutineUnreadCount((alert) => Boolean(alert.botId) === isBot);
+    return { pending, unread };
+  }
+
+  totalBadgeCount(): number {
+    const project = this.modeAttention("project");
+    const bot = this.modeAttention("bot");
+    return project.pending + project.unread + bot.pending + bot.unread;
+  }
+
+  markSessionRead(sessionId: string): void {
+    if (this.unreadSessions()[sessionId]) {
+      this.unreadSessions.update((all) => {
+        if (!all[sessionId]) return all;
+        const next = { ...all };
+        delete next[sessionId];
+        return next;
+      });
+    }
+    const matchingRoutines = Object.values(this.unreadRoutines()).filter(
+      (alert) => alert.sessionId === sessionId,
+    );
+    if (matchingRoutines.length > 0) {
+      this.unreadRoutines.update((all) => {
+        const next = { ...all };
+        for (const alert of matchingRoutines) delete next[alert.routineId];
+        return next;
+      });
+      for (const alert of matchingRoutines) {
+        this.notifications.close(`routine:${alert.routineId}`);
+      }
+    }
+    if (this.sessionPendingAttention(sessionId) === 0) {
+      this.notifications.close(notificationIdForTarget({ kind: "session", sessionId }));
+    }
+  }
+
+  markRoutineRead(routineId: string): void {
+    if (this.unreadRoutines()[routineId]) {
+      this.unreadRoutines.update((all) => {
+        if (!all[routineId]) return all;
+        const next = { ...all };
+        delete next[routineId];
+        return next;
+      });
+    }
+    this.notifications.close(`routine:${routineId}`);
+  }
+
+  markBotRoutinesRead(botId: string): void {
+    const matching = Object.values(this.unreadRoutines()).filter((alert) => alert.botId === botId);
+    if (matching.length === 0) return;
+    this.unreadRoutines.update((all) => {
+      const next = { ...all };
+      for (const alert of matching) delete next[alert.routineId];
+      return next;
+    });
+    for (const alert of matching) {
+      this.notifications.close(`routine:${alert.routineId}`);
+    }
+  }
+
+  markProjectRoutinesRead(cwd: string): void {
+    const targetKey = workspaceIdentityKey(cwd, null);
+    if (!targetKey) return;
+    const matching = Object.values(this.unreadRoutines()).filter(
+      (alert) => !alert.botId && Boolean(alert.cwd) && workspaceIdentityKey(alert.cwd!, null) === targetKey,
+    );
+    if (matching.length === 0) return;
+    this.unreadRoutines.update((all) => {
+      const next = { ...all };
+      for (const alert of matching) delete next[alert.routineId];
+      return next;
+    });
+    for (const alert of matching) {
+      this.notifications.close(`routine:${alert.routineId}`);
+    }
+  }
+
+  handleRoutineRunFinished(routine: Routine, run: RoutineRun): void {
+    batch(() => {
+      this.routineRunning.update((all) => ({ ...all, [routine.routine_id]: false }));
+      const scopeKeys = new Set<string>();
+      if (routine.bot_id) scopeKeys.add(`bot:${routine.bot_id}`);
+      else if (routine.cwd) scopeKeys.add(`project:${routine.cwd}`);
+      this.routines.update((all) => {
+        let changed = false;
+        const next = { ...all };
+        for (const [key, list] of Object.entries(all)) {
+          const index = list.findIndex((item) => item.routine_id === routine.routine_id);
+          if (index >= 0) {
+            const updated = [...list];
+            updated[index] = routine;
+            next[key] = updated;
+            changed = true;
+          } else if (scopeKeys.has(key)) {
+            next[key] = [routine, ...list];
+            changed = true;
+          }
+        }
+        return changed ? next : all;
+      });
+      this.routineRuns.update((all) => {
+        const existing = all[routine.routine_id] ?? [];
+        const deduped = [run, ...existing.filter((item) => item.run_id !== run.run_id)].slice(0, 30);
+        return { ...all, [routine.routine_id]: deduped };
+      });
+
+      if (run.status === "quiet" || run.quiet) return;
+
+      const viewingInChat = routine.channel === "in_chat"
+        && Boolean(run.session_id)
+        && this.isActivelyViewingSession(run.session_id!);
+      if (!viewingInChat) {
+        this.unreadRoutines.update((all) => {
+          const prev = all[routine.routine_id];
+          return {
+            ...all,
+            [routine.routine_id]: {
+              routineId: routine.routine_id,
+              routineName: routine.name,
+              botId: routine.bot_id ?? null,
+              cwd: routine.cwd ?? null,
+              sessionId: run.session_id ?? null,
+              channel: routine.channel,
+              status: run.status,
+              count: (prev?.count ?? 0) + 1,
+              updatedAtMs: run.ended_at_ms ?? Date.now(),
+            },
+          };
+        });
+      }
+
+      if (!this.appForeground()) {
+        const titleKey = run.status === "succeeded"
+          ? "notifications.routine.succeeded_title"
+          : run.status === "timed_out"
+            ? "notifications.routine.timed_out_title"
+            : run.status === "cancelled"
+              ? "notifications.routine.cancelled_title"
+              : "notifications.routine.failed_title";
+        const body = compactNotificationBody(run.error || run.summary)
+          || t("notifications.routine.default_body");
+        this.notifications.notify(
+          {
+            kind: "routine",
+            routineId: routine.routine_id,
+            botId: routine.bot_id ?? null,
+            cwd: routine.cwd ?? null,
+            sessionId: run.session_id ?? null,
+            channel: routine.channel,
+          },
+          {
+            title: t(titleKey, { name: routine.name }),
+            body,
+            critical: run.status === "failed" || run.status === "timed_out",
+          },
+        );
+      }
+    });
+  }
+
+  openNotificationTarget(id: string, target: NotificationTarget | null): void {
+    this.notifications.close(id);
+    if (!target) return;
+    if (target.kind === "session") {
+      const meta = this.sessions().find((s) => s.id === target.sessionId);
+      if (meta?.bot_id) {
+        this.workMode.set("bot");
+        this.heroBotId.set(meta.bot_id);
+      } else if (meta) {
+        this.workMode.set("project");
+      }
+      this.openSession(target.sessionId);
+      return;
+    }
+    this.markRoutineRead(target.routineId);
+    if (target.channel === "in_chat" && target.sessionId) {
+      if (target.botId) {
+        this.workMode.set("bot");
+        this.heroBotId.set(target.botId);
+      } else {
+        this.workMode.set("project");
+      }
+      this.openSession(target.sessionId);
+      return;
+    }
+    if (target.botId) {
+      this.openBotContact(target.botId);
+      this.openBotInspector(target.botId);
+      return;
+    }
+    if (target.cwd) {
+      this.workMode.set("project");
+      this.openProjectRoutines(target.cwd);
+      return;
+    }
+    for (const list of Object.values(this.routines())) {
+      const found = list.find((item) => item.routine_id === target.routineId);
+      if (found) {
+        if (found.bot_id) {
+          this.openBotContact(found.bot_id);
+          this.openBotInspector(found.bot_id);
+        } else if (found.cwd) {
+          this.workMode.set("project");
+          this.openProjectRoutines(found.cwd);
+        }
+        return;
+      }
+    }
+  }
+
+  private sessionDisplayName(sessionId: string): string {
+    const meta = this.sessions().find((session) => session.id === sessionId);
+    if (meta?.bot_id) {
+      const bot = this.botById(meta.bot_id);
+      if (bot?.name) return bot.name;
+    }
+    if (meta?.title?.trim()) return meta.title.trim();
+    return t("notifications.default_session_name");
+  }
+
+  private latestAssistantPreview(sessionId: string): string {
+    const items = this.items()[sessionId] ?? [];
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item.kind === "markdown" && item.text.trim()) {
+        return compactNotificationBody(item.text);
+      }
+    }
+    return "";
+  }
+
+  private isActivelyViewingSession(sessionId: string): boolean {
+    return this.appForeground()
+      && this.current() === sessionId
+      && this.activeTeamChannelId() === null;
+  }
+
+  private markSessionUnread(sessionId: string): void {
+    this.unreadSessions.update((all) => ({
+      ...all,
+      [sessionId]: (all[sessionId] ?? 0) + 1,
+    }));
   }
 
   activeTeamChannel(): TeamChannel | null {
@@ -1008,6 +1399,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.markSessionRead(sessionId);
     try {
       this.agent.openSession(sessionId);
     } catch (error) {
@@ -1035,6 +1427,19 @@ export class AgentStore {
   }
 
   deleteSession(sessionId: string): void {
+    this.markSessionRead(sessionId);
+    this.approvals.update((all) => {
+      if (!all[sessionId]) return all;
+      const next = { ...all };
+      delete next[sessionId];
+      return next;
+    });
+    this.questions.update((all) => {
+      if (!all[sessionId]) return all;
+      const next = { ...all };
+      delete next[sessionId];
+      return next;
+    });
     if (this.command({ DeleteSession: { session_id: sessionId } }) && this.current() === sessionId) {
       this.newTask();
     }
@@ -2443,10 +2848,12 @@ export class AgentStore {
       case "HeldQueueResolved":
         this.updateQueue(sessionId!, { held: null });
         break;
-      case "ApprovalRequested":
+      case "ApprovalRequested": {
+        let added = false;
         this.approvals.update((all) => {
           const queue = all[sessionId!] ?? [];
           if (queue.some((item) => item.requestId === data.request_id)) return all;
+          added = true;
           return {
             ...all,
             [sessionId!]: [
@@ -2469,22 +2876,71 @@ export class AgentStore {
           next[index] = { ...next[index], approvalPending: true } as ToolItem;
           return next;
         });
+        if (
+          added
+          && !this.isSnapshotBatch
+          && !this.appForeground()
+          && !this.notifiedRequests.has(data.request_id)
+        ) {
+          this.notifiedRequests.add(data.request_id);
+          const name = this.sessionDisplayName(sessionId!);
+          const detail = compactNotificationBody(data.detail ? `${data.tool}: ${data.detail}` : data.tool);
+          this.notifications.notify(
+            { kind: "session", sessionId: sessionId! },
+            {
+              title: t("notifications.approval.title", { name }),
+              body: detail,
+              critical: true,
+            },
+          );
+        }
         break;
+      }
       case "ApprovalResolved":
+        this.notifiedRequests.delete(data.request_id);
         this.approvals.update((all) => ({
           ...all,
           [sessionId!]: (all[sessionId!] ?? []).filter((item) => item.requestId !== data.request_id),
         }));
+        if (this.sessionPendingAttention(sessionId!) === 0 && this.sessionUnreadCount(sessionId!) === 0) {
+          this.notifications.close(notificationIdForTarget({ kind: "session", sessionId: sessionId! }));
+        }
         break;
-      case "QuestionRequested":
+      case "QuestionRequested": {
+        const previousId = this.questions()[sessionId!]?.requestId;
         this.questions.update((all) => ({
           ...all,
           [sessionId!]: { requestId: data.request_id, questions: data.questions },
         }));
+        if (
+          previousId !== data.request_id
+          && !this.isSnapshotBatch
+          && !this.appForeground()
+          && !this.notifiedRequests.has(data.request_id)
+        ) {
+          this.notifiedRequests.add(data.request_id);
+          const name = this.sessionDisplayName(sessionId!);
+          const firstQuestion = Array.isArray(data.questions) && data.questions[0]?.question
+            ? String(data.questions[0].question)
+            : "";
+          this.notifications.notify(
+            { kind: "session", sessionId: sessionId! },
+            {
+              title: t("notifications.question.title", { name }),
+              body: compactNotificationBody(firstQuestion),
+              critical: true,
+            },
+          );
+        }
         break;
+      }
       case "QuestionResolved":
+        this.notifiedRequests.delete(data.request_id);
         if (this.questions()[sessionId!]?.requestId === data.request_id) {
           this.questions.update((all) => ({ ...all, [sessionId!]: null }));
+        }
+        if (this.sessionPendingAttention(sessionId!) === 0 && this.sessionUnreadCount(sessionId!) === 0) {
+          this.notifications.close(notificationIdForTarget({ kind: "session", sessionId: sessionId! }));
         }
         break;
       case "PermissionsChanged":
@@ -2508,9 +2964,27 @@ export class AgentStore {
         this.setRunning(sessionId!, true);
         break;
       }
-      case "TurnComplete":
+      case "TurnComplete": {
+        const wasRunning = this.running()[sessionId!] === true || this.currentTurn(sessionId!)?.status === "running";
         this.finishTurn(sessionId!, "done", data.duration_ms, data.stats, data.finish_reason);
+        if (!this.isSnapshotBatch && wasRunning) {
+          if (!this.isActivelyViewingSession(sessionId!)) {
+            this.markSessionUnread(sessionId!);
+          }
+          if (!this.appForeground()) {
+            const name = this.sessionDisplayName(sessionId!);
+            const preview = this.latestAssistantPreview(sessionId!) || t("notifications.turn_done.body");
+            this.notifications.notify(
+              { kind: "session", sessionId: sessionId! },
+              {
+                title: t("notifications.turn_done.title", { name }),
+                body: preview,
+              },
+            );
+          }
+        }
         break;
+      }
       case "TurnAborted":
         this.finishTurn(sessionId!, "stopped");
         break;
@@ -2595,10 +3069,27 @@ export class AgentStore {
       case "Error":
         if (sessionId) {
           const message = errorMessage(data.error);
+          const wasRunning = this.running()[sessionId] === true || this.currentTurn(sessionId)?.status === "running";
           this.setError(sessionId, message);
           if (data.fatal !== false) {
             this.finishTurn(sessionId, "stopped");
             this.addNote(sessionId, message, true);
+            if (!this.isSnapshotBatch && wasRunning) {
+              if (!this.isActivelyViewingSession(sessionId)) {
+                this.markSessionUnread(sessionId);
+              }
+              if (!this.appForeground()) {
+                const name = this.sessionDisplayName(sessionId);
+                this.notifications.notify(
+                  { kind: "session", sessionId },
+                  {
+                    title: t("notifications.turn_error.title", { name }),
+                    body: message,
+                    critical: true,
+                  },
+                );
+              }
+            }
           }
         } else {
           this.globalError.set(errorMessage(data.error));

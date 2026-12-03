@@ -129,6 +129,7 @@ impl Harness {
             DaemonMessage::Subscription { .. }
             | DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
+            | DaemonMessage::RoutineRunFinished { .. }
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Batch(batch) => {

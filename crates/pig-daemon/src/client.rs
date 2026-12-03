@@ -220,6 +220,7 @@ fn record_cursor(cursor: &Mutex<Option<EventCursor>>, message: &DaemonMessage) {
         DaemonMessage::Snapshot(snapshot) => Some(snapshot.cursor.clone()),
         DaemonMessage::RpcResult { .. }
         | DaemonMessage::PluginEvent { .. }
+        | DaemonMessage::RoutineRunFinished { .. }
         | DaemonMessage::TerminalOutput { .. }
         | DaemonMessage::TerminalExit { .. }
         | DaemonMessage::Error { .. } => None,

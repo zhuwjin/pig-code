@@ -853,6 +853,12 @@ pub async fn serve_with_ready(
         }
     });
     let broadcast_state = state.clone();
+    let broadcast: Arc<dyn Fn(DaemonMessage) + Send + Sync> = Arc::new(move |message| {
+        broadcast_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .broadcast_message(message);
+    });
     let selftest_mode = config.selftest || std::env::var_os("PIG_SELFTEST").is_some();
     let relay = crate::relay::RelayManager::new(
         config.data_dir.clone(),
@@ -861,7 +867,8 @@ pub async fn serve_with_ready(
         state.clone(),
         agent.clone(),
     );
-    let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone());
+    let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone())
+        .with_broadcast(broadcast.clone());
     let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
     let remote_devices =
         crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
@@ -890,12 +897,7 @@ pub async fn serve_with_ready(
         routines: routines.clone(),
         control_plane: control_plane.clone(),
         team: team.clone(),
-        broadcast: Arc::new(move |message| {
-            broadcast_state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .broadcast_message(message);
-        }),
+        broadcast,
     };
     relay.start(rpc_ctx.clone());
     routines.start();

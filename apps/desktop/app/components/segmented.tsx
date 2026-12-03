@@ -1,8 +1,8 @@
-import { Text } from "nsh";
+import { Text, View, token } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 
 export function Segmented<T extends string>(props: {
-  options: readonly { value: T; label: string; count?: number }[];
+  options: readonly { value: T; label: string; count?: number; dot?: "warning" | "primary" | null }[];
   value: T;
   onChange: (value: T) => void;
   class?: string;
@@ -30,6 +30,13 @@ export function Segmented<T extends string>(props: {
               <Text class="text-[10px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
                 {option().count}
               </Text>
+            </If>
+            <If when={Boolean(option().dot)}>
+              <View
+                testID={props.testID ? `${props.testID}-${option().value}-badge` : undefined}
+                class="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: token(option().dot!) }}
+              />
             </If>
           </Tab>
         )}

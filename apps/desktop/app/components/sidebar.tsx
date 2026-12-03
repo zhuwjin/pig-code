@@ -55,13 +55,36 @@ export function sessionTitleScroll(titleWidth: number, viewportWidth: number): {
   return { offset: -distance, duration: distance / 94 * 1000 };
 }
 
+function formatBadgeCount(count: number): string {
+  return count > 9 ? "9+" : String(count);
+}
+
 function SessionTiming(props: { store: UiContext["store"]; session: () => SessionMeta }) {
   const running = () => props.store.running()[props.session().id] ?? false;
-  const waitingApproval = () => (props.store.approvals()[props.session().id] ?? []).length > 0;
+  const pendingAttention = () => props.store.sessionPendingAttention(props.session().id) > 0;
+  const unreadCount = () => props.store.sessionUnreadCount(props.session().id);
+  const selected = () => props.store.current() === props.session().id;
   return (
     <>
-      <If when={waitingApproval()}>
-        <View class="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: token("warning") }} />
+      <If when={pendingAttention()}>
+        <View
+          testID={`session-attention-${props.session().id}`}
+          class="h-2 w-2 shrink-0 rounded-full"
+          style={{ backgroundColor: token("warning") }}
+        />
+      </If>
+      <If when={!pendingAttention() && unreadCount() > 0 && !selected()}>
+        <View
+          testID={`session-unread-${props.session().id}`}
+          class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1"
+        >
+          <Text
+            class="text-[10px] font-medium text-primary-foreground"
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
+            {formatBadgeCount(unreadCount())}
+          </Text>
+        </View>
       </If>
       <If when={running()}>
         <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("muted-foreground")} />
@@ -391,6 +414,8 @@ export function Sidebar(props: UiContext & {
     const remoteDevice = () => store.remoteDeviceById(group().remoteDeviceId);
     const displayName = () => group().alias || workspaceName(group().path);
     const suffix = () => (group().isCurrent ? "" : `-${index()}`);
+    const workspacePending = () => store.workspacePendingAttention(group().path, group().remoteDeviceId) > 0;
+    const workspaceUnread = () => store.workspaceUnreadCount(group().path, group().remoteDeviceId);
     return (
       <>
         <If when={isRenamingThis()}>
@@ -424,6 +449,26 @@ export function Sidebar(props: UiContext & {
                   <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
                     {displayName()}
                   </Text>
+                  <If when={!expanded() && workspacePending()}>
+                    <View
+                      testID={`workspace-attention${suffix()}`}
+                      class="h-2 w-2 shrink-0 rounded-full group-hover:hidden"
+                      style={{ backgroundColor: token("warning") }}
+                    />
+                  </If>
+                  <If when={!expanded() && !workspacePending() && workspaceUnread() > 0}>
+                    <View
+                      testID={`workspace-unread${suffix()}`}
+                      class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 group-hover:hidden"
+                    >
+                      <Text
+                        class="text-[10px] font-medium text-primary-foreground"
+                        style={{ fontVariant: ["tabular-nums"] }}
+                      >
+                        {formatBadgeCount(workspaceUnread())}
+                      </Text>
+                    </View>
+                  </If>
                   <If when={remoteDevice() !== null}>
                     <Text
                       testID={`sidebar-workspace-remote-badge${suffix()}`}
@@ -593,8 +638,28 @@ export function Sidebar(props: UiContext & {
             value={store.workMode()}
             onChange={(next) => store.setWorkMode(next)}
             options={[
-              { value: "project", label: t("sidebar.mode.project") },
-              { value: "bot", label: t("sidebar.mode.bot") },
+              {
+                value: "project",
+                label: t("sidebar.mode.project"),
+                dot: (() => {
+                  if (store.workMode() === "project") return null;
+                  const attention = store.modeAttention("project");
+                  if (attention.pending > 0) return "warning" as const;
+                  if (attention.unread > 0) return "primary" as const;
+                  return null;
+                })(),
+              },
+              {
+                value: "bot",
+                label: t("sidebar.mode.bot"),
+                dot: (() => {
+                  if (store.workMode() === "bot") return null;
+                  const attention = store.modeAttention("bot");
+                  if (attention.pending > 0) return "warning" as const;
+                  if (attention.unread > 0) return "primary" as const;
+                  return null;
+                })(),
+              },
             ]}
           />
         </View>
@@ -692,7 +757,8 @@ export function Sidebar(props: UiContext & {
                 return [...list].sort((a, b) => b.updated_at - a.updated_at)[0] ?? null;
               };
               const running = () => threads().some((s) => store.running()[s.id]);
-              const waitingApproval = () => threads().some((s) => (store.approvals()[s.id] ?? []).length > 0);
+              const pendingAttention = () => store.botPendingAttention(bot().bot_id) > 0;
+              const unreadCount = () => store.botUnreadCount(bot().bot_id);
               const selected = () => store.activeTeamChannelId() === null && activeBotId() === bot().bot_id;
               const subtitle = () => latestThread()?.title || bot().description || t("bot.contact.ready");
               return (
@@ -708,7 +774,7 @@ export function Sidebar(props: UiContext & {
                       >
                         <View class="relative shrink-0">
                           <BotAvatar bot={bot()} />
-                          <If when={waitingApproval()}>
+                          <If when={pendingAttention()}>
                             <View
                               testID={`sidebar-bot-approval-${bot().bot_id}`}
                               class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-sidebar"
@@ -731,10 +797,26 @@ export function Sidebar(props: UiContext & {
                             </If>
                           </View>
                           <View class="flex-row items-center gap-1.5">
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
+                            <Text
+                              style={{ numberOfLines: 1 }}
+                              class={`min-w-0 flex-1 text-left text-xs ${unreadCount() > 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                            >
                               {subtitle()}
                             </Text>
-                            <If when={threads().length > 1}>
+                            <If when={unreadCount() > 0}>
+                              <View
+                                testID={`sidebar-bot-unread-${bot().bot_id}`}
+                                class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 group-hover:hidden"
+                              >
+                                <Text
+                                  class="text-[10px] font-medium text-primary-foreground"
+                                  style={{ fontVariant: ["tabular-nums"] }}
+                                >
+                                  {formatBadgeCount(unreadCount())}
+                                </Text>
+                              </View>
+                            </If>
+                            <If when={unreadCount() === 0 && threads().length > 1}>
                               <Text class="shrink-0 rounded bg-foreground/10 px-1 text-[10px] text-muted-foreground group-hover:hidden">
                                 {String(threads().length)}
                               </Text>

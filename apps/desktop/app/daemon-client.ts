@@ -178,6 +178,7 @@ function relayWsUrl(relayUrl: string, path: string): string {
 
 type EventListener = (rawEventsJson: string) => void;
 type PluginListener = (rawPayload: string) => void;
+type RoutineRunFinishedListener = (routine: unknown, run: unknown) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
 type TerminalExitListener = (terminalId: string) => void;
 type CwdListener = (cwd: string) => void;
@@ -366,6 +367,7 @@ export class DaemonAgent {
   private readonly pendingRpcs = new Map<string, PendingRpc>();
   private readonly eventListeners = new Set<EventListener>();
   private readonly pluginListeners = new Set<PluginListener>();
+  private readonly routineRunFinishedListeners = new Set<RoutineRunFinishedListener>();
   private readonly terminalOutputListeners = new Set<TerminalOutputListener>();
   private readonly terminalExitListeners = new Set<TerminalExitListener>();
   private readonly cwdListeners = new Set<CwdListener>();
@@ -423,6 +425,11 @@ export class DaemonAgent {
   onTerminalExit(listener: TerminalExitListener): () => void {
     this.terminalExitListeners.add(listener);
     return () => this.terminalExitListeners.delete(listener);
+  }
+
+  onRoutineRunFinished(listener: RoutineRunFinishedListener): () => void {
+    this.routineRunFinishedListeners.add(listener);
+    return () => this.routineRunFinishedListeners.delete(listener);
   }
 
   async listen(listener: EventListener): Promise<void> {
@@ -765,6 +772,14 @@ export class DaemonAgent {
       case "plugin_event": {
         if (typeof message.payload === "string") {
           this.deliverPluginEvent(message.payload);
+        }
+        break;
+      }
+      case "routine_run_finished": {
+        if (message.routine && message.run) {
+          for (const listener of this.routineRunFinishedListeners) {
+            listener(message.routine, message.run);
+          }
         }
         break;
       }

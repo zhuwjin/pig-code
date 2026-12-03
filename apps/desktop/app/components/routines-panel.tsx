@@ -210,11 +210,15 @@ export function RoutinesPanel(props: UiContext & {
   const toggleHistory = (routineId: string) => {
     const next = !(expandedRuns()[routineId] ?? false);
     expandedRuns.update((all) => ({ ...all, [routineId]: next }));
-    if (next) void store.loadRoutineRuns(routineId);
+    if (next) {
+      store.markRoutineRead(routineId);
+      void store.loadRoutineRuns(routineId);
+    }
   };
 
   const triggerRunNow = async (routineId: string) => {
     runError.set("");
+    store.markRoutineRead(routineId);
     expandedRuns.update((all) => ({ ...all, [routineId]: true }));
     try {
       await store.runRoutineNow(routineId, scope());
@@ -381,6 +385,7 @@ export function RoutinesPanel(props: UiContext & {
         <Each of={routines()} key={(r) => r.routine_id}>
           {(routine) => {
             const isRunning = () => store.routineRunning()[routine().routine_id] ?? false;
+            const hasUnread = () => Boolean(store.unreadRoutines()[routine().routine_id]);
             const runs = () => store.routineRuns()[routine().routine_id] ?? [];
             const showRuns = () => expandedRuns()[routine().routine_id] ?? false;
             return (
@@ -391,6 +396,13 @@ export function RoutinesPanel(props: UiContext & {
                 <View class="flex-row items-start justify-between gap-2">
                   <View class="min-w-0 flex-1 gap-0.5">
                     <View class="flex-row items-center gap-1.5">
+                      <If when={hasUnread()}>
+                        <View
+                          testID={`routine-unread-${routine().routine_id}`}
+                          class="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: token("primary") }}
+                        />
+                      </If>
                       <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-medium text-foreground">
                         {routine().name}
                       </Text>

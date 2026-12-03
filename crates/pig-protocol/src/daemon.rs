@@ -144,6 +144,10 @@ pub enum DaemonMessage {
     PluginEvent {
         payload: String,
     },
+    RoutineRunFinished {
+        routine: Routine,
+        run: RoutineRun,
+    },
     TerminalOutput {
         terminal_id: String,
         data: String,

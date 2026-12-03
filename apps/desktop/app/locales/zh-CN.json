@@ -1216,5 +1216,28 @@
       "error_name_required": "请输入频道名称。",
       "error_members_required": "请至少选择一位成员 Bot。"
     }
+  },
+  "notifications": {
+    "default_session_name": "Pig Code",
+    "approval": {
+      "title": "{name} 等待审批"
+    },
+    "question": {
+      "title": "{name} 需要你回答"
+    },
+    "turn_done": {
+      "title": "{name} 已完成回复",
+      "body": "任务已完成，点击查看。"
+    },
+    "turn_error": {
+      "title": "{name} 执行出错"
+    },
+    "routine": {
+      "succeeded_title": "定时任务「{name}」已完成",
+      "failed_title": "定时任务「{name}」执行失败",
+      "timed_out_title": "定时任务「{name}」已超时",
+      "cancelled_title": "定时任务「{name}」已取消",
+      "default_body": "点击查看最新执行结果。"
+    }
   }
 }

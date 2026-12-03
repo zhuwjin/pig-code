@@ -1216,5 +1216,28 @@
       "error_name_required": "Please enter a channel name.",
       "error_members_required": "Select at least one Bot."
     }
+  },
+  "notifications": {
+    "default_session_name": "Pig Code",
+    "approval": {
+      "title": "{name} needs approval"
+    },
+    "question": {
+      "title": "{name} has a question"
+    },
+    "turn_done": {
+      "title": "{name} finished",
+      "body": "Task completed. Click to view."
+    },
+    "turn_error": {
+      "title": "{name} encountered an error"
+    },
+    "routine": {
+      "succeeded_title": "Routine \"{name}\" completed",
+      "failed_title": "Routine \"{name}\" failed",
+      "timed_out_title": "Routine \"{name}\" timed out",
+      "cancelled_title": "Routine \"{name}\" cancelled",
+      "default_body": "Click to inspect the latest run."
+    }
   }
 }
