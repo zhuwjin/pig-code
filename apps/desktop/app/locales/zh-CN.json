@@ -130,6 +130,8 @@
         "skills_desc": "允许加载并使用技能包。",
         "network": "网络抓取",
         "network_desc": "允许访问外部网页链接。",
+        "browser": "浏览器自动化",
+        "browser_desc": "允许驱动独立无头浏览器（CDP）浏览动态页面、点击交互与截图。",
         "subagents": "子 Agent 委托",
         "subagents_desc": "允许派生子 Agent 协助处理任务。"
       }
@@ -650,6 +652,7 @@
     "grep": "搜索内容",
     "todo": "待办事项",
     "fetch_url": "读取网页",
+    "browser": "浏览器",
     "wait_for": "等待",
     "wait_any": "任意任务",
     "background_task": "后台任务",

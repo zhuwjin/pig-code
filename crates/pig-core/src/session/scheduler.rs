@@ -54,6 +54,7 @@ pub(crate) enum ExecutionWave {
 /// Tools that carry session-layer interception or mutation semantics and must
 /// always run on the serial path.
 const EXCLUSIVE_TOOLS: &[&str] = &[
+    "Browser",
     "TodoList",
     "TaskStop",
     "TaskWait",

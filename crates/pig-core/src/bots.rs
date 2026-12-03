@@ -184,6 +184,12 @@ pub fn check_tool_capability(
                 .into(),
         );
     }
+    if tool_name == "Browser" && (!caps.browser || !caps.network) {
+        return Err(
+            "Blocked: Browser is disabled because this bot does not have both `browser` and `network` capabilities."
+                .into(),
+        );
+    }
     if tool_name == "Skill" && !caps.skills {
         return Err(
             "Blocked: Skill is disabled because this bot does not have the `skills` capability."
@@ -230,6 +236,9 @@ pub fn bot_persona_section(bot: &BotProfile) -> String {
     }
     if caps.network {
         granted.push("network");
+    }
+    if caps.browser {
+        granted.push("browser");
     }
     if caps.subagents {
         granted.push("subagents");
@@ -289,10 +298,12 @@ mod tests {
     fn fine_grained_capabilities_enforce_network_skills_mcp_and_subagents() {
         let mut caps = BotCapabilities::coding();
         caps.network = false;
+        caps.browser = false;
         caps.skills = false;
         caps.mcp = false;
         caps.subagents = false;
         assert!(check_tool_capability("FetchURL", false, Some(&caps), false, false).is_err());
+        assert!(check_tool_capability("Browser", false, Some(&caps), false, false).is_err());
         assert!(check_tool_capability("Skill", false, Some(&caps), false, false).is_err());
         assert!(check_tool_capability("mcp__github__issues", true, Some(&caps), false, false).is_err());
         assert!(check_tool_capability("Agent", false, Some(&caps), false, false).is_err());

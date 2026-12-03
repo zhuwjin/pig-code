@@ -467,6 +467,8 @@ pub struct SessionToolState {
     /// Session-scoped persistent PTY manager for interactive `ExecCommand(tty=true)`
     /// / `WriteStdin` sessions.
     pub pty: Arc<super::pty::PtySessionManager>,
+    /// Session-scoped lazily-launched headless CDP browser controller (`Browser` tool).
+    pub browser: Arc<pig_browser::BrowserSession>,
     /// Session-scoped deferred runtime tool catalog and append-only activation
     /// set (model-agnostic `ToolSearch`).
     pub deferred_tools: Arc<Mutex<crate::tool::DeferredToolRegistry>>,
@@ -499,6 +501,7 @@ impl Clone for SessionToolState {
             sandbox_project: self.sandbox_project.clone(),
             env: self.env.clone(),
             pty: self.pty.clone(),
+            browser: self.browser.clone(),
             deferred_tools: self.deferred_tools.clone(),
             known_agents_md: self.known_agents_md.clone(),
         }
@@ -548,6 +551,7 @@ impl SessionToolState {
             sandbox_project: Arc::new(std::sync::RwLock::new(Default::default())),
             env: super::env::ExecutionEnvironment::local(),
             pty: Arc::new(super::pty::PtySessionManager::new()),
+            browser: Arc::new(pig_browser::BrowserSession::new()),
             deferred_tools: Arc::new(Mutex::new(crate::tool::DeferredToolRegistry::default())),
             known_agents_md: Arc::new(Mutex::new(HashSet::new())),
         }

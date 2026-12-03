@@ -131,6 +131,17 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
     .with_notification_store(parts.store.clone(), HashMap::new())
     .with_data_dir(parts.data_dir.clone())
     .with_environment(parts.env.clone());
+    if let Some(bot) = &parts.bot {
+        state.browser.set_profile(pig_browser::BrowserProfileConfig {
+            profile_dir: parts
+                .data_dir
+                .join("browser-profiles")
+                .join("bots")
+                .join(&bot.bot_id),
+            persistent: true,
+            headless: true,
+        });
+    }
     {
         let mut known = state
             .known_agents_md

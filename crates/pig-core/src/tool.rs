@@ -198,6 +198,7 @@ mod edit;
 /// the persistence boundary is still String, converted via snapshot_to_store/from_store (non-UTF-8 goes through hex).
 ///
 /// There is also a second, **per-turn** tracking layer (same shape as ZCode turn-file-changes): before the first write within a turn
+mod browser;
 mod exec_command;
 mod fetch;
 mod media;
@@ -223,6 +224,7 @@ pub(crate) use paths::*;
 pub(crate) use read::*;
 pub(crate) use tracker::*;
 
+pub use browser::BROWSER_TOOL;
 pub use danger::{DangerReason, is_dangerous_command};
 pub use edit::{EditMatchError, EditOutcome, compute_edit};
 pub use fetch::{check_fetch_url, extract_text, is_private_host, is_private_ip};
@@ -476,6 +478,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(exec_command::WriteStdin),
         Box::new(TodoListTool),
         Box::new(FetchUrl),
+        Box::new(browser::BrowserTool),
         Box::new(TaskList),
         Box::new(TaskOutput),
         Box::new(TaskWait),
@@ -689,6 +692,37 @@ pub fn summarize(call: &ToolCall) -> String {
             .map(|items| format!("update todos ({} items)", items.len()))
             .unwrap_or_else(|| "view todos".to_string()),
         "FetchURL" => args["url"].as_str().unwrap_or("?").to_string(),
+        BROWSER_TOOL => {
+            let action = args["action"].as_str().unwrap_or("?");
+            match action {
+                "connect" => format!(
+                    "connect {}",
+                    args["cdp_url"]
+                        .as_str()
+                        .or_else(|| args["url"].as_str())
+                        .unwrap_or("auto")
+                ),
+                "navigate" => format!("navigate {}", args["url"].as_str().unwrap_or("?")),
+                "click" => format!(
+                    "click {}",
+                    args["ref"]
+                        .as_str()
+                        .or_else(|| args["selector"].as_str())
+                        .unwrap_or("?")
+                ),
+                "type" => format!(
+                    "type {}",
+                    args["ref"]
+                        .as_str()
+                        .or_else(|| args["selector"].as_str())
+                        .unwrap_or("active")
+                ),
+                "press" => format!("press {}", args["key"].as_str().unwrap_or("?")),
+                "scroll" => format!("scroll {}", args["direction"].as_str().unwrap_or("down")),
+                "switch_tab" => format!("switch_tab #{}", args["tab_index"].as_u64().unwrap_or(0)),
+                other => other.to_string(),
+            }
+        }
         "MemoryUpdate" => {
             let action = args["action"].as_str().unwrap_or("?");
             let topic = args["topic"].as_str().unwrap_or("MEMORY.md");
@@ -907,6 +941,11 @@ pub fn approval_subject(call: &ToolCall) -> String {
         WRITE_STDIN_TOOL => args["session_id"].as_str().unwrap_or("").to_string(),
         "Write" | "Edit" => args["path"].as_str().unwrap_or("").to_string(),
         APPLY_PATCH_TOOL => patch_target_paths(&call.arguments).join(", "),
+        BROWSER_TOOL => args["url"]
+            .as_str()
+            .or_else(|| args["action"].as_str())
+            .unwrap_or("")
+            .to_string(),
         CALL_TOOL => match unwrap_call_tool(call) {
             Some(Ok((target, _))) => target,
             _ => args["name"].as_str().unwrap_or("").to_string(),

@@ -24,6 +24,7 @@ const bots: BotProfile[] = [
       mcp: false,
       skills: false,
       network: false,
+      browser: false,
       subagents: false,
     },
     builtin: false,

@@ -18,6 +18,7 @@ const CAPABILITY_KEYS: Array<{
   { key: "mcp", labelKey: "settings.bots.cap.mcp", descKey: "settings.bots.cap.mcp_desc" },
   { key: "skills", labelKey: "settings.bots.cap.skills", descKey: "settings.bots.cap.skills_desc" },
   { key: "network", labelKey: "settings.bots.cap.network", descKey: "settings.bots.cap.network_desc" },
+  { key: "browser", labelKey: "settings.bots.cap.browser", descKey: "settings.bots.cap.browser_desc" },
   { key: "subagents", labelKey: "settings.bots.cap.subagents", descKey: "settings.bots.cap.subagents_desc" },
 ];
 

@@ -850,6 +850,9 @@ impl ControlPlaneService {
         if let Some(flag) = obj.get("network").and_then(Value::as_bool) {
             bot.capabilities.network = flag;
         }
+        if let Some(flag) = obj.get("browser").and_then(Value::as_bool) {
+            bot.capabilities.browser = flag;
+        }
         if let Some(flag) = obj.get("subagents").and_then(Value::as_bool) {
             bot.capabilities.subagents = flag;
         }

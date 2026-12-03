@@ -168,7 +168,7 @@ pub(crate) async fn exec_tool_gated_ctx(
             .any(|extra| extra.name() == call.name && extra.is_plugin());
     let perm_subject = match call.name.as_str() {
         name if crate::tool::is_exec_command(name) => bash_command.clone(),
-        "Write" | "Edit" | tool::APPLY_PATCH_TOOL | "FetchURL" => {
+        "Write" | "Edit" | tool::APPLY_PATCH_TOOL | "FetchURL" | tool::BROWSER_TOOL => {
             Some(tool::approval_subject(call))
         }
         name if name.starts_with("mcp__") || plugin_tool => Some(call.name.clone()),
@@ -191,13 +191,21 @@ pub(crate) async fn exec_tool_gated_ctx(
             .is_some_and(|subject| rules.allow_hit(&call.name, subject))
     };
 
-    if call.name == "FetchURL"
+    if (call.name == "FetchURL"
+        || (call.name == tool::BROWSER_TOOL
+            && serde_json::from_str::<serde_json::Value>(&call.arguments)
+                .ok()
+                .and_then(|v| v["action"].as_str().map(str::to_string))
+                .as_deref()
+                != Some("close")))
         && ctx.permissions.sandbox.mode != SandboxMode::DangerFullAccess
         && crate::task::network_blocked_for(ctx.state)
     {
         return GatedToolOutcome::Rejected {
-            note: "Network access is blocked by the sandbox policy; FetchURL cannot make outbound requests."
-                .to_string(),
+            note: format!(
+                "Network access is blocked by the sandbox policy; {} cannot make outbound requests.",
+                call.name
+            ),
         };
     }
 

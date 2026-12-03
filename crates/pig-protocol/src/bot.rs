@@ -30,6 +30,9 @@ pub struct BotCapabilities {
     /// Outbound web / network tools (`FetchURL`).
     #[serde(default = "default_true")]
     pub network: bool,
+    /// Interactive headless CDP browser automation (`Browser`).
+    #[serde(default = "default_true")]
+    pub browser: bool,
     /// Subagent delegation (`Agent`, `AgentSwarm`).
     #[serde(default = "default_true")]
     pub subagents: bool,
@@ -49,6 +52,7 @@ impl BotCapabilities {
             mcp: true,
             skills: true,
             network: true,
+            browser: true,
             subagents: true,
         }
     }
@@ -60,6 +64,7 @@ impl BotCapabilities {
             mcp: true,
             skills: true,
             network: true,
+            browser: true,
             subagents: false,
         }
     }
@@ -71,6 +76,7 @@ impl BotCapabilities {
             mcp: true,
             skills: true,
             network: true,
+            browser: true,
             subagents: true,
         }
     }

@@ -5,6 +5,7 @@ edition = "2024"
 autotests = false
 
 [dependencies]
+pig-browser = { path = "../pig-browser" }
 pig-protocol = { path = "../pig-protocol" }
 pig-provider = { path = "../pig-provider" }
 pig-utils = { path = "../pig-utils" }

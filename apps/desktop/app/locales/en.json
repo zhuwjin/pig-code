@@ -130,6 +130,8 @@
         "skills_desc": "Allow loading and using Skills.",
         "network": "Network fetch",
         "network_desc": "Allow fetching external URLs.",
+        "browser": "Browser automation",
+        "browser_desc": "Allow controlling an isolated headless browser (CDP) to inspect pages, click, type, and take screenshots.",
         "subagents": "Subagents",
         "subagents_desc": "Allow delegating work to child subagents."
       }
@@ -650,6 +652,7 @@
     "grep": "Search contents",
     "todo": "To-do list",
     "fetch_url": "Read webpage",
+    "browser": "Browser",
     "wait_for": "Wait for",
     "wait_any": "any task",
     "background_task": "Background task",

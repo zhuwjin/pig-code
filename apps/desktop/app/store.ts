@@ -1173,6 +1173,7 @@ export class AgentStore {
         mcp: true,
         skills: true,
         network: true,
+        browser: true,
         subagents: true,
       },
       builtin: false,

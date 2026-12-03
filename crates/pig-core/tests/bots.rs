@@ -310,6 +310,7 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
             mcp: false,
             skills: false,
             network: false,
+            browser: false,
             subagents: false,
         },
         builtin: false,
@@ -365,7 +366,9 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         "global session must NOT project workspace search/patch tools: {tool_names:?}"
     );
     assert!(
-        !tool_names.iter().any(|n| n == "FetchURL" || n == "Agent" || n == "AgentSwarm" || n == "Skill"),
+        !tool_names
+            .iter()
+            .any(|n| n == "FetchURL" || n == "Browser" || n == "Agent" || n == "AgentSwarm" || n == "Skill"),
         "restricted bot must NOT project disabled capability tools: {tool_names:?}"
     );
 
@@ -376,11 +379,13 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         mcp: false,
         skills: false,
         network: false,
+        browser: false,
         subagents: false,
     };
     assert!(check_tool_capability("ControlPlaneDispatch", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("mcp__demo__ping", true, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("FetchURL", false, Some(&caps), false, false).is_err());
+    assert!(check_tool_capability("Browser", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("Skill", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("Agent", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("ExecCommand", false, Some(&caps), true, false).is_err());
@@ -433,6 +438,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
             mcp: false,
             skills: false,
             network: false,
+            browser: false,
             subagents: false,
         },
         builtin: false,

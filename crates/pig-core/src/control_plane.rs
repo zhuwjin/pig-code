@@ -555,6 +555,7 @@ impl Tool for ControlPlaneBotUpsert {
                         "mcp": { "type": "boolean", "description": "Allow MCP tools (default true)." },
                         "skills": { "type": "boolean", "description": "Allow Skill tool (default true)." },
                         "network": { "type": "boolean", "description": "Allow FetchURL tool (default true)." },
+                        "browser": { "type": "boolean", "description": "Allow interactive headless CDP Browser tool (default true)." },
                         "subagents": { "type": "boolean", "description": "Allow Agent/AgentSwarm subagents (default true)." }
                     },
                     "required": ["name"],

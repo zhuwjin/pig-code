@@ -12,6 +12,7 @@ const DEFAULT_CAPABILITIES: BotCapabilities = {
   mcp: true,
   skills: true,
   network: true,
+  browser: true,
   subagents: true,
 };
 
@@ -23,6 +24,7 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.mcp"
     | "settings.bots.cap.skills"
     | "settings.bots.cap.network"
+    | "settings.bots.cap.browser"
     | "settings.bots.cap.subagents";
   descKey:
     | "settings.bots.cap.workspace_tools_desc"
@@ -30,6 +32,7 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.mcp_desc"
     | "settings.bots.cap.skills_desc"
     | "settings.bots.cap.network_desc"
+    | "settings.bots.cap.browser_desc"
     | "settings.bots.cap.subagents_desc";
 }> = [
   {
@@ -56,6 +59,11 @@ const CAPABILITY_KEYS: Array<{
     key: "network",
     labelKey: "settings.bots.cap.network",
     descKey: "settings.bots.cap.network_desc",
+  },
+  {
+    key: "browser",
+    labelKey: "settings.bots.cap.browser",
+    descKey: "settings.bots.cap.browser_desc",
   },
   {
     key: "subagents",

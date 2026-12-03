@@ -6,6 +6,7 @@ export interface BotCapabilities {
   mcp: boolean;
   skills: boolean;
   network: boolean;
+  browser: boolean;
   subagents: boolean;
 }
 

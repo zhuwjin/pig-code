@@ -20,6 +20,9 @@
         "PIG_DAEMON_TOKEN",
         "PIG_DATA_DIR",
         "PIG_SELFTEST_REPO_ROOT",
+        "PIG_BROWSER_CDP_URL",
+        "PIG_BROWSER_HEADED",
+        "PIG_BROWSER_EXECUTABLE",
         "LOCALAPPDATA",
         "XDG_DATA_HOME"
       ]
