@@ -815,6 +815,116 @@ pub async fn handle_rpc(
             let list = ctx.team.list_assignment_events(assignment_id).await?;
             serde_json::to_value(list).map_err(|error| error.to_string())
         }
+        "worktree.list" => {
+            let data_dir = ctx.data_dir.clone();
+            let repo_root_arg = params
+                .get("repo_root")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let statuses = tokio::task::spawn_blocking(move || -> Result<Vec<pig_protocol::WorktreeStatus>, String> {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let repo_filter = match &repo_root_arg {
+                    Some(path) => pig_core::worktree::resolve_repo_root(path).ok(),
+                    None => None,
+                };
+                let entries = if repo_root_arg.is_some() && repo_filter.is_none() {
+                    Vec::new()
+                } else {
+                    store.list_worktrees(repo_filter.as_deref())
+                };
+                Ok(entries
+                    .iter()
+                    .map(pig_core::worktree::inspect_worktree)
+                    .collect())
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(statuses).map_err(|error| error.to_string())
+        }
+        "worktree.create" => {
+            let data_dir = ctx.data_dir.clone();
+            let repo_path = PathBuf::from(required_str(&params, "repo_path")?);
+            let task = params
+                .get("task")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let base_ref = params
+                .get("base_ref")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = params
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let bot_id = params
+                .get("bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let status = tokio::task::spawn_blocking(move || -> Result<pig_protocol::WorktreeStatus, String> {
+                let wt = pig_core::worktree::create_worktree(
+                    &data_dir,
+                    &repo_path,
+                    task.as_deref(),
+                    base_ref.as_deref(),
+                    session_id.as_deref(),
+                    bot_id.as_deref(),
+                )?;
+                let store = pig_core::store::Store::open(&data_dir)?;
+                store.insert_worktree(&wt)?;
+                Ok(pig_core::worktree::inspect_worktree(&wt))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "worktree.merge" => {
+            let data_dir = ctx.data_dir.clone();
+            let id = required_str(&params, "id")?.to_string();
+            let commit_message = params
+                .get("commit_message")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let cleanup = params
+                .get("cleanup")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let result = tokio::task::spawn_blocking(move || -> Result<pig_protocol::WorktreeMergeResult, String> {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let wt = store
+                    .get_worktree(&id)
+                    .ok_or_else(|| format!("managed worktree `{id}` not found"))?;
+                let outcome = pig_core::worktree::merge_worktree(&wt, commit_message.as_deref(), cleanup)?;
+                if outcome.removed_worktree {
+                    let _ = store.delete_worktree(&id);
+                }
+                Ok(outcome)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(result).map_err(|error| error.to_string())
+        }
+        "worktree.discard" => {
+            let data_dir = ctx.data_dir.clone();
+            let id = required_str(&params, "id")?.to_string();
+            let delete_branch = params
+                .get("delete_branch")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let wt = store
+                    .get_worktree(&id)
+                    .ok_or_else(|| format!("managed worktree `{id}` not found"))?;
+                pig_core::worktree::discard_worktree(&wt, delete_branch)?;
+                let _ = store.delete_worktree(&id);
+                Ok(())
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(Value::Bool(true))
+        }
         "remote_devices.list" => {
             let list = ctx.remote_devices.list();
             serde_json::to_value(list).map_err(|error| error.to_string())

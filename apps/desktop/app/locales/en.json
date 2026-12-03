@@ -666,6 +666,7 @@
     "todo": "To-do list",
     "fetch_url": "Read webpage",
     "browser": "Browser",
+    "worktree": "Worktree",
     "wait_for": "Wait for",
     "wait_any": "any task",
     "background_task": "Background task",
@@ -756,6 +757,7 @@
     "open_remote_folder": "Open folder on {device}",
     "no_workspace": "Work without a workspace",
     "global_session": "Global (no workspace)",
+    "worktree_toggle": "Worktree",
     "no_matching_workspaces": "No matching workspaces",
     "clear_workspace": "Clear workspace",
     "remove_attachment": "Remove {path}",
@@ -945,6 +947,14 @@
       "binary": "Binary files cannot show a text diff",
       "too_large": "File too large to show a diff",
       "truncated": "Diff truncated"
+    },
+    "worktree": {
+      "title": "Managed worktrees",
+      "stats": "{commits} commit(s) ahead · {dirty} uncommitted",
+      "merge": "Merge to main",
+      "discard": "Discard",
+      "merged": "Merged {branch} into {target}.",
+      "discarded": "Worktree discarded."
     },
     "reading_changes": "Reading changes...",
     "not_git": "This directory is not a Git repository",

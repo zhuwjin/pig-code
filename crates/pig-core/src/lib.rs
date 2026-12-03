@@ -40,6 +40,7 @@ pub mod store;
 pub mod task;
 pub mod tool;
 pub mod usage;
+pub mod worktree;
 
 use std::path::PathBuf;
 
@@ -206,6 +207,7 @@ pub fn net_test_full_turn(config_path: Option<PathBuf>) {
                 bot_id: None,
                 global: false,
                 remote_device_id: None,
+                worktree: false,
             })
             .await
             .expect("send NewSession");

@@ -451,6 +451,10 @@ pub struct SessionToolState {
     /// at construction): `memory_rw_roots` plus any local Bot private workspace,
     /// team shared directory, and mounted `allowed_folders`.
     pub extra_rw_roots: Vec<PathBuf>,
+    /// Session-scoped dynamically granted RW roots (for example, managed Git
+    /// worktrees created mid-session by the `Worktree` tool). Shared across
+    /// state clones so subsequent tools and the OS sandbox see them immediately.
+    pub dynamic_rw_roots: Arc<Mutex<Vec<PathBuf>>>,
     /// Serializes admission with ID/writer reservation, including swarm prep.
     /// Exclusive writer guards and budget reservations live in AgentExecutionRegistry.
     pub agent_spawn_lock: Arc<Mutex<()>>,
@@ -501,6 +505,7 @@ impl Clone for SessionToolState {
             extra_read_roots: self.extra_read_roots.clone(),
             memory_rw_roots: self.memory_rw_roots.clone(),
             extra_rw_roots: self.extra_rw_roots.clone(),
+            dynamic_rw_roots: self.dynamic_rw_roots.clone(),
             sandbox_project: self.sandbox_project.clone(),
             env: self.env.clone(),
             pty: self.pty.clone(),
@@ -552,6 +557,7 @@ impl SessionToolState {
             extra_read_roots: canon(extra_read_roots),
             memory_rw_roots: canon(extra_rw_roots.clone()),
             extra_rw_roots: canon(extra_rw_roots),
+            dynamic_rw_roots: Arc::new(Mutex::new(Vec::new())),
             sandbox_project: Arc::new(std::sync::RwLock::new(Default::default())),
             env: super::env::ExecutionEnvironment::local(),
             pty: Arc::new(super::pty::PtySessionManager::new()),
@@ -599,6 +605,35 @@ impl SessionToolState {
         }
         self.memory_rw_roots = mem;
         self.extra_rw_roots = combined;
+    }
+
+    /// Grant read/write access to an additional local directory for the
+    /// remainder of this session (used when `Worktree(create)` spins up an
+    /// isolated worktree mid-session).
+    pub fn add_dynamic_rw_root(&self, root: PathBuf) {
+        let canonical = root.canonicalize().unwrap_or(root);
+        let mut guard = self
+            .dynamic_rw_roots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !guard.contains(&canonical) {
+            guard.push(canonical);
+        }
+    }
+
+    /// Snapshot of all extra RW roots (`extra_rw_roots` + `dynamic_rw_roots`).
+    pub fn all_rw_roots(&self) -> Vec<PathBuf> {
+        let mut out = self.extra_rw_roots.clone();
+        let guard = self
+            .dynamic_rw_roots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for root in guard.iter() {
+            if !out.contains(root) {
+                out.push(root.clone());
+            }
+        }
+        out
     }
 
     pub fn with_notification_store(

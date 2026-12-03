@@ -396,6 +396,7 @@ impl ControlPlaneService {
                 bot_id: bot_id.clone(),
                 global: effective_global,
                 remote_device_id: exec_remote.clone(),
+                worktree: false,
             })
             .await
             .map_err(|error| error.to_string())?;

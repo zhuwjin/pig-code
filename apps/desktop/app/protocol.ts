@@ -166,6 +166,35 @@ export interface GitDiffSnapshot {
   note?: "Truncated" | "TooLarge" | "Binary" | null;
 }
 
+export interface ManagedWorktree {
+  id: string;
+  repo_root: string;
+  repo_name: string;
+  worktree_path: string;
+  branch: string;
+  base_branch: string;
+  base_sha: string;
+  created_at_ms: number;
+  session_id?: string | null;
+  bot_id?: string | null;
+}
+
+export interface WorktreeStatus {
+  worktree: ManagedWorktree;
+  exists: boolean;
+  commits_ahead: number;
+  dirty_files: number;
+  diff_files: GitFileChange[];
+}
+
+export interface WorktreeMergeResult {
+  id: string;
+  merged_branch: string;
+  target_branch: string;
+  removed_worktree: boolean;
+  summary: string;
+}
+
 export interface PendingImage {
   bytes: number[];
   mime: string;

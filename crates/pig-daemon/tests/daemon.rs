@@ -210,6 +210,7 @@ fn new_session(cwd: &Path) -> Op {
         bot_id: None,
         global: false,
         remote_device_id: None,
+        worktree: false,
     }
 }
 

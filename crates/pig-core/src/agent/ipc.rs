@@ -455,6 +455,7 @@ impl WorkerState {
                     bot_id: None,
                     global: false,
                     remote_device_id: None,
+                    worktree: false,
                 })
                 .await
                 .map_err(|error| error.to_string())?;

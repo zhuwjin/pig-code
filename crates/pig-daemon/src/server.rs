@@ -1441,6 +1441,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            worktree: false,
         });
         // Even if s-old configures before s-new, s-old stays loading until SessionReplayComplete.
         assert!(state.publish_envelope(&envelope(1, configured("s-old"))).is_none());

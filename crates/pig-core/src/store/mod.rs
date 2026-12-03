@@ -23,6 +23,7 @@ mod runtime;
 mod search;
 mod tasks;
 mod team;
+mod worktrees;
 pub use search::{
     SearchBackfillReport, SessionSearchHit, SessionSearchQuery, backfill_session_search,
 };
@@ -51,11 +52,13 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
         bots::create_schema(&tx)?;
         routines::create_schema(&tx)?;
         team::create_schema(&tx)?;
+        worktrees::create_schema(&tx)?;
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
             .map_err(|e| {
                 format!("store.sqlite set user_version={CURRENT_SCHEMA_VERSION} failed: {e}")
             })?;
     } else {
+        worktrees::create_schema(&tx)?;
         bots::seed_builtin_bots(&tx)?;
     }
     tx.commit()

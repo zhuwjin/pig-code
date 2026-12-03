@@ -921,6 +921,7 @@ async fn session_model_mode_persist_and_inherit() {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            worktree: false,
         })
         .await
         .unwrap();
@@ -1315,6 +1316,7 @@ default_reasoning_level = "high"
         bot_id: None,
         global: false,
         remote_device_id: None,
+        worktree: false,
     };
     async fn wait_configured(events: &async_channel::Receiver<Event>) -> Vec<Event> {
         recv_until(events, Duration::from_secs(5), |e| {

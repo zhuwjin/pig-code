@@ -801,6 +801,14 @@ fn tool_summaries() -> &'static [(&'static str, &'static str)] {
             "FetchURL",
             "fetch a public web page and extract its main text (no login-required pages)",
         ),
+        (
+            "Browser",
+            "automate a real Chromium browser via CDP (navigate, inspect DOM/a11y, click, type, screenshot, tabs, console, network)",
+        ),
+        (
+            "Worktree",
+            "create, list, inspect, or discard daemon-managed isolated Git worktrees so edits never dirty the primary repository checkout",
+        ),
         ("TaskList", "list background tasks (id, status, elapsed)"),
         (
             "TaskOutput",

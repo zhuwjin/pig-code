@@ -73,6 +73,8 @@ import {
   TodoItem,
   ToolItem,
   TurnState,
+  WorktreeMergeResult,
+  WorktreeStatus,
   errorMessage,
   eventKind,
 } from "./protocol";
@@ -119,6 +121,11 @@ export class AgentStore {
   readonly remoteDeviceId = signal<string | null>(null);
   readonly heroCwd = signal<string | null>(null);
   readonly heroRemoteDeviceId = signal<string | null>(null);
+  readonly heroWorktree = signal(false);
+  readonly worktrees = signal<WorktreeStatus[]>([]);
+  readonly worktreeBusy = signal<string | null>(null);
+  readonly worktreeNotice = signal("");
+  readonly worktreeError = signal("");
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
   readonly draftImages = signal<ComposerImage[]>([]);
@@ -411,6 +418,7 @@ export class AgentStore {
   }
 
   activeBot(): BotProfile | null {
+    if (this.workMode() !== "bot") return null;
     const sid = this.current();
     if (sid) {
       const cfgBotId = this.configurations()[sid]?.botId;
@@ -418,12 +426,9 @@ export class AgentStore {
       const resolved = cfgBotId ?? metaBotId ?? null;
       if (resolved) return this.botById(resolved);
     }
-    if (this.workMode() === "bot") {
-      const heroId = this.heroBotId();
-      if (heroId) return this.botById(heroId);
-      return this.bots()[0] ?? null;
-    }
-    return null;
+    const heroId = this.heroBotId();
+    if (heroId) return this.botById(heroId);
+    return this.bots()[0] ?? null;
   }
 
   mainSessionForBot(botId: string): SessionMeta | null {
@@ -1374,12 +1379,69 @@ export class AgentStore {
     const diff = this.gitDiff();
     if (diff) this.openGitDiff(diff.path, diff.staged);
     const remoteDeviceId = this.remoteDeviceId();
+    if (!remoteDeviceId) {
+      const repoFilter = this.workMode() === "bot"
+        ? null
+        : (this.cwd() && this.cwd() !== "." ? this.cwd() : null);
+      void this.refreshWorktrees(repoFilter);
+    }
     return this.command({
       GitStatus: {
         cwd: this.cwd(),
         ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
       },
     });
+  }
+
+  async refreshWorktrees(repoRoot?: string | null): Promise<WorktreeStatus[]> {
+    try {
+      const rows = (await this.agent.worktreeList(repoRoot ?? null)) as WorktreeStatus[];
+      this.worktrees.set(Array.isArray(rows) ? rows : []);
+      return this.worktrees();
+    } catch {
+      return this.worktrees();
+    }
+  }
+
+  async mergeWorktree(id: string, commitMessage?: string, cleanup = true): Promise<WorktreeMergeResult | null> {
+    this.worktreeBusy.set(id);
+    this.worktreeError.set("");
+    this.worktreeNotice.set("");
+    try {
+      const res = (await this.agent.worktreeMerge(id, commitMessage, cleanup)) as WorktreeMergeResult;
+      this.worktreeNotice.set(
+        t("right_panel.worktree.merged", {
+          branch: res.merged_branch,
+          target: res.target_branch,
+        }),
+      );
+      await this.refreshWorktrees(this.workMode() === "bot" ? null : this.cwd());
+      this.refreshGitStatus();
+      return res;
+    } catch (error) {
+      this.worktreeError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.worktreeBusy.set(null);
+    }
+  }
+
+  async discardWorktree(id: string, deleteBranch = true): Promise<boolean> {
+    this.worktreeBusy.set(id);
+    this.worktreeError.set("");
+    this.worktreeNotice.set("");
+    try {
+      await this.agent.worktreeDiscard(id, deleteBranch);
+      this.worktreeNotice.set(t("right_panel.worktree.discarded"));
+      await this.refreshWorktrees(this.workMode() === "bot" ? null : this.cwd());
+      this.refreshGitStatus();
+      return true;
+    } catch (error) {
+      this.worktreeError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.worktreeBusy.set(null);
+    }
   }
 
   openGitDiff(path: string, staged: boolean): boolean {
@@ -1426,6 +1488,18 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    const meta = this.sessions().find((item) => item.id === sessionId);
+    if (meta) {
+      if (meta.bot_id) {
+        this.workMode.set("bot");
+        this.desiredBotId = meta.bot_id;
+        this.heroBotId.set(meta.bot_id);
+      } else {
+        this.workMode.set("project");
+        this.desiredBotId = null;
+        this.heroBotId.set(null);
+      }
+    }
     this.markSessionRead(sessionId);
     try {
       this.agent.openSession(sessionId);
@@ -1683,6 +1757,7 @@ export class AgentStore {
     }
     const global = this.heroGlobal();
     const remoteDeviceId = global ? null : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
+    const useWorktree = !global && !remoteDeviceId && this.workMode() === "project" && this.heroWorktree();
     if (this.command({
       NewSession: {
         cwd: global ? "" : (this.heroCwd() ?? this.cwd()),
@@ -1694,8 +1769,10 @@ export class AgentStore {
         bot_id: resolvedBotId,
         global,
         ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+        ...(useWorktree ? { worktree: true } : {}),
       },
     })) {
+      this.heroWorktree.set(false);
       this.pendingSubmission = { text, files, images, delivery: requestedDelivery };
       this.clearDraft();
       this.globalError.set("");
@@ -2599,7 +2676,11 @@ export class AgentStore {
         this.sessions.set(sessions);
         if (this.autoOpen && !this.current() && sessions.length > 0) {
           this.autoOpen = false;
-          this.agent.openSession(sessions[0].id);
+          const wantBot = this.workMode() === "bot";
+          const initial = sessions.find((item) => Boolean(item.bot_id) === wantBot);
+          if (initial) {
+            this.agent.openSession(initial.id);
+          }
         }
         break;
       }

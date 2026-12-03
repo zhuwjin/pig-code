@@ -89,6 +89,7 @@ impl Manager {
                             None,
                             false,
                             None,
+                            false,
                         );
                         let created = self
                             .sessions

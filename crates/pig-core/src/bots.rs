@@ -159,6 +159,7 @@ pub fn is_workspace_tool(name: &str) -> bool {
             | "ExecCommand"
             | "WriteStdin"
             | "ReadMediaFile"
+            | "Worktree"
             | "EnterPlanMode"
             | "ExitPlanMode"
     )

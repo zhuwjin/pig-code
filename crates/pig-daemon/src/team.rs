@@ -473,6 +473,7 @@ impl TeamManager {
                     bot_id: Some(bot.bot_id.clone()),
                     global,
                     remote_device_id: None,
+                    worktree: false,
                 })
                 .await
                 .map_err(|error| error.to_string())?;

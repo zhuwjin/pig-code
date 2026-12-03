@@ -342,6 +342,7 @@ export function toolIcon(tool: string): IconName {
     case "TodoList": return "list-todo";
     case "FetchURL": return "globe";
     case "Browser": return "globe";
+    case "Worktree": return "git-branch";
     case "AskUserQuestion": return "message-circle-question-mark";
     case "Agent":
     case "AgentSwarm": return "bot";
@@ -361,6 +362,7 @@ export function toolLabel(tool: string, running: boolean): string {
     case "TodoList": return t("tools.todo");
     case "FetchURL": return t("tools.fetch_url");
     case "Browser": return t("tools.browser");
+    case "Worktree": return t("tools.worktree");
     case "TaskWait": return t("tools.wait_for");
     case "TaskList":
     case "TaskOutput":

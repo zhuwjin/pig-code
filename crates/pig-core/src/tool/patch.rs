@@ -630,7 +630,7 @@ fn resolve_for_validation(
                     || (raw.is_absolute()
                         && ctx
                             .state
-                            .extra_rw_roots
+                            .all_rw_roots()
                             .iter()
                             .any(|root| normalized.starts_with(root)));
                 if !exempt {

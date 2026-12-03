@@ -106,6 +106,10 @@ pub enum Op {
         /// Optional remote device ID (SSH / WSL / Docker) executing this session.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remote_device_id: Option<String>,
+        /// True to spawn this session inside a fresh daemon-managed Git worktree
+        /// branched off `cwd` (local Git repositories only).
+        #[serde(default)]
+        worktree: bool,
     },
     ListBots,
     UpsertBot {

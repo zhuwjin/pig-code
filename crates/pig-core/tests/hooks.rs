@@ -133,6 +133,7 @@ credential_dirs = []
                 bot_id: None,
                 global: false,
                 remote_device_id: None,
+                worktree: false,
             })
             .await
             .unwrap();

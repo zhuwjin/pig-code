@@ -333,7 +333,7 @@ pub fn metadata_write_rejection(
         return None;
     }
     let mut roots = vec![cwd.to_path_buf()];
-    roots.extend(state.extra_rw_roots.iter().cloned());
+    roots.extend(state.all_rw_roots());
     let blocked = crate::task::metadata_carve_outs(&roots, cwd)
         .into_iter()
         .find(|carve| path_is_under(target, carve))?;
@@ -498,7 +498,7 @@ pub fn resolve_with_access(
             // still applies after resolve (memory file names never match it)
             if Path::new(path).is_absolute()
                 && state
-                    .extra_rw_roots
+                    .all_rw_roots()
                     .iter()
                     .any(|root| path_is_under(&resolved, root))
             {
@@ -600,7 +600,7 @@ fn check_single_path_outside(
     // resolve-side exemption lets the call through without a grant
     if Path::new(path).is_absolute()
         && state
-            .extra_rw_roots
+            .all_rw_roots()
             .iter()
             .any(|root| path_is_under(&blocked, root))
     {
@@ -611,13 +611,28 @@ fn check_single_path_outside(
 
 /// Gate-side out-of-workspace write pre-check (no side effects: parents are
 /// never created, nothing is touched): Some((access, path)) when a Write/Edit/
-/// ApplyPatch targets outside the workspace and is not exempt (tmp / extra roots).
+/// ApplyPatch/Worktree(create) targets outside the workspace and is not exempt
+/// (tmp / extra roots).
 pub fn fs_outside_intent(
     state: &SessionToolState,
     cwd: &Path,
     tool: &str,
     arguments: &str,
 ) -> Option<(FsAccess, String)> {
+    if tool == WORKTREE_TOOL {
+        let parsed = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+        if parsed["action"].as_str() != Some("create") {
+            return None;
+        }
+        let repo_path = parsed["repo_path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let expanded = crate::bots::expand_user_path(repo_path);
+        let expanded_str = expanded.to_string_lossy().to_string();
+        return check_single_path_outside(state, cwd, &expanded_str)
+            .map(|outside| (FsAccess::Write, outside));
+    }
     let access = fs_intent_of_tool(tool)?;
     if tool == APPLY_PATCH_TOOL {
         for path in patch_target_paths(arguments) {

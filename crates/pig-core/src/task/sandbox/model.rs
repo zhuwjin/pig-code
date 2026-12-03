@@ -882,8 +882,8 @@ pub(crate) fn session_write_roots(cwd: &Path, state: &SessionToolState) -> Vec<P
         }
     }
     push_root(&mut roots, std::env::temp_dir());
-    for root in &state.extra_rw_roots {
-        push_root(&mut roots, root.clone());
+    for root in state.all_rw_roots() {
+        push_root(&mut roots, root);
     }
     roots
 }

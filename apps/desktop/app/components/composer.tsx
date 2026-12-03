@@ -213,6 +213,25 @@ function WorkspaceSelector(props: UiContext) {
             }}
           />
         </Popover>
+        <If when={!isGlobal() && !selectedRemoteId() && !!selected()}>
+          <Button
+            testID="hero-worktree-toggle"
+            accessibilityLabel={t("composer.worktree_toggle")}
+            class={props.store.heroWorktree()
+              ? "flex-row items-center gap-1.5 rounded-full border border-primary/40 bg-primary/15 px-3 py-1"
+              : "flex-row items-center gap-1.5 rounded-full bg-accent/50 px-3 py-1 hover:bg-accent"}
+            onPress={() => props.store.heroWorktree.update((v) => !v)}
+          >
+            <Icon
+              name="git-branch"
+              size={13}
+              color={token(props.store.heroWorktree() ? "primary" : "muted-foreground")}
+            />
+            <Text class={props.store.heroWorktree() ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+              {t("composer.worktree_toggle")}
+            </Text>
+          </Button>
+        </If>
       </If>
       <If when={pickerOpen()}>
         <DirectoryPicker

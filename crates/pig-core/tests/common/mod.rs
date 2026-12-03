@@ -195,6 +195,7 @@ pub async fn new_session(agent: &pig_core::AgentHandle, cwd: PathBuf) -> String 
             bot_id: None,
             global: false,
             remote_device_id: None,
+            worktree: false,
         })
         .await
         .unwrap();

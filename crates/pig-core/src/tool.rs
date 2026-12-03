@@ -201,6 +201,7 @@ mod edit;
 mod browser;
 mod exec_command;
 mod fetch;
+mod worktree;
 mod media;
 mod memory_tools;
 mod misc;
@@ -226,6 +227,7 @@ pub(crate) use tracker::*;
 
 pub(crate) use browser::browser_defaults_from_config;
 pub use browser::BROWSER_TOOL;
+pub use worktree::WORKTREE_TOOL;
 pub use danger::{DangerReason, is_dangerous_command};
 pub use edit::{EditMatchError, EditOutcome, compute_edit};
 pub use fetch::{check_fetch_url, extract_text, is_private_host, is_private_ip};
@@ -480,6 +482,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(TodoListTool),
         Box::new(FetchUrl),
         Box::new(browser::BrowserTool),
+        Box::new(worktree::WorktreeTool),
         Box::new(TaskList),
         Box::new(TaskOutput),
         Box::new(TaskWait),
@@ -768,6 +771,21 @@ pub fn summarize(call: &ToolCall) -> String {
                 other => other.to_string(),
             }
         }
+        WORKTREE_TOOL => {
+            let action = args["action"].as_str().unwrap_or("?");
+            match action {
+                "create" => format!(
+                    "create {}",
+                    args["task"]
+                        .as_str()
+                        .or_else(|| args["repo_path"].as_str())
+                        .unwrap_or("worktree")
+                ),
+                "discard" => format!("discard {}", args["id"].as_str().unwrap_or("?")),
+                "status" => format!("status {}", args["id"].as_str().unwrap_or("current")),
+                other => other.to_string(),
+            }
+        }
         "MemoryUpdate" => {
             let action = args["action"].as_str().unwrap_or("?");
             let topic = args["topic"].as_str().unwrap_or("MEMORY.md");
@@ -988,6 +1006,12 @@ pub fn approval_subject(call: &ToolCall) -> String {
         APPLY_PATCH_TOOL => patch_target_paths(&call.arguments).join(", "),
         BROWSER_TOOL => args["url"]
             .as_str()
+            .or_else(|| args["action"].as_str())
+            .unwrap_or("")
+            .to_string(),
+        WORKTREE_TOOL => args["repo_path"]
+            .as_str()
+            .or_else(|| args["id"].as_str())
             .or_else(|| args["action"].as_str())
             .unwrap_or("")
             .to_string(),

@@ -93,11 +93,14 @@ function ChangesContent(props: UiContext) {
   effect(() => {
     store.cwd();
     store.remoteDeviceId();
+    store.workMode();
     store.closeGitDiff();
     store.refreshGitStatus();
   });
   const status = () => store.gitStatus();
   const diff = () => store.gitDiff();
+  const hasWorktreeSurface = () =>
+    store.worktrees().length > 0 || store.worktreeNotice().length > 0 || store.worktreeError().length > 0;
   return (
     <View class="min-h-0 flex-1">
       <View class="h-9 shrink-0 flex-row items-center gap-2 border-b border-border px-3">
@@ -130,20 +133,87 @@ function ChangesContent(props: UiContext) {
           </View>
         )}
       </If>
-      <If when={!diff() && !status()}>
+      <If when={!diff() && !status() && !hasWorktreeSurface()}>
         <View class="flex-1 items-center justify-center"><Text class="text-sm text-muted-foreground">{t("right_panel.reading_changes")}</Text></View>
       </If>
-      <If when={!diff() && status()?.is_git === false}>
+      <If when={!diff() && status()?.is_git === false && !hasWorktreeSurface()}>
         <View class="flex-1 items-center justify-center px-6">
           <Text class="text-center text-sm text-muted-foreground">{t("right_panel.not_git")}</Text>
         </View>
       </If>
-      <If when={!diff() && status()?.is_git}>
+      <If when={!diff() && (status()?.is_git || hasWorktreeSurface())}>
         <Scroll class="flex-1" contentClass="p-2">
-          <ChangeSection {...props} title={t("right_panel.unstaged")} changes={status()!.unstaged} staged={false} />
-          <ChangeSection {...props} title={t("right_panel.staged")} changes={status()!.staged} staged />
-          <If when={status()!.unstaged.length + status()!.staged.length === 0}>
-            <Text class="px-3 py-8 text-center text-sm text-muted-foreground">{t("right_panel.no_changes")}</Text>
+          <If when={store.worktreeNotice().length > 0}>
+            <View testID="worktree-notice" class="mb-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+              <Text class="text-xs text-foreground">{store.worktreeNotice()}</Text>
+            </View>
+          </If>
+          <If when={store.worktreeError().length > 0}>
+            <View testID="worktree-error" class="mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
+              <Text class="text-xs text-destructive">{store.worktreeError()}</Text>
+            </View>
+          </If>
+          <If when={store.worktrees().length > 0}>
+            <View testID="worktree-list" class="mb-2 gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="git-branch" size={13} color={token("primary")} />
+                <Text class="text-xs font-semibold text-foreground">{t("right_panel.worktree.title")}</Text>
+              </View>
+              <Each of={store.worktrees()} key={(entry) => entry.worktree.id}>
+                {(entry) => {
+                  const wt = () => entry().worktree;
+                  const busy = () => store.worktreeBusy() === wt().id;
+                  return (
+                    <View
+                      testID={`worktree-card-${wt().id}`}
+                      class="gap-1.5 rounded-lg border border-border bg-background p-2.5"
+                    >
+                      <View class="flex-row items-center gap-1.5">
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs font-medium text-foreground">
+                          {wt().branch}
+                        </Text>
+                        <Text class="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          ← {wt().base_branch}
+                        </Text>
+                      </View>
+                      <Text class="text-[11px] text-muted-foreground">
+                        {t("right_panel.worktree.stats", {
+                          commits: entry().commits_ahead,
+                          dirty: entry().dirty_files,
+                        })}
+                      </Text>
+                      <View class="flex-row items-center gap-1.5 pt-0.5">
+                        <Button
+                          testID={`worktree-merge-${wt().id}`}
+                          disabled={busy() || !entry().exists}
+                          class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
+                          onPress={() => void store.mergeWorktree(wt().id)}
+                        >
+                          <Text class="text-xs font-medium text-primary-foreground">
+                            {t("right_panel.worktree.merge")}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID={`worktree-discard-${wt().id}`}
+                          disabled={busy()}
+                          class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+                          onPress={() => void store.discardWorktree(wt().id)}
+                        >
+                          <Text class="text-xs text-muted-foreground">{t("right_panel.worktree.discard")}</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+          <If when={status()?.is_git}>
+            <ChangeSection {...props} title={t("right_panel.unstaged")} changes={status()!.unstaged} staged={false} />
+            <ChangeSection {...props} title={t("right_panel.staged")} changes={status()!.staged} staged />
+            <If when={status()!.unstaged.length + status()!.staged.length === 0}>
+              <Text class="px-3 py-8 text-center text-sm text-muted-foreground">{t("right_panel.no_changes")}</Text>
+            </If>
           </If>
         </Scroll>
       </If>

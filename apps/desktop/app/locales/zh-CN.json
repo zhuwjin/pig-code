@@ -666,6 +666,7 @@
     "todo": "待办事项",
     "fetch_url": "读取网页",
     "browser": "浏览器",
+    "worktree": "隔离工作树",
     "wait_for": "等待",
     "wait_any": "任意任务",
     "background_task": "后台任务",
@@ -756,6 +757,7 @@
     "open_remote_folder": "在 {device} 上打开文件夹",
     "no_workspace": "不在工作区中工作",
     "global_session": "全局模式（无工作区）",
+    "worktree_toggle": "隔离 Worktree",
     "no_matching_workspaces": "没有匹配的工作区",
     "clear_workspace": "清除工作区",
     "remove_attachment": "移除 {path}",
@@ -945,6 +947,14 @@
       "binary": "二进制文件无法显示文本 diff",
       "too_large": "文件过大，无法显示 diff",
       "truncated": "diff 已截断"
+    },
+    "worktree": {
+      "title": "托管 Worktree",
+      "stats": "领先 {commits} 个提交 · {dirty} 处未提交改动",
+      "merge": "合并回主分支",
+      "discard": "丢弃",
+      "merged": "已将 {branch} 合并到 {target}。",
+      "discarded": "已清理该 Worktree。"
     },
     "reading_changes": "正在读取变更…",
     "not_git": "当前目录不是 Git 仓库",

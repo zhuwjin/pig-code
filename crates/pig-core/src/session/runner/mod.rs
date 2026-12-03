@@ -231,6 +231,7 @@ impl Manager {
                 bot_id,
                 global,
                 remote_device_id,
+                worktree,
             } => self.new_session(
                 event_tx,
                 cwd,
@@ -242,6 +243,7 @@ impl Manager {
                 bot_id,
                 global,
                 remote_device_id,
+                worktree,
             ),
             Op::ListBots => self.list_bots(event_tx),
             Op::UpsertBot { bot } => self.upsert_bot(event_tx, bot),

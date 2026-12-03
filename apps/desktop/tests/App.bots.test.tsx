@@ -178,12 +178,23 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
 test("configures bot default workspace and mounted folders in Bot Inspector", async () => {
   const app = await openApp();
   await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  // Project mode: selecting a local workspace exposes the isolated Worktree toggle.
+  await app.waitFor("id:hero-cwd", { timeout: 10000 });
+  expect(app.count("id:hero-worktree-toggle")).toBe(0);
+  await app.press("id:hero-cwd");
+  await app.waitFor("id:hero-cwd-command >> text:workspace", { timeout: 10000 });
+  await app.press("id:hero-cwd-command >> text:workspace");
+  await app.waitFor("id:hero-worktree-toggle", { timeout: 10000 });
+  await app.press("id:hero-worktree-toggle");
+
+  // Bot mode: both workspace selector and project worktree toggle stay hidden.
   await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
   expect(app.shows("id:hero-active-bot")).toBe(true);
   expect(app.count("id:hero-cwd")).toBe(0);
+  expect(app.count("id:hero-worktree-toggle")).toBe(0);
   await app.press("id:title-bot-inspector");
   await app.waitFor("id:inspector-bot-workspace-section", { timeout: 10000 });
   expect(app.texts()).toContain("工作区与挂载目录");

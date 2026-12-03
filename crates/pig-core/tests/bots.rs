@@ -26,6 +26,7 @@ async fn create_bot_session(
             bot_id: bot_id.map(str::to_string),
             global,
             remote_device_id: None,
+            worktree: false,
         })
         .await
         .expect("send NewSession");

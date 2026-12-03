@@ -20,6 +20,7 @@ impl Manager {
         bot_id: Option<String>,
         global: bool,
         remote_device_id: Option<String>,
+        worktree: bool,
     ) {
         let config_path = self.config_path.clone();
         let sessions_dir = self.sessions_dir.clone();
@@ -83,6 +84,34 @@ impl Manager {
         };
         *id_counter += 1;
         let id = format!("s{}-{}", now_secs(), id_counter);
+        let cwd = if worktree && !global && remote_device_id.is_none() && !cwd.as_os_str().is_empty() {
+            match crate::worktree::create_worktree(
+                &data_dir,
+                &cwd,
+                Some(&id),
+                None,
+                Some(&id),
+                resolved_bot_id.as_deref(),
+            ) {
+                Ok(wt) => {
+                    let _ = store.lock().expect("store lock").insert_worktree(&wt);
+                    wt.worktree_path
+                }
+                Err(detail) => {
+                    emit(
+                        &event_tx,
+                        Event::Error {
+                            session_id: None,
+                            error: CoreError::Internal { detail },
+                            fatal: false,
+                        },
+                    );
+                    return;
+                }
+            }
+        } else {
+            cwd
+        };
         // New-session defaults = the workspace's most recently active session; fields passed explicitly by the UI or the Bot take priority over the seed
         let seed = if global {
             None

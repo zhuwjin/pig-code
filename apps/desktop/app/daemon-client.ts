@@ -1090,6 +1090,34 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("assignment.events", { assignment_id: assignmentId });
   }
 
+  worktreeList(repoRoot?: string | null): Promise<unknown[]> {
+    return this.rpc<unknown[]>("worktree.list", {
+      ...(repoRoot ? { repo_root: repoRoot } : {}),
+    });
+  }
+
+  worktreeCreate(params: {
+    repo_path: string;
+    task?: string;
+    base_ref?: string;
+    session_id?: string;
+    bot_id?: string;
+  }): Promise<unknown> {
+    return this.rpc<unknown>("worktree.create", params);
+  }
+
+  worktreeMerge(id: string, commitMessage?: string, cleanup = true): Promise<unknown> {
+    return this.rpc<unknown>("worktree.merge", {
+      id,
+      ...(commitMessage ? { commit_message: commitMessage } : {}),
+      cleanup,
+    });
+  }
+
+  worktreeDiscard(id: string, deleteBranch = true): Promise<boolean> {
+    return this.rpc<boolean>("worktree.discard", { id, delete_branch: deleteBranch });
+  }
+
   send(opJson: string): void {
     const op = JSON.parse(opJson) as Record<string, unknown>;
     if (op && typeof op === "object" && "OpenSession" in op) {

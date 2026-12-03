@@ -348,6 +348,7 @@ impl Tui {
                 bot_id: None,
                 global: false,
                 remote_device_id: None,
+                worktree: false,
             });
         }
         if let Some(session_id) = input.strip_prefix("/open ") {
@@ -741,6 +742,7 @@ async fn main() {
                 bot_id: None,
                 global: false,
                 remote_device_id: None,
+                worktree: false,
             })?;
         } else if let Some(session_id) = &options.session_id {
             client.send_op(Op::OpenSession {
