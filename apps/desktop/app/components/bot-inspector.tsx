@@ -56,6 +56,8 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   const providerId = signal<string | null>(null);
   const modelId = signal<string | null>(null);
   const reasoningLevel = signal<string | null>(null);
+  const allowedFolders = signal<string[]>([]);
+  const newFolder = signal("");
   const modelMenuOpen = signal(false);
   const reasoningMenuOpen = signal(false);
   const profileNotice = signal("");
@@ -84,6 +86,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     providerId.set(current.provider_id ?? null);
     modelId.set(current.model_id ?? null);
     reasoningLevel.set(current.reasoning_level ?? null);
+    allowedFolders.set([...(current.allowed_folders ?? [])]);
   });
 
   effect(() => {
@@ -164,10 +167,26 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
       provider_id: providerId(),
       model_id: modelId(),
       reasoning_level: reasoningLevel(),
+      allowed_folders: allowedFolders(),
       updated_at_ms: Date.now(),
     };
     store.upsertBot(updated);
     profileNotice.set(t("bot.inspector.saved"));
+  };
+
+  const addAllowedFolder = () => {
+    const trimmed = newFolder().trim();
+    if (!trimmed) return;
+    if (!allowedFolders().includes(trimmed)) {
+      allowedFolders.update((list) => [...list, trimmed]);
+    }
+    newFolder.set("");
+    if (profileNotice()) profileNotice.set("");
+  };
+
+  const removeAllowedFolder = (folder: string) => {
+    allowedFolders.update((list) => list.filter((item) => item !== folder));
+    if (profileNotice()) profileNotice.set("");
   };
 
   const rollbackPrompt = () => {
@@ -460,6 +479,56 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 </Each>
               </Menu>
             </View>
+            <If when={bot()!.capabilities.workspace_tools}>
+              <View testID="inspector-bot-workspace-section" class="gap-2.5 rounded-lg border border-border p-3">
+                <View class="gap-0.5">
+                  <Text class="text-xs font-semibold text-foreground">{t("bot.inspector.workspace.title")}</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t("bot.inspector.workspace.description")}</Text>
+                </View>
+                <View class="gap-1.5">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("bot.inspector.workspace.mounted_label")}</Text>
+                  <If when={allowedFolders().length > 0}>
+                    <View class="gap-1">
+                      <Each of={allowedFolders()} key={(folder) => folder}>
+                        {(folder, index) => (
+                          <View class="flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-muted/40 px-2 py-1">
+                            <Icon name="folder-closed" size={12} color={token("muted-foreground")} />
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                              {folder()}
+                            </Text>
+                            <Button
+                              testID={`inspector-bot-folder-remove-${index()}`}
+                              accessibilityLabel={t("bot.inspector.workspace.remove_folder")}
+                              class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                              onPress={() => removeAllowedFolder(folder())}
+                            >
+                              <Icon name="x" size={11} color={token("muted-foreground")} />
+                            </Button>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                  <View class="flex-row items-center gap-1.5">
+                    <Input
+                      testID="inspector-bot-folder-input"
+                      value={newFolder()}
+                      placeholder={t("bot.inspector.workspace.mounted_placeholder")}
+                      onChange={({ value }) => newFolder.set(value)}
+                      onSubmit={addAllowedFolder}
+                      class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                    />
+                    <Button
+                      testID="inspector-bot-folder-add"
+                      class="shrink-0 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
+                      onPress={addAllowedFolder}
+                    >
+                      <Text class="text-xs font-medium text-foreground">{t("bot.inspector.workspace.add_folder")}</Text>
+                    </Button>
+                  </View>
+                </View>
+              </View>
+            </If>
             <View class="flex-row items-center gap-2 pt-1">
               <Button
                 testID="inspector-bot-save"

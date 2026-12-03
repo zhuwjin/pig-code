@@ -29,85 +29,9 @@ pub use search::{
 pub use tasks::BackgroundTask;
 
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
-/// Bump this and append a transactional step to `MIGRATIONS` whenever tables
-/// or columns evolve.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
-type MigrationFn = fn(&rusqlite::Transaction<'_>) -> Result<(), String>;
-
-const MIGRATIONS: &[(u32, MigrationFn)] = &[
-    (1, migrate_v1_baseline),
-    (2, migrate_v2_session_search),
-    (3, migrate_v3_bots),
-    (4, migrate_v4_routines),
-    (5, migrate_v5_team_and_assignments),
-    (6, migrate_v6_remote_devices),
-];
-
-fn migrate_v1_baseline(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    tx.execute_batch(BASELINE_SCHEMA)
-        .map_err(|e| format!("store.sqlite v1 baseline schema failed: {e}"))?;
-    runtime::create_schema(tx)?;
-    Ok(())
-}
-
-fn migrate_v2_session_search(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    search::create_schema(tx)
-}
-
-fn migrate_v3_bots(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    bots::create_schema(tx)
-}
-
-fn migrate_v4_routines(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    routines::create_schema(tx)
-}
-
-fn migrate_v5_team_and_assignments(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    team::create_schema(tx)
-}
-
-fn migrate_v6_remote_devices(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    let has_session_remote: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'remote_device_id')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("store.sqlite v6 inspect sessions failed: {e}"))?;
-    if !has_session_remote {
-        tx.execute("ALTER TABLE sessions ADD COLUMN remote_device_id TEXT", [])
-            .map_err(|e| format!("store.sqlite v6 alter sessions failed: {e}"))?;
-    }
-
-    let has_workspace_remote: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workspaces') WHERE name = 'remote_device_id')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("store.sqlite v6 inspect workspaces failed: {e}"))?;
-    if !has_workspace_remote {
-        tx.execute_batch(
-            "CREATE TABLE workspaces_v6 (
-                path TEXT NOT NULL,
-                remote_device_id TEXT NOT NULL DEFAULT '',
-                added_at INTEGER NOT NULL,
-                alias TEXT,
-                hidden INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (path, remote_device_id)
-            );
-            INSERT INTO workspaces_v6 (path, remote_device_id, added_at, alias, hidden)
-                SELECT path, '', added_at, alias, hidden FROM workspaces;
-            DROP TABLE workspaces;
-            ALTER TABLE workspaces_v6 RENAME TO workspaces;",
-        )
-        .map_err(|e| format!("store.sqlite v6 migrate workspaces failed: {e}"))?;
-    }
-    Ok(())
-}
-
-fn apply_migrations(conn: &mut Connection) -> Result<(), String> {
+fn init_schema(conn: &mut Connection) -> Result<(), String> {
     let current: u32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|e| format!("store.sqlite read user_version failed: {e}"))?;
@@ -116,19 +40,26 @@ fn apply_migrations(conn: &mut Connection) -> Result<(), String> {
             "store.sqlite schema version {current} is newer than supported version {CURRENT_SCHEMA_VERSION}"
         ));
     }
-    for &(target_version, migrate) in MIGRATIONS {
-        if current >= target_version {
-            continue;
-        }
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| format!("store.sqlite begin migration v{target_version} failed: {e}"))?;
-        migrate(&tx)?;
-        tx.pragma_update(None, "user_version", target_version)
-            .map_err(|e| format!("store.sqlite set user_version={target_version} failed: {e}"))?;
-        tx.commit()
-            .map_err(|e| format!("store.sqlite commit migration v{target_version} failed: {e}"))?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("store.sqlite begin schema init failed: {e}"))?;
+    if current < CURRENT_SCHEMA_VERSION {
+        tx.execute_batch(BASELINE_SCHEMA)
+            .map_err(|e| format!("store.sqlite baseline schema failed: {e}"))?;
+        runtime::create_schema(&tx)?;
+        search::create_schema(&tx)?;
+        bots::create_schema(&tx)?;
+        routines::create_schema(&tx)?;
+        team::create_schema(&tx)?;
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+            .map_err(|e| {
+                format!("store.sqlite set user_version={CURRENT_SCHEMA_VERSION} failed: {e}")
+            })?;
+    } else {
+        bots::seed_builtin_bots(&tx)?;
     }
+    tx.commit()
+        .map_err(|e| format!("store.sqlite commit schema init failed: {e}"))?;
     Ok(())
 }
 
@@ -146,13 +77,18 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 reasoning_level TEXT,
                 plan_enabled INTEGER NOT NULL DEFAULT 0,
                 -- Canonical PermissionSettings JSON (sandbox/approval/reviewer)
-                permissions TEXT NOT NULL
+                permissions TEXT NOT NULL,
+                bot_id TEXT,
+                global INTEGER NOT NULL DEFAULT 0,
+                remote_device_id TEXT
             );
             CREATE TABLE IF NOT EXISTS workspaces (
-                path TEXT PRIMARY KEY,
+                path TEXT NOT NULL,
+                remote_device_id TEXT NOT NULL DEFAULT '',
                 added_at INTEGER NOT NULL,
                 alias TEXT,
-                hidden INTEGER NOT NULL DEFAULT 0
+                hidden INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (path, remote_device_id)
             );
             CREATE TABLE IF NOT EXISTS api_usage (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -317,22 +253,7 @@ impl Store {
         conn.pragma_update(None, "busy_timeout", 5000u64)
             .and_then(|_| conn.pragma_update(None, "journal_mode", "WAL"))
             .map_err(|e| (format!("store.sqlite pragma failed: {e}"), is_sqlite_busy(&e)))?;
-        apply_migrations(&mut conn).map_err(|e| {
-            let busy = e.contains("database is locked") || e.contains("database is busy");
-            (e, busy)
-        })?;
-        // Self-heal any missing baseline tables/indexes after migrations succeed.
-        conn.execute_batch(BASELINE_SCHEMA).map_err(|e| {
-            (
-                format!("store.sqlite ensure baseline schema failed: {e}"),
-                is_sqlite_busy(&e),
-            )
-        })?;
-        runtime::create_schema(&conn).map_err(|e| {
-            let busy = e.contains("database is locked") || e.contains("database is busy");
-            (e, busy)
-        })?;
-        bots::create_schema(&conn).map_err(|e| {
+        init_schema(&mut conn).map_err(|e| {
             let busy = e.contains("database is locked") || e.contains("database is busy");
             (e, busy)
         })?;

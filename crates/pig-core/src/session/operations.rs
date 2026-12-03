@@ -10,7 +10,7 @@ impl Session {
     }
 
     fn tool_allowed_by_bot(&self, tool_name: &str) -> bool {
-        let has_memory_roots = !self.state.extra_rw_roots.is_empty();
+        let has_memory_roots = !self.state.memory_rw_roots.is_empty();
         let is_mcp = tool_name.starts_with("mcp__");
         let caps = self.bot_capabilities();
         crate::bots::check_tool_capability(

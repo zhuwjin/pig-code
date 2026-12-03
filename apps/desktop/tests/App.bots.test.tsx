@@ -174,3 +174,28 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.waitFor("id:team-workspace", { state: "gone", timeout: 10000 });
   await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
 });
+
+test("configures bot default workspace and mounted folders in Bot Inspector", async () => {
+  const app = await openApp();
+  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
+  await app.press("id:title-bot-inspector");
+  await app.waitFor("id:inspector-bot-workspace-section", { timeout: 10000 });
+  expect(app.texts()).toContain("工作区与挂载目录");
+
+  await app.type("id:inspector-bot-folder-input", "~/Projects/shared-docs");
+  await app.press("id:inspector-bot-folder-add");
+  await app.waitFor("id:inspector-bot-folder-remove-0", { timeout: 10000 });
+  expect(app.texts()).toContain("~/Projects/shared-docs");
+
+  await app.press("id:inspector-bot-save");
+  await app.waitFor("id:inspector-bot-notice", { timeout: 10000 });
+
+  await app.press("id:inspector-bot-folder-remove-0");
+  await app.waitFor("id:inspector-bot-folder-remove-0", { state: "gone", timeout: 10000 });
+  await app.press("id:inspector-bot-save");
+  await app.waitFor("id:inspector-bot-notice", { timeout: 10000 });
+});

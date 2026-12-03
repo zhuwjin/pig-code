@@ -57,7 +57,7 @@ function WorkspaceSelector(props: UiContext) {
       }
     }
     for (const session of props.store.sessions()) {
-      if (!session.global && session.cwd) {
+      if (!session.global && !session.bot_id && session.cwd) {
         push(session.cwd, session.remote_device_id ?? null);
       }
     }

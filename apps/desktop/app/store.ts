@@ -454,8 +454,10 @@ export class AgentStore {
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
+    const bot = this.botById(botId);
+    const wantsGlobal = !(bot?.capabilities.workspace_tools ?? false);
     this.heroCwd.set(null);
-    this.heroGlobal.set(true);
+    this.heroGlobal.set(wantsGlobal);
     this.heroModelDirty = false;
     this.applyBotHeroDefaults(botId);
     this.globalError.set("");
@@ -470,7 +472,7 @@ export class AgentStore {
     if (this.pendingBotMainSession === botId) return;
     const configuration = this.configuration();
     this.current.set(null);
-    this.currentTitle.set(this.botById(botId)?.name ?? t("store.new_task"));
+    this.currentTitle.set(bot?.name ?? t("store.new_task"));
     this.currentModel.set("");
     this.pendingBotMainSession = botId;
     if (!this.command({
@@ -482,7 +484,7 @@ export class AgentStore {
         permissions: configuration.permissions,
         plan_enabled: configuration.planEnabled,
         bot_id: botId,
-        global: true,
+        global: wantsGlobal,
       },
     })) {
       this.pendingBotMainSession = null;
@@ -496,8 +498,9 @@ export class AgentStore {
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
+    const wantsGlobal = !(this.botById(botId)?.capabilities.workspace_tools ?? false);
     this.heroCwd.set(null);
-    this.heroGlobal.set(true);
+    this.heroGlobal.set(wantsGlobal);
     this.heroModelDirty = false;
     this.applyBotHeroDefaults(botId);
     this.globalError.set("");
@@ -514,7 +517,7 @@ export class AgentStore {
         permissions: configuration.permissions,
         plan_enabled: configuration.planEnabled,
         bot_id: botId,
-        global: true,
+        global: wantsGlobal,
       },
     });
   }

@@ -32,17 +32,40 @@ impl Manager {
         let config = &mut self.config;
         let sessions = &mut self.sessions;
         let id_counter = &mut self.id_counter;
-        let remote_device_id = if global {
-            None
+        let bot = bot_id
+            .as_deref()
+            .and_then(|id| store.lock().expect("store lock").get_bot(id));
+        let resolved_bot_id = bot.as_ref().map(|b| b.bot_id.clone());
+        let (global, cwd, remote_device_id) = if (global || cwd.as_os_str().is_empty())
+            && remote_device_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            && bot
+                .as_ref()
+                .is_some_and(|b| b.capabilities.workspace_tools)
+        {
+            let b = bot.as_ref().expect("bot checked above");
+            (
+                false,
+                crate::bots::resolve_bot_default_cwd(&data_dir, b),
+                None,
+            )
         } else {
-            remote_device_id
-                .map(|id| id.trim().to_string())
-                .filter(|id| !id.is_empty())
-        };
-        let cwd = if global {
-            PathBuf::new()
-        } else {
-            pig_utils::paths::normalize_workspace_path_for(&cwd, remote_device_id.as_deref())
+            let remote_device_id = if global {
+                None
+            } else {
+                remote_device_id
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty())
+            };
+            let cwd = if global {
+                PathBuf::new()
+            } else {
+                pig_utils::paths::normalize_workspace_path_for(&cwd, remote_device_id.as_deref())
+            };
+            (global, cwd, remote_device_id)
         };
         let env = match env_resolver.resolve(remote_device_id.as_deref()) {
             Ok(env) => env,
@@ -58,10 +81,6 @@ impl Manager {
                 return;
             }
         };
-        let bot = bot_id
-            .as_deref()
-            .and_then(|id| store.lock().expect("store lock").get_bot(id));
-        let resolved_bot_id = bot.as_ref().map(|b| b.bot_id.clone());
         *id_counter += 1;
         let id = format!("s{}-{}", now_secs(), id_counter);
         // New-session defaults = the workspace's most recently active session; fields passed explicitly by the UI or the Bot take priority over the seed
@@ -736,12 +755,22 @@ impl Manager {
         match result {
             Ok(saved) => {
                 crate::memory::ensure_bot_initialized(&self.data_dir, &saved.bot_id);
-                // Refresh live sessions bound to this bot so capability/persona edits take effect cleanly.
+                if saved.capabilities.workspace_tools {
+                    crate::bots::ensure_bot_workspaces(&self.data_dir, &saved.bot_id);
+                }
+                // Refresh live sessions bound to this bot so capability/persona/workspace edits take effect cleanly.
                 for entry in self.sessions.values_mut() {
                     if let Some(session) = entry.session.as_mut()
                         && session.bot_id() == Some(saved.bot_id.as_str())
                     {
                         session.bot = Some(saved.clone());
+                        let bot_rw_roots = if !session.global && session.state.env.is_local() {
+                            crate::bots::bot_extra_rw_roots(&self.data_dir, &saved)
+                        } else {
+                            Vec::new()
+                        };
+                        let mem_roots = session.state.memory_rw_roots.clone();
+                        session.state.set_rw_roots(mem_roots, bot_rw_roots);
                         session.prompt_text = None;
                     }
                 }
@@ -814,13 +843,29 @@ impl Manager {
         let normalized = cwd.map(|path| {
             pig_utils::paths::normalize_workspace_path_for(&path, remote_device_id.as_deref())
         });
+        let fallback_bot_cwd = if normalized.is_none() {
+            let store = self.store.lock().expect("store lock");
+            store
+                .get_session(&session_id)
+                .and_then(|meta| meta.bot_id)
+                .and_then(|bot_id| store.get_bot(&bot_id))
+                .filter(|bot| bot.capabilities.workspace_tools)
+                .map(|bot| crate::bots::resolve_bot_default_cwd(&self.data_dir, &bot))
+        } else {
+            None
+        };
+        let effective_bound = normalized.clone().or(fallback_bot_cwd);
         let updated = {
             let store = self.store.lock().expect("store lock");
             store.update_session(&session_id, |meta| {
-                if let Some(path) = &normalized {
+                if let Some(path) = &effective_bound {
                     meta.cwd = path.clone();
                     meta.global = false;
-                    meta.remote_device_id = remote_device_id.clone();
+                    meta.remote_device_id = if normalized.is_some() {
+                        remote_device_id.clone()
+                    } else {
+                        None
+                    };
                 } else {
                     meta.cwd = PathBuf::new();
                     meta.global = true;
@@ -862,7 +907,7 @@ impl Manager {
             entry.runtime = session_runtime.clone();
             entry.mcp_status = None;
             if let Some(session) = entry.session.as_mut() {
-                session.rebind_workspace(normalized.clone(), session_runtime, env);
+                session.rebind_workspace(effective_bound.clone(), session_runtime, env);
             }
         }
         let (model, provider_name) = self

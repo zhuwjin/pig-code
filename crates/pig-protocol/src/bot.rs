@@ -99,6 +99,10 @@ pub struct BotProfile {
     pub model_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_level: Option<String>,
+    /// Additional external directories mounted for this Bot to read and write
+    /// without outside-workspace confirmation prompts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_folders: Vec<String>,
     #[serde(default)]
     pub capabilities: BotCapabilities,
     #[serde(default)]
@@ -194,6 +198,7 @@ mod tests {
             provider_id: Some("openai".into()),
             model_id: Some("gpt-5".into()),
             reasoning_level: Some("high".into()),
+            allowed_folders: vec!["/work/design-tokens".into()],
             capabilities: BotCapabilities::coding(),
             builtin: false,
             created_at_ms: 1000,

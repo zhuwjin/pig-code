@@ -208,6 +208,7 @@ export function BotSettings(props: UiContext) {
       provider_id: existing?.provider_id ?? null,
       model_id: existing?.model_id ?? null,
       reasoning_level: existing?.reasoning_level ?? null,
+      allowed_folders: existing?.allowed_folders ?? [],
       capabilities: capabilities(),
       builtin: editingBuiltin(),
       created_at_ms: existing?.created_at_ms ?? now,

@@ -1100,6 +1100,14 @@
       "rollback": "回退上一版",
       "saved": "已保存",
       "rolled_back": "已回退上一版人设指令",
+      "workspace": {
+        "title": "工作区与挂载目录",
+        "description": "固定使用 Bot 专属私有工作区和团队共享 shared/ 目录；挂载常用外部目录后可免弹窗直接读写。",
+        "mounted_label": "已挂载外部目录",
+        "mounted_placeholder": "输入外部目录路径（如 ~/Projects/docs）",
+        "add_folder": "挂载",
+        "remove_folder": "移除挂载目录"
+      },
       "memory": {
         "budget": "索引：{lines}/{maxLines} 行 · {size}/{maxSize}",
         "over_budget": "已超预算",

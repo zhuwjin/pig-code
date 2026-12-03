@@ -15,6 +15,7 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
             provider_id TEXT,
             model_id TEXT,
             reasoning_level TEXT,
+            allowed_folders_json TEXT NOT NULL DEFAULT '[]',
             capabilities_json TEXT NOT NULL,
             builtin INTEGER NOT NULL DEFAULT 0,
             created_at_ms INTEGER NOT NULL,
@@ -29,29 +30,7 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|error| format!("store.sqlite bots schema failed: {error}"))?;
 
-    ensure_session_column(conn, "bot_id", "TEXT")?;
-    ensure_session_column(conn, "global", "INTEGER NOT NULL DEFAULT 0")?;
     seed_builtin_bots(conn)?;
-    Ok(())
-}
-
-fn ensure_session_column(conn: &Connection, column: &str, definition: &str) -> Result<(), String> {
-    let mut stmt = conn
-        .prepare("PRAGMA table_info(sessions)")
-        .map_err(|error| format!("store.sqlite pragma table_info(sessions) failed: {error}"))?;
-    let existing: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|error| format!("store.sqlite query table_info(sessions) failed: {error}"))?
-        .filter_map(Result::ok)
-        .collect();
-    if existing.iter().any(|name| name == column) {
-        return Ok(());
-    }
-    conn.execute(
-        &format!("ALTER TABLE sessions ADD COLUMN {column} {definition}"),
-        [],
-    )
-    .map_err(|error| format!("store.sqlite add sessions.{column} failed: {error}"))?;
     Ok(())
 }
 
@@ -112,6 +91,8 @@ pub(super) fn seed_builtin_bots(conn: &Connection) -> Result<(), String> {
 fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfile> {
     let caps_raw: String = row.get(8)?;
     let capabilities: BotCapabilities = serde_json::from_str(&caps_raw).unwrap_or_default();
+    let allowed_folders_raw: String = row.get(12)?;
+    let allowed_folders: Vec<String> = serde_json::from_str(&allowed_folders_raw).unwrap_or_default();
     Ok(BotProfile {
         bot_id: row.get(0)?,
         name: row.get(1)?,
@@ -121,6 +102,7 @@ fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfile> {
         provider_id: row.get(5)?,
         model_id: row.get(6)?,
         reasoning_level: row.get(7)?,
+        allowed_folders,
         capabilities,
         builtin: row.get::<_, i64>(9)? != 0,
         created_at_ms: row.get::<_, i64>(10)?.max(0) as u64,
@@ -128,7 +110,7 @@ fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfile> {
     })
 }
 
-const BOT_COLUMNS: &str = "bot_id, name, avatar, description, system_prompt, provider_id, model_id, reasoning_level, capabilities_json, builtin, created_at_ms, updated_at_ms";
+const BOT_COLUMNS: &str = "bot_id, name, avatar, description, system_prompt, provider_id, model_id, reasoning_level, capabilities_json, builtin, created_at_ms, updated_at_ms, allowed_folders_json";
 
 impl Store {
     pub fn list_bots(&self) -> Vec<BotProfile> {
@@ -168,14 +150,17 @@ impl Store {
         normalized.updated_at_ms = crate::bots::now_ms().max(normalized.updated_at_ms);
         let capabilities_json =
             serde_json::to_string(&normalized.capabilities).map_err(|error| error.to_string())?;
+        let allowed_folders_json =
+            serde_json::to_string(&normalized.allowed_folders).map_err(|error| error.to_string())?;
         self.conn
             .execute(
                 r#"
                 INSERT INTO bots (
                     bot_id, name, avatar, description, system_prompt,
                     provider_id, model_id, reasoning_level,
-                    capabilities_json, builtin, created_at_ms, updated_at_ms
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    capabilities_json, builtin, created_at_ms, updated_at_ms,
+                    allowed_folders_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                 ON CONFLICT(bot_id) DO UPDATE SET
                     name = excluded.name,
                     avatar = excluded.avatar,
@@ -187,7 +172,8 @@ impl Store {
                     capabilities_json = excluded.capabilities_json,
                     builtin = excluded.builtin,
                     created_at_ms = excluded.created_at_ms,
-                    updated_at_ms = excluded.updated_at_ms
+                    updated_at_ms = excluded.updated_at_ms,
+                    allowed_folders_json = excluded.allowed_folders_json
                 "#,
                 params![
                     normalized.bot_id,
@@ -202,6 +188,7 @@ impl Store {
                     if normalized.builtin { 1_i64 } else { 0_i64 },
                     normalized.created_at_ms as i64,
                     normalized.updated_at_ms as i64,
+                    allowed_folders_json,
                 ],
             )
             .map_err(|error| error.to_string())?;

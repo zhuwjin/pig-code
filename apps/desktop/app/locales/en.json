@@ -1100,6 +1100,14 @@
       "rollback": "Rollback",
       "saved": "Saved",
       "rolled_back": "Restored previous instructions",
+      "workspace": {
+        "title": "Workspace & mounted folders",
+        "description": "Always uses an isolated private workspace plus the team shared/ folder. Mount extra folders for approval-free access.",
+        "mounted_label": "Mounted external folders",
+        "mounted_placeholder": "Add folder path (e.g. ~/Projects/docs)",
+        "add_folder": "Mount",
+        "remove_folder": "Remove mounted folder"
+      },
       "memory": {
         "budget": "Index: {lines}/{maxLines} lines · {size}/{maxSize}",
         "over_budget": "Over budget",

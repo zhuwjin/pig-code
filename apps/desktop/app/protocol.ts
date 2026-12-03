@@ -19,6 +19,7 @@ export interface BotProfile {
   provider_id?: string | null;
   model_id?: string | null;
   reasoning_level?: string | null;
+  allowed_folders?: string[];
   capabilities: BotCapabilities;
   builtin: boolean;
   created_at_ms: number;

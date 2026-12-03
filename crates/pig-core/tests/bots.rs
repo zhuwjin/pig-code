@@ -86,6 +86,7 @@ fn bot_crud_builtins_and_sqlite_persistence() {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::coding(),
             builtin: false,
             created_at_ms: 1000,
@@ -154,6 +155,7 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
         provider_id: None,
         model_id: None,
         reasoning_level: None,
+        allowed_folders: Vec::new(),
         capabilities: BotCapabilities::coding(),
         builtin: false,
         created_at_ms: 1000,
@@ -304,6 +306,7 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         provider_id: None,
         model_id: None,
         reasoning_level: None,
+        allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
             workspace_tools: false,
             control_plane: false,
@@ -432,6 +435,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
         provider_id: None,
         model_id: None,
         reasoning_level: None,
+        allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
             workspace_tools: false,
             control_plane: false,
@@ -779,5 +783,98 @@ async fn clear_context_resets_model_history_keeps_memory_and_persists_divider_ac
     );
 
     agent2.shutdown();
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[tokio::test]
+async fn workspace_capable_bot_gets_private_shared_and_mounted_folders() {
+    let (config_path, root_dir, data_dir, log) = common::setup_with_log("bot-private-workspace");
+    let mounted_dir = root_dir.join("mounted-docs");
+    std::fs::create_dir_all(&mounted_dir).expect("mounted dir");
+
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), root_dir.clone(), data_dir.clone());
+
+    let writer = BotProfile {
+        bot_id: "research-bot".to_string(),
+        name: "Research Bot".to_string(),
+        avatar: None,
+        description: "Writes reports in its own workspace and shared folder.".to_string(),
+        system_prompt: "Store drafts locally and share deliverables in shared/.".to_string(),
+        provider_id: None,
+        model_id: None,
+        reasoning_level: None,
+        allowed_folders: vec![
+            mounted_dir.display().to_string(),
+            root_dir.join("does-not-exist").display().to_string(),
+        ],
+        capabilities: BotCapabilities::coding(),
+        builtin: false,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+    };
+    agent
+        .ops
+        .send(Op::UpsertBot { bot: writer.clone() })
+        .await
+        .expect("upsert research-bot");
+    common::recv_until(&agent.events, Duration::from_secs(5), |event| {
+        matches!(event, Event::BotUpdated { bot } if bot.bot_id == "research-bot")
+    })
+    .await;
+
+    let (sid, bot_id, global, cwd) =
+        create_bot_session(&agent, PathBuf::new(), Some("research-bot"), true).await;
+    assert_eq!(bot_id.as_deref(), Some("research-bot"));
+    assert!(!global, "workspace_tools bot must not stay global with empty cwd");
+    let expected_private = pig_core::bots::bot_workspace_dir(&data_dir, "research-bot");
+    let expected_shared = pig_core::bots::shared_workspace_dir(&data_dir);
+    assert!(expected_private.is_dir(), "private bot workspace should be created");
+    assert!(expected_shared.is_dir(), "team shared workspace should be created");
+    assert_eq!(
+        cwd.canonicalize().expect("canon cwd"),
+        expected_private.canonicalize().expect("canon private")
+    );
+
+    // Extra RW roots include private workspace, shared workspace, and existing mounted folder (skipping missing ones).
+    let roots = pig_core::bots::bot_extra_rw_roots(&data_dir, &writer);
+    assert!(roots.contains(&expected_private.canonicalize().unwrap()));
+    assert!(roots.contains(&expected_shared.canonicalize().unwrap()));
+    assert!(roots.contains(&mounted_dir.canonicalize().unwrap()));
+    assert_eq!(roots.len(), 3);
+
+    // Verify system prompt surfaces private, shared, and mounted folders.
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "Where can you save files?".to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: MessageDelivery::Queue,
+        })
+        .await
+        .expect("send prompt");
+    common::recv_until(&agent.events, Duration::from_secs(15), |event| {
+        matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
+    })
+    .await;
+    let system_prompt = last_logged_json(&log)["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(system_prompt.contains("Private workspace:"));
+    assert!(system_prompt.contains("Team shared workspace:"));
+    assert!(system_prompt.contains("Mounted folders (read/write):"));
+    assert!(system_prompt.contains("mounted-docs"));
+
+    agent.shutdown();
+
+    let reopened = Store::open(&data_dir).expect("reopen store");
+    let persisted = reopened
+        .get_bot("research-bot")
+        .expect("persisted research-bot");
+    assert_eq!(persisted.allowed_folders.len(), 2);
+
     let _ = std::fs::remove_dir_all(&root_dir);
 }

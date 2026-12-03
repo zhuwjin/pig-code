@@ -442,12 +442,14 @@ pub struct SessionToolState {
     /// construction): the data_dir/sessions subtree (subagent result.md/context
     /// jsonl), exempted for Read alongside tmp; read-only, never writable
     pub extra_read_roots: Vec<PathBuf>,
+    /// Always-readable-AND-writable memory directories (strictly `{data_dir}/memories/...`).
+    /// Kept separate from general workspace/mounted roots so `post_write_memory_guard`
+    /// and global-session memory-only gates never apply to user files in `shared/` or
+    /// mounted folders.
+    pub memory_rw_roots: Vec<PathBuf>,
     /// Extra always-readable-AND-writable roots (canonicalized when possible
-    /// at construction): the workspace memory directory when memory is on —
-    /// the model manages its memory files with the plain Write/Edit tools,
-    /// approval-free in both directions (pig's own data, never user
-    /// workspace files); effective only for absolute-path requests, same as
-    /// the read-only roots
+    /// at construction): `memory_rw_roots` plus any local Bot private workspace,
+    /// team shared directory, and mounted `allowed_folders`.
     pub extra_rw_roots: Vec<PathBuf>,
     /// Serializes admission with ID/writer reservation, including swarm prep.
     /// Exclusive writer guards and budget reservations live in AgentExecutionRegistry.
@@ -497,6 +499,7 @@ impl Clone for SessionToolState {
             agent_spawn_lock: self.agent_spawn_lock.clone(),
             agent_task_waits: self.agent_task_waits.clone(),
             extra_read_roots: self.extra_read_roots.clone(),
+            memory_rw_roots: self.memory_rw_roots.clone(),
             extra_rw_roots: self.extra_rw_roots.clone(),
             sandbox_project: self.sandbox_project.clone(),
             env: self.env.clone(),
@@ -547,6 +550,7 @@ impl SessionToolState {
             agent_task_waits: Arc::new(Mutex::new(HashMap::new())),
             read_states: Arc::new(Mutex::new(HashMap::new())),
             extra_read_roots: canon(extra_read_roots),
+            memory_rw_roots: canon(extra_rw_roots.clone()),
             extra_rw_roots: canon(extra_rw_roots),
             sandbox_project: Arc::new(std::sync::RwLock::new(Default::default())),
             env: super::env::ExecutionEnvironment::local(),
@@ -562,6 +566,39 @@ impl SessionToolState {
     pub fn with_environment(mut self, env: super::env::ExecutionEnvironment) -> Self {
         self.env = env;
         self
+    }
+
+    /// Append additional non-memory writable roots (Bot private workspace,
+    /// team shared workspace, mounted external folders) to `extra_rw_roots`
+    /// without marking them as `memory_rw_roots`.
+    pub fn with_workspace_rw_roots(mut self, workspace_roots: Vec<PathBuf>) -> Self {
+        let memory = self.memory_rw_roots.clone();
+        self.set_rw_roots(memory, workspace_roots);
+        self
+    }
+
+    /// Update both `memory_rw_roots` and the combined `extra_rw_roots`
+    /// (canonicalized and deduplicated).
+    pub fn set_rw_roots(&mut self, memory_roots: Vec<PathBuf>, workspace_roots: Vec<PathBuf>) {
+        let canon = |roots: Vec<PathBuf>| -> Vec<PathBuf> {
+            let mut out = Vec::new();
+            for root in roots {
+                let c = root.canonicalize().unwrap_or(root);
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+            out
+        };
+        let mem = canon(memory_roots);
+        let mut combined = mem.clone();
+        for root in canon(workspace_roots) {
+            if !combined.contains(&root) {
+                combined.push(root);
+            }
+        }
+        self.memory_rw_roots = mem;
+        self.extra_rw_roots = combined;
     }
 
     pub fn with_notification_store(

@@ -10,6 +10,7 @@ struct SessionFrozen {
     agents_prompt: String,
     memory_enabled: bool,
     memory_rw_roots: Vec<PathBuf>,
+    bot_rw_roots: Vec<PathBuf>,
     memory_prompt: String,
     profiles_summary: String,
     today: String,
@@ -61,6 +62,12 @@ impl SessionFrozen {
         } else {
             vec![]
         };
+        let bot_rw_roots = if !global && env.is_local() {
+            bot.map(|b| crate::bots::bot_extra_rw_roots(data_dir, b))
+                .unwrap_or_default()
+        } else {
+            vec![]
+        };
         let memory_prompt = if memory_enabled {
             crate::memory::layered_memory_section_raw(data_dir, bot_id, workspace_cwd, None)
         } else {
@@ -78,6 +85,7 @@ impl SessionFrozen {
             agents_prompt,
             memory_enabled,
             memory_rw_roots,
+            bot_rw_roots,
             memory_prompt,
             profiles_summary,
             today: prompt::today(),
@@ -118,6 +126,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         agents_prompt,
         memory_enabled,
         memory_rw_roots,
+        bot_rw_roots,
         memory_prompt,
         profiles_summary,
         today,
@@ -128,6 +137,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         vec![parts.data_dir.join("sessions")],
         memory_rw_roots,
     )
+    .with_workspace_rw_roots(bot_rw_roots)
     .with_notification_store(parts.store.clone(), HashMap::new())
     .with_data_dir(parts.data_dir.clone())
     .with_environment(parts.env.clone());
@@ -450,7 +460,10 @@ impl Session {
             .as_ref()
             .map(|model| tool::MediaCapabilities::new(model.input_image, model.input_pdf));
         let media_dir = pig_utils::paths::media_dir(sessions_dir, id);
-        let bot_persona = bot.as_ref().map(crate::bots::bot_persona_section);
+        let bot_persona_data_dir = (!global && env.is_local()).then_some(data_dir.as_path());
+        let bot_persona = bot
+            .as_ref()
+            .map(|b| crate::bots::bot_persona_section_with_workspaces(b, bot_persona_data_dir));
         let (history, user_ixs) = crate::rollout::rebuild_history_with_media_root(
             &records,
             // Placeholder system prompt: the first run_turn overwrites it
@@ -683,7 +696,8 @@ impl Session {
             &self.data_dir,
             &self.trust,
         );
-        self.state.extra_rw_roots = frozen.memory_rw_roots;
+        self.state
+            .set_rw_roots(frozen.memory_rw_roots, frozen.bot_rw_roots);
         self.mcp = None;
         self.prompt_text = None;
         self.prompt_memory_enabled = None;

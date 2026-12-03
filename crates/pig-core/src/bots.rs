@@ -6,6 +6,7 @@
 //! preference, explicit [`BotCapabilities`], and personal long-term memory
 //! under `{data_dir}/memories/bots/{bot_id}/`.
 
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pig_protocol::{BotCapabilities, BotProfile};
@@ -33,6 +34,7 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::coding(),
             builtin: true,
             created_at_ms: ts,
@@ -50,6 +52,7 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::coding(),
             builtin: true,
             created_at_ms: ts,
@@ -68,6 +71,7 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::orchestrator(),
             builtin: true,
             created_at_ms: ts,
@@ -122,6 +126,13 @@ pub fn normalize_bot_profile(mut bot: BotProfile) -> Result<BotProfile, String> 
         .reasoning_level
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    let mut seen_folders = std::collections::HashSet::new();
+    bot.allowed_folders = bot
+        .allowed_folders
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && seen_folders.insert(value.clone()))
+        .collect();
     let now = now_ms();
     if bot.created_at_ms == 0 {
         bot.created_at_ms = now;
@@ -217,9 +228,97 @@ pub fn check_tool_capability(
     Ok(())
 }
 
+/// Expand a leading `~` or `~/` / `~\` against the host user home directory.
+pub fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        if let Some(home) = home {
+            let tail = trimmed.trim_start_matches('~').trim_start_matches(['/', '\\']);
+            return if tail.is_empty() {
+                home
+            } else {
+                home.join(tail)
+            };
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+/// Private default workspace directory owned by a single Bot:
+/// `{data_dir}/workspaces/bots/{bot_id}`.
+///
+/// Intentionally separated from `{data_dir}/memories/bots/{bot_id}` and
+/// `{data_dir}/store.sqlite` so untrusted workspace edits cannot tamper with
+/// persona records or personal memory metadata.
+pub fn bot_workspace_dir(data_dir: &Path, bot_id: &str) -> PathBuf {
+    data_dir.join("workspaces").join("bots").join(bot_id)
+}
+
+/// Shared workspace directory writable by all workspace-capable Bots for
+/// exchanging files, reports, and artifacts: `{data_dir}/workspaces/shared`.
+pub fn shared_workspace_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("workspaces").join("shared")
+}
+
+/// Ensure both the Bot's private workspace and the shared team workspace exist
+/// on disk, returning `(bot_workspace, shared_workspace)`.
+pub fn ensure_bot_workspaces(data_dir: &Path, bot_id: &str) -> (PathBuf, PathBuf) {
+    let bot_dir = bot_workspace_dir(data_dir, bot_id);
+    let shared_dir = shared_workspace_dir(data_dir);
+    let _ = std::fs::create_dir_all(&bot_dir);
+    let _ = std::fs::create_dir_all(&shared_dir);
+    (bot_dir, shared_dir)
+}
+
+/// Resolve the default local working directory for a Bot with
+/// `capabilities.workspace_tools == true`: its auto-created private workspace
+/// under `{data_dir}/workspaces/bots/{bot_id}`.
+pub fn resolve_bot_default_cwd(data_dir: &Path, bot: &BotProfile) -> PathBuf {
+    let (bot_dir, _) = ensure_bot_workspaces(data_dir, &bot.bot_id);
+    pig_utils::paths::normalize_workspace_path(&bot_dir)
+}
+
+/// Extra writable roots granted to a local session of a Bot with
+/// `capabilities.workspace_tools == true`:
+/// - the Bot's private workspace (`{data_dir}/workspaces/bots/{bot_id}`)
+/// - the shared team directory (`{data_dir}/workspaces/shared`)
+/// - every existing local directory listed in `bot.allowed_folders`
+pub fn bot_extra_rw_roots(data_dir: &Path, bot: &BotProfile) -> Vec<PathBuf> {
+    if !bot.capabilities.workspace_tools {
+        return Vec::new();
+    }
+    let (bot_dir, shared_dir) = ensure_bot_workspaces(data_dir, &bot.bot_id);
+    let mut out = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        let canonical = path.canonicalize().unwrap_or(path);
+        if !out.contains(&canonical) {
+            out.push(canonical);
+        }
+    };
+    push_unique(bot_dir);
+    push_unique(shared_dir);
+    for raw in &bot.allowed_folders {
+        let expanded = expand_user_path(raw);
+        if expanded.is_dir() {
+            push_unique(expanded);
+        }
+    }
+    out
+}
+
 /// Render a Bot's persona and active capabilities for injection into the
 /// session-frozen system prompt.
 pub fn bot_persona_section(bot: &BotProfile) -> String {
+    bot_persona_section_with_workspaces(bot, None)
+}
+
+/// Render a Bot's persona, active capabilities, and (when `data_dir` is given
+/// for a local workspace-capable session) its private workspace, team shared
+/// directory, and mounted external folders.
+pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&Path>) -> String {
     let caps = bot.capabilities;
     let mut granted = Vec::new();
     if caps.workspace_tools {
@@ -256,6 +355,28 @@ pub fn bot_persona_section(bot: &BotProfile) -> String {
         out.push_str(&format!("Role: {}\n", bot.description));
     }
     out.push_str(&format!("Granted capabilities: {cap_list}\n"));
+    if caps.workspace_tools
+        && let Some(data_dir) = data_dir
+    {
+        let bot_dir = bot_workspace_dir(data_dir, &bot.bot_id);
+        let shared_dir = shared_workspace_dir(data_dir);
+        out.push_str(&format!("Private workspace: {}\n", bot_dir.display()));
+        out.push_str(&format!("Team shared workspace: {}\n", shared_dir.display()));
+        let mounted: Vec<String> = bot
+            .allowed_folders
+            .iter()
+            .map(|raw| expand_user_path(raw))
+            .filter(|path| path.is_dir())
+            .map(|path| path.display().to_string())
+            .collect();
+        if !mounted.is_empty() {
+            out.push_str(&format!("Mounted folders (read/write): {}\n", mounted.join(", ")));
+        }
+        out.push_str(
+            "Your private workspace, the team shared directory, and any mounted folders are writable without extra approval. \
+             Use the shared workspace when exchanging files with teammate bots.\n",
+        );
+    }
     if !bot.system_prompt.is_empty() {
         out.push('\n');
         out.push_str(&bot.system_prompt);

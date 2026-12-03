@@ -79,7 +79,7 @@ pub(crate) async fn exec_tool_gated_ctx(
                         ctx.cwd.join(path)
                     }
                 };
-                path_within_any_root(&candidate, &ctx.state.extra_rw_roots)
+                path_within_any_root(&candidate, &ctx.state.memory_rw_roots)
             })
         } else {
             false
@@ -1120,7 +1120,7 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
         if matches!(call.name.as_str(), "Write" | "Edit") || call.name == tool::APPLY_PATCH_TOOL {
             let today = prompt::today();
             for path in &accessed {
-                if path_within_any_root(path, &ctx.state.extra_rw_roots)
+                if path_within_any_root(path, &ctx.state.memory_rw_roots)
                     && let Some(note) = crate::memory::post_write_memory_guard(path, &today)
                 {
                     if !output.is_empty() {

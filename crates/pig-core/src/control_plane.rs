@@ -1125,6 +1125,7 @@ mod tests {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::coding(),
             builtin: false,
             created_at_ms: 1,

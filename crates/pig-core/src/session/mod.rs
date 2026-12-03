@@ -305,6 +305,10 @@ impl Session {
     }
 
     pub(crate) fn bot_persona_prompt(&self) -> Option<String> {
-        self.bot.as_ref().map(crate::bots::bot_persona_section)
+        let data_dir =
+            (!self.global && self.state.env.is_local()).then_some(self.data_dir.as_path());
+        self.bot
+            .as_ref()
+            .map(|bot| crate::bots::bot_persona_section_with_workspaces(bot, data_dir))
     }
 }

@@ -808,6 +808,7 @@ impl ControlPlaneService {
             provider_id: None,
             model_id: None,
             reasoning_level: None,
+            allowed_folders: Vec::new(),
             capabilities: BotCapabilities::coding(),
             builtin: false,
             created_at_ms: 0,
@@ -834,6 +835,13 @@ impl ControlPlaneService {
         }
         if let Some(val) = obj.get("reasoning_level") {
             bot.reasoning_level = val.as_str().map(str::to_string);
+        }
+        if let Some(arr) = obj.get("allowed_folders").and_then(Value::as_array) {
+            bot.allowed_folders = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
         }
         if let Some(flag) = obj.get("workspace_tools").and_then(Value::as_bool) {
             bot.capabilities.workspace_tools = flag;
