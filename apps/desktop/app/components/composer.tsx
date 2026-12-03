@@ -38,7 +38,7 @@ function WorkspaceSelector(props: UiContext) {
   const activeBot = () => inBotMode()
     ? (props.store.botById(props.store.heroBotId()) ?? props.store.bots()[0] ?? null)
     : null;
-  const allowWorkspacePicker = () => !inBotMode() || (activeBot()?.capabilities.workspace_tools ?? true);
+  const allowWorkspacePicker = () => !inBotMode();
 
   type WorkspaceCandidate = { path: string; remoteDeviceId: string | null; key: string };
   const workspaces = (): WorkspaceCandidate[] => {
@@ -90,7 +90,7 @@ function WorkspaceSelector(props: UiContext) {
       keywords: [device.name, device.kind, device.host ?? "", device.distro ?? "", device.container ?? ""],
       group: "actions",
     })),
-    ...(selected() || inBotMode()
+    ...(selected()
       ? [{ id: "clear-workspace", label: t("composer.no_workspace"), checked: isGlobal(), group: "actions" }]
       : []),
   ];

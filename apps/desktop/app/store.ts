@@ -375,8 +375,9 @@ export class AgentStore {
         ? this.sessions().find((s) => s.id === this.current())
         : null;
       const botId = currentMeta?.bot_id ?? this.heroBotId() ?? this.bots()[0]?.bot_id ?? null;
+      const wantsGlobal = !(botId ? (this.botById(botId)?.capabilities.workspace_tools ?? false) : false);
       this.heroBotId.set(botId);
-      this.heroGlobal.set(true);
+      this.heroGlobal.set(wantsGlobal);
       this.heroCwd.set(null);
       if (botId) {
         this.applyBotHeroDefaults(botId);
@@ -1297,8 +1298,17 @@ export class AgentStore {
     }
   }
 
-  bindSessionWorkspace(sessionId: string, cwd: string | null): void {
-    this.command({ BindSessionWorkspace: { session_id: sessionId, cwd } }, sessionId);
+  bindSessionWorkspace(sessionId: string, cwd: string | null, remoteDeviceId: string | null = null): void {
+    this.command(
+      {
+        BindSessionWorkspace: {
+          session_id: sessionId,
+          cwd,
+          ...(cwd && remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+        },
+      },
+      sessionId,
+    );
   }
 
   async syncBots(): Promise<boolean> {
@@ -1340,12 +1350,24 @@ export class AgentStore {
     return this.remoteDeviceById(this.activeRemoteDeviceId());
   }
 
+  private static isPrivateBotWorkspace(cwd: string, botId: string | null): boolean {
+    if (!cwd || !botId) return false;
+    const normalized = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+    return normalized.endsWith(`/workspaces/bots/${botId}`);
+  }
+
   selectHeroWorkspace(cwd: string | null, remoteDeviceId: string | null = null): void {
     this.autoOpen = false;
     this.heroCwd.set(cwd);
     this.heroRemoteDeviceId.set(cwd ? (remoteDeviceId ?? null) : null);
-    this.heroGlobal.set(this.workMode() === "bot" && cwd === null);
+    const inBot = this.workMode() === "bot";
+    const bot = inBot ? this.activeBot() : null;
+    this.heroGlobal.set(cwd === null && inBot && !(bot?.capabilities.workspace_tools ?? false));
     this.applyHeroDefaults();
+    const currentSid = this.current();
+    if (currentSid && inBot) {
+      this.bindSessionWorkspace(currentSid, cwd, cwd ? remoteDeviceId : null);
+    }
   }
 
   refreshGitStatus(): boolean {
@@ -2704,12 +2726,27 @@ export class AgentStore {
           ? data.remote_device_id
           : (data.global ? null : (this.sessions().find((s) => s.id === sessionId)?.remote_device_id ?? null));
         if (!staleBotSwitch) {
+          const configuredCwd = typeof data.cwd === "string" ? data.cwd : "";
+          const isPrivateBotWs = !configuredRemote && AgentStore.isPrivateBotWorkspace(configuredCwd, configuredBotId);
           this.current.set(sessionId);
           if (configuredBotId && this.workMode() === "bot") {
             this.heroBotId.set(configuredBotId);
+            if (data.global) {
+              this.heroGlobal.set(true);
+              this.heroCwd.set(null);
+              this.heroRemoteDeviceId.set(null);
+            } else if (isPrivateBotWs) {
+              this.heroGlobal.set(false);
+              this.heroCwd.set(null);
+              this.heroRemoteDeviceId.set(null);
+            } else if (configuredCwd.length > 0) {
+              this.heroGlobal.set(false);
+              this.heroCwd.set(configuredCwd);
+              this.heroRemoteDeviceId.set(configuredRemote);
+            }
           }
-          if (!data.global && typeof data.cwd === "string" && data.cwd.length > 0) {
-            this.cwd.set(data.cwd);
+          if (!data.global && configuredCwd.length > 0 && !isPrivateBotWs) {
+            this.cwd.set(configuredCwd);
             this.remoteDeviceId.set(configuredRemote);
           }
         }

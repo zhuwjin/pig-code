@@ -182,6 +182,8 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:title-bot-inspector", { timeout: 10000 });
+  expect(app.shows("id:hero-active-bot")).toBe(true);
+  expect(app.count("id:hero-cwd")).toBe(0);
   await app.press("id:title-bot-inspector");
   await app.waitFor("id:inspector-bot-workspace-section", { timeout: 10000 });
   expect(app.texts()).toContain("工作区与挂载目录");
