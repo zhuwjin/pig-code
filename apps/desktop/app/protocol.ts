@@ -1,7 +1,6 @@
 export type Payload = Record<string, any>;
 
 export interface BotCapabilities {
-  workspace_tools: boolean;
   control_plane: boolean;
   mcp: boolean;
   skills: boolean;
@@ -120,6 +119,7 @@ export interface SessionMeta {
   bot_id?: string | null;
   global?: boolean;
   remote_device_id?: string | null;
+  channel_id?: string | null;
 }
 
 export interface WorkspaceMeta {
@@ -298,6 +298,7 @@ export type RightPanelRequest =
   | { kind: "task"; key: string; task: TaskSummary }
   | { kind: "compact"; key: string; text: string }
   | { kind: "bot"; key: string; botId: string }
+  | { kind: "team"; key: string; channelId: string }
   | { kind: "routines"; key: string; cwd: string };
 
 export interface NoteItem {
@@ -422,6 +423,8 @@ export interface RetryStatus {
   max_attempts: number;
   delay_ms: number;
   reason: Payload;
+  started_at_ms?: number;
+  retrying_now?: boolean;
 }
 
 export interface ProjectHooksNotice {
@@ -757,6 +760,8 @@ export interface AgentsConfig {
   max_delegation_depth?: number;
 }
 
+export type HeroEffectId = "chrome" | "aurora" | "glass" | "matrix" | "nebula";
+
 export interface AppConfig {
   agents?: AgentsConfig;
   default_provider?: string | null;
@@ -768,6 +773,7 @@ export interface AppConfig {
   language?: "system" | "zh-CN" | "en" | null;
   theme?: string | null;
   theme_mode?: "system" | "light" | "dark" | null;
+  hero_effect?: HeroEffectId | null;
   sandbox?: SandboxConfig;
   browser?: BrowserConfig;
   developer?: DeveloperConfig;
@@ -831,10 +837,19 @@ export interface TeamChannel {
   name: string;
   description: string;
   member_bot_ids: string[];
+  lead_bot_id?: string | null;
   workspaces: TeamWorkspaceBinding[];
   shared_memory_scope: string;
   max_mention_hops: number;
   max_turns_per_trigger: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+export interface TeamThread {
+  thread_id: string;
+  channel_id: string;
+  title: string;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -844,11 +859,14 @@ export type TeamSenderKind = "human" | "bot" | "system";
 export interface TeamMessage {
   message_id: string;
   channel_id: string;
+  thread_id?: string | null;
   sender_kind: TeamSenderKind;
   sender_id: string;
   sender_name: string;
   content: string;
   mentions: string[];
+  reply_to_message_id?: string | null;
+  images?: PendingImage[];
   assignment_id?: string | null;
   hop: number;
   created_at_ms: number;
@@ -874,6 +892,18 @@ export interface TeamSendOutcome {
   bot_messages: TeamMessage[];
   assignments: Assignment[];
   halted_reason?: string | null;
+  queued?: boolean;
+}
+
+export interface TeamStreamUpdate {
+  channel_id: string;
+  thread_id?: string | null;
+  bot_id: string;
+  bot_name: string;
+  session_id?: string | null;
+  running: boolean;
+  text: string;
+  tool_status?: string | null;
 }
 
 export function eventKind(event: Payload): string {

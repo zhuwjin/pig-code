@@ -44,6 +44,8 @@ export function SettingsPage(props: UiContext & { page: SettingsPageId }) {
       ? props.store.globalError() || props.store.themeError()
       : props.store.themeError(),
     onChange: () => props.store.saveThemePreference(props.themeStore.activeId(), props.themeStore.mode()),
+    heroEffect: () => props.store.heroEffect(),
+    onHeroEffectChange: (effect: Parameters<UiContext["store"]["saveHeroEffect"]>[0]) => props.store.saveHeroEffect(effect),
     onLanguageChange: (language: Parameters<UiContext["store"]["saveLanguage"]>[0]) => props.store.saveLanguage(language),
     onFontsChange: (ui: string, mono: string) => props.store.saveFonts(ui, mono),
     onTogglePackage: (plugin: Parameters<UiContext["store"]["setPluginEnabled"]>[0]) => {

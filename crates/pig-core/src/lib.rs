@@ -208,6 +208,7 @@ pub fn net_test_full_turn(config_path: Option<PathBuf>) {
                 global: false,
                 remote_device_id: None,
                 worktree: false,
+                channel_id: None,
             })
             .await
             .expect("send NewSession");

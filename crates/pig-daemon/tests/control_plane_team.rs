@@ -179,6 +179,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             name: "Release War Room".to_string(),
             description: "Coordinate coding and architecture review.".to_string(),
             member_bot_ids: vec!["pig-coder".to_string(), "pig-architect".to_string()],
+            lead_bot_id: None,
             workspaces: vec![TeamWorkspaceBinding {
                 device_id: None,
                 cwd: root.display().to_string(),
@@ -219,7 +220,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
         let mut session_bots = std::collections::HashMap::<String, String>::new();
         while let Ok(op) = sim_rx.recv().await {
             match op {
-                Op::NewSession { bot_id, .. } => {
+                Op::NewSession { bot_id, channel_id, .. } => {
                     session_seq += 1;
                     let sid = format!("team-sess-{session_seq}");
                     if let Some(bid) = bot_id.clone() {
@@ -238,7 +239,27 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
                         bot_id,
                         global: false,
                         remote_device_id: None,
+                        channel_id,
                     });
+                }
+                Op::OpenSession { session_id } => {
+                    let bid = session_bots.get(&session_id).cloned();
+                    sim_manager.handle_core_event(&Event::SessionConfigured {
+                        session_id: session_id.clone(),
+                        cwd: PathBuf::new(),
+                        model: "mock-model".to_string(),
+                        provider_name: "Mock".to_string(),
+                        provider_id: None,
+                        model_id: None,
+                        reasoning_level: None,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id: bid,
+                        global: false,
+                        remote_device_id: None,
+                        channel_id: Some("ch-release".to_string()),
+                    });
+                    sim_manager.handle_core_event(&Event::SessionReplayComplete { session_id });
                 }
                 Op::SendMessage { session_id, .. } => {
                     let turn_count = sim_turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -561,7 +582,8 @@ max_output_tokens = 8192
             "team.message.send",
             json!({
                 "channel_id": "ch-e2e",
-                "content": "@pig-coder hello team!"
+                "content": "@pig-coder hello team!",
+                "wait": true
             }),
         )
         .await
@@ -569,6 +591,7 @@ max_output_tokens = 8192
     )
     .expect("parse send outcome");
     assert_eq!(send_out.human_message.sender_kind, TeamSenderKind::Human);
+    assert!(!send_out.queued);
     assert!(
         !send_out.bot_messages.is_empty(),
         "expected @pig-coder to respond"

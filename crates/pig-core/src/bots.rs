@@ -213,17 +213,12 @@ pub fn check_tool_capability(
             "Blocked: `{tool_name}` is disabled because this bot does not have the `subagents` capability."
         ));
     }
-    if is_workspace_tool(tool_name) && (global_session || !caps.workspace_tools) {
+    if is_workspace_tool(tool_name) && global_session {
         if is_memory_io_tool(tool_name) && target_in_memory_root {
             return Ok(());
         }
-        if global_session {
-            return Err(format!(
-                "Blocked: `{tool_name}` requires a bound workspace. This is a global (non-project) session — bind a workspace first, or access only your personal memory directory."
-            ));
-        }
         return Err(format!(
-            "Blocked: `{tool_name}` is disabled because this bot does not have the `workspace_tools` capability."
+            "Blocked: `{tool_name}` requires a bound workspace. This is a global (non-project) session — bind a workspace first, or access only your personal memory directory."
         ));
     }
     Ok(())
@@ -274,23 +269,18 @@ pub fn ensure_bot_workspaces(data_dir: &Path, bot_id: &str) -> (PathBuf, PathBuf
     (bot_dir, shared_dir)
 }
 
-/// Resolve the default local working directory for a Bot with
-/// `capabilities.workspace_tools == true`: its auto-created private workspace
-/// under `{data_dir}/workspaces/bots/{bot_id}`.
+/// Resolve the default local working directory for a Bot:
+/// its auto-created private workspace under `{data_dir}/workspaces/bots/{bot_id}`.
 pub fn resolve_bot_default_cwd(data_dir: &Path, bot: &BotProfile) -> PathBuf {
     let (bot_dir, _) = ensure_bot_workspaces(data_dir, &bot.bot_id);
     pig_utils::paths::normalize_workspace_path(&bot_dir)
 }
 
-/// Extra writable roots granted to a local session of a Bot with
-/// `capabilities.workspace_tools == true`:
+/// Extra writable roots granted to a local session of a Bot:
 /// - the Bot's private workspace (`{data_dir}/workspaces/bots/{bot_id}`)
 /// - the shared team directory (`{data_dir}/workspaces/shared`)
 /// - every existing local directory listed in `bot.allowed_folders`
 pub fn bot_extra_rw_roots(data_dir: &Path, bot: &BotProfile) -> Vec<PathBuf> {
-    if !bot.capabilities.workspace_tools {
-        return Vec::new();
-    }
     let (bot_dir, shared_dir) = ensure_bot_workspaces(data_dir, &bot.bot_id);
     let mut out = Vec::new();
     let mut push_unique = |path: PathBuf| {
@@ -322,9 +312,6 @@ pub fn bot_persona_section(bot: &BotProfile) -> String {
 pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&Path>) -> String {
     let caps = bot.capabilities;
     let mut granted = Vec::new();
-    if caps.workspace_tools {
-        granted.push("workspace_tools");
-    }
     if caps.control_plane {
         granted.push("control_plane");
     }
@@ -344,7 +331,7 @@ pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&P
         granted.push("subagents");
     }
     let cap_list = if granted.is_empty() {
-        "none (chat + personal memory only)".to_string()
+        "workspace + personal memory".to_string()
     } else {
         granted.join(", ")
     };
@@ -356,9 +343,7 @@ pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&P
         out.push_str(&format!("Role: {}\n", bot.description));
     }
     out.push_str(&format!("Granted capabilities: {cap_list}\n"));
-    if caps.workspace_tools
-        && let Some(data_dir) = data_dir
-    {
+    if let Some(data_dir) = data_dir {
         let bot_dir = bot_workspace_dir(data_dir, &bot.bot_id);
         let shared_dir = shared_workspace_dir(data_dir);
         out.push_str(&format!("Private workspace: {}\n", bot_dir.display()));

@@ -9,8 +9,9 @@ import { Icon, type IconName } from "./icon";
 import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
 import { RoutinesPanel } from "./routines-panel";
+import { TeamChannelPanel } from "./team-workspace";
 import { CodeCard } from "./tool-card";
-import { WINDOW_CONTROLS_WIDTH } from "./window-controls";
+import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
 
 function tabId(request: RightPanelRequest): string {
   switch (request.kind) {
@@ -20,11 +21,16 @@ function tabId(request: RightPanelRequest): string {
     case "task": return `task:${request.task.id}`;
     case "compact": return "compact";
     case "bot": return `bot:${request.botId}`;
+    case "team": return `team:${request.channelId}`;
     case "routines": return "routines";
   }
 }
 
-function tabTitle(request: RightPanelRequest, botName?: (botId: string) => string | undefined): string {
+function tabTitle(
+  request: RightPanelRequest,
+  botName?: (botId: string) => string | undefined,
+  teamName?: (channelId: string) => string | undefined,
+): string {
   switch (request.kind) {
     case "changes": return t("right_panel.tab.changes");
     case "file": return pathParts(request.path).name;
@@ -32,6 +38,7 @@ function tabTitle(request: RightPanelRequest, botName?: (botId: string) => strin
     case "task": return t("right_panel.tab.task");
     case "compact": return t("right_panel.tab.compact");
     case "bot": return botName?.(request.botId) ?? t("right_panel.tab.bot");
+    case "team": return teamName?.(request.channelId) ?? t("right_panel.tab.team");
     case "routines": return t("right_panel.tab.routines");
   }
 }
@@ -44,6 +51,7 @@ function tabIcon(request: RightPanelRequest): IconName {
     case "task": return "square-terminal";
     case "compact": return "archive";
     case "bot": return "bot";
+    case "team": return "users";
     case "routines": return "clock";
   }
 }
@@ -526,6 +534,9 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
       <If when={props.request.kind === "bot"}>
         <BotInspectorContent {...props} botId={(props.request as Extract<RightPanelRequest, { kind: "bot" }>).botId} />
       </If>
+      <If when={props.request.kind === "team"}>
+        <TeamChannelPanel {...props} channelId={(props.request as Extract<RightPanelRequest, { kind: "team" }>).channelId} />
+      </If>
       <If when={props.request.kind === "routines"}>
         <RoutinesPanel {...props} cwd={(props.request as Extract<RightPanelRequest, { kind: "routines" }>).cwd} projectOnly />
       </If>
@@ -534,46 +545,148 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
 }
 
 export function RightPanel(props: UiContext & { onClose: () => void; maximized: boolean; onToggleMaximize: () => void }) {
-  const tabs = signal<RightPanelRequest[]>([]);
-  const activeKey = signal("");
+  const projectTabs = signal<RightPanelRequest[]>([{ kind: "changes", key: "changes" }]);
+  const projectActiveKey = signal("changes");
+  const botAuxTabs = signal<RightPanelRequest[]>([]);
+  const botActiveKey = signal("");
   const addOpen = signal(false);
   const tabListOpen = signal(false);
   const tabQuery = signal("");
-  let initialized = false;
+
+  const isBotMode = () => props.store.workMode() === "bot";
+  const activeChannel = () => props.store.activeTeamChannel();
+  const activeChannelMembers = () => {
+    const ch = activeChannel();
+    if (!ch) return [];
+    return ch.member_bot_ids.map((id) => props.store.botById(id) ?? { bot_id: id, name: id });
+  };
+
+  const primaryBotTab = (): RightPanelRequest | null => {
+    const ch = activeChannel();
+    if (ch) return { kind: "team", key: `team:${ch.channel_id}`, channelId: ch.channel_id };
+    const bot = props.store.activeBot();
+    if (bot) return { kind: "bot", key: `bot:${bot.bot_id}`, botId: bot.bot_id };
+    return null;
+  };
+
+  const tabs = (): RightPanelRequest[] => {
+    if (!isBotMode()) return projectTabs();
+    const primary = primaryBotTab();
+    const primaryId = primary ? tabId(primary) : "";
+    const aux = botAuxTabs().filter((tab) => tabId(tab) !== primaryId);
+    return primary ? [primary, ...aux] : aux;
+  };
+
+  const activeKey = () => (isBotMode() ? botActiveKey() : projectActiveKey());
+  const setActiveKey = (id: string) => {
+    if (isBotMode()) botActiveKey.set(id);
+    else projectActiveKey.set(id);
+  };
+
+  // Track active Bot / Team Channel changes in Bot mode so the primary panel stays in sync.
+  let lastPrimaryBotId = "";
+  effect(() => {
+    if (!isBotMode()) return;
+    const primary = primaryBotTab();
+    const nextId = primary ? tabId(primary) : "";
+    if (nextId !== lastPrimaryBotId) {
+      lastPrimaryBotId = nextId;
+      if (nextId) botActiveKey.set(nextId);
+    }
+  });
+
+  // Apply explicit right-panel open requests into the appropriate mode's tab strip.
+  let lastRequestKey = "";
   effect(() => {
     const incoming = props.store.rightPanelRequest();
-    if (!incoming && initialized) return;
-    initialized = true;
-    const request = incoming ?? { kind: "changes", key: "changes" } as RightPanelRequest;
-    const id = tabId(request);
-    const existing = tabs().find((tab) => tabId(tab) === id);
-    if (!existing) {
-      tabs.update((current) => [...current, request]);
-    } else if (existing.key !== request.key) {
-      tabs.update((current) => current.map((tab) => tabId(tab) === id ? request : tab));
+    if (!incoming || incoming.key === lastRequestKey) return;
+    lastRequestKey = incoming.key;
+    const id = tabId(incoming);
+    if (incoming.kind === "team" || incoming.kind === "bot") {
+      const primary = primaryBotTab();
+      const primaryId = primary ? tabId(primary) : "";
+      if (id !== primaryId) {
+        const existing = botAuxTabs().find((tab) => tabId(tab) === id);
+        if (!existing) botAuxTabs.update((current) => [...current, incoming]);
+        else if (existing.key !== incoming.key) {
+          botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+        }
+      }
+      botActiveKey.set(id);
+      return;
     }
-    activeKey.set(id);
+    if (incoming.kind === "changes" || incoming.kind === "routines" || !isBotMode()) {
+      const existing = projectTabs().find((tab) => tabId(tab) === id);
+      if (!existing) projectTabs.update((current) => [...current, incoming]);
+      else if (existing.key !== incoming.key) {
+        projectTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+      }
+      projectActiveKey.set(id);
+      return;
+    }
+    // File / subagent / task / compact opened from inside Bot mode.
+    const existing = botAuxTabs().find((tab) => tabId(tab) === id);
+    if (!existing) botAuxTabs.update((current) => [...current, incoming]);
+    else if (existing.key !== incoming.key) {
+      botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+    }
+    botActiveKey.set(id);
   });
-  const active = () => tabs().find((tab) => tabId(tab) === activeKey()) ?? tabs()[tabs().length - 1];
+
+  const active = () => {
+    const list = tabs();
+    return list.find((tab) => tabId(tab) === activeKey()) ?? list[0];
+  };
+
   const closeTab = (id: string) => {
     props.store.rightPanelRequest.set(null);
-    const remaining = tabs().filter((tab) => tabId(tab) !== id);
-    tabs.set(remaining);
-    if (activeKey() === id) activeKey.set(remaining.length ? tabId(remaining[remaining.length - 1]) : "");
+    if (isBotMode()) {
+      const primary = primaryBotTab();
+      const primaryId = primary ? tabId(primary) : "";
+      if (id === primaryId) {
+        botAuxTabs.set([]);
+        tabListOpen.set(false);
+        props.onClose();
+        return;
+      }
+      const remaining = botAuxTabs().filter((tab) => tabId(tab) !== id);
+      botAuxTabs.set(remaining);
+      if (botActiveKey() === id) {
+        botActiveKey.set(remaining.length ? tabId(remaining[remaining.length - 1]) : primaryId);
+      }
+      if (!primary && remaining.length === 0) {
+        tabListOpen.set(false);
+        props.onClose();
+      }
+      return;
+    }
+    const remaining = projectTabs().filter((tab) => tabId(tab) !== id);
+    projectTabs.set(remaining);
+    if (projectActiveKey() === id) {
+      projectActiveKey.set(remaining.length ? tabId(remaining[remaining.length - 1]) : "");
+    }
     if (remaining.length === 0) {
+      projectTabs.set([{ kind: "changes", key: "changes" }]);
+      projectActiveKey.set("changes");
       tabListOpen.set(false);
       props.onClose();
     }
   };
+
   const resolveTabTitle = (request: RightPanelRequest) =>
-    tabTitle(request, (botId) => props.store.botById(botId)?.name);
+    tabTitle(
+      request,
+      (botId) => props.store.botById(botId)?.name,
+      (channelId) => props.store.teamChannels().find((c) => c.channel_id === channelId)?.name,
+    );
   const filteredTabs = () => {
     const query = tabQuery().trim().toLowerCase();
     return query ? tabs().filter((tab) => resolveTabTitle(tab).toLowerCase().includes(query)) : tabs();
   };
+  const showAddMenu = () => !isBotMode() || activeChannelMembers().length > 0;
   return (
     <View testID="right-panel" class="w-full flex-1 bg-background">
-      <View class="shrink-0 flex-row items-center border-b border-border" style={{ height: titleBar().height || 44, paddingRight: platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 4 : titleBar().right, borderBottomWidth: 0.5 }} desktop={{ windowDrag: true }}>
+      <View class="shrink-0 flex-row items-center border-b border-border" style={{ height: titleBar().height || TITLE_BAR_HEIGHT, paddingRight: platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 2 : titleBar().right, borderBottomWidth: 0.5 }} desktop={{ windowDrag: true }}>
         <Popover
           open={tabListOpen()}
           onOpenChange={({ open }) => {
@@ -593,7 +706,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
               class="ml-1 h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-accent"
               desktop={{ windowDrag: false }}
             >
-              <Icon name="chevron-down" size={14} color={token("muted-foreground")} />
+              <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
             </View>
           }
         >
@@ -622,7 +735,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                             testID={`right-tab-list-${id()}`}
                             class="min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius) px-1 py-1"
                             onPress={() => {
-                              activeKey.set(id());
+                              setActiveKey(id());
                               tabListOpen.set(false);
                             }}
                           >
@@ -649,8 +762,8 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
             </Scroll>
           </View>
         </Popover>
-        <Scroll horizontal class="min-w-0 flex-1" contentClass="h-10 items-center gap-1 px-1" desktop={{ windowDrag: true }}>
-          <Tabs class="h-10 flex-row items-center gap-1">
+        <Scroll horizontal scrollbar={false} class="min-w-0 flex-1" contentClass="h-9 items-center gap-1 px-1" desktop={{ windowDrag: true }}>
+          <Tabs class="h-9 flex-row items-center gap-1">
             <Each of={tabs()} key={(tab) => tabId(tab)}>
               {(tab) => {
                 const id = () => tabId(tab());
@@ -659,7 +772,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                     testID={`right-tab-${id()}`}
                     selected={activeKey() === id()}
                     class={`h-6 flex-row items-center gap-1 rounded-(--radius) pl-2 pr-1 ${activeKey() === id() ? "bg-accent" : "hover:bg-accent/60"}`}
-                    onPress={() => activeKey.set(id())}
+                    onPress={() => setActiveKey(id())}
                   >
                     <Icon
                       name={tabIcon(tab())}
@@ -683,63 +796,86 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
             </Each>
           </Tabs>
         </Scroll>
-        <View class="shrink-0 flex-row items-center gap-1">
-          <Menu
-            open={addOpen()}
-            onOpenChange={({ open }) => addOpen.set(open)}
-            placement="bottom"
-            align="end"
-            popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
-            trigger={
-              <View
-                role="button"
-                testID="right-tab-add"
-                accessibilityLabel={t("right_panel.add_tab")}
-                class="h-8 w-8 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
-                desktop={{ windowDrag: false }}
-              >
-                <Icon name="plus" size={14} color={token("secondary-foreground")} />
-              </View>
-            }
-          >
-            <MenuItem
-              testID="right-tab-add-changes"
-              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-              onSelect={() => {
-                addOpen.set(false);
-                props.store.openChanges();
-              }}
+        <View class="shrink-0 flex-row items-center gap-0.5">
+          <If when={showAddMenu()}>
+            <Menu
+              open={addOpen()}
+              onOpenChange={({ open }) => addOpen.set(open)}
+              placement="bottom"
+              align="end"
+              popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+              trigger={
+                <View
+                  role="button"
+                  testID="right-tab-add"
+                  accessibilityLabel={t("right_panel.add_tab")}
+                  class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+                  desktop={{ windowDrag: false }}
+                >
+                  <Icon name="plus" size={13} color={token("secondary-foreground")} />
+                </View>
+              }
             >
-              <Icon name="git-branch" size={14} color={token("muted-foreground")} />
-              <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.changes")}</Text>
-            </MenuItem>
-            <MenuItem
-              testID="right-tab-add-routines"
-              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-              onSelect={() => {
-                addOpen.set(false);
-                props.store.openProjectRoutines();
-              }}
-            >
-              <Icon name="clock" size={14} color={token("muted-foreground")} />
-              <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.routines")}</Text>
-            </MenuItem>
-          </Menu>
+              <If when={!isBotMode()}>
+                <MenuItem
+                  testID="right-tab-add-changes"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    addOpen.set(false);
+                    props.store.openChanges();
+                  }}
+                >
+                  <Icon name="git-branch" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.changes")}</Text>
+                </MenuItem>
+                <MenuItem
+                  testID="right-tab-add-routines"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    addOpen.set(false);
+                    props.store.openProjectRoutines();
+                  }}
+                >
+                  <Icon name="clock" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.routines")}</Text>
+                </MenuItem>
+              </If>
+              <If when={isBotMode()}>
+                <Each of={activeChannelMembers()} key={(m) => m.bot_id}>
+                  {(member) => (
+                    <MenuItem
+                      testID={`right-tab-add-bot-${member().bot_id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => {
+                        addOpen.set(false);
+                        props.store.openBotInspector(member().bot_id);
+                      }}
+                    >
+                      <Icon name="bot" size={14} color={token("muted-foreground")} />
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {member().name}
+                      </Text>
+                    </MenuItem>
+                  )}
+                </Each>
+              </If>
+            </Menu>
+          </If>
           <Button
             testID="right-panel-maximize"
             accessibilityLabel={t(props.maximized ? "right_panel.restore" : "right_panel.fullscreen")}
-            class="h-8 w-8 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+            class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
             onPress={props.onToggleMaximize}
           >
-            <Icon name={props.maximized ? "minimize-2" : "maximize-2"} size={14} color={token("secondary-foreground")} />
+            <Icon name={props.maximized ? "minimize-2" : "maximize-2"} size={13} color={token("secondary-foreground")} />
           </Button>
           <Button
             testID="right-panel-close"
             accessibilityLabel={t("right_panel.close_panel")}
-            class="h-8 w-8 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+            class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
             onPress={props.onClose}
           >
-            <Icon name="panel-right-close" size={14} color={token("secondary-foreground")} />
+            <Icon name="panel-right-close" size={13} color={token("secondary-foreground")} />
           </Button>
         </View>
       </View>

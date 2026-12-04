@@ -1,17 +1,22 @@
 import { platform, token, View } from "nsh";
-import { currentWindow } from "nsh/desktop";
+import { currentWindow, titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon } from "./icon";
 
-export const WINDOW_CONTROLS_WIDTH = 112;
+export const TITLE_BAR_HEIGHT = 36;
+export const WINDOW_CONTROLS_WIDTH = 92;
 
 export function WindowControls() {
   if (platform.os !== "windows") return null;
   const window = currentWindow();
   const maximized = () => window.state()?.mode === "maximized";
-  const control = "h-8 w-8 items-center justify-center rounded-(--radius)";
+  const control = "h-7 w-7 items-center justify-center rounded-(--radius)";
   return (
-    <View testID="window-controls" class="absolute right-0 top-0 z-50 h-11 flex-row items-center gap-1 pr-2">
+    <View
+      testID="window-controls"
+      style={{ height: titleBar().height || TITLE_BAR_HEIGHT }}
+      class="absolute right-0 top-0 z-50 flex-row items-center gap-0.5 pr-1"
+    >
       <View
         testID="window-minimize"
         role="button"
@@ -19,7 +24,7 @@ export function WindowControls() {
         desktop={{ windowControl: "minimize" }}
         class={`${control} hover:bg-muted active:bg-accent`}
       >
-        <Icon name="minus" size={14} color={token("secondary-foreground")} />
+        <Icon name="minus" size={13} color={token("secondary-foreground")} />
       </View>
       <View
         testID="window-maximize"
@@ -28,7 +33,7 @@ export function WindowControls() {
         desktop={{ windowControl: "maximize" }}
         class={`${control} hover:bg-muted active:bg-accent`}
       >
-        <Icon name={maximized() ? "minimize" : "maximize"} size={14} color={token("secondary-foreground")} />
+        <Icon name={maximized() ? "minimize" : "maximize"} size={13} color={token("secondary-foreground")} />
       </View>
       <View
         testID="window-close"
@@ -37,7 +42,7 @@ export function WindowControls() {
         desktop={{ windowControl: "close" }}
         class={`${control} hover:bg-destructive active:bg-destructive`}
       >
-        <Icon name="x" size={14} color={token("secondary-foreground")} />
+        <Icon name="x" size={13} color={token("secondary-foreground")} />
       </View>
     </View>
   );

@@ -1,53 +1,12 @@
-import { Text, View, signal, token } from "nsh";
+import { Scroll, Text, View, signal, token } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
-import type { BotCapabilities, BotProfile } from "../protocol";
+import type { BotCapabilities } from "../protocol";
 import type { UiContext } from "../ui-context";
+import { BotAvatar, BotAvatarPicker, botIdentityColor, encodePresetAvatar } from "./bot-avatar";
 import { Icon } from "./icon";
 
-const AVATAR_PALETTE = [
-  "#3b82f6",
-  "#8b5cf6",
-  "#ec4899",
-  "#f59e0b",
-  "#10b981",
-  "#06b6d4",
-  "#ef4444",
-  "#6366f1",
-];
-
-export function botIdentityColor(botId: string): string {
-  let hash = 0;
-  for (let i = 0; i < botId.length; i += 1) {
-    hash = ((hash << 5) - hash + botId.charCodeAt(i)) | 0;
-  }
-  return AVATAR_PALETTE[Math.abs(hash) % AVATAR_PALETTE.length];
-}
-
-export function BotAvatar(props: {
-  bot: Pick<BotProfile, "bot_id" | "name">;
-  size?: "sm" | "md";
-}) {
-  const small = props.size === "sm";
-  const color = () => botIdentityColor(props.bot.bot_id);
-  const initial = () => {
-    const trimmed = props.bot.name.trim();
-    return trimmed ? Array.from(trimmed)[0]!.toUpperCase() : "B";
-  };
-  return (
-    <View
-      class={`shrink-0 items-center justify-center rounded-full ${small ? "h-5 w-5" : "h-8 w-8"}`}
-      style={{ backgroundColor: `${color()}22`, borderWidth: 1, borderColor: `${color()}55` }}
-    >
-      <Text
-        class={small ? "text-[10px] font-semibold" : "text-xs font-semibold"}
-        style={{ color: color() }}
-      >
-        {initial()}
-      </Text>
-    </View>
-  );
-}
+export { BotAvatar, botIdentityColor };
 
 export interface BotStarterTemplate {
   id: string;
@@ -64,7 +23,6 @@ export const BOT_STARTER_TEMPLATES: BotStarterTemplate[] = [
     descKey: "bot.quick_create.template.blank_desc",
     prompt: "",
     capabilities: {
-      workspace_tools: true,
       control_plane: false,
       mcp: true,
       skills: true,
@@ -79,7 +37,6 @@ export const BOT_STARTER_TEMPLATES: BotStarterTemplate[] = [
     descKey: "bot.quick_create.template.coder_desc",
     prompt: "You are a pragmatic software engineering partner. Keep diffs focused, verify changes with tests, and explain trade-offs concisely.",
     capabilities: {
-      workspace_tools: true,
       control_plane: false,
       mcp: true,
       skills: true,
@@ -92,9 +49,8 @@ export const BOT_STARTER_TEMPLATES: BotStarterTemplate[] = [
     id: "advisor",
     labelKey: "bot.quick_create.template.advisor",
     descKey: "bot.quick_create.template.advisor_desc",
-    prompt: "You are a personal thinking and writing partner. Help organize ideas, review plans, and remember durable user preferences without modifying project files.",
+    prompt: "You are a personal thinking and writing partner. Help organize ideas, review plans, and remember durable user preferences cleanly.",
     capabilities: {
-      workspace_tools: false,
       control_plane: false,
       mcp: false,
       skills: true,
@@ -109,7 +65,6 @@ export const BOT_STARTER_TEMPLATES: BotStarterTemplate[] = [
     descKey: "bot.quick_create.template.orchestrator_desc",
     prompt: "You coordinate multi-session and cross-device workflows. Summarize status clearly and always confirm before triggering high-impact actions.",
     capabilities: {
-      workspace_tools: false,
       control_plane: true,
       mcp: true,
       skills: true,
@@ -125,11 +80,13 @@ export function BotQuickCreateDialog(props: UiContext & {
   onClose: () => void;
 }) {
   const name = signal("");
+  const avatar = signal<string>(encodePresetAvatar("piglet", "sky"));
   const templateId = signal("blank");
   const error = signal("");
 
   const reset = () => {
     name.set("");
+    avatar.set(encodePresetAvatar("piglet", "sky"));
     templateId.set("blank");
     error.set("");
   };
@@ -148,6 +105,7 @@ export function BotQuickCreateDialog(props: UiContext & {
     const template = BOT_STARTER_TEMPLATES.find((item) => item.id === templateId()) ?? BOT_STARTER_TEMPLATES[0];
     const created = props.store.quickCreateBot({
       name: trimmed,
+      avatar: avatar(),
       description: template.id === "blank" ? "" : t(template.descKey),
       systemPrompt: template.prompt,
       capabilities: { ...template.capabilities },
@@ -163,9 +121,9 @@ export function BotQuickCreateDialog(props: UiContext & {
         backdropClass="bg-popover/85"
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="bot-quick-create-dialog"
-        class="mx-auto mt-[110px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[56px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
       >
-        <View class="gap-4">
+        <Scroll style={{ maxHeight: 620 }} contentClass="gap-4">
           <View class="flex-row items-center justify-between gap-2">
             <View class="flex-row items-center gap-2">
               <Icon name="bot" size={16} color={token("primary")} />
@@ -181,6 +139,12 @@ export function BotQuickCreateDialog(props: UiContext & {
             </Button>
           </View>
           <Text class="text-xs text-muted-foreground">{t("bot.quick_create.subtitle")}</Text>
+          <BotAvatarPicker
+            compact
+            value={avatar()}
+            botId={name().trim() || "new-bot"}
+            onChange={(next) => avatar.set(next)}
+          />
           <View class="gap-1.5">
             <Text class="text-xs font-medium text-muted-foreground">{t("settings.bots.field_name")}</Text>
             <Input
@@ -238,7 +202,7 @@ export function BotQuickCreateDialog(props: UiContext & {
               <Text class="text-sm font-medium text-primary-foreground">{t("bot.quick_create.submit")}</Text>
             </Button>
           </View>
-        </View>
+        </Scroll>
       </Dialog>
     </If>
   );

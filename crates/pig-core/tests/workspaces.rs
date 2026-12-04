@@ -208,6 +208,7 @@ async fn workspaces_add_list_remove() {
             global: false,
             remote_device_id: Some("rdev-ssh-1".to_string()),
             worktree: false,
+            channel_id: None,
         })
         .await
         .unwrap();

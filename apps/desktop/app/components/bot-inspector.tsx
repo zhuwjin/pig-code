@@ -3,7 +3,7 @@ import { Button, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
 import type { BotCapabilities, BotMemoryFile, BotProfile } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { BotAvatar } from "./bot-quick-create";
+import { BotAvatar, BotAvatarPickerDialog } from "./bot-avatar";
 import { Icon } from "./icon";
 import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
@@ -13,7 +13,6 @@ const CAPABILITY_KEYS: Array<{
   labelKey: MessageKey;
   descKey: MessageKey;
 }> = [
-  { key: "workspace_tools", labelKey: "settings.bots.cap.workspace_tools", descKey: "settings.bots.cap.workspace_tools_desc" },
   { key: "control_plane", labelKey: "settings.bots.cap.control_plane", descKey: "settings.bots.cap.control_plane_desc" },
   { key: "mcp", labelKey: "settings.bots.cap.mcp", descKey: "settings.bots.cap.mcp_desc" },
   { key: "skills", labelKey: "settings.bots.cap.skills", descKey: "settings.bots.cap.skills_desc" },
@@ -60,6 +59,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   const newFolder = signal("");
   const modelMenuOpen = signal(false);
   const reasoningMenuOpen = signal(false);
+  const avatarPickerOpen = signal(false);
   const profileNotice = signal("");
   let hydratedBotKey = "";
 
@@ -294,7 +294,17 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
       <If when={bot() !== null}>
         <View class="shrink-0 gap-2.5 border-b border-border px-3 py-3">
           <View class="flex-row items-center gap-2.5">
-            <BotAvatar bot={bot()!} />
+            <Button
+              testID="inspector-bot-avatar-btn"
+              accessibilityLabel={t("bot.avatar.change")}
+              class="group relative shrink-0 rounded-xl hover:opacity-90"
+              onPress={() => avatarPickerOpen.set(true)}
+            >
+              <BotAvatar bot={bot()!} size="lg" />
+              <View class="absolute -bottom-1 -right-1 h-4 w-4 items-center justify-center rounded-full border border-border bg-popover">
+                <Icon name="pencil" size={9} color={token("foreground")} />
+              </View>
+            </Button>
             <View class="min-w-0 flex-1">
               <View class="flex-row items-center gap-1.5">
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
@@ -479,56 +489,54 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 </Each>
               </Menu>
             </View>
-            <If when={bot()!.capabilities.workspace_tools}>
-              <View testID="inspector-bot-workspace-section" class="gap-2.5 rounded-lg border border-border p-3">
-                <View class="gap-0.5">
-                  <Text class="text-xs font-semibold text-foreground">{t("bot.inspector.workspace.title")}</Text>
-                  <Text class="text-[11px] text-muted-foreground">{t("bot.inspector.workspace.description")}</Text>
-                </View>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("bot.inspector.workspace.mounted_label")}</Text>
-                  <If when={allowedFolders().length > 0}>
-                    <View class="gap-1">
-                      <Each of={allowedFolders()} key={(folder) => folder}>
-                        {(folder, index) => (
-                          <View class="flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-muted/40 px-2 py-1">
-                            <Icon name="folder-closed" size={12} color={token("muted-foreground")} />
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
-                              {folder()}
-                            </Text>
-                            <Button
-                              testID={`inspector-bot-folder-remove-${index()}`}
-                              accessibilityLabel={t("bot.inspector.workspace.remove_folder")}
-                              class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
-                              onPress={() => removeAllowedFolder(folder())}
-                            >
-                              <Icon name="x" size={11} color={token("muted-foreground")} />
-                            </Button>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
-                  <View class="flex-row items-center gap-1.5">
-                    <Input
-                      testID="inspector-bot-folder-input"
-                      value={newFolder()}
-                      placeholder={t("bot.inspector.workspace.mounted_placeholder")}
-                      onChange={({ value }) => newFolder.set(value)}
-                      onSubmit={addAllowedFolder}
-                      class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                    />
-                    <Button
-                      testID="inspector-bot-folder-add"
-                      class="shrink-0 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
-                      onPress={addAllowedFolder}
-                    >
-                      <Text class="text-xs font-medium text-foreground">{t("bot.inspector.workspace.add_folder")}</Text>
-                    </Button>
+            <View testID="inspector-bot-workspace-section" class="gap-2.5 rounded-lg border border-border p-3">
+              <View class="gap-0.5">
+                <Text class="text-xs font-semibold text-foreground">{t("bot.inspector.workspace.title")}</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("bot.inspector.workspace.description")}</Text>
+              </View>
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground">{t("bot.inspector.workspace.mounted_label")}</Text>
+                <If when={allowedFolders().length > 0}>
+                  <View class="gap-1">
+                    <Each of={allowedFolders()} key={(folder) => folder}>
+                      {(folder, index) => (
+                        <View class="flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-muted/40 px-2 py-1">
+                          <Icon name="folder-closed" size={12} color={token("muted-foreground")} />
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                            {folder()}
+                          </Text>
+                          <Button
+                            testID={`inspector-bot-folder-remove-${index()}`}
+                            accessibilityLabel={t("bot.inspector.workspace.remove_folder")}
+                            class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                            onPress={() => removeAllowedFolder(folder())}
+                          >
+                            <Icon name="x" size={11} color={token("muted-foreground")} />
+                          </Button>
+                        </View>
+                      )}
+                    </Each>
                   </View>
+                </If>
+                <View class="flex-row items-center gap-1.5">
+                  <Input
+                    testID="inspector-bot-folder-input"
+                    value={newFolder()}
+                    placeholder={t("bot.inspector.workspace.mounted_placeholder")}
+                    onChange={({ value }) => newFolder.set(value)}
+                    onSubmit={addAllowedFolder}
+                    class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                  />
+                  <Button
+                    testID="inspector-bot-folder-add"
+                    class="shrink-0 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
+                    onPress={addAllowedFolder}
+                  >
+                    <Text class="text-xs font-medium text-foreground">{t("bot.inspector.workspace.add_folder")}</Text>
+                  </Button>
                 </View>
               </View>
-            </If>
+            </View>
             <View class="flex-row items-center gap-2 pt-1">
               <Button
                 testID="inspector-bot-save"
@@ -694,6 +702,21 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
         <If when={tab() === "routines"}>
           <RoutinesPanel {...props} botId={props.botId} />
         </If>
+        <BotAvatarPickerDialog
+          open={avatarPickerOpen()}
+          value={bot()!.avatar}
+          botId={bot()!.bot_id}
+          onChange={(nextAvatar) => {
+            const current = bot();
+            if (!current) return;
+            store.upsertBot({
+              ...current,
+              avatar: nextAvatar,
+              updated_at_ms: Date.now(),
+            });
+          }}
+          onClose={() => avatarPickerOpen.set(false)}
+        />
       </If>
     </View>
   );

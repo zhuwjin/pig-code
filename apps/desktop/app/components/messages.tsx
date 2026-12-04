@@ -719,26 +719,47 @@ export function MessageRow(props: MessageProps & { row: Accessor<ConversationRow
   );
 }
 
-function retryLabel(status: NonNullable<ReturnType<UiContext["store"]["retrying"]>[string]>): string {
+function retryLabel(
+  status: NonNullable<ReturnType<UiContext["store"]["retrying"]>[string]>,
+  remainingSecs: number,
+): string {
   const reason = Object.keys(status.reason)[0] ?? "Network";
   const label = t(reason === "RateLimit" ? "messages.retry.rate_limit" : reason === "Server" ? "messages.retry.server" : reason === "EmptyCompletion" ? "messages.retry.empty_completion" : "messages.retry.network");
-  const wait = Math.round(status.delay_ms / 1000);
-  const waitText = wait ? t("messages.retry.wait", { secs: wait }) : "";
+  if (remainingSecs <= 0) {
+    return `${t("messages.retry.in_progress", { attempt: status.attempt, max: status.max_attempts })} · ${label}`;
+  }
+  const waitText = t("messages.retry.wait", { secs: remainingSecs });
   return `${t("messages.retry.progress", { attempt: status.attempt, max: status.max_attempts })}${waitText} · ${label}`;
 }
 
 function TailRows(props: UiContext & { navEligible: boolean }) {
   const now = signal(Date.now());
-  effect(() => {
-    const timer = setInterval(() => now.set(Date.now()), 1000);
-    return () => clearInterval(timer);
-  });
   const id = () => props.store.current();
   const running = () => id() ? (props.store.running()[id()!] ?? false) : false;
   const turn = () => props.store.currentTurns().findLast((candidate) => candidate.status === "running");
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
   const notice = () => id() ? props.store.projectHooks()[id()!] : null;
+  const fallbackStarted = new WeakMap<object, number>();
+  effect(() => {
+    const intervalMs = retry() ? 250 : 1000;
+    now.set(Date.now());
+    const timer = setInterval(() => now.set(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  });
+  const retryRemainingSecs = (status: NonNullable<ReturnType<UiContext["store"]["retrying"]>[string]>): number => {
+    if (status.retrying_now || status.delay_ms <= 0) return 0;
+    let startedAt = status.started_at_ms;
+    if (startedAt === undefined) {
+      startedAt = fallbackStarted.get(status);
+      if (startedAt === undefined) {
+        startedAt = Date.now();
+        fallbackStarted.set(status, startedAt);
+      }
+    }
+    const remainingMs = Math.max(0, status.delay_ms - Math.max(0, now() - startedAt));
+    return Math.ceil(remainingMs / 1000);
+  };
   return (
     <View class={`w-full pb-4 pt-2 ${props.navEligible ? "px-12" : ""}`}>
       <View class="mx-auto w-full max-w-[860px] gap-4 px-4">
@@ -751,15 +772,20 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
           </View>
         </If>
         <If when={retry()}>
-          {(value) => (
-            <View class="flex-row items-center gap-2">
-              <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
-              <Button testID="retry-now" class="rounded-full border border-border px-2 py-0.5" onPress={() => props.store.retryNow()}>
-                <Text class="text-xs text-foreground">{t("messages.retry_now")}</Text>
-              </Button>
-              <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{retryLabel(value())}</Text>
-            </View>
-          )}
+          {(value) => {
+            const remaining = () => retryRemainingSecs(value());
+            return (
+              <View class="flex-row items-center gap-2">
+                <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
+                <If when={remaining() > 0}>
+                  <Button testID="retry-now" class="rounded-full border border-border px-2 py-0.5" onPress={() => props.store.retryNow()}>
+                    <Text class="text-xs text-foreground">{t("messages.retry_now")}</Text>
+                  </Button>
+                </If>
+                <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{retryLabel(value(), remaining())}</Text>
+              </View>
+            );
+          }}
         </If>
         <If when={hook()}>
           {(value) => (

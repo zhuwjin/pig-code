@@ -1,7 +1,8 @@
 import { colorScheme, Scroll, Text, token, View, signal } from "nsh";
 import { Button, Input, Select } from "nsh/base";
-import { PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
+import { HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
 import { Icon } from "./components/icon";
+import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
 import { languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
@@ -259,6 +260,8 @@ interface ThemePickerProps {
   onRetryPackage?: (plugin: PluginPackageInfo) => void;
   error?: () => string | undefined;
   onChange: () => void;
+  heroEffect?: () => HeroEffectId;
+  onHeroEffectChange?: (effect: HeroEffectId) => void;
   onLanguageChange: (language: LanguagePreference) => void;
   onFontsChange: (ui: string, mono: string) => void;
   onTogglePackage: (plugin: PluginPackageInfo) => void;
@@ -435,6 +438,42 @@ export function ThemePicker(props: ThemePickerProps) {
                   </Each>
                 </View>
               </View>
+              <If when={props.heroEffect && props.onHeroEffectChange}>
+                <View class="gap-3">
+                  <View class="gap-1">
+                    <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.hero_effect.title")}</Text>
+                    <Text class="text-sm text-muted-foreground">{t("settings.appearance.hero_effect.description")}</Text>
+                  </View>
+                  <View class="items-center justify-center rounded-xl border border-border bg-background/80 px-4 py-3">
+                    <HeroWordmark effect={props.heroEffect!} compact testID="settings-hero-effect-preview" />
+                  </View>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Each of={HERO_EFFECT_OPTIONS} key={(option) => option.id}>
+                      {(option) => {
+                        const selected = () => props.heroEffect!() === option().id;
+                        return (
+                          <Button
+                            testID={`hero-effect-${option().id}`}
+                            selected={selected()}
+                            class="w-[216px] flex-col items-start gap-1 rounded-xl border border-border bg-card px-3 py-2.5 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
+                            onPress={() => props.onHeroEffectChange!(option().id)}
+                          >
+                            <View class="w-full flex-row items-center justify-between gap-2">
+                              <Text class="text-sm font-medium text-foreground">{t(option().labelKey)}</Text>
+                              <If when={selected()}>
+                                <Icon name="check" size={13} color={token("primary")} />
+                              </If>
+                            </View>
+                            <Text style={{ numberOfLines: 2 }} class="text-xs leading-4 text-muted-foreground">
+                              {t(option().descriptionKey)}
+                            </Text>
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+              </If>
               <View class="gap-3">
                 <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.localization.title")}</Text>
                 <View class="rounded-xl border border-border">

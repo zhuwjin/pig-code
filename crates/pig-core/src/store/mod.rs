@@ -58,6 +58,18 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
                 format!("store.sqlite set user_version={CURRENT_SCHEMA_VERSION} failed: {e}")
             })?;
     } else {
+        let has_channel_col: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'channel_id')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !has_channel_col {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN channel_id TEXT;")
+                .map_err(|e| format!("store.sqlite add sessions.channel_id failed: {e}"))?;
+        }
+        team::create_schema(&tx)?;
         worktrees::create_schema(&tx)?;
         bots::seed_builtin_bots(&tx)?;
     }
@@ -83,7 +95,8 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 permissions TEXT NOT NULL,
                 bot_id TEXT,
                 global INTEGER NOT NULL DEFAULT 0,
-                remote_device_id TEXT
+                remote_device_id TEXT,
+                channel_id TEXT
             );
             CREATE TABLE IF NOT EXISTS workspaces (
                 path TEXT NOT NULL,
@@ -307,17 +320,18 @@ impl Store {
             bot_id: row.get(13)?,
             global: row.get::<_, i64>(14)? != 0,
             remote_device_id: row.get(15)?,
+            channel_id: row.get(16)?,
         })
     }
 
-    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id";
+    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id";
 
     pub fn upsert_session(&self, meta: &SessionMeta) {
         let permissions_raw =
             serde_json::to_string(&meta.permissions).unwrap_or_else(|_| "{}".to_string());
         let result = self.conn.execute(
-            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 title_custom = excluded.title_custom,
@@ -333,7 +347,8 @@ impl Store {
                 permissions = excluded.permissions,
                 bot_id = excluded.bot_id,
                 global = excluded.global,
-                remote_device_id = excluded.remote_device_id",
+                remote_device_id = excluded.remote_device_id,
+                channel_id = excluded.channel_id",
             params![
                 meta.id,
                 meta.title,
@@ -351,6 +366,7 @@ impl Store {
                 meta.bot_id,
                 meta.global,
                 meta.remote_device_id,
+                meta.channel_id,
             ],
         );
         // Write failures must not be silent (a missing column once dropped whole batches of new sessions): at least log at error level
@@ -882,6 +898,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         };
         store.upsert_session(&meta);
         store.record_api_usage(&crate::api_usage::ApiUsageRecord {
@@ -944,6 +961,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         };
         store.upsert_session(&meta);
         assert!(!store.get_session("s1").unwrap().title_custom);

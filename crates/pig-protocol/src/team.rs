@@ -19,8 +19,8 @@ impl Default for ControlPlaneLimits {
     fn default() -> Self {
         Self {
             max_dispatch_depth: 3,
-            max_mention_hops: 6,
-            max_channel_turns: 12,
+            max_mention_hops: 2,
+            max_channel_turns: 4,
             max_stall_turns: 2,
             max_repeated_tool_errors: 3,
         }
@@ -128,6 +128,11 @@ pub struct TeamChannel {
     pub description: String,
     #[serde(default)]
     pub member_bot_ids: Vec<String>,
+    /// Optional Lead Bot ID (channel coordinator) that responds by default when
+    /// a human posts without an explicit `@mention` or reply target. Bound by
+    /// immutable `bot_id` so renaming a Bot never breaks routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_bot_id: Option<String>,
     #[serde(default)]
     pub workspaces: Vec<TeamWorkspaceBinding>,
     /// Shared tier-3 memory scope (`{data_dir}/memories/shared/{scope}/`).
@@ -159,17 +164,38 @@ pub enum TeamSenderKind {
     System,
 }
 
+/// An independent topic / thread inside a Team Channel that shares the
+/// channel's members, Lead Bot, and bound workspaces while giving every member
+/// Bot a fresh isolated session context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamThread {
+    pub thread_id: String,
+    pub channel_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
 /// Single message inside a Team Channel transcript.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamMessage {
     pub message_id: String,
     pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
     pub sender_kind: TeamSenderKind,
     pub sender_id: String,
     pub sender_name: String,
     pub content: String,
     #[serde(default)]
     pub mentions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::PendingImage>,
     #[serde(default)]
     pub assignment_id: Option<String>,
     #[serde(default)]
@@ -210,11 +236,34 @@ pub struct TeamTask {
     pub updated_at_ms: u64,
 }
 
-/// Summary returned when sending a human message into a Team Channel and running its `@mention` cascade.
+/// Summary returned when sending a human message into a Team Channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamSendOutcome {
     pub human_message: TeamMessage,
+    #[serde(default)]
     pub bot_messages: Vec<TeamMessage>,
+    #[serde(default)]
     pub assignments: Vec<Assignment>,
+    #[serde(default)]
     pub halted_reason: Option<String>,
+    /// True when member turns are running asynchronously in the background.
+    #[serde(default)]
+    pub queued: bool,
+}
+
+/// Live streaming progress of a Bot currently executing inside a Team Channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamStreamUpdate {
+    pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub bot_id: String,
+    pub bot_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub running: bool,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_status: Option<String>,
 }

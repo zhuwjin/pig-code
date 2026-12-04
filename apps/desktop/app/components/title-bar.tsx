@@ -1,12 +1,138 @@
-import { View, Text, Scroll, colorScheme, platform, token } from "nsh";
+import { View, Text, Scroll, type ScrollRef, effect, platform, signal, token, type JSX } from "nsh";
 import { Button } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { workspaceName } from "../ui-context";
-import { BotAvatar } from "./bot-quick-create";
+import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { Icon } from "./icon";
-import { WINDOW_CONTROLS_WIDTH } from "./window-controls";
+import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
+
+const ADD_BUTTON_RESERVE = 34;
+const ARROWS_RESERVE = 46;
+
+function OrcaTabStrip(props: {
+  testID: string;
+  tabCount: number;
+  addTestID: string;
+  addLabel: string;
+  onAdd: () => void;
+  children: JSX.Element;
+}) {
+  const stripWidth = signal(0);
+  const contentWidth = signal(0);
+  const scrollX = signal(0);
+  let scrollRef: ScrollRef | undefined;
+  let prevTabCount = props.tabCount;
+
+  const isOverflowing = () =>
+    stripWidth() > ADD_BUTTON_RESERVE && contentWidth() > stripWidth() - ADD_BUTTON_RESERVE;
+  const maxScrollWidth = () =>
+    Math.max(40, stripWidth() - ADD_BUTTON_RESERVE - (isOverflowing() ? ARROWS_RESERVE : 0));
+  const useBoundedWidth = () => stripWidth() > ADD_BUTTON_RESERVE && contentWidth() > 0;
+  const scrollWidth = () => Math.min(contentWidth(), maxScrollWidth());
+  const maxScrollOffset = () => Math.max(0, contentWidth() - scrollWidth());
+  const canScrollLeft = () => scrollX() > 2;
+  const canScrollRight = () => scrollX() < maxScrollOffset() - 2;
+
+  const scrollBy = (dx: number, animated: boolean) => {
+    const maxOffset = maxScrollOffset();
+    if (maxOffset <= 0) return;
+    const next = Math.max(0, Math.min(maxOffset, scrollX() + dx));
+    scrollX.set(next);
+    scrollRef?.scrollTo({ x: next, y: 0, animated });
+  };
+
+  effect(() => {
+    const count = props.tabCount;
+    if (count > prevTabCount) {
+      requestAnimationFrame(() => {
+        scrollRef?.scrollToEnd({ animated: true });
+      });
+    }
+    prevTabCount = count;
+  });
+
+  effect(() => {
+    const maxOffset = maxScrollOffset();
+    if (scrollX() > maxOffset) scrollX.set(maxOffset);
+  });
+
+  return (
+    <View
+      testID={props.testID}
+      class="h-full min-w-0 flex-1 flex-row items-center"
+      onLayout={({ bounds }) => {
+        const w = Math.floor(bounds.size.width);
+        if (w > 0 && w !== stripWidth()) stripWidth.set(w);
+      }}
+    >
+      <If when={isOverflowing()}>
+        <View desktop={{ windowDrag: false }} class="h-full shrink-0 flex-row items-center border-r border-border/60 px-0.5">
+          <Button
+            testID={`${props.testID}-scroll-left`}
+            disabled={!canScrollLeft()}
+            class="h-6 w-5 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent disabled:opacity-25"
+            onPress={() => scrollBy(-200, true)}
+          >
+            <Icon size={12} color={token("muted-foreground")} name="chevron-left" />
+          </Button>
+        </View>
+      </If>
+      <Scroll
+        ref={(el) => { scrollRef = el; }}
+        horizontal
+        scrollbar={false}
+        class={useBoundedWidth() ? "h-full shrink-0" : "h-full min-w-0 flex-1"}
+        style={useBoundedWidth() ? { width: scrollWidth() } : undefined}
+        contentClass="h-full flex-row items-center"
+        desktop={{ windowDrag: true }}
+        onScroll={(e) => {
+          const x = Math.max(0, Math.round(e.offset.x));
+          if (x !== scrollX()) scrollX.set(x);
+        }}
+        onWheel={(e) => {
+          if (!isOverflowing()) return;
+          if (Math.abs(e.delta.y) <= Math.abs(e.delta.x)) return;
+          const step = e.deltaMode === "lines" ? e.delta.y * 40 : e.delta.y;
+          if (step !== 0) scrollBy(step, false);
+        }}
+      >
+        <View
+          class="h-full flex-row items-center"
+          onLayout={({ bounds }) => {
+            const w = Math.ceil(bounds.size.width);
+            if (w > 0 && w !== contentWidth()) contentWidth.set(w);
+          }}
+        >
+          {props.children}
+        </View>
+      </Scroll>
+      <If when={isOverflowing()}>
+        <View desktop={{ windowDrag: false }} class="h-full shrink-0 flex-row items-center border-l border-border/60 px-0.5">
+          <Button
+            testID={`${props.testID}-scroll-right`}
+            disabled={!canScrollRight()}
+            class="h-6 w-5 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent disabled:opacity-25"
+            onPress={() => scrollBy(200, true)}
+          >
+            <Icon size={12} color={token("muted-foreground")} name="chevron-right" />
+          </Button>
+        </View>
+      </If>
+      <View desktop={{ windowDrag: false }} class="ml-1 shrink-0">
+        <Button
+          testID={props.addTestID}
+          accessibilityLabel={props.addLabel}
+          class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+          onPress={props.onAdd}
+        >
+          <Icon size={14} color={token("muted-foreground")} name="plus" />
+        </Button>
+      </View>
+    </View>
+  );
+}
 
 export function TitleBar(props: UiContext & {
   sidebarVisible: boolean;
@@ -15,11 +141,18 @@ export function TitleBar(props: UiContext & {
   onToggleSidebar: () => void;
   onToggleRight: () => void;
   onToggleTerminal: () => void;
-  onOpenThemes: () => void;
-  onSaveTheme: () => void;
 }) {
   const { store, themeStore } = props;
   const activeChannel = () => store.activeTeamChannel();
+  const teamThreads = () => {
+    const ch = activeChannel();
+    return ch ? (store.teamThreads()[ch.channel_id] ?? []) : [];
+  };
+  const activeChannelMembers = () => {
+    const ch = activeChannel();
+    if (!ch) return [];
+    return ch.member_bot_ids.map((id) => store.botById(id) ?? { bot_id: id, name: id });
+  };
   const activeBot = () => (activeChannel() ? null : store.activeBot());
   const botThreads = () => {
     const bot = activeBot();
@@ -29,16 +162,22 @@ export function TitleBar(props: UiContext & {
     const bot = activeBot();
     return bot ? (store.mainSessionForBot(bot.bot_id)?.id ?? null) : null;
   };
+  const botSideThreads = () => {
+    const mainId = mainThreadId();
+    return botThreads().filter((thread) => thread.id !== mainId);
+  };
+  const isMainBotActive = () => store.current() === null || store.current() === mainThreadId();
+  const isBotTabStrip = () => activeChannel() !== null || activeBot() !== null;
   return (
     <View
       testID="title-bar"
       desktop={{ windowDrag: true }}
       style={themeStore.styles("title-bar.root", {
-        height: titleBar().height || 44,
-        paddingLeft: props.sidebarVisible ? 8 : titleBar().left + 8,
+        height: titleBar().height || TITLE_BAR_HEIGHT,
+        paddingLeft: props.sidebarVisible ? (isBotTabStrip() ? 0 : 8) : titleBar().left + 6,
         paddingRight: props.rightPanelShown
-          ? 8
-          : (platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 4 : titleBar().right + 8),
+          ? 4
+          : (platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 2 : titleBar().right + 4),
         borderBottomWidth: 0.5,
       })}
       class={themeStore.classes(
@@ -46,93 +185,184 @@ export function TitleBar(props: UiContext & {
         "flex-row items-center border-border bg-background",
       )}
     >
-      <View class="min-w-0 flex-1 flex-row items-center gap-2">
+      <View class={`h-full min-w-0 flex-1 flex-row items-center ${isBotTabStrip() ? "" : "gap-1.5"}`}>
         <If when={!props.sidebarVisible}>
           <Button
             testID="sidebar-toggle"
             accessibilityLabel={t("title_bar.expand_sidebar")}
-            class="h-8 w-8 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+            class={`h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent ${isBotTabStrip() ? "mr-1" : ""}`}
             onPress={props.onToggleSidebar}
           >
-            <Icon size={14} color={token("secondary-foreground")} name="panel-left" />
+            <Icon size={13} color={token("secondary-foreground")} name="panel-left" />
           </Button>
         </If>
         <If when={activeChannel() !== null}>
-          <View testID="title-team-channel" class="min-w-0 flex-1 flex-row items-center gap-2">
-            <Icon size={14} color={token("primary")} name="hash" />
-            <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
-              {activeChannel()!.name}
-            </Text>
-            <Text class="rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground">
-              {t("team.header.members_count", { count: String(activeChannel()!.member_bot_ids.length) })}
-            </Text>
-          </View>
+          <OrcaTabStrip
+            testID="title-team-channel"
+            tabCount={1 + teamThreads().length}
+            addTestID="team-new-thread"
+            addLabel={t("team.thread.new")}
+            onAdd={() => void store.createTeamThread(activeChannel()!.channel_id)}
+          >
+            <View
+              desktop={{ windowDrag: false }}
+              class={`relative h-full min-w-[108px] max-w-[172px] shrink-0 flex-row items-center border-r border-border/60 ${
+                store.activeTeamThreadId() === null ? "bg-accent/65" : "hover:bg-muted/40"
+              }`}
+            >
+              <Button
+                testID="team-thread-main"
+                class="h-full flex-1 flex-row items-center gap-1.5 px-2.5"
+                onPress={() => void store.openTeamChannel(activeChannel()!.channel_id, null)}
+              >
+                <GroupAvatarStack members={activeChannelMembers()} size={18} />
+                <Text
+                  style={{ numberOfLines: 1 }}
+                  class={`min-w-0 flex-1 text-left text-[13px] font-semibold ${
+                    store.activeTeamThreadId() === null ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {activeChannel()!.name}
+                </Text>
+              </Button>
+              <If when={store.activeTeamThreadId() === null}>
+                <View
+                  style={{ pointerEvents: "none" }}
+                  class="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                />
+              </If>
+            </View>
+            <Each of={teamThreads()} key={(thr) => thr.thread_id}>
+              {(thr) => {
+                const isActive = () => store.activeTeamThreadId() === thr().thread_id;
+                const label = () => thr().title.trim() || t("team.thread.untitled");
+                return (
+                  <View
+                    desktop={{ windowDrag: false }}
+                    class={`relative h-full min-w-[96px] max-w-[160px] shrink-0 flex-row items-center border-r border-border/60 ${
+                      isActive() ? "bg-accent/65" : "hover:bg-muted/40"
+                    }`}
+                  >
+                    <Button
+                      testID={`team-thread-${thr().thread_id}`}
+                      class="h-full min-w-0 flex-1 flex-row items-center gap-1.5 pl-2.5 pr-1"
+                      onPress={() => void store.openTeamChannel(activeChannel()!.channel_id, thr().thread_id)}
+                    >
+                      <GroupAvatarStack members={activeChannelMembers()} size={16} />
+                      <Text
+                        style={{ numberOfLines: 1 }}
+                        class={`min-w-0 flex-1 text-left text-[13px] ${
+                          isActive() ? "font-medium text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {label()}
+                      </Text>
+                    </Button>
+                    <Button
+                      testID={`team-thread-close-${thr().thread_id}`}
+                      accessibilityLabel={t("team.thread.delete")}
+                      class="mr-1 h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-foreground/10"
+                      onPress={() => void store.deleteTeamThread(activeChannel()!.channel_id, thr().thread_id)}
+                    >
+                      <Icon name="x" size={10} color={token("muted-foreground")} />
+                    </Button>
+                    <If when={isActive()}>
+                      <View
+                        style={{ pointerEvents: "none" }}
+                        class="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                      />
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </OrcaTabStrip>
         </If>
         <If when={activeChannel() === null && activeBot() !== null}>
-          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-            <Button
-              testID="title-bot-inspector"
-              accessibilityLabel={t("bot.inspector.open_for", { name: activeBot()!.name })}
-              class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-muted active:bg-accent"
-              onPress={() => store.openBotInspector(activeBot()!.bot_id)}
+          <OrcaTabStrip
+            testID="title-bot-tabs"
+            tabCount={1 + botSideThreads().length}
+            addTestID="bot-new-side-thread"
+            addLabel={t("bot.side_thread.new")}
+            onAdd={() => store.newBotSideThread(activeBot()!.bot_id)}
+          >
+            <View
+              desktop={{ windowDrag: false }}
+              class={`relative h-full min-w-[108px] max-w-[164px] shrink-0 flex-row items-center border-r border-border/60 ${
+                isMainBotActive() ? "bg-accent/65" : "hover:bg-muted/40"
+              }`}
             >
-              <BotAvatar bot={activeBot()!} size="sm" />
-              <Text style={{ numberOfLines: 1 }} class="max-w-40 text-sm font-medium text-foreground">
-                {activeBot()!.name}
-              </Text>
-              <Icon size={12} color={token("muted-foreground")} name="chevron-right" />
-            </Button>
-            <If when={botThreads().length > 1}>
-              <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1">
-                <Each of={botThreads()} key={(thread) => thread.id}>
-                  {(thread) => {
-                    const isMain = () => thread().id === mainThreadId();
-                    const isActive = () => store.current() === thread().id;
-                    const label = () => isMain()
-                      ? t("bot.side_thread.main")
-                      : (thread().title || t("bot.side_thread.untitled"));
-                    return (
-                      <View
-                        desktop={{ windowDrag: false }}
-                        class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full border px-2 ${isActive() ? "border-primary/40 bg-accent" : "border-border/60 hover:bg-muted"}`}
+              <Button
+                testID="bot-thread-main"
+                class="h-full flex-1 flex-row items-center gap-1.5 px-2.5"
+                onPress={() => {
+                  const id = mainThreadId();
+                  if (id) store.openSession(id);
+                  else store.newTaskForBot(activeBot()!.bot_id);
+                }}
+              >
+                <BotAvatar bot={activeBot()!} size="xs" />
+                <Text
+                  style={{ numberOfLines: 1 }}
+                  class={`min-w-0 flex-1 text-left text-[13px] font-semibold ${
+                    isMainBotActive() ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
+                  {t("bot.side_thread.main")}
+                </Text>
+              </Button>
+              <If when={isMainBotActive()}>
+                <View
+                  style={{ pointerEvents: "none" }}
+                  class="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                />
+              </If>
+            </View>
+            <Each of={botSideThreads()} key={(thread) => thread.id}>
+              {(thread) => {
+                const isActive = () => store.current() === thread().id;
+                const label = () => thread().title || t("bot.side_thread.untitled");
+                return (
+                  <View
+                    desktop={{ windowDrag: false }}
+                    class={`relative h-full min-w-[96px] max-w-[160px] shrink-0 flex-row items-center border-r border-border/60 ${
+                      isActive() ? "bg-accent/65" : "hover:bg-muted/40"
+                    }`}
+                  >
+                    <Button
+                      testID={`bot-thread-${thread().id}`}
+                      class="h-full min-w-0 flex-1 flex-row items-center gap-1.5 pl-2.5 pr-1"
+                      onPress={() => store.openSession(thread().id)}
+                    >
+                      <BotAvatar bot={activeBot()!} size="xs" />
+                      <Text
+                        style={{ numberOfLines: 1 }}
+                        class={`min-w-0 flex-1 text-left text-[13px] ${
+                          isActive() ? "font-medium text-foreground" : "text-muted-foreground"
+                        }`}
                       >
-                        <Button
-                          testID={isMain() ? "bot-thread-main" : `bot-thread-${thread().id}`}
-                          class="flex-row items-center gap-1"
-                          onPress={() => store.openSession(thread().id)}
-                        >
-                          <Text
-                            style={{ numberOfLines: 1 }}
-                            class={`max-w-28 text-xs ${isActive() ? "font-medium text-foreground" : "text-muted-foreground"}`}
-                          >
-                            {label()}
-                          </Text>
-                        </Button>
-                        <If when={!isMain()}>
-                          <Button
-                            testID={`bot-thread-close-${thread().id}`}
-                            accessibilityLabel={t("bot.side_thread.close")}
-                            class="h-4 w-4 items-center justify-center rounded-full hover:bg-foreground/10"
-                            onPress={() => store.closeBotSideThread(activeBot()!.bot_id, thread().id)}
-                          >
-                            <Icon name="x" size={10} color={token("muted-foreground")} />
-                          </Button>
-                        </If>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </Scroll>
-            </If>
-            <Button
-              testID="bot-new-side-thread"
-              accessibilityLabel={t("bot.side_thread.new")}
-              class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
-              onPress={() => store.newBotSideThread(activeBot()!.bot_id)}
-            >
-              <Icon size={13} color={token("secondary-foreground")} name="plus" />
-            </Button>
-          </View>
+                        {label()}
+                      </Text>
+                    </Button>
+                    <Button
+                      testID={`bot-thread-close-${thread().id}`}
+                      accessibilityLabel={t("bot.side_thread.close")}
+                      class="mr-1 h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-foreground/10"
+                      onPress={() => store.closeBotSideThread(activeBot()!.bot_id, thread().id)}
+                    >
+                      <Icon name="x" size={10} color={token("muted-foreground")} />
+                    </Button>
+                    <If when={isActive()}>
+                      <View
+                        style={{ pointerEvents: "none" }}
+                        class="absolute inset-x-0 bottom-0 h-[2px] bg-primary"
+                      />
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </OrcaTabStrip>
         </If>
         <If when={activeChannel() === null && activeBot() === null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
@@ -155,43 +385,24 @@ export function TitleBar(props: UiContext & {
           </View>
         </If>
       </View>
-      <View class="shrink-0 flex-row items-center gap-1">
-        <Button
-          testID={colorScheme() === "dark" ? "appearance-dark" : "appearance-light"}
-          accessibilityLabel={t("title_bar.toggle_theme")}
-          class="h-8 w-8 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
-          onPress={() => {
-            themeStore.setMode(colorScheme() === "dark" ? "light" : "dark");
-            props.onSaveTheme();
-          }}
-        >
-          <Icon size={14} color={token("secondary-foreground")} name={colorScheme() === "dark" ? "sun" : "moon"} />
-        </Button>
-        <Button
-          testID="title-theme-settings"
-          accessibilityLabel={t("title_bar.appearance_settings")}
-          class="h-8 w-8 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
-          onPress={props.onOpenThemes}
-        >
-          <Icon size={14} color={token("secondary-foreground")} name="settings" />
-        </Button>
+      <View class="shrink-0 flex-row items-center gap-0.5">
         <Button
           testID="terminal-toggle"
           selected={props.terminalVisible}
           accessibilityLabel={t(props.terminalVisible ? "title_bar.close_terminal" : "title_bar.open_terminal")}
-          class="h-8 w-8 items-center justify-center rounded-(--radius) hover:bg-muted selected:bg-accent active:bg-accent"
+          class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted selected:bg-accent active:bg-accent"
           onPress={props.onToggleTerminal}
         >
-          <Icon size={14} color={token("secondary-foreground")} name="square-terminal" />
+          <Icon size={13} color={token("secondary-foreground")} name="square-terminal" />
         </Button>
         <If when={!props.rightPanelShown}>
           <Button
             testID="right-panel-toggle"
             accessibilityLabel={t("title_bar.open_right_panel")}
-            class="h-8 w-8 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
             onPress={props.onToggleRight}
           >
-            <Icon size={14} color={token("secondary-foreground")} name="panel-right-open" />
+            <Icon size={13} color={token("secondary-foreground")} name="panel-right-open" />
           </Button>
         </If>
       </View>

@@ -1310,6 +1310,7 @@ async fn marker_append_failure_keeps_the_live_history_and_reports() {
         bot_id: None,
         global: false,
         remote_device_id: None,
+        channel_id: None,
     };
     let mut session = Session::create(
         meta,

@@ -24,6 +24,7 @@ pub fn snapshot_events(snapshot: &SessionStateSnapshot) -> Vec<Event> {
             bot_id: configuration.bot_id.clone(),
             global: configuration.global,
             remote_device_id: configuration.remote_device_id.clone(),
+            channel_id: configuration.channel_id.clone(),
         });
     }
     events.push(Event::ConversationSnapshot {

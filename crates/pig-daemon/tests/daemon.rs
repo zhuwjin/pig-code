@@ -130,6 +130,8 @@ impl Harness {
             | DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
             | DaemonMessage::RoutineRunFinished { .. }
+            | DaemonMessage::TeamUpdated { .. }
+            | DaemonMessage::TeamStream(_)
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Batch(batch) => {
@@ -211,6 +213,7 @@ fn new_session(cwd: &Path) -> Op {
         global: false,
         remote_device_id: None,
         worktree: false,
+        channel_id: None,
     }
 }
 

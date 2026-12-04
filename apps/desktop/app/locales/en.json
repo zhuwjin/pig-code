@@ -10,6 +10,8 @@
     "back": "Back",
     "collapse": "Collapse",
     "copy": "Copy",
+    "remove": "Remove",
+    "save": "Save",
     "not_provided": "Not provided"
   },
   "window": {
@@ -120,8 +122,6 @@
       "error_name_required": "Please enter a Bot name.",
       "error_id_required": "Please enter a valid Bot ID (letters, digits, - or _).",
       "cap": {
-        "workspace_tools": "Workspace tools",
-        "workspace_tools_desc": "Allow reading, editing, searching, and running shell commands in bound workspaces.",
         "control_plane": "Control plane",
         "control_plane_desc": "Allow managing devices, bots, and orchestration controls (disabled by default for ordinary Bots).",
         "mcp": "MCP servers",
@@ -307,6 +307,20 @@
         "light": "Light",
         "dark": "Dark",
         "system": "Follow system"
+      },
+      "hero_effect": {
+        "title": "Hero wordmark effect",
+        "description": "Choose the GPU shader animation for the launch screen wordmark. Hover or click the preview to test.",
+        "chrome": "Liquid Chrome",
+        "chrome_description": "Brushed metallic sheen with hover key light and subtle bloom",
+        "aurora": "Aurora Fluid",
+        "aurora_description": "Flowing aurora ribbons inside the vector wordmark",
+        "glass": "Liquid Glass",
+        "glass_description": "Optical lens hover distortion and click ripple dispersion",
+        "matrix": "Dot Matrix",
+        "matrix_description": "Precision micro-dot spotlight grid with click radar pulse",
+        "nebula": "Ambient Nebula",
+        "nebula_description": "Soft floating atmospheric glow orbs with seamless fade"
       },
       "badge": {
         "light": "Light",
@@ -934,6 +948,7 @@
       "task": "Task output",
       "compact": "Compact summary",
       "bot": "Bot info",
+      "team": "Group",
       "routines": "Routines"
     },
     "add_tab": "New tab",
@@ -1034,6 +1049,7 @@
       "empty_completion": "Empty response",
       "network": "Network error",
       "progress": "Retrying ({attempt}/{max})",
+      "in_progress": "Retrying ({attempt}/{max})...",
       "wait": ", in {secs}s"
     },
     "retry_now": "Retry now",
@@ -1066,6 +1082,39 @@
     "select": "Select folder"
   },
   "bot": {
+    "avatar": {
+      "picker_title": "Customize avatar",
+      "change": "Change avatar",
+      "prev": "Previous character",
+      "next": "Next character",
+      "random": "Random",
+      "done": "Done",
+      "char": {
+        "piglet": "Piglet",
+        "owl": "Owl",
+        "octo": "Octo",
+        "penguin": "Penguin",
+        "shiba": "Shiba",
+        "cat": "Cat",
+        "fox": "Fox",
+        "panda": "Panda",
+        "frog": "Frog",
+        "bunny": "Bunny"
+      },
+      "color": {
+        "sky": "Sky",
+        "cloud": "Cloud",
+        "lavender": "Lavender",
+        "blush": "Blush",
+        "peach": "Peach",
+        "butter": "Butter",
+        "sage": "Sage",
+        "mint": "Mint",
+        "slate": "Slate",
+        "charcoal": "Charcoal",
+        "obsidian": "Obsidian"
+      }
+    },
     "contact": {
       "ready": "Ready to chat"
     },
@@ -1203,6 +1252,17 @@
     "channel": {
       "delete": "Delete channel"
     },
+    "thread": {
+      "main": "Main chat",
+      "new": "New topic",
+      "untitled": "New topic",
+      "delete": "Delete topic"
+    },
+    "panel": {
+      "open": "Open channel panel",
+      "status_idle": "Idle",
+      "status_running": "Collaborating…"
+    },
     "header": {
       "default_desc": "Multi-Bot collaboration channel with shared task board and @mention handoffs.",
       "members_count": "{count} Bots"
@@ -1212,13 +1272,38 @@
       "subtitle": "Mention any Bot with @bot_id to start collaborating. Bots can hand off work to each other within the configured hop limit and update the shared task board."
     },
     "message": {
-      "hop": "Handoff #{hop}"
+      "hop": "Handoff #{hop}",
+      "reply": "Reply"
+    },
+    "lead": {
+      "badge": "Lead",
+      "label": "Default lead Bot",
+      "hint": "Responds when a message does not @mention anyone or reply to a specific Bot. Bound by Bot ID so renaming never breaks it.",
+      "auto": "Auto"
+    },
+    "workspace": {
+      "bind": "Bind workspace",
+      "label": "Bound workspaces",
+      "add": "Add folder",
+      "empty": "No workspace bound yet. Bind a repository folder so workspace-capable Bots can read and edit files here."
+    },
+    "settings": {
+      "title": "Channel Settings",
+      "button": "Settings"
+    },
+    "stream": {
+      "thinking": "Thinking…"
     },
     "composer": {
       "mention_label": "Mention:",
-      "placeholder": "Message the team or @mention a Bot...",
+      "placeholder": "Message the team, paste images, or @mention a Bot… (Shift+Enter for newline)",
+      "placeholder_collaborating": "Send a follow-up or correction anytime while Bots work…",
+      "replying_to": "Replying to {name}: {snippet}",
+      "mention_all_desc": "Notify every Bot in this channel",
+      "no_matching_bots": "No matching Bots",
       "send": "Send",
-      "sending": "Running…"
+      "sending": "Running…",
+      "stop": "Stop"
     },
     "board": {
       "title": "Shared Task Board",

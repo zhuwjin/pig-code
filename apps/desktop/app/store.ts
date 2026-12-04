@@ -26,6 +26,7 @@ import {
   DeveloperConfig,
   EditDiff,
   HeldDisposition,
+  HeroEffectId,
   GitDiffSnapshot,
   GitStatusSnapshot,
   MessageDelivery,
@@ -59,7 +60,9 @@ import {
   TeamChannel,
   TeamMessage,
   TeamSendOutcome,
+  TeamStreamUpdate,
   TeamTask,
+  TeamThread,
   ProviderConfig,
   ProviderCredentialStatus,
   QueueItem,
@@ -149,10 +152,15 @@ export class AgentStore {
   readonly notifications: DesktopNotificationBridge;
   readonly teamChannels = signal<TeamChannel[]>([]);
   readonly activeTeamChannelId = signal<string | null>(null);
+  readonly activeTeamThreadId = signal<string | null>(null);
+  readonly teamThreads = signal<Record<string, TeamThread[]>>({});
   readonly teamMessages = signal<Record<string, TeamMessage[]>>({});
   readonly teamTasks = signal<Record<string, TeamTask[]>>({});
   readonly teamSending = signal<Record<string, boolean>>({});
+  readonly teamStreams = signal<Record<string, TeamStreamUpdate>>({});
+  readonly teamUnread = signal<Record<string, number>>({});
   readonly teamError = signal("");
+  private readonly sessionChannels = signal<Record<string, string>>({});
   readonly botSyncBusy = signal(false);
   readonly botSyncNotice = signal("");
   private pendingBotMainSession: string | null = null;
@@ -191,6 +199,7 @@ export class AgentStore {
   readonly subagents = signal<Record<string, SubagentView>>({});
   private agentFinishSeq = 0;
   readonly rightPanelRequest = signal<RightPanelRequest | null>(null);
+  readonly pendingTeamMention = signal<{ channelId: string; botId: string; label: string; nonce: number } | null>(null);
   readonly config = signal<AppConfig | null>(null);
   readonly gitStatus = signal<GitStatusSnapshot | null>(null);
   readonly gitDiff = signal<GitDiffSnapshot | null>(null);
@@ -314,6 +323,7 @@ export class AgentStore {
     this.refreshPluginMarketplaces();
     void this.refreshRelayStatus();
     void this.refreshRemoteDevices();
+    void this.loadTeamChannels();
     void this.agent.listen((raw) => {
       try {
         const events = JSON.parse(raw);
@@ -333,6 +343,38 @@ export class AgentStore {
     });
     this.agent.onRoutineRunFinished((routine, run) => {
       this.handleRoutineRunFinished(routine as Routine, run as RoutineRun);
+    });
+    this.agent.onTeamUpdated((channelId) => {
+      void this.loadTeamChannels();
+      if (channelId) {
+        if (this.activeTeamChannelId() === channelId && this.workMode() === "bot") {
+          void this.refreshTeamChannel(channelId, this.activeTeamThreadId());
+        } else {
+          this.teamUnread.update((all) => ({
+            ...all,
+            [channelId]: (all[channelId] ?? 0) + 1,
+          }));
+        }
+      }
+    });
+    this.agent.onTeamStream((update) => {
+      if (update.session_id) {
+        this.sessionChannels.update((all) =>
+          all[update.session_id!] === update.channel_id
+            ? all
+            : { ...all, [update.session_id!]: update.channel_id },
+        );
+      }
+      const key = this.teamRoomKey(update.channel_id, update.thread_id ?? null);
+      this.teamStreams.update((all) => {
+        if (!update.running) {
+          if (!(key in all)) return all;
+          const next = { ...all };
+          delete next[key];
+          return next;
+        }
+        return { ...all, [key]: update };
+      });
     });
     void this.agent.listenPlugins((raw) => {
       try {
@@ -382,16 +424,20 @@ export class AgentStore {
         ? this.sessions().find((s) => s.id === this.current())
         : null;
       const botId = currentMeta?.bot_id ?? this.heroBotId() ?? this.bots()[0]?.bot_id ?? null;
-      const wantsGlobal = !(botId ? (this.botById(botId)?.capabilities.workspace_tools ?? false) : false);
+      this.desiredBotId = botId;
       this.heroBotId.set(botId);
-      this.heroGlobal.set(wantsGlobal);
+      this.heroGlobal.set(false);
       this.heroCwd.set(null);
       if (botId) {
         this.applyBotHeroDefaults(botId);
-        if (currentMeta && !currentMeta.bot_id) {
+        if (!currentMeta || !currentMeta.bot_id) {
           const main = this.mainSessionForBot(botId);
-          if (main) this.openSession(main.id);
-          else this.current.set(null);
+          if (main) {
+            this.botMainSessions.update((map) => ({ ...map, [botId]: main.id }));
+            this.openSession(main.id);
+          } else {
+            this.current.set(null);
+          }
         }
       }
     } else {
@@ -431,8 +477,15 @@ export class AgentStore {
     return this.bots()[0] ?? null;
   }
 
+  sessionChannelId(sessionId: string): string | null {
+    const mapped = this.sessionChannels()[sessionId];
+    if (mapped) return mapped;
+    const meta = this.sessions().find((s) => s.id === sessionId);
+    return meta?.channel_id ?? null;
+  }
+
   mainSessionForBot(botId: string): SessionMeta | null {
-    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived);
+    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived && !s.channel_id);
     if (active.length === 0) return null;
     const remembered = this.botMainSessions()[botId];
     if (remembered) {
@@ -444,7 +497,7 @@ export class AgentStore {
   }
 
   botThreads(botId: string): SessionMeta[] {
-    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived);
+    const active = this.sessions().filter((s) => s.bot_id === botId && !s.archived && !s.channel_id);
     if (active.length === 0) return [];
     const main = this.mainSessionForBot(botId);
     const others = active
@@ -461,9 +514,8 @@ export class AgentStore {
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
     const bot = this.botById(botId);
-    const wantsGlobal = !(bot?.capabilities.workspace_tools ?? false);
     this.heroCwd.set(null);
-    this.heroGlobal.set(wantsGlobal);
+    this.heroGlobal.set(false);
     this.heroModelDirty = false;
     this.applyBotHeroDefaults(botId);
     this.globalError.set("");
@@ -490,7 +542,7 @@ export class AgentStore {
         permissions: configuration.permissions,
         plan_enabled: configuration.planEnabled,
         bot_id: botId,
-        global: wantsGlobal,
+        global: false,
       },
     })) {
       this.pendingBotMainSession = null;
@@ -504,9 +556,8 @@ export class AgentStore {
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
-    const wantsGlobal = !(this.botById(botId)?.capabilities.workspace_tools ?? false);
     this.heroCwd.set(null);
-    this.heroGlobal.set(wantsGlobal);
+    this.heroGlobal.set(false);
     this.heroModelDirty = false;
     this.applyBotHeroDefaults(botId);
     this.globalError.set("");
@@ -523,7 +574,7 @@ export class AgentStore {
         permissions: configuration.permissions,
         plan_enabled: configuration.planEnabled,
         bot_id: botId,
-        global: wantsGlobal,
+        global: false,
       },
     });
   }
@@ -544,6 +595,23 @@ export class AgentStore {
       kind: "bot",
       key: `bot-${botId}-${Date.now()}`,
       botId,
+    });
+  }
+
+  openTeamPanel(channelId: string): void {
+    this.rightPanelRequest.set({
+      kind: "team",
+      key: `team-${channelId}-${Date.now()}`,
+      channelId,
+    });
+  }
+
+  insertTeamMention(channelId: string, botId: string, label: string): void {
+    this.pendingTeamMention.set({
+      channelId,
+      botId,
+      label,
+      nonce: Date.now() + Math.random(),
     });
   }
 
@@ -730,6 +798,46 @@ export class AgentStore {
     return total;
   }
 
+  channelPendingApprovals(channelId: string): Array<{ sessionId: string; botId: string | null; approval: PendingApproval }> {
+    const result: Array<{ sessionId: string; botId: string | null; approval: PendingApproval }> = [];
+    const allApprovals = this.approvals();
+    const configs = this.configurations();
+    for (const [sessionId, list] of Object.entries(allApprovals)) {
+      if (!list || list.length === 0) continue;
+      if (this.sessionChannelId(sessionId) !== channelId) continue;
+      const botId = configs[sessionId]?.botId
+        ?? this.sessions().find((s) => s.id === sessionId)?.bot_id
+        ?? null;
+      for (const approval of list) {
+        result.push({ sessionId, botId, approval });
+      }
+    }
+    return result;
+  }
+
+  channelPendingQuestions(channelId: string): Array<{ sessionId: string; botId: string | null; question: PendingQuestion }> {
+    const result: Array<{ sessionId: string; botId: string | null; question: PendingQuestion }> = [];
+    const allQuestions = this.questions();
+    const configs = this.configurations();
+    for (const [sessionId, question] of Object.entries(allQuestions)) {
+      if (!question) continue;
+      if (this.sessionChannelId(sessionId) !== channelId) continue;
+      const botId = configs[sessionId]?.botId
+        ?? this.sessions().find((s) => s.id === sessionId)?.bot_id
+        ?? null;
+      result.push({ sessionId, botId, question });
+    }
+    return result;
+  }
+
+  channelPendingAttention(channelId: string): number {
+    return this.channelPendingApprovals(channelId).length + this.channelPendingQuestions(channelId).length;
+  }
+
+  channelUnreadCount(channelId: string): number {
+    return this.teamUnread()[channelId] ?? 0;
+  }
+
   modeAttention(mode: "project" | "bot"): { pending: number; unread: number } {
     const isBot = mode === "bot";
     let pending = 0;
@@ -737,11 +845,17 @@ export class AgentStore {
     const knownSessions = new Set<string>();
     for (const session of this.sessions()) {
       knownSessions.add(session.id);
+      if (session.channel_id) continue;
       if (Boolean(session.bot_id) !== isBot) continue;
       pending += this.sessionPendingAttention(session.id);
       unread += this.sessionUnreadCount(session.id);
     }
-    if (!isBot) {
+    if (isBot) {
+      for (const ch of this.teamChannels()) {
+        pending += this.channelPendingAttention(ch.channel_id);
+        unread += this.channelUnreadCount(ch.channel_id);
+      }
+    } else {
       // Include active/unlisted session ids (e.g. brand-new turns before session list refresh).
       const unlisted = new Set<string>([
         ...Object.keys(this.approvals()),
@@ -750,6 +864,7 @@ export class AgentStore {
       ]);
       for (const sessionId of unlisted) {
         if (knownSessions.has(sessionId)) continue;
+        if (this.sessionChannelId(sessionId)) continue;
         pending += this.sessionPendingAttention(sessionId);
         unread += this.sessionUnreadCount(sessionId);
       }
@@ -1007,34 +1122,100 @@ export class AgentStore {
     return this.teamChannels().find((ch) => ch.channel_id === id) ?? null;
   }
 
+  teamRoomKey(channelId: string, threadId?: string | null): string {
+    return threadId ? `${channelId}::${threadId}` : channelId;
+  }
+
+  isTeamChannelRunning(channelId: string): boolean {
+    const streams = this.teamStreams();
+    if (streams[channelId]?.running) return true;
+    const prefix = `${channelId}::`;
+    return Object.entries(streams).some(([key, val]) => key.startsWith(prefix) && val.running);
+  }
+
   async loadTeamChannels(): Promise<TeamChannel[]> {
     try {
       const list = await this.agent.listTeamChannels() as TeamChannel[];
       this.teamChannels.set(list);
+      const threadEntries = await Promise.all(
+        list.map(async (ch) => {
+          try {
+            const threads = await this.agent.listTeamThreads(ch.channel_id) as TeamThread[];
+            return [ch.channel_id, threads] as const;
+          } catch {
+            return [ch.channel_id, this.teamThreads()[ch.channel_id] ?? []] as const;
+          }
+        }),
+      );
+      this.teamThreads.set(Object.fromEntries(threadEntries));
       return list;
     } catch {
       return this.teamChannels();
     }
   }
 
-  async openTeamChannel(channelId: string): Promise<void> {
+  async openTeamChannel(channelId: string, threadId: string | null = null): Promise<void> {
+    const previousChannelId = this.activeTeamChannelId();
     this.autoOpen = false;
     this.workMode.set("bot");
     this.activeTeamChannelId.set(channelId);
+    this.activeTeamThreadId.set(threadId);
     this.teamError.set("");
-    await this.refreshTeamChannel(channelId);
+    this.teamUnread.update((all) => {
+      if (!(channelId in all)) return all;
+      const next = { ...all };
+      delete next[channelId];
+      return next;
+    });
+    if (previousChannelId === null) {
+      this.openTeamPanel(channelId);
+    }
+    await this.refreshTeamChannel(channelId, threadId);
   }
 
-  async refreshTeamChannel(channelId: string): Promise<void> {
+  async refreshTeamChannel(
+    channelId: string,
+    threadId: string | null = this.activeTeamChannelId() === channelId ? this.activeTeamThreadId() : null,
+  ): Promise<void> {
     try {
-      const [messages, tasks] = await Promise.all([
-        this.agent.listTeamMessages(channelId, 100) as Promise<TeamMessage[]>,
+      const [messages, tasks, threads] = await Promise.all([
+        this.agent.listTeamMessages(channelId, 100, threadId) as Promise<TeamMessage[]>,
         this.agent.listTeamTasks(channelId) as Promise<TeamTask[]>,
+        this.agent.listTeamThreads(channelId) as Promise<TeamThread[]>,
       ]);
-      this.teamMessages.update((all) => ({ ...all, [channelId]: messages }));
+      const key = this.teamRoomKey(channelId, threadId);
+      this.teamMessages.update((all) => ({ ...all, [key]: messages }));
       this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
+      this.teamThreads.update((all) => ({ ...all, [channelId]: threads }));
     } catch (error) {
       this.teamError.set(errorMessage(error));
+    }
+  }
+
+  async createTeamThread(channelId: string, title?: string): Promise<TeamThread | null> {
+    this.teamError.set("");
+    try {
+      const created = await this.agent.createTeamThread(channelId, title) as TeamThread;
+      await this.openTeamChannel(channelId, created.thread_id);
+      return created;
+    } catch (error) {
+      this.teamError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async deleteTeamThread(channelId: string, threadId: string): Promise<boolean> {
+    this.teamError.set("");
+    try {
+      const deleted = await this.agent.deleteTeamThread(threadId);
+      if (this.activeTeamChannelId() === channelId && this.activeTeamThreadId() === threadId) {
+        this.activeTeamThreadId.set(null);
+      }
+      await this.refreshTeamChannel(channelId, this.activeTeamThreadId());
+      return deleted;
+    } catch (error) {
+      this.teamError.set(errorMessage(error));
+      return false;
     }
   }
 
@@ -1052,25 +1233,65 @@ export class AgentStore {
     const deleted = await this.agent.deleteTeamChannel(channelId);
     if (this.activeTeamChannelId() === channelId) {
       this.activeTeamChannelId.set(null);
+      this.activeTeamThreadId.set(null);
     }
     await this.loadTeamChannels();
     return deleted;
   }
 
-  async sendTeamMessage(channelId: string, content: string): Promise<TeamSendOutcome | null> {
+  async sendTeamMessage(
+    channelId: string,
+    content: string,
+    options?: {
+      threadId?: string | null;
+      replyToMessageId?: string | null;
+      images?: PendingImage[];
+    },
+  ): Promise<TeamSendOutcome | null> {
     const trimmed = content.trim();
-    if (!trimmed) return null;
+    const images = options?.images ?? [];
+    if (!trimmed && images.length === 0) return null;
+    const threadId = options?.threadId !== undefined
+      ? options.threadId
+      : (this.activeTeamChannelId() === channelId ? this.activeTeamThreadId() : null);
+    const key = this.teamRoomKey(channelId, threadId);
     this.teamError.set("");
-    this.teamSending.update((all) => ({ ...all, [channelId]: true }));
+    this.teamSending.update((all) => ({ ...all, [key]: true }));
     try {
-      const outcome = await this.agent.sendTeamMessage(channelId, trimmed) as TeamSendOutcome;
-      await this.refreshTeamChannel(channelId);
+      const outcome = await this.agent.sendTeamMessage(channelId, trimmed, {
+        threadId,
+        replyToMessageId: options?.replyToMessageId ?? null,
+        images,
+        wait: false,
+      }) as TeamSendOutcome;
+      await this.refreshTeamChannel(channelId, threadId);
       return outcome;
     } catch (error) {
       this.teamError.set(errorMessage(error));
       return null;
     } finally {
-      this.teamSending.update((all) => ({ ...all, [channelId]: false }));
+      this.teamSending.update((all) => ({ ...all, [key]: false }));
+    }
+  }
+
+  async stopTeamChannel(
+    channelId: string,
+    threadId: string | null = this.activeTeamChannelId() === channelId ? this.activeTeamThreadId() : null,
+  ): Promise<boolean> {
+    this.teamError.set("");
+    const key = this.teamRoomKey(channelId, threadId);
+    try {
+      const stopped = await this.agent.stopTeamChannel(channelId, threadId);
+      this.teamStreams.update((all) => {
+        if (!(key in all)) return all;
+        const next = { ...all };
+        delete next[key];
+        return next;
+      });
+      return stopped;
+    } catch (error) {
+      this.teamError.set(errorMessage(error));
+      return false;
     }
   }
 
@@ -1150,6 +1371,7 @@ export class AgentStore {
 
   quickCreateBot(input: {
     name: string;
+    avatar?: string | null;
     description?: string;
     systemPrompt?: string;
     capabilities?: BotProfile["capabilities"];
@@ -1171,14 +1393,13 @@ export class AgentStore {
     const profile: BotProfile = {
       bot_id: botId,
       name: trimmedName,
-      avatar: null,
+      avatar: input.avatar ?? null,
       description: input.description?.trim() ?? "",
       system_prompt: input.systemPrompt?.trim() ?? "",
       provider_id: null,
       model_id: null,
       reasoning_level: null,
       capabilities: input.capabilities ?? {
-        workspace_tools: true,
         control_plane: false,
         mcp: true,
         skills: true,
@@ -1267,10 +1488,6 @@ export class AgentStore {
     this.autoOpen = false;
     this.heroBotId.set(botId);
     const bot = this.botById(botId);
-    if (bot && !bot.capabilities.workspace_tools) {
-      this.heroGlobal.set(true);
-      this.heroCwd.set(null);
-    }
     if (bot) this.applyBotHeroDefaults(bot.bot_id);
   }
 
@@ -1366,8 +1583,7 @@ export class AgentStore {
     this.heroCwd.set(cwd);
     this.heroRemoteDeviceId.set(cwd ? (remoteDeviceId ?? null) : null);
     const inBot = this.workMode() === "bot";
-    const bot = inBot ? this.activeBot() : null;
-    this.heroGlobal.set(cwd === null && inBot && !(bot?.capabilities.workspace_tools ?? false));
+    this.heroGlobal.set(false);
     this.applyHeroDefaults();
     const currentSid = this.current();
     if (currentSid && inBot) {
@@ -1756,11 +1972,14 @@ export class AgentStore {
       return;
     }
     const global = this.heroGlobal();
-    const remoteDeviceId = global ? null : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
+    const useBotPrivateWorkspace = inBotMode && Boolean(resolvedBotId) && !this.heroCwd();
+    const remoteDeviceId = (global || useBotPrivateWorkspace)
+      ? null
+      : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
     const useWorktree = !global && !remoteDeviceId && this.workMode() === "project" && this.heroWorktree();
     if (this.command({
       NewSession: {
-        cwd: global ? "" : (this.heroCwd() ?? this.cwd()),
+        cwd: (global || useBotPrivateWorkspace) ? "" : (this.heroCwd() ?? this.cwd()),
         provider_id: configuration.providerId,
         model_id: configuration.modelId,
         reasoning_level: configuration.reasoningLevel,
@@ -1864,6 +2083,10 @@ export class AgentStore {
   answerApproval(decision: ApprovalDecision, feedback?: string): void {
     const sessionId = this.current();
     if (!sessionId) return;
+    this.answerApprovalForSession(sessionId, decision, feedback);
+  }
+
+  answerApprovalForSession(sessionId: string, decision: ApprovalDecision, feedback?: string): void {
     const approval = (this.approvals()[sessionId] ?? [])[0];
     if (!approval) return;
     if (this.command({
@@ -1882,6 +2105,10 @@ export class AgentStore {
   answerQuestion(answers: string[][] | null): void {
     const sessionId = this.current();
     if (!sessionId) return;
+    this.answerQuestionForSession(sessionId, answers);
+  }
+
+  answerQuestionForSession(sessionId: string, answers: string[][] | null): void {
     const question = this.questions()[sessionId];
     if (!question) return;
     if (this.command({ QuestionReply: { request_id: question.requestId, answers } }, sessionId)) {
@@ -2143,7 +2370,13 @@ export class AgentStore {
 
   retryNow(): void {
     const sessionId = this.current();
-    if (sessionId) this.command({ RetryNow: { session_id: sessionId } }, sessionId);
+    if (!sessionId) return;
+    this.retrying.update((all) => {
+      const current = all[sessionId];
+      if (!current) return all;
+      return { ...all, [sessionId]: { ...current, retrying_now: true } };
+    });
+    this.command({ RetryNow: { session_id: sessionId } }, sessionId);
   }
 
   trustProjectHooks(): void {
@@ -2194,6 +2427,25 @@ export class AgentStore {
   saveThemePreference(theme: string, mode: "system" | "light" | "dark"): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, theme, theme_mode: mode });
+  }
+
+  heroEffect(): HeroEffectId {
+    const raw = this.config()?.hero_effect;
+    switch (raw) {
+      case "chrome":
+      case "aurora":
+      case "glass":
+      case "matrix":
+      case "nebula":
+        return raw;
+      default:
+        return "chrome";
+    }
+  }
+
+  saveHeroEffect(effect: HeroEffectId): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, hero_effect: effect });
   }
 
   saveLanguage(language: "system" | "zh-CN" | "en"): void {
@@ -2674,10 +2926,17 @@ export class AgentStore {
       case "SessionList": {
         const sessions = (data.sessions as SessionMeta[]).filter((item) => !item.archived);
         this.sessions.set(sessions);
+        const nextChannelMap: Record<string, string> = {};
+        for (const item of sessions) {
+          if (item.channel_id) nextChannelMap[item.id] = item.channel_id;
+        }
+        if (Object.keys(nextChannelMap).length > 0) {
+          this.sessionChannels.update((prev) => ({ ...prev, ...nextChannelMap }));
+        }
         if (this.autoOpen && !this.current() && sessions.length > 0) {
           this.autoOpen = false;
           const wantBot = this.workMode() === "bot";
-          const initial = sessions.find((item) => Boolean(item.bot_id) === wantBot);
+          const initial = sessions.find((item) => !item.channel_id && Boolean(item.bot_id) === wantBot);
           if (initial) {
             this.agent.openSession(initial.id);
           }
@@ -2708,7 +2967,24 @@ export class AgentStore {
           });
         } else {
           this.items.update((all) => ({ ...all, [sessionId!]: items }));
+          if (Array.isArray(data.turns)) {
+            const restoredTurns: TurnState[] = data.turns.map((raw: Record<string, any>) => ({
+              id: String(raw.id ?? ""),
+              status: raw.status === "running" || raw.status === "stopped" ? raw.status : "done",
+              startedAt: typeof raw.started_at_ms === "number" ? raw.started_at_ms : 0,
+              durationMs: typeof raw.duration_ms === "number" ? raw.duration_ms : undefined,
+              stats: raw.stats ?? null,
+              finishReason: raw.finish_reason ?? null,
+              changes: Array.isArray(raw.changes) ? raw.changes : [],
+              hooks: Array.isArray(raw.hooks) ? raw.hooks : [],
+            }));
+            this.turns.update((all) => ({ ...all, [sessionId!]: restoredTurns }));
+            const activeTurn = restoredTurns.findLast((turn) => turn.status === "running");
+            if (activeTurn) this.activeTurns.set(sessionId!, activeTurn.id);
+            else this.activeTurns.delete(sessionId!);
+          }
           this.setRunning(sessionId!, data.running ?? false);
+          if (!(data.running ?? false)) this.clearRetry(sessionId!);
         }
         break;
       }
@@ -2739,6 +3015,7 @@ export class AgentStore {
             };
           });
         } else {
+          if (item && item.kind !== "user") this.clearRetry(sessionId!);
           this.updateItems(sessionId!, (items) => this.upsertConversationItems(items, item));
         }
         break;
@@ -2783,6 +3060,28 @@ export class AgentStore {
         break;
       }
       case "SessionConfigured": {
+        const configuredChannelId = typeof data.channel_id === "string" && data.channel_id.length > 0
+          ? data.channel_id
+          : null;
+        if (configuredChannelId) {
+          this.sessionChannels.update((all) => ({ ...all, [sessionId!]: configuredChannelId }));
+          this.configurations.update((all) => ({
+            ...all,
+            [sessionId!]: {
+              providerId: data.provider_id ?? null,
+              modelId: data.model_id ?? null,
+              reasoningLevel: data.reasoning_level ?? null,
+              permissions: data.permissions ?? permissionsForMode("auto"),
+              planEnabled: data.plan_enabled ?? false,
+              botId: data.bot_id ?? null,
+              global: Boolean(data.global),
+              remoteDeviceId: typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
+                ? data.remote_device_id
+                : null,
+            },
+          }));
+          break;
+        }
         this.autoOpen = false;
         const configuredBotId = typeof data.bot_id === "string" && data.bot_id.length > 0 ? data.bot_id : null;
         if (configuredBotId) {
@@ -2977,6 +3276,7 @@ export class AgentStore {
         this.updateQueue(sessionId!, { held: null });
         break;
       case "ApprovalRequested": {
+        this.clearRetry(sessionId!);
         let added = false;
         this.approvals.update((all) => {
           const queue = all[sessionId!] ?? [];
@@ -3035,6 +3335,7 @@ export class AgentStore {
         }
         break;
       case "QuestionRequested": {
+        this.clearRetry(sessionId!);
         const previousId = this.questions()[sessionId!]?.requestId;
         this.questions.update((all) => ({
           ...all,
@@ -3095,7 +3396,7 @@ export class AgentStore {
       case "TurnComplete": {
         const wasRunning = this.running()[sessionId!] === true || this.currentTurn(sessionId!)?.status === "running";
         this.finishTurn(sessionId!, "done", data.duration_ms, data.stats, data.finish_reason);
-        if (!this.isSnapshotBatch && wasRunning) {
+        if (!this.isSnapshotBatch && wasRunning && !this.sessionChannelId(sessionId!)) {
           if (!this.isActivelyViewingSession(sessionId!)) {
             this.markSessionUnread(sessionId!);
           }
@@ -3120,6 +3421,7 @@ export class AgentStore {
         this.updateTurn(sessionId!, { changes: data.files ?? [] });
         break;
       case "ContextUsage":
+        this.clearRetry(sessionId!);
         this.contextUsage.update((all) => ({
           ...all,
           [sessionId!]: {
@@ -3161,7 +3463,12 @@ export class AgentStore {
         this.tasks.update((all) => ({ ...all, [sessionId!]: data.tasks ?? [] }));
         break;
       case "RetryStatus":
-        this.retrying.update((all) => ({ ...all, [sessionId!]: data.status }));
+        this.retrying.update((all) => ({
+          ...all,
+          [sessionId!]: data.status
+            ? { ...data.status, started_at_ms: Date.now(), retrying_now: false }
+            : null,
+        }));
         break;
       case "HookStatus":
         this.hookRunning.update((all) => ({

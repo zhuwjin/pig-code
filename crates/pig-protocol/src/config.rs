@@ -502,6 +502,10 @@ pub struct AppConfig {
     /// Appearance override: "light", "dark", or "system"; None = system.
     #[serde(default)]
     pub theme_mode: Option<String>,
+    /// Hero screen wordmark shader effect: "chrome" (default), "aurora",
+    /// "glass", "matrix", or "nebula"; None = "chrome".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero_effect: Option<String>,
     /// Model-io trace full-input mode (diagnostic mode): skip the tool-result
     /// length cap so each retained request's input is recorded whole. The
     /// per-session trace file size cap still applies and may reset old traces.

@@ -21,30 +21,44 @@ function dangerText(key?: string | null): string | null {
   return key && reasons[key] ? t("approval.danger.prefix", { reason: t(reasons[key]) }) : null;
 }
 
-export function ApprovalCard(props: UiContext & { approval: PendingApproval }) {
+export function ApprovalCard(props: UiContext & {
+  approval: PendingApproval;
+  sessionId?: string;
+  botName?: string;
+}) {
   const revise = signal(false);
   const feedback = signal("");
+  const answer = (decision: Parameters<UiContext["store"]["answerApproval"]>[0], text?: string) => {
+    if (props.sessionId) {
+      props.store.answerApprovalForSession(props.sessionId, decision, text);
+    } else {
+      props.store.answerApproval(decision, text);
+    }
+  };
   const plan = () => props.approval.tool === "ExitPlanMode";
   const offersSession = () => props.approval.availableDecisions.includes("ApprovedForSession");
   const offersProject = () => props.approval.availableDecisions.includes("approved_for_project");
   const warning = () => dangerText(props.approval.dangerKey);
   const submitRevision = () => {
     const text = feedback().trim();
-    if (text) props.store.answerApproval("Reject", text);
+    if (text) answer("Reject", text);
   };
   effect(() => {
     props.approval.requestId;
     revise.set(false);
     feedback.set("");
   });
-  effect(() => keymap.bind({
-    enter: () => {
-      if (revise()) submitRevision();
-      else props.store.answerApproval("Allow");
-    },
-    "ctrl+enter": () => props.store.answerApproval(offersSession() ? "ApprovedForSession" : "Allow"),
-    escape: () => props.store.answerApproval("Reject"),
-  }, { when: "always" }));
+  effect(() => {
+    if (props.sessionId) return;
+    return keymap.bind({
+      enter: () => {
+        if (revise()) submitRevision();
+        else answer("Allow");
+      },
+      "ctrl+enter": () => answer(offersSession() ? "ApprovedForSession" : "Allow"),
+      escape: () => answer("Reject"),
+    }, { when: "always" });
+  });
   return (
     <View
       testID="approval-card"
@@ -53,6 +67,7 @@ export function ApprovalCard(props: UiContext & { approval: PendingApproval }) {
       <View class="flex-row items-center gap-2">
         <View class="h-2 w-2 rounded-full bg-warning" />
         <Text class="text-sm font-semibold text-foreground">
+          {props.botName ? `${props.botName} · ` : ""}
           {plan() ? t("approval.plan_prompt") : t("approval.tool_prompt", { tool: props.approval.tool })}
         </Text>
       </View>
@@ -112,7 +127,7 @@ export function ApprovalCard(props: UiContext & { approval: PendingApproval }) {
           <Button
             testID="approval-project"
             class="rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
-            onPress={() => props.store.answerApproval("approved_for_project")}
+            onPress={() => answer("approved_for_project")}
           >
             <Text class="text-sm text-foreground">{t("approval.allow_project")}</Text>
           </Button>
@@ -121,7 +136,7 @@ export function ApprovalCard(props: UiContext & { approval: PendingApproval }) {
           <Button
             testID="approval-session"
             class="rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
-            onPress={() => props.store.answerApproval("ApprovedForSession")}
+            onPress={() => answer("ApprovedForSession")}
           >
             <Text class="text-sm text-foreground">{t("approval.allow_session")}</Text>
           </Button>
@@ -130,14 +145,14 @@ export function ApprovalCard(props: UiContext & { approval: PendingApproval }) {
           <Button
             testID="approval-reject"
             class="rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
-            onPress={() => props.store.answerApproval("Reject")}
+            onPress={() => answer("Reject")}
           >
             <Text class="text-sm text-foreground">{t("approval.deny")}</Text>
           </Button>
           <Button
             testID="approval-allow"
             class="rounded-(--radius) bg-primary px-4 py-2"
-            onPress={() => props.store.answerApproval("Allow")}
+            onPress={() => answer("Allow")}
           >
             <Text class="text-sm text-primary-foreground">{t(plan() ? "approval.approve_plan" : "approval.allow")}</Text>
           </Button>

@@ -6,11 +6,13 @@ import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { workspaceIdentityKey, workspaceName } from "../ui-context";
 import { SidebarBrand } from "./brand";
-import { BotAvatar, BotQuickCreateDialog } from "./bot-quick-create";
+import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
+import { BotQuickCreateDialog } from "./bot-quick-create";
 import { Icon } from "./icon";
 import { Segmented } from "./segmented";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
 import { TeamCreateDialog } from "./team-workspace";
+import { TITLE_BAR_HEIGHT } from "./window-controls";
 
 const WORKSPACE_PAGE_SIZE = 5;
 const workspaceExpanded = signal(true);
@@ -226,6 +228,8 @@ export function Sidebar(props: UiContext & {
   const openWorkspaceMenuKey = signal<string | null>(null);
   const quickCreateOpen = signal(false);
   const teamCreateOpen = signal(false);
+  const botExpandedMap = signal<Record<string, boolean>>({});
+  const channelExpandedMap = signal<Record<string, boolean>>({});
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<
     | { kind: "workspace"; id: string; remoteDeviceId: string | null; key: string }
@@ -297,21 +301,22 @@ export function Sidebar(props: UiContext & {
     }
   };
   const pinnedSessions = () => store.sessions()
-    .filter((session) => !session.bot_id && session.pinned)
+    .filter((session) => !session.bot_id && !session.channel_id && session.pinned)
     .sort((a, b) => b.updated_at - a.updated_at);
   const globalSessions = () => store.sessions()
-    .filter((session) => !session.bot_id && session.global && !session.pinned)
+    .filter((session) => !session.bot_id && !session.channel_id && session.global && !session.pinned)
     .sort((a, b) => b.updated_at - a.updated_at);
   const sessionsForGroup = (group: SidebarWorkspaceGroup) => store.sessions()
     .filter((session) =>
       !session.bot_id
+      && !session.channel_id
       && !session.global
       && !session.pinned
       && sidebarWorkspaceKey(session.cwd, session.remote_device_id ?? null) === group.key
     )
     .sort((a, b) => b.updated_at - a.updated_at);
   const flatSessions = () => store.sessions()
-    .filter((session) => !session.bot_id)
+    .filter((session) => !session.bot_id && !session.channel_id)
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
   const isGroupExpanded = (key: string) => {
     const override = workspaceCollapsedMap()[key];
@@ -616,17 +621,17 @@ export function Sidebar(props: UiContext & {
       <View class="absolute inset-0 bg-foreground/5 pointer-events-none" />
       <View
         desktop={{ windowDrag: true }}
-        style={{ height: titleBar().height || 44 }}
-        class={`shrink-0 flex-row items-center pr-2 ${platform.os === "macos" ? "justify-end pl-[80px]" : "justify-between pl-3"}`}
+        style={{ height: titleBar().height || TITLE_BAR_HEIGHT }}
+        class={`shrink-0 flex-row items-center pr-1.5 ${platform.os === "macos" ? "justify-end pl-[80px]" : "justify-between pl-2.5"}`}
       >
         <If when={platform.os !== "macos"}><SidebarBrand /></If>
         <Button
           testID="sidebar-toggle"
           accessibilityLabel={t("sidebar.collapse")}
-          class="h-8 w-8 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent active:bg-accent"
+          class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent active:bg-accent"
           onPress={props.onToggle}
         >
-          <Icon name="panel-left" size={14} color={token("secondary-foreground")} />
+          <Icon name="panel-left" size={13} color={token("secondary-foreground")} />
         </Button>
       </View>
       <If when={props.mode === "workspace"}>
@@ -747,10 +752,223 @@ export function Sidebar(props: UiContext & {
             <Icon name="settings" size={12} color={token("secondary-foreground")} />
           </Button>
         </View>
-        <Scroll testID="bot-list" class="flex-1" contentClass="gap-1 px-2 pb-1">
+        <Scroll testID="bot-list" class="flex-1" contentClass="gap-1 px-2 pb-2">
+          <View testID="team-channel-list" class="gap-1">
+            <If when={store.teamChannels().length > 0}>
+              <View class="flex-row items-center gap-1 pl-1 pr-0.5 pt-0.5">
+                <Text class="flex-1 text-[11px] text-muted-foreground">{t("sidebar.channels")}</Text>
+                <Button
+                  testID="sidebar-create-channel"
+                  accessibilityLabel={t("team.create.title")}
+                  class="h-5 w-5 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+                  onPress={() => teamCreateOpen.set(true)}
+                >
+                  <Icon name="plus" size={11} color={token("secondary-foreground")} />
+                </Button>
+              </View>
+            </If>
+            <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
+              {(ch) => {
+                const chSelected = () => store.activeTeamChannelId() === ch().channel_id;
+                const chRunning = () => store.isTeamChannelRunning(ch().channel_id);
+                const chAttention = () => store.channelPendingAttention(ch().channel_id) > 0;
+                const chUnread = () => store.channelUnreadCount(ch().channel_id);
+                const chThreads = () => store.teamThreads()[ch().channel_id] ?? [];
+                const chMembers = () =>
+                  ch().member_bot_ids.map((id) => store.botById(id) ?? { bot_id: id, name: id });
+                const chSubtitle = () =>
+                  chMembers().map((m) => m.name).join(", ");
+                const chExpanded = () => {
+                  const explicit = channelExpandedMap()[ch().channel_id];
+                  if (explicit !== undefined) return explicit;
+                  return chThreads().length > 0;
+                };
+                const toggleChExpanded = () => {
+                  channelExpandedMap.update((map) => ({
+                    ...map,
+                    [ch().channel_id]: !chExpanded(),
+                  }));
+                };
+                return (
+                  <View class="gap-0.5">
+                    <ContextMenu
+                      popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      trigger={
+                        <View class="group relative">
+                          <Button
+                            testID={`sidebar-channel-${ch().channel_id}`}
+                            selected={chSelected() && store.activeTeamThreadId() === null}
+                            class="w-full flex-row items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-9 selected:bg-sidebar-accent"
+                            onPress={() => void store.openTeamChannel(ch().channel_id, null)}
+                          >
+                            <View class="relative shrink-0">
+                              <GroupAvatarStack members={chMembers()} size={36} />
+                              <If when={chAttention()}>
+                                <View
+                                  testID={`sidebar-channel-approval-${ch().channel_id}`}
+                                  class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-sidebar"
+                                  style={{ backgroundColor: token("warning") }}
+                                />
+                              </If>
+                            </View>
+                            <View class="min-w-0 flex-1 gap-0.5">
+                              <View class="flex-row items-center gap-1.5">
+                                <Text
+                                  style={{ numberOfLines: 1 }}
+                                  class={`min-w-0 flex-1 text-left text-sm ${chUnread() > 0 ? "font-semibold text-foreground" : "font-medium text-sidebar-foreground"}`}
+                                >
+                                  {ch().name}
+                                </Text>
+                                <If when={chRunning()}>
+                                  <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("primary")} />
+                                </If>
+                              </View>
+                              <View class="flex-row items-center gap-1.5">
+                                <Text
+                                  style={{ numberOfLines: 1 }}
+                                  class={`min-w-0 flex-1 text-left text-xs ${chUnread() > 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                                >
+                                  {chSubtitle()}
+                                </Text>
+                                <If when={!chRunning() && chUnread() > 0}>
+                                  <View
+                                    testID={`sidebar-channel-unread-${ch().channel_id}`}
+                                    class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 group-hover:hidden"
+                                  >
+                                    <Text
+                                      class="text-[10px] font-medium text-primary-foreground"
+                                      style={{ fontVariant: ["tabular-nums"] }}
+                                    >
+                                      {formatBadgeCount(chUnread())}
+                                    </Text>
+                                  </View>
+                                </If>
+                              </View>
+                            </View>
+                          </Button>
+                          <If when={chThreads().length > 0}>
+                            <View class="absolute right-1.5 top-0 bottom-0 hidden flex-row items-center group-hover:flex">
+                              <Button
+                                testID={`sidebar-channel-toggle-${ch().channel_id}`}
+                                accessibilityLabel={t("common.collapse")}
+                                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                                onPress={toggleChExpanded}
+                              >
+                                <Icon
+                                  name={chExpanded() ? "chevron-down" : "chevron-right"}
+                                  size={12}
+                                  color={token("muted-foreground")}
+                                />
+                              </Button>
+                            </View>
+                          </If>
+                        </View>
+                      }
+                    >
+                      <MenuItem
+                        testID={`sidebar-channel-new-thread-${ch().channel_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                        onSelect={() => void store.createTeamThread(ch().channel_id)}
+                      >
+                        <Icon name="plus" size={13} color={token("muted-foreground")} />
+                        <Text class="flex-1 text-sm text-foreground">{t("team.thread.new")}</Text>
+                      </MenuItem>
+                      <MenuSeparator class="my-0.5 h-px bg-border" />
+                      <MenuItem
+                        testID={`sidebar-channel-delete-${ch().channel_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                        onSelect={() => void store.deleteTeamChannel(ch().channel_id)}
+                      >
+                        <Icon name="trash" size={13} color={token("destructive")} />
+                        <Text class="flex-1 text-sm text-destructive">{t("team.channel.delete")}</Text>
+                      </MenuItem>
+                    </ContextMenu>
+
+                    <If when={chExpanded() && chThreads().length > 0}>
+                      <View class="gap-0.5 pl-9 pr-1 pb-1">
+                        <Button
+                          testID={`sidebar-channel-main-${ch().channel_id}`}
+                          selected={chSelected() && store.activeTeamThreadId() === null}
+                          class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent selected:bg-sidebar-accent/80"
+                          onPress={() => void store.openTeamChannel(ch().channel_id, null)}
+                        >
+                          <Icon
+                            name="house"
+                            size={12}
+                            color={chSelected() && store.activeTeamThreadId() === null ? token("foreground") : token("muted-foreground")}
+                          />
+                          <Text
+                            style={{ numberOfLines: 1 }}
+                            class={`min-w-0 flex-1 text-left text-xs ${
+                              chSelected() && store.activeTeamThreadId() === null
+                                ? "font-medium text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {t("team.thread.main")}
+                          </Text>
+                        </Button>
+                        <Each of={chThreads()} key={(thr) => thr.thread_id}>
+                          {(thr) => {
+                            const activeThr = () =>
+                              chSelected() && store.activeTeamThreadId() === thr().thread_id;
+                            const thrKey = () => store.teamRoomKey(ch().channel_id, thr().thread_id);
+                            const thrRunning = () => Boolean(store.teamStreams()[thrKey()]?.running);
+                            const thrLabel = () => thr().title.trim() || t("team.thread.untitled");
+                            return (
+                              <View class="group/cthr relative flex-row items-center">
+                                <Button
+                                  testID={`sidebar-channel-thread-${thr().thread_id}`}
+                                  selected={activeThr()}
+                                  class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent selected:bg-sidebar-accent/80"
+                                  onPress={() => void store.openTeamChannel(ch().channel_id, thr().thread_id)}
+                                >
+                                  <Icon
+                                    name="message-square"
+                                    size={12}
+                                    color={activeThr() ? token("foreground") : token("muted-foreground")}
+                                  />
+                                  <Text
+                                    style={{ numberOfLines: 1 }}
+                                    class={`min-w-0 flex-1 text-left text-xs ${
+                                      activeThr() ? "font-medium text-foreground" : "text-muted-foreground"
+                                    }`}
+                                  >
+                                    {thrLabel()}
+                                  </Text>
+                                  <If when={thrRunning()}>
+                                    <Icon name="loader-circle" size={11} class="shrink-0 animate-spin" color={token("primary")} />
+                                  </If>
+                                  <If when={!thrRunning()}>
+                                    <Text class="shrink-0 text-[11px] text-muted-foreground group-hover/cthr:hidden">
+                                      {formatSessionTime(Math.floor(thr().updated_at_ms / 1000))}
+                                    </Text>
+                                  </If>
+                                </Button>
+                                <Button
+                                  testID={`sidebar-channel-thread-delete-${thr().thread_id}`}
+                                  accessibilityLabel={t("team.thread.delete")}
+                                  class="absolute right-1 hidden h-5 w-5 items-center justify-center rounded hover:bg-foreground/10 group-hover/cthr:flex"
+                                  onPress={() => void store.deleteTeamThread(ch().channel_id, thr().thread_id)}
+                                >
+                                  <Icon name="x" size={11} color={token("muted-foreground")} />
+                                </Button>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+
           <Each of={store.bots()} key={(bot) => bot.bot_id}>
             {(bot) => {
               const threads = () => store.botThreads(bot().bot_id);
+              const mainThread = () => store.mainSessionForBot(bot().bot_id);
               const latestThread = () => {
                 const list = threads();
                 if (list.length === 0) return null;
@@ -761,179 +979,220 @@ export function Sidebar(props: UiContext & {
               const unreadCount = () => store.botUnreadCount(bot().bot_id);
               const selected = () => store.activeTeamChannelId() === null && activeBotId() === bot().bot_id;
               const subtitle = () => latestThread()?.title || bot().description || t("bot.contact.ready");
+              const isExpanded = () => {
+                const explicit = botExpandedMap()[bot().bot_id];
+                if (explicit !== undefined) return explicit;
+                return threads().length > 1;
+              };
+              const toggleExpanded = () => {
+                botExpandedMap.update((map) => ({
+                  ...map,
+                  [bot().bot_id]: !isExpanded(),
+                }));
+              };
               return (
-                <ContextMenu
-                  popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                  trigger={
-                    <View class="group relative">
-                      <Button
-                        testID={`sidebar-bot-${bot().bot_id}`}
-                        selected={selected()}
-                        class="w-full flex-row items-center gap-2.5 rounded-(--radius) px-2 py-2 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-9 selected:bg-sidebar-accent"
-                        onPress={() => store.openBotContact(bot().bot_id)}
-                      >
-                        <View class="relative shrink-0">
-                          <BotAvatar bot={bot()} />
-                          <If when={pendingAttention()}>
-                            <View
-                              testID={`sidebar-bot-approval-${bot().bot_id}`}
-                              class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-sidebar"
-                              style={{ backgroundColor: token("warning") }}
-                            />
-                          </If>
-                        </View>
-                        <View class="min-w-0 flex-1 gap-0.5">
-                          <View class="flex-row items-center gap-1.5">
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm font-medium text-sidebar-foreground">
-                              {bot().name}
-                            </Text>
-                            <If when={running()}>
-                              <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("primary")} />
-                            </If>
-                            <If when={!running() && latestThread() !== null}>
-                              <Text class="shrink-0 text-[11px] text-muted-foreground group-hover:hidden">
-                                {formatSessionTime(latestThread()!.updated_at)}
-                              </Text>
-                            </If>
-                          </View>
-                          <View class="flex-row items-center gap-1.5">
-                            <Text
-                              style={{ numberOfLines: 1 }}
-                              class={`min-w-0 flex-1 text-left text-xs ${unreadCount() > 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}
-                            >
-                              {subtitle()}
-                            </Text>
-                            <If when={unreadCount() > 0}>
-                              <View
-                                testID={`sidebar-bot-unread-${bot().bot_id}`}
-                                class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 group-hover:hidden"
-                              >
-                                <Text
-                                  class="text-[10px] font-medium text-primary-foreground"
-                                  style={{ fontVariant: ["tabular-nums"] }}
-                                >
-                                  {formatBadgeCount(unreadCount())}
-                                </Text>
-                              </View>
-                            </If>
-                            <If when={unreadCount() === 0 && threads().length > 1}>
-                              <Text class="shrink-0 rounded bg-foreground/10 px-1 text-[10px] text-muted-foreground group-hover:hidden">
-                                {String(threads().length)}
-                              </Text>
-                            </If>
-                          </View>
-                        </View>
-                      </Button>
-                      <View class="absolute right-1.5 top-0 bottom-0 hidden items-center group-hover:flex">
+                <View class="gap-0.5">
+                  <ContextMenu
+                    popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    trigger={
+                      <View class="group relative">
                         <Button
-                          testID={`sidebar-bot-inspect-${bot().bot_id}`}
-                          accessibilityLabel={t("bot.inspector.open_for", { name: bot().name })}
-                          class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
-                          onPress={() => {
-                            store.openBotContact(bot().bot_id);
-                            store.openBotInspector(bot().bot_id);
-                          }}
+                          testID={`sidebar-bot-${bot().bot_id}`}
+                          selected={selected()}
+                          class="w-full flex-row items-center gap-2.5 rounded-xl px-2 py-2 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-9 selected:bg-sidebar-accent"
+                          onPress={() => store.openBotContact(bot().bot_id)}
                         >
-                          <Icon name="panel-right-open" size={13} color={token("muted-foreground")} />
+                          <View class="relative shrink-0">
+                            <BotAvatar bot={bot()} size="md" />
+                            <If when={pendingAttention()}>
+                              <View
+                                testID={`sidebar-bot-approval-${bot().bot_id}`}
+                                class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-sidebar"
+                                style={{ backgroundColor: token("warning") }}
+                              />
+                            </If>
+                          </View>
+                          <View class="min-w-0 flex-1 gap-0.5">
+                            <View class="flex-row items-center gap-1.5">
+                              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm font-medium text-sidebar-foreground">
+                                {bot().name}
+                              </Text>
+                              <If when={running()}>
+                                <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("primary")} />
+                              </If>
+                              <If when={!running() && latestThread() !== null}>
+                                <Text class="shrink-0 text-[11px] text-muted-foreground group-hover:hidden">
+                                  {formatSessionTime(latestThread()!.updated_at)}
+                                </Text>
+                              </If>
+                            </View>
+                            <View class="flex-row items-center gap-1.5">
+                              <Text
+                                style={{ numberOfLines: 1 }}
+                                class={`min-w-0 flex-1 text-left text-xs ${unreadCount() > 0 ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                              >
+                                {subtitle()}
+                              </Text>
+                              <If when={unreadCount() > 0}>
+                                <View
+                                  testID={`sidebar-bot-unread-${bot().bot_id}`}
+                                  class="h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 group-hover:hidden"
+                                >
+                                  <Text
+                                    class="text-[10px] font-medium text-primary-foreground"
+                                    style={{ fontVariant: ["tabular-nums"] }}
+                                  >
+                                    {formatBadgeCount(unreadCount())}
+                                  </Text>
+                                </View>
+                              </If>
+                            </View>
+                          </View>
                         </Button>
+                        <If when={threads().length > 0}>
+                          <View class="absolute right-1.5 top-0 bottom-0 hidden flex-row items-center group-hover:flex">
+                            <Button
+                              testID={`sidebar-bot-toggle-${bot().bot_id}`}
+                              accessibilityLabel={t("common.collapse")}
+                              class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                              onPress={toggleExpanded}
+                            >
+                              <Icon
+                                name={isExpanded() ? "chevron-down" : "chevron-right"}
+                                size={12}
+                                color={token("muted-foreground")}
+                              />
+                            </Button>
+                          </View>
+                        </If>
                       </View>
-                    </View>
-                  }
-                >
-                  <MenuItem
-                    testID={`sidebar-bot-menu-inspect-${bot().bot_id}`}
-                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-                    onSelect={() => {
-                      store.openBotContact(bot().bot_id);
-                      store.openBotInspector(bot().bot_id);
-                    }}
+                    }
                   >
-                    <Icon name="sliders-horizontal" size={13} color={token("muted-foreground")} />
-                    <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.open")}</Text>
-                  </MenuItem>
-                  <MenuItem
-                    testID={`sidebar-bot-menu-thread-${bot().bot_id}`}
-                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-                    onSelect={() => store.newBotSideThread(bot().bot_id)}
-                  >
-                    <Icon name="plus" size={13} color={token("muted-foreground")} />
-                    <Text class="flex-1 text-sm text-foreground">{t("bot.side_thread.new")}</Text>
-                  </MenuItem>
-                  <If when={!bot().builtin}>
-                    <MenuSeparator class="my-0.5 h-px bg-border" />
                     <MenuItem
-                      testID={`sidebar-bot-menu-delete-${bot().bot_id}`}
+                      testID={`sidebar-bot-menu-inspect-${bot().bot_id}`}
                       class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-                      onSelect={() => store.deleteBot(bot().bot_id)}
+                      onSelect={() => {
+                        store.openBotContact(bot().bot_id);
+                        store.openBotInspector(bot().bot_id);
+                      }}
                     >
-                      <Icon name="trash" size={13} color={token("destructive")} />
-                      <Text class="flex-1 text-sm text-destructive">{t("settings.bots.delete")}</Text>
+                      <Icon name="sliders-horizontal" size={13} color={token("muted-foreground")} />
+                      <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.open")}</Text>
                     </MenuItem>
+                    <MenuItem
+                      testID={`sidebar-bot-menu-thread-${bot().bot_id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => store.newBotSideThread(bot().bot_id)}
+                    >
+                      <Icon name="plus" size={13} color={token("muted-foreground")} />
+                      <Text class="flex-1 text-sm text-foreground">{t("bot.side_thread.new")}</Text>
+                    </MenuItem>
+                    <If when={!bot().builtin}>
+                      <MenuSeparator class="my-0.5 h-px bg-border" />
+                      <MenuItem
+                        testID={`sidebar-bot-menu-delete-${bot().bot_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                        onSelect={() => store.deleteBot(bot().bot_id)}
+                      >
+                        <Icon name="trash" size={13} color={token("destructive")} />
+                        <Text class="flex-1 text-sm text-destructive">{t("settings.bots.delete")}</Text>
+                      </MenuItem>
+                    </If>
+                  </ContextMenu>
+
+                  <If when={isExpanded() && threads().length > 0}>
+                    <View class="gap-0.5 pl-9 pr-1 pb-1">
+                      <Each of={threads()} key={(thread) => thread.id}>
+                        {(thread) => {
+                          const isMain = () => thread().id === mainThread()?.id;
+                          const isActiveThread = () =>
+                            store.activeTeamChannelId() === null && store.current() === thread().id;
+                          const threadUnread = () => store.sessionUnreadCount(thread().id);
+                          const threadRunning = () => Boolean(store.running()[thread().id]);
+                          const label = () =>
+                            isMain()
+                              ? t("bot.side_thread.main")
+                              : (thread().title || t("bot.side_thread.untitled"));
+                          return (
+                            <View class="group/thread relative flex-row items-center">
+                              <Button
+                                testID={`sidebar-bot-thread-${thread().id}`}
+                                selected={isActiveThread()}
+                                class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent selected:bg-sidebar-accent/80"
+                                onPress={() => {
+                                  store.activeTeamChannelId.set(null);
+                                  store.workMode.set("bot");
+                                  store.openSession(thread().id);
+                                }}
+                              >
+                                <Icon
+                                  name={isMain() ? "house" : "message-square"}
+                                  size={12}
+                                  color={isActiveThread() ? token("foreground") : token("muted-foreground")}
+                                />
+                                <Text
+                                  style={{ numberOfLines: 1 }}
+                                  class={`min-w-0 flex-1 text-left text-xs ${
+                                    isActiveThread() || threadUnread() > 0
+                                      ? "font-medium text-foreground"
+                                      : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {label()}
+                                </Text>
+                                <If when={threadRunning()}>
+                                  <Icon name="loader-circle" size={11} class="shrink-0 animate-spin" color={token("primary")} />
+                                </If>
+                                <If when={!threadRunning()}>
+                                  <Text class={`shrink-0 text-[11px] text-muted-foreground ${!isMain() ? "group-hover/thread:hidden" : ""}`}>
+                                    {formatSessionTime(thread().updated_at)}
+                                  </Text>
+                                </If>
+                              </Button>
+                              <If when={!isMain()}>
+                                <Button
+                                  testID={`sidebar-bot-thread-close-${thread().id}`}
+                                  accessibilityLabel={t("bot.side_thread.close")}
+                                  class="absolute right-1 hidden h-5 w-5 items-center justify-center rounded hover:bg-foreground/10 group-hover/thread:flex"
+                                  onPress={() => store.closeBotSideThread(bot().bot_id, thread().id)}
+                                >
+                                  <Icon name="x" size={11} color={token("muted-foreground")} />
+                                </Button>
+                              </If>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
                   </If>
-                </ContextMenu>
+                </View>
               );
             }}
           </Each>
-          <View class="mt-2 border-t border-sidebar-border/70 pt-2">
-            <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
-              <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.channels")}</Text>
-              <Button
-                testID="sidebar-create-channel"
-                accessibilityLabel={t("team.create.title")}
-                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-                onPress={() => teamCreateOpen.set(true)}
-              >
-                <Icon name="plus" size={12} color={token("secondary-foreground")} />
-              </Button>
-            </View>
-            <View testID="team-channel-list" class="gap-0.5">
-              <If when={store.teamChannels().length === 0}>
+
+          <If when={store.teamChannels().length === 0}>
+            <View class="mt-2 border-t border-sidebar-border/70 pt-2">
+              <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
+                <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.channels")}</Text>
                 <Button
-                  testID="sidebar-create-channel-empty"
-                  class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
+                  testID="sidebar-create-channel"
+                  accessibilityLabel={t("team.create.title")}
+                  class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                   onPress={() => teamCreateOpen.set(true)}
                 >
-                  <Icon name="users" size={13} color={token("muted-foreground")} />
-                  <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
+                  <Icon name="plus" size={12} color={token("secondary-foreground")} />
                 </Button>
-              </If>
-              <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
-                {(ch) => {
-                  const chSelected = () => store.activeTeamChannelId() === ch().channel_id;
-                  return (
-                    <ContextMenu
-                      popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                      trigger={
-                        <Button
-                          testID={`sidebar-channel-${ch().channel_id}`}
-                          selected={chSelected()}
-                          class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent"
-                          onPress={() => void store.openTeamChannel(ch().channel_id)}
-                        >
-                          <Icon name="hash" size={13} color={chSelected() ? token("primary") : token("muted-foreground")} />
-                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
-                            {ch().name}
-                          </Text>
-                          <Text class="shrink-0 rounded bg-foreground/10 px-1 text-[10px] text-muted-foreground">
-                            {String(ch().member_bot_ids.length)}
-                          </Text>
-                        </Button>
-                      }
-                    >
-                      <MenuItem
-                        testID={`sidebar-channel-delete-${ch().channel_id}`}
-                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-                        onSelect={() => void store.deleteTeamChannel(ch().channel_id)}
-                      >
-                        <Icon name="trash" size={13} color={token("destructive")} />
-                        <Text class="flex-1 text-sm text-destructive">{t("team.channel.delete")}</Text>
-                      </MenuItem>
-                    </ContextMenu>
-                  );
-                }}
-              </Each>
+              </View>
+              <Button
+                testID="sidebar-create-channel-empty"
+                class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
+                onPress={() => teamCreateOpen.set(true)}
+              >
+                <Icon name="users" size={13} color={token("muted-foreground")} />
+                <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
+              </Button>
             </View>
-          </View>
+          </If>
         </Scroll>
       </If>
       <If when={props.mode === "workspace" && !isBotMode()}>

@@ -347,6 +347,10 @@ pub struct SessionMeta {
     /// Optional remote device ID executing this session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_device_id: Option<String>,
+    /// Optional Team Channel ID that owns this persistent member session
+    /// (keeps group chat sessions strictly isolated from 1:1 Bot DM sidebars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
 }
 
 /// Todo item of the TodoList tool: session-level state, wholly replaced on write.

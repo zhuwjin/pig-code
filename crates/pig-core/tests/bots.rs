@@ -27,6 +27,7 @@ async fn create_bot_session(
             global,
             remote_device_id: None,
             worktree: false,
+            channel_id: None,
         })
         .await
         .expect("send NewSession");
@@ -290,26 +291,26 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
 }
 
 #[tokio::test]
-async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
+async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_rebinds_cleanly() {
     let (config_path, root_dir, data_dir, log) = common::setup_with_log("bot-global-session");
     let ws = root_dir.join("bound-project");
     std::fs::create_dir_all(&ws).expect("ws");
 
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), root_dir.clone(), data_dir.clone());
 
-    // Create a global-only Bot (no workspace_tools, no network, no subagents, no control_plane).
+    // Create a restricted Bot (no network, no browser, no mcp, no skills, no subagents, no control_plane).
+    // Every Bot still receives its own private workspace automatically.
     let restricted = BotProfile {
         bot_id: "global-notes".to_string(),
         name: "Global Notes".to_string(),
         avatar: None,
-        description: "Workspace-free assistant".to_string(),
-        system_prompt: "You organize personal notes without touching project files.".to_string(),
+        description: "Minimal assistant".to_string(),
+        system_prompt: "You organize personal notes cleanly.".to_string(),
         provider_id: None,
         model_id: None,
         reasoning_level: None,
         allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
-            workspace_tools: false,
             control_plane: false,
             mcp: false,
             skills: false,
@@ -334,8 +335,14 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
     let (sid, bot_id, global, cwd) =
         create_bot_session(&agent, PathBuf::new(), Some("global-notes"), true).await;
     assert_eq!(bot_id.as_deref(), Some("global-notes"));
-    assert!(global);
-    assert!(cwd.as_os_str().is_empty());
+    assert!(!global, "all bots receive a private workspace by default");
+    assert_eq!(
+        cwd,
+        pig_utils::paths::normalize_workspace_path(&pig_core::bots::bot_workspace_dir(
+            &data_dir,
+            "global-notes"
+        ))
+    );
 
     agent
         .ops
@@ -348,7 +355,7 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
             delivery: MessageDelivery::Queue,
         })
         .await
-        .expect("send global message");
+        .expect("send message");
     common::recv_until(&agent.events, Duration::from_secs(15), |event| {
         matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
     })
@@ -362,12 +369,8 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
         .collect();
     assert!(
-        !tool_names.iter().any(|n| n == "ExecCommand"),
-        "global session must NOT project ExecCommand: {tool_names:?}"
-    );
-    assert!(
-        !tool_names.iter().any(|n| n == "Glob" || n == "Grep" || n == "ApplyPatch"),
-        "global session must NOT project workspace search/patch tools: {tool_names:?}"
+        tool_names.iter().any(|n| n == "Read"),
+        "bot private workspace session must have workspace tools: {tool_names:?}"
     );
     assert!(
         !tool_names
@@ -378,7 +381,6 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
 
     // Execution gate must also reject every disabled capability directly (defense in depth).
     let caps = BotCapabilities {
-        workspace_tools: false,
         control_plane: false,
         mcp: false,
         skills: false,
@@ -394,10 +396,10 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
     assert!(check_tool_capability("Agent", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("ExecCommand", false, Some(&caps), true, false).is_err());
     assert!(check_tool_capability("Write", false, Some(&caps), true, false).is_err());
-    // Personal memory root I/O remains explicitly permitted.
+    // Personal memory root I/O remains explicitly permitted even in global sessions.
     assert!(check_tool_capability("Write", false, Some(&caps), true, true).is_ok());
 
-    // Bind global session to a workspace via Op::BindSessionWorkspace.
+    // Bind bot session to a project workspace via Op::BindSessionWorkspace.
     agent
         .ops
         .send(Op::BindSessionWorkspace {
@@ -408,14 +410,10 @@ async fn global_session_blocks_workspace_tools_and_rebinds_cleanly() {
         .await
         .expect("bind workspace");
     let bound = common::recv_until(&agent.events, Duration::from_secs(5), |event| {
-        matches!(event, Event::SessionConfigured { session_id, global: false, .. } if session_id == &sid)
+        matches!(event, Event::SessionConfigured { session_id, global: false, cwd, .. } if session_id == &sid && cwd == &pig_utils::paths::normalize_workspace_path(&ws))
     })
     .await;
-    assert!(bound.iter().any(|event| matches!(
-        event,
-        Event::SessionConfigured { session_id, global: false, cwd, .. }
-            if session_id == &sid && !cwd.as_os_str().is_empty()
-    )));
+    assert!(!bound.is_empty());
 
     agent.shutdown();
     let _ = std::fs::remove_dir_all(&root_dir);
@@ -431,14 +429,13 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
         bot_id: "ops-recall-bot".to_string(),
         name: "Ops Recall Bot".to_string(),
         avatar: None,
-        description: "Global ops advisor without shell or control plane".to_string(),
+        description: "Ops advisor without network or control plane".to_string(),
         system_prompt: "Advise on release checklists only.".to_string(),
         provider_id: None,
         model_id: None,
         reasoning_level: None,
         allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
-            workspace_tools: false,
             control_plane: false,
             mcp: false,
             skills: false,
@@ -483,7 +480,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
 
     let (sid, _, global, _) =
         create_bot_session(&agent, PathBuf::new(), Some("ops-recall-bot"), true).await;
-    assert!(global);
+    assert!(!global);
 
     // Turn 1: unrelated query -> no topic recall, expired entry omitted, provenance line present.
     agent
@@ -580,7 +577,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
         .iter()
         .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
         .collect();
-    assert!(!tool_names.iter().any(|n| n == "ExecCommand"));
+    assert!(!tool_names.iter().any(|n| n == "FetchURL" || n == "Browser" || n == "Agent"));
     assert!(!tool_names.iter().any(|n| n == "ControlPlaneDispatch"));
 
     agent.shutdown();

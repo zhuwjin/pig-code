@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { MessageKey } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { Composer } from "./composer";
-import { ParticleWordmark } from "./wordmark";
+import { HeroWordmark } from "./wordmark";
 
 const PROJECT_SUGGESTIONS: { labelKey: MessageKey; promptKey: MessageKey }[] = [
   { labelKey: "hero.summarize_label", promptKey: "hero.summarize_prompt" },
@@ -22,7 +22,7 @@ export function EmptyWorkspace(props: UiContext) {
   const suggestions = () => props.store.workMode() === "bot" ? BOT_SUGGESTIONS : PROJECT_SUGGESTIONS;
   return (
     <View class="flex-1 items-center justify-center gap-5 px-4 py-8">
-      <ParticleWordmark />
+      <HeroWordmark effect={() => props.store.heroEffect()} />
       <View class="w-full max-w-[720px] px-4"><Composer {...props} hero /></View>
       <View class="flex-row flex-wrap items-center justify-center gap-2">
         <Each of={suggestions()} key={(item) => item.labelKey}>

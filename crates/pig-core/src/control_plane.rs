@@ -550,7 +550,6 @@ impl Tool for ControlPlaneBotUpsert {
                         "provider_id": { "type": "string", "description": "Optional default provider ID." },
                         "model_id": { "type": "string", "description": "Optional default model ID." },
                         "reasoning_level": { "type": "string", "description": "Optional default reasoning level." },
-                        "workspace_tools": { "type": "boolean", "description": "Allow workspace file/shell tools (default true)." },
                         "control_plane": { "type": "boolean", "description": "Allow ControlPlane* orchestration tools (default false)." },
                         "mcp": { "type": "boolean", "description": "Allow MCP tools (default true)." },
                         "skills": { "type": "boolean", "description": "Allow Skill tool (default true)." },
@@ -922,6 +921,41 @@ pub fn parse_bot_mentions(
         .collect()
 }
 
+/// Parse `@mentions` in a human channel message, additionally recognizing
+/// `@all` / `@everyone` to address every member in the channel.
+pub fn parse_human_mentions(text: &str, members: &[BotProfile]) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    if find_mention_boundary(&lower, "@all").is_some()
+        || find_mention_boundary(&lower, "@everyone").is_some()
+    {
+        return members.iter().map(|b| b.bot_id.clone()).collect();
+    }
+    parse_bot_mentions(text, members, None)
+}
+
+/// Detect a bot-to-bot chatter cycle such as a repeated handoff edge (`A -> B -> A -> B`)
+/// or a 3-way loop (`A -> B -> C -> A`) within the current human trigger so the channel
+/// pauses cleanly for human review while still allowing one review round-trip (`A -> B -> A`).
+pub fn closes_mention_ring(recent_speakers: &[String], candidate: &str) -> bool {
+    let n = recent_speakers.len();
+    if n < 2 {
+        return false;
+    }
+    let last = &recent_speakers[n - 1];
+    // Repeated directed handoff (e.g. A -> B already happened, now A -> B again).
+    if recent_speakers
+        .windows(2)
+        .any(|w| w[0] == *last && w[1] == candidate)
+    {
+        return true;
+    }
+    // Multi-bot cycle (e.g. A -> B -> C -> A).
+    if n >= 3 && recent_speakers[..n - 1].iter().any(|s| s == candidate) {
+        return true;
+    }
+    false
+}
+
 fn find_mention_boundary(haystack: &str, needle: &str) -> Option<usize> {
     let mut offset = 0usize;
     while let Some(rel) = haystack[offset..].find(needle) {
@@ -1099,6 +1133,18 @@ pub fn parse_task_updates(text: &str) -> Vec<ParsedTaskUpdate> {
     updates
 }
 
+/// Strip `[TASK_UPDATE: ...]` control directive lines from a Bot's public channel message.
+pub fn strip_task_updates(text: &str) -> String {
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !(trimmed.starts_with("[TASK_UPDATE:") && trimmed.ends_with(']'))
+        })
+        .collect();
+    kept.join("\n").trim().to_string()
+}
+
 fn parse_task_status(raw: &str) -> Option<TeamTaskStatus> {
     match raw.to_ascii_lowercase().as_str() {
         "todo" => Some(TeamTaskStatus::Todo),
@@ -1188,5 +1234,36 @@ mod tests {
         assert_eq!(parsed[0].task_id, "t-1");
         assert_eq!(parsed[0].status, TeamTaskStatus::Done);
         assert_eq!(parsed[0].summary.as_deref(), Some("All 22 tests passed"));
+        assert_eq!(
+            strip_task_updates(
+                "Finished tests.\n[TASK_UPDATE: id=t-1 status=done summary=All 22 tests passed]\n"
+            ),
+            "Finished tests."
+        );
+    }
+
+    #[test]
+    fn parses_all_mentions_and_detects_mention_rings() {
+        let members = vec![
+            sample_bot("a", "Alpha"),
+            sample_bot("b", "Beta"),
+            sample_bot("c", "Gamma"),
+        ];
+        assert_eq!(
+            parse_human_mentions("@all please chime in", &members),
+            vec!["a", "b", "c"]
+        );
+        // One review round-trip A -> B -> A is allowed.
+        assert!(!closes_mention_ring(&["a".into(), "b".into()], "a"));
+        // Repeated handoff edge A -> B -> A -> B is a ring.
+        assert!(closes_mention_ring(
+            &["a".into(), "b".into(), "a".into()],
+            "b"
+        ));
+        // 3-bot circle A -> B -> C -> A is a ring.
+        assert!(closes_mention_ring(
+            &["a".into(), "b".into(), "c".into()],
+            "a"
+        ));
     }
 }

@@ -659,6 +659,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         }
     }
 

@@ -43,6 +43,8 @@ pub struct SessionConfigurationSnapshot {
     pub global: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,11 +57,51 @@ pub struct ContextUsageSnapshot {
     pub input_total: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatusSnapshot {
+    Running,
+    Done,
+    Stopped,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TurnHookRunSnapshot {
+    pub id: String,
+    pub hook_event: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<HookSource>,
+    pub duration_ms: u64,
+    pub state: HookRunState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TurnStateSnapshot {
+    pub id: String,
+    pub status: TurnStatusSnapshot,
+    pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<TurnUsageStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<FinishReason>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<EditDiff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<TurnHookRunSnapshot>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionStateSnapshot {
     pub session_id: String,
     pub configuration: Option<SessionConfigurationSnapshot>,
     pub items: Vec<ConversationItem>,
+    #[serde(default)]
+    pub turns: Vec<TurnStateSnapshot>,
     pub pending_queue: Vec<QueueItem>,
     #[serde(default)]
     pub steer_queue: Vec<QueueItem>,
@@ -148,6 +190,11 @@ pub enum DaemonMessage {
         routine: Routine,
         run: RoutineRun,
     },
+    TeamUpdated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel_id: Option<String>,
+    },
+    TeamStream(crate::TeamStreamUpdate),
     TerminalOutput {
         terminal_id: String,
         data: String,

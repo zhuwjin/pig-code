@@ -19,7 +19,6 @@ const bots: BotProfile[] = [
     avatar: "sparkles",
     system_prompt: "Summarize daily changes.",
     capabilities: {
-      workspace_tools: false,
       control_plane: false,
       mcp: false,
       skills: false,

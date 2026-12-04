@@ -2,12 +2,13 @@ import { Text, token, View } from "nsh";
 import { defineExtension, type RichExtension, type RichNodeViewProps } from "nsh/base";
 import { Icon, type IconName } from "./components/icon";
 
-type ChipKind = "file" | "image" | "command";
+type ChipKind = "file" | "image" | "command" | "bot";
 
 const CHIP_CONFIG: Record<ChipKind, { icon: IconName; trigger: string; prefix: string }> = {
   file: { icon: "file-text", trigger: "@", prefix: "@" },
   image: { icon: "image", trigger: "", prefix: "" },
   command: { icon: "square-terminal", trigger: "", prefix: "" },
+  bot: { icon: "bot", trigger: "@", prefix: "@" },
 };
 
 function chipExtension(kind: ChipKind): RichExtension {
@@ -70,5 +71,6 @@ export const composerChipExtensions: RichExtension[] = [
   chipExtension("file"),
   chipExtension("image"),
   chipExtension("command"),
+  chipExtension("bot"),
   spaceExtension,
 ];

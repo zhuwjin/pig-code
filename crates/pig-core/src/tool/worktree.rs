@@ -15,41 +15,44 @@ impl Tool for WorktreeTool {
 
     fn schema(&self) -> serde_json::Value {
         serde_json::json!({
-            "name": WORKTREE_TOOL,
-            "description": "Manage daemon-isolated Git worktrees for coding tasks without touching the user's primary repository checkout. \
-                Actions: `create` (branch a fresh isolated worktree under Pig Code's managed directory and grant this session write access inside it), \
-                `list` (list active managed worktrees), `status` (inspect commits ahead and changed files vs base), \
-                `discard` (remove a managed worktree). Prefer `create` whenever you need to edit code in a Git repository from a Bot or parallel task so the user's main checkout stays clean for review.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["create", "list", "status", "discard"],
-                        "description": "Worktree operation to perform."
+            "type": "function",
+            "function": {
+                "name": WORKTREE_TOOL,
+                "description": "Manage daemon-isolated Git worktrees for coding tasks without touching the user's primary repository checkout. \
+                    Actions: `create` (branch a fresh isolated worktree under Pig Code's managed directory and grant this session write access inside it), \
+                    `list` (list active managed worktrees), `status` (inspect commits ahead and changed files vs base), \
+                    `discard` (remove a managed worktree). Prefer `create` whenever you need to edit code in a Git repository from a Bot or parallel task so the user's main checkout stays clean for review.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["create", "list", "status", "discard"],
+                            "description": "Worktree operation to perform."
+                        },
+                        "repo_path": {
+                            "type": "string",
+                            "description": "Path to the target Git repository (defaults to the current working directory)."
+                        },
+                        "task": {
+                            "type": "string",
+                            "description": "Short task slug used to name the new branch (e.g. `fix-login-bug`) for `create`."
+                        },
+                        "base_ref": {
+                            "type": "string",
+                            "description": "Optional base branch or commit ref for `create` (defaults to HEAD)."
+                        },
+                        "id": {
+                            "type": "string",
+                            "description": "Managed worktree ID for `status` or `discard`."
+                        },
+                        "delete_branch": {
+                            "type": "boolean",
+                            "description": "When `action` is `discard`, also force-delete the worktree's branch (default true)."
+                        }
                     },
-                    "repo_path": {
-                        "type": "string",
-                        "description": "Path to the target Git repository (defaults to the current working directory)."
-                    },
-                    "task": {
-                        "type": "string",
-                        "description": "Short task slug used to name the new branch (e.g. `fix-login-bug`) for `create`."
-                    },
-                    "base_ref": {
-                        "type": "string",
-                        "description": "Optional base branch or commit ref for `create` (defaults to HEAD)."
-                    },
-                    "id": {
-                        "type": "string",
-                        "description": "Managed worktree ID for `status` or `discard`."
-                    },
-                    "delete_branch": {
-                        "type": "boolean",
-                        "description": "When `action` is `discard`, also force-delete the worktree's branch (default true)."
-                    }
-                },
-                "required": ["action"]
+                    "required": ["action"]
+                }
             }
         })
     }
@@ -178,5 +181,40 @@ impl Tool for WorktreeTool {
             .await
             .map_err(|error| format!("Worktree task failed: {error}"))?
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_registered_tools_have_valid_function_schema() {
+        for tool in crate::tool::all() {
+            let schema = tool.schema();
+            assert_eq!(
+                schema["type"].as_str(),
+                Some("function"),
+                "tool `{}` schema must have top-level `type: \"function\"`",
+                tool.name()
+            );
+            assert_eq!(
+                schema["function"]["name"].as_str(),
+                Some(tool.name()),
+                "tool `{}` schema must set `function.name` matching Tool::name()",
+                tool.name()
+            );
+            assert!(
+                schema["function"]["description"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()),
+                "tool `{}` schema must include a non-empty `function.description`",
+                tool.name()
+            );
+            assert_eq!(
+                schema["function"]["parameters"]["type"].as_str(),
+                Some("object"),
+                "tool `{}` schema must set `function.parameters.type == \"object\"`",
+                tool.name()
+            );
+        }
     }
 }

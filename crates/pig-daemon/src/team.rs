@@ -1,28 +1,88 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pig_core::control_plane::{
-    StallGuard, is_external_side_effect, parse_bot_mentions, parse_task_updates,
+    StallGuard, closes_mention_ring, is_external_side_effect, parse_bot_mentions,
+    parse_human_mentions, parse_task_updates, strip_task_updates,
 };
 use pig_core::store::Store;
 use pig_protocol::{
     ApprovalDecision, Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, BotProfile,
-    ControlPlaneLimits, Event, ExecMode, MessageDelivery, Op, TeamChannel, TeamMessage,
-    TeamSendOutcome, TeamSenderKind, TeamTask,
+    ControlPlaneLimits, DaemonMessage, Event, ExecMode, MessageDelivery, Op, PendingImage,
+    TeamChannel, TeamMessage, TeamSendOutcome, TeamSenderKind, TeamStreamUpdate, TeamTask,
+    TeamThread,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 const SESSION_CREATE_TIMEOUT: Duration = Duration::from_secs(15);
 const MEMBER_APPROVAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MEMBER_TURN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const STREAM_THROTTLE_MS: u64 = 80;
+const MAX_AUTO_HANDOFFS_WITHOUT_HUMAN: u32 = 2;
 
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn is_stop_command(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "stop" | "/stop" | "停止" | "停" | "停下"
+    )
+}
+
+fn message_asks_question(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.ends_with('?')
+        || trimmed.ends_with('？')
+        || trimmed
+            .lines()
+            .rev()
+            .take(3)
+            .any(|line| line.contains('?') || line.contains('？'))
+}
+
+fn room_key(channel_id: &str, thread_id: Option<&str>) -> String {
+    format!("{channel_id}::{}", thread_id.unwrap_or(""))
+}
+
+fn auto_thread_title(content: &str) -> String {
+    let first = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut title: String = first.chars().take(48).collect();
+    if first.chars().count() > 48 {
+        title.push('…');
+    }
+    title
+}
+
+struct ChannelTrigger {
+    thread_id: Option<String>,
+    human_message: TeamMessage,
+    targets: Vec<String>,
+    images: Vec<PendingImage>,
+    done_tx: Option<oneshot::Sender<Result<TeamSendOutcome, String>>>,
+}
+
+struct ChannelRunnerHandle {
+    cancel: Arc<AtomicBool>,
+    active_session_id: Arc<Mutex<Option<String>>>,
+    tx: mpsc::UnboundedSender<ChannelTrigger>,
 }
 
 #[derive(Clone)]
@@ -32,6 +92,8 @@ pub struct TeamManager {
     events: broadcast::Sender<Event>,
     creating_session: Arc<tokio::sync::Mutex<()>>,
     limits: ControlPlaneLimits,
+    broadcast: Option<Arc<dyn Fn(DaemonMessage) + Send + Sync>>,
+    runners: Arc<Mutex<HashMap<String, Arc<ChannelRunnerHandle>>>>,
 }
 
 impl TeamManager {
@@ -43,6 +105,28 @@ impl TeamManager {
             events,
             creating_session: Arc::new(tokio::sync::Mutex::new(())),
             limits: ControlPlaneLimits::default(),
+            broadcast: None,
+            runners: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn with_broadcast(
+        mut self,
+        broadcast: Arc<dyn Fn(DaemonMessage) + Send + Sync>,
+    ) -> Self {
+        self.broadcast = Some(broadcast);
+        self
+    }
+
+    fn notify_updated(&self, channel_id: Option<String>) {
+        if let Some(broadcast) = &self.broadcast {
+            broadcast(DaemonMessage::TeamUpdated { channel_id });
+        }
+    }
+
+    fn emit_stream(&self, update: TeamStreamUpdate) {
+        if let Some(broadcast) = &self.broadcast {
+            broadcast(DaemonMessage::TeamStream(update));
         }
     }
 
@@ -94,24 +178,141 @@ impl TeamManager {
         }
         channel.updated_at_ms = now;
 
+        // Normalize lead_bot_id: keep only if it is a valid channel member; otherwise
+        // seed from first control_plane member or first member.
+        let data_dir = self.data_dir.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            let valid_lead = channel
+                .lead_bot_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && channel.member_bot_ids.iter().any(|m| m == id))
+                .map(str::to_string);
+            channel.lead_bot_id = valid_lead.or_else(|| {
+                let bots = store.list_bots();
+                channel
+                    .member_bot_ids
+                    .iter()
+                    .find(|id| {
+                        bots.iter()
+                            .any(|b| &b.bot_id == *id && b.capabilities.control_plane)
+                    })
+                    .or_else(|| channel.member_bot_ids.first())
+                    .cloned()
+            });
+            pig_core::memory::ensure_shared_initialized(&data_dir, &channel.shared_memory_scope);
+            store.upsert_team_channel(&channel)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(saved.channel_id.clone()));
+        Ok(saved)
+    }
+
+    pub async fn delete_channel(&self, channel_id: String) -> Result<bool, String> {
+        let _ = self.stop_all_channel_threads(&channel_id).await;
+        let data_dir = self.data_dir.clone();
+        let cid = channel_id.clone();
+        let deleted = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            store.delete_team_channel(&cid)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if deleted {
+            self.notify_updated(Some(channel_id));
+        }
+        Ok(deleted)
+    }
+
+    pub async fn list_threads(&self, channel_id: String) -> Result<Vec<TeamThread>, String> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            pig_core::memory::ensure_shared_initialized(&data_dir, &channel.shared_memory_scope);
-            store.upsert_team_channel(&channel)
+            Ok(store.list_team_threads(&channel_id))
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
-    pub async fn delete_channel(&self, channel_id: String) -> Result<bool, String> {
+    pub async fn create_thread(
+        &self,
+        channel_id: String,
+        title: Option<String>,
+    ) -> Result<TeamThread, String> {
+        let now = now_ms();
+        let thread = TeamThread {
+            thread_id: format!("tthr_{}", uuid::Uuid::new_v4().simple()),
+            channel_id: channel_id.clone(),
+            title: title.unwrap_or_default().trim().chars().take(80).collect(),
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
         let data_dir = self.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            store.delete_team_channel(&channel_id)
+            if store.get_team_channel(&thread.channel_id).is_none() {
+                return Err(format!("team channel `{}` not found", thread.channel_id));
+            }
+            store.upsert_team_thread(&thread)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(channel_id));
+        Ok(saved)
+    }
+
+    pub async fn rename_thread(
+        &self,
+        thread_id: String,
+        title: String,
+    ) -> Result<TeamThread, String> {
+        let clean: String = title.trim().chars().take(80).collect();
+        let data_dir = self.data_dir.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            let mut thread = store
+                .get_team_thread(&thread_id)
+                .ok_or_else(|| format!("team thread `{thread_id}` not found"))?;
+            thread.title = clean;
+            thread.updated_at_ms = now_ms();
+            store.upsert_team_thread(&thread)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(saved.channel_id.clone()));
+        Ok(saved)
+    }
+
+    pub async fn delete_thread(&self, thread_id: String) -> Result<bool, String> {
+        let data_dir = self.data_dir.clone();
+        let tid = thread_id.clone();
+        let existing_channel = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir).ok()?;
+            store.get_team_thread(&tid).map(|t| t.channel_id)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(cid) = &existing_channel {
+            let _ = self
+                .stop_channel_thread(cid.clone(), Some(thread_id.clone()))
+                .await;
+        }
+        let data_dir = self.data_dir.clone();
+        let deleted_channel = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            store.delete_team_thread(&thread_id)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if let Some(cid) = deleted_channel {
+            self.notify_updated(Some(cid));
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     pub async fn list_messages(
@@ -119,10 +320,19 @@ impl TeamManager {
         channel_id: String,
         limit: usize,
     ) -> Result<Vec<TeamMessage>, String> {
+        self.list_messages_in_thread(channel_id, None, limit).await
+    }
+
+    pub async fn list_messages_in_thread(
+        &self,
+        channel_id: String,
+        thread_id: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<TeamMessage>, String> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            Ok(store.list_team_messages(&channel_id, limit))
+            Ok(store.list_team_messages_in_thread(&channel_id, thread_id.as_deref(), limit))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -148,22 +358,28 @@ impl TeamManager {
         }
         task.updated_at_ms = now;
         let data_dir = self.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        let saved = tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
             store.upsert_team_task(&task)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(saved.channel_id.clone()));
+        Ok(saved)
     }
 
     pub async fn delete_task(&self, task_id: String) -> Result<bool, String> {
         let data_dir = self.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        let deleted = tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
             store.delete_team_task(&task_id)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+        if deleted {
+            self.notify_updated(None);
+        }
+        Ok(deleted)
     }
 
     pub async fn list_assignments(
@@ -193,98 +409,427 @@ impl TeamManager {
         .map_err(|error| error.to_string())?
     }
 
-    /// Post a human message into a multi-Bot `TeamChannel` and drive the bounded
-    /// `@mention` handoff cascade across participating Bots.
+    async fn stop_all_channel_threads(&self, channel_id: &str) -> Result<(), String> {
+        let prefix = format!("{channel_id}::");
+        let handles: Vec<Arc<ChannelRunnerHandle>> = self
+            .runners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(_, v)| v.clone())
+            .collect();
+        for handle in handles {
+            handle.cancel.store(true, Ordering::SeqCst);
+            let active_sid = handle
+                .active_session_id
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            if let Some(session_id) = active_sid {
+                let _ = self.agent_ops.send(Op::Interrupt { session_id }).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stop any active Bot turn / cascade running inside `(channel_id, thread_id)`.
+    pub async fn stop_channel(&self, channel_id: String) -> Result<bool, String> {
+        self.stop_channel_thread(channel_id, None).await
+    }
+
+    pub async fn stop_channel_thread(
+        &self,
+        channel_id: String,
+        thread_id: Option<String>,
+    ) -> Result<bool, String> {
+        let normalized_thread = thread_id
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let key = room_key(&channel_id, normalized_thread.as_deref());
+        let handle = self
+            .runners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+            .cloned();
+        let Some(handle) = handle else {
+            return Ok(false);
+        };
+        handle.cancel.store(true, Ordering::SeqCst);
+        let active_sid = handle
+            .active_session_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(session_id) = active_sid {
+            let _ = self.agent_ops.send(Op::Interrupt { session_id }).await;
+        }
+        self.emit_stream(TeamStreamUpdate {
+            channel_id: channel_id.clone(),
+            thread_id: normalized_thread,
+            bot_id: String::new(),
+            bot_name: String::new(),
+            session_id: None,
+            running: false,
+            text: String::new(),
+            tool_status: None,
+        });
+        self.notify_updated(Some(channel_id));
+        Ok(true)
+    }
+
+    /// Synchronous convenience wrapper used by tests and control-plane callers that
+    /// want to wait for the full cascade outcome.
     pub async fn send_human_message(
         &self,
         channel_id: String,
         content: String,
     ) -> Result<TeamSendOutcome, String> {
+        self.send_human_message_with_options(channel_id, None, content, None, Vec::new(), true)
+            .await
+    }
+
+    /// Post a human message into a multi-Bot `TeamChannel` (main room or a specific topic thread).
+    ///
+    /// When `wait == false` (the default for the Desktop UI), the human message is
+    /// persisted and broadcast immediately and this method returns at once with
+    /// `queued: true` so the composer never locks while Bots collaborate.
+    pub async fn send_human_message_with_options(
+        &self,
+        channel_id: String,
+        thread_id: Option<String>,
+        content: String,
+        reply_to_message_id: Option<String>,
+        images: Vec<PendingImage>,
+        wait: bool,
+    ) -> Result<TeamSendOutcome, String> {
         let trimmed = content.trim().to_string();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && images.is_empty() {
             return Err("message content cannot be empty".to_string());
         }
+        let normalized_thread = thread_id
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         let data_dir = self.data_dir.clone();
         let cid = channel_id.clone();
-        let (channel, members) = tokio::task::spawn_blocking(move || -> Result<(TeamChannel, Vec<BotProfile>), String> {
-            let store = Store::open(&data_dir)?;
-            let channel = store
-                .get_team_channel(&cid)
-                .ok_or_else(|| format!("team channel `{cid}` not found"))?;
-            let all_bots = store.list_bots();
-            let members: Vec<BotProfile> = channel
-                .member_bot_ids
-                .iter()
-                .filter_map(|id| all_bots.iter().find(|b| &b.bot_id == id).cloned())
-                .collect();
-            if members.is_empty() {
-                return Err("team channel has no valid member bots".to_string());
-            }
-            pig_core::memory::ensure_shared_initialized(&data_dir, &channel.shared_memory_scope);
-            Ok((channel, members))
-        })
+        let tid_lookup = normalized_thread.clone();
+        let reply_lookup = reply_to_message_id.clone();
+        let (channel, members, reply_bot_id, last_bot_question_id) = tokio::task::spawn_blocking(
+            move || -> Result<(TeamChannel, Vec<BotProfile>, Option<String>, Option<String>), String> {
+                let store = Store::open(&data_dir)?;
+                let channel = store
+                    .get_team_channel(&cid)
+                    .ok_or_else(|| format!("team channel `{cid}` not found"))?;
+                if let Some(tid) = tid_lookup.as_deref() {
+                    let Some(thread) = store.get_team_thread(tid) else {
+                        return Err(format!("team thread `{tid}` not found"));
+                    };
+                    if thread.channel_id != cid {
+                        return Err(format!("team thread `{tid}` does not belong to `{cid}`"));
+                    }
+                }
+                let all_bots = store.list_bots();
+                let members: Vec<BotProfile> = channel
+                    .member_bot_ids
+                    .iter()
+                    .filter_map(|id| all_bots.iter().find(|b| &b.bot_id == id).cloned())
+                    .collect();
+                if members.is_empty() {
+                    return Err("team channel has no valid member bots".to_string());
+                }
+                pig_core::memory::ensure_shared_initialized(
+                    &data_dir,
+                    &channel.shared_memory_scope,
+                );
+                let reply_bot_id = reply_lookup
+                    .as_deref()
+                    .and_then(|mid| store.get_team_message(mid))
+                    .filter(|m| {
+                        m.channel_id == cid
+                            && m.sender_kind == TeamSenderKind::Bot
+                            && members.iter().any(|b| b.bot_id == m.sender_id)
+                    })
+                    .map(|m| m.sender_id);
+                let recent = store.list_team_messages_in_thread(&cid, tid_lookup.as_deref(), 4);
+                let last_bot_question_id = recent
+                    .iter()
+                    .rev()
+                    .find(|m| m.sender_kind != TeamSenderKind::System)
+                    .filter(|m| {
+                        m.sender_kind == TeamSenderKind::Bot
+                            && members.iter().any(|b| b.bot_id == m.sender_id)
+                            && message_asks_question(&m.content)
+                    })
+                    .map(|m| m.sender_id.clone());
+                Ok((channel, members, reply_bot_id, last_bot_question_id))
+            },
+        )
         .await
         .map_err(|error| error.to_string())??;
 
-        let initial_mentions = parse_bot_mentions(&trimmed, &members, None);
+        let initial_mentions = parse_human_mentions(&trimmed, &members);
         let human_message = TeamMessage {
             message_id: format!("tmsg_{}", uuid::Uuid::new_v4().simple()),
             channel_id: channel.channel_id.clone(),
+            thread_id: normalized_thread.clone(),
             sender_kind: TeamSenderKind::Human,
             sender_id: "user".to_string(),
             sender_name: "User".to_string(),
-            content: trimmed,
+            content: trimmed.clone(),
             mentions: initial_mentions.clone(),
+            reply_to_message_id,
+            images: images.clone(),
             assignment_id: None,
             hop: 0,
             created_at_ms: now_ms(),
         };
         let persist_dir = self.data_dir.clone();
         let hm = human_message.clone();
+        let auto_title_candidate = auto_thread_title(&trimmed);
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&persist_dir)?;
-            store.append_team_message(&hm)
+            store.append_team_message(&hm)?;
+            if let Some(tid) = hm.thread_id.as_deref()
+                && !auto_title_candidate.is_empty()
+                && let Some(mut thread) = store.get_team_thread(tid)
+                && thread.title.trim().is_empty()
+            {
+                thread.title = auto_title_candidate;
+                thread.updated_at_ms = hm.created_at_ms;
+                let _ = store.upsert_team_thread(&thread);
+            }
+            Ok::<_, String>(())
         })
         .await
         .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(channel.channel_id.clone()));
 
-        // Seed initial queue: explicit `@mentions`, or default to Orchestrator if in channel, else first member.
-        let mut queue: VecDeque<(String, u32, Option<String>)> = VecDeque::new();
-        if initial_mentions.is_empty() {
-            let default_bot = members
-                .iter()
-                .find(|b| b.capabilities.control_plane)
-                .unwrap_or(&members[0]);
-            queue.push_back((default_bot.bot_id.clone(), 0, None));
-        } else {
-            for target in initial_mentions {
-                queue.push_back((target, 0, None));
+        // A bare "stop" / "停止" stops the active collaboration immediately.
+        if images.is_empty() && is_stop_command(&trimmed) {
+            let stopped = self
+                .stop_channel_thread(channel.channel_id.clone(), normalized_thread.clone())
+                .await?;
+            if stopped {
+                self.append_system_notice(
+                    &channel.channel_id,
+                    normalized_thread.as_deref(),
+                    "Stopped the active channel collaboration.",
+                    0,
+                )
+                .await;
             }
+            return Ok(TeamSendOutcome {
+                human_message,
+                bot_messages: Vec::new(),
+                assignments: Vec::new(),
+                halted_reason: stopped.then(|| "Stopped by user".to_string()),
+                queued: false,
+            });
+        }
+
+        // Route order:
+        // 1. Explicit `@mentions` (including `@all` / `@everyone`)
+        // 2. Quoted reply to a specific Bot's message
+        // 3. Continuity: last non-system message was a Bot asking a question
+        // 4. Channel Lead (`lead_bot_id`) -> first `control_plane` member -> first member
+        let targets = if !initial_mentions.is_empty() {
+            initial_mentions
+        } else if let Some(bot_id) = reply_bot_id {
+            vec![bot_id]
+        } else if let Some(bot_id) = last_bot_question_id {
+            vec![bot_id]
+        } else {
+            let lead = channel
+                .lead_bot_id
+                .as_deref()
+                .and_then(|id| members.iter().find(|b| b.bot_id == id))
+                .or_else(|| members.iter().find(|b| b.capabilities.control_plane))
+                .unwrap_or(&members[0]);
+            vec![lead.bot_id.clone()]
+        };
+
+        let (done_tx, done_rx) = if wait {
+            let (tx, rx) = oneshot::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+
+        let trigger = ChannelTrigger {
+            thread_id: normalized_thread.clone(),
+            human_message: human_message.clone(),
+            targets,
+            images,
+            done_tx,
+        };
+        self.enqueue_trigger(channel.channel_id.clone(), normalized_thread, trigger);
+
+        if let Some(rx) = done_rx {
+            rx.await
+                .map_err(|_| "channel runner terminated before completing".to_string())?
+        } else {
+            Ok(TeamSendOutcome {
+                human_message,
+                bot_messages: Vec::new(),
+                assignments: Vec::new(),
+                halted_reason: None,
+                queued: true,
+            })
+        }
+    }
+
+    fn enqueue_trigger(
+        &self,
+        channel_id: String,
+        thread_id: Option<String>,
+        mut trigger: ChannelTrigger,
+    ) {
+        let key = room_key(&channel_id, thread_id.as_deref());
+        let mut runners = self.runners.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(existing) = runners.get(&key) {
+            match existing.tx.send(trigger) {
+                Ok(()) => return,
+                Err(returned) => {
+                    trigger = returned.0;
+                    runners.remove(&key);
+                }
+            }
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let active_session_id = Arc::new(Mutex::new(None));
+        let handle = Arc::new(ChannelRunnerHandle {
+            cancel: cancel.clone(),
+            active_session_id: active_session_id.clone(),
+            tx: tx.clone(),
+        });
+        let _ = tx.send(trigger);
+        runners.insert(key.clone(), handle);
+        drop(runners);
+
+        let manager = self.clone();
+        tokio::spawn(async move {
+            manager
+                .run_channel_actor(key, channel_id, rx, cancel, active_session_id)
+                .await;
+        });
+    }
+
+    async fn run_channel_actor(
+        self,
+        key: String,
+        channel_id: String,
+        mut rx: mpsc::UnboundedReceiver<ChannelTrigger>,
+        cancel: Arc<AtomicBool>,
+        active_session_id: Arc<Mutex<Option<String>>>,
+    ) {
+        while let Some(trigger) = rx.recv().await {
+            cancel.store(false, Ordering::SeqCst);
+            let outcome = self
+                .execute_trigger(
+                    &channel_id,
+                    trigger.thread_id.as_deref(),
+                    trigger.human_message,
+                    trigger.targets,
+                    trigger.images,
+                    &cancel,
+                    &active_session_id,
+                )
+                .await;
+            if let Some(done_tx) = trigger.done_tx {
+                let _ = done_tx.send(outcome);
+            }
+        }
+        self.runners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_trigger(
+        &self,
+        channel_id: &str,
+        thread_id: Option<&str>,
+        human_message: TeamMessage,
+        initial_targets: Vec<String>,
+        initial_images: Vec<PendingImage>,
+        cancel: &Arc<AtomicBool>,
+        active_session_id: &Arc<Mutex<Option<String>>>,
+    ) -> Result<TeamSendOutcome, String> {
+        let data_dir = self.data_dir.clone();
+        let cid = channel_id.to_string();
+        let (channel, members) = tokio::task::spawn_blocking(
+            move || -> Result<(TeamChannel, Vec<BotProfile>), String> {
+                let store = Store::open(&data_dir)?;
+                let channel = store
+                    .get_team_channel(&cid)
+                    .ok_or_else(|| format!("team channel `{cid}` not found"))?;
+                let all_bots = store.list_bots();
+                let members: Vec<BotProfile> = channel
+                    .member_bot_ids
+                    .iter()
+                    .filter_map(|id| all_bots.iter().find(|b| &b.bot_id == id).cloned())
+                    .collect();
+                if members.is_empty() {
+                    return Err("team channel has no valid member bots".to_string());
+                }
+                Ok((channel, members))
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let mut queue: VecDeque<(String, u32, Option<String>)> = VecDeque::new();
+        for target in initial_targets {
+            queue.push_back((target, 0, None));
         }
 
         let mut bot_messages = Vec::new();
         let mut assignments = Vec::new();
         let mut halted_reason: Option<String> = None;
         let mut executed_turns = 0u32;
+        let mut auto_handoffs = 0u32;
+        let mut speakers_in_trigger: Vec<String> = Vec::new();
+        let mut first_images = Some(initial_images);
 
         while let Some((bot_id, hop, parent_assignment_id)) = queue.pop_front() {
+            if cancel.load(Ordering::SeqCst) {
+                halted_reason = Some("Stopped by user.".to_string());
+                break;
+            }
             if hop > channel.max_mention_hops {
                 let reason = format!(
-                    "Mention hop limit ({}) reached; halted automatically to prevent infinite handoff loops.",
+                    "Mention hop limit ({}) reached; paused for your review.",
                     channel.max_mention_hops
                 );
                 halted_reason = Some(reason.clone());
-                self.append_system_notice(&channel.channel_id, &reason, hop)
+                self.append_system_notice(&channel.channel_id, thread_id, &reason, hop)
                     .await;
                 break;
             }
             if executed_turns >= channel.max_turns_per_trigger {
                 let reason = format!(
-                    "Channel turn budget ({}) reached for this trigger; paused for user review.",
+                    "Channel turn budget ({}) reached for this message; paused for your input.",
                     channel.max_turns_per_trigger
                 );
                 halted_reason = Some(reason.clone());
-                self.append_system_notice(&channel.channel_id, &reason, hop)
+                self.append_system_notice(&channel.channel_id, thread_id, &reason, hop)
+                    .await;
+                break;
+            }
+            if hop > 0 && auto_handoffs >= MAX_AUTO_HANDOFFS_WITHOUT_HUMAN {
+                let reason = "Paused automatic Bot handoffs so you can review or add context before continuing.".to_string();
+                halted_reason = Some(reason.clone());
+                self.append_system_notice(&channel.channel_id, thread_id, &reason, hop)
+                    .await;
+                break;
+            }
+            if hop > 0 && closes_mention_ring(&speakers_in_trigger, &bot_id) {
+                let reason = "Detected a Bot-to-Bot mention loop; paused for your input.".to_string();
+                halted_reason = Some(reason.clone());
+                self.append_system_notice(&channel.channel_id, thread_id, &reason, hop)
                     .await;
                 break;
             }
@@ -292,36 +837,125 @@ impl TeamManager {
                 continue;
             };
             executed_turns += 1;
+            if hop > 0 {
+                auto_handoffs += 1;
+            }
 
-            let (assignment, reply_opt) = self
-                .run_member_turn(&channel, &members, &bot, hop, parent_assignment_id)
-                .await?;
+            let images_for_turn = if hop == 0 {
+                first_images.take().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
+            let turn_result = self
+                .run_member_turn(
+                    &channel,
+                    thread_id,
+                    &members,
+                    &bot,
+                    hop,
+                    parent_assignment_id,
+                    images_for_turn,
+                    cancel,
+                    active_session_id,
+                )
+                .await;
+
+            // Always clear live stream indicator once this Bot settles.
+            self.emit_stream(TeamStreamUpdate {
+                channel_id: channel.channel_id.clone(),
+                thread_id: thread_id.map(str::to_string),
+                bot_id: bot.bot_id.clone(),
+                bot_name: bot.name.clone(),
+                session_id: None,
+                running: false,
+                text: String::new(),
+                tool_status: None,
+            });
+
+            let (assignment, reply_opt) = match turn_result {
+                Ok(pair) => pair,
+                Err(error) => {
+                    self.append_system_notice(
+                        &channel.channel_id,
+                        thread_id,
+                        &format!("{} failed: {error}", bot.name),
+                        hop,
+                    )
+                    .await;
+                    continue;
+                }
+            };
             let assignment_id = assignment.assignment_id.clone();
             assignments.push(assignment.clone());
+            speakers_in_trigger.push(bot.bot_id.clone());
+
+            if assignment.status == AssignmentStatus::Failed {
+                let err_detail = assignment
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "turn failed".to_string());
+                self.append_system_notice(
+                    &channel.channel_id,
+                    thread_id,
+                    &format!("{} encountered an error: {err_detail}", bot.name),
+                    hop,
+                )
+                .await;
+                continue;
+            }
+            if assignment.status == AssignmentStatus::Cancelled {
+                halted_reason = Some("Stopped by user.".to_string());
+                break;
+            }
 
             if let Some(reply_text) = reply_opt {
-                let (clean_reply, _) = pig_utils::redact::redact_memory_secrets(&reply_text);
+                let (redacted_reply, _) = pig_utils::redact::redact_memory_secrets(&reply_text);
+                let task_updates = parse_task_updates(&redacted_reply);
+                let clean_reply = strip_task_updates(&redacted_reply);
+                if clean_reply.is_empty() && task_updates.is_empty() {
+                    continue;
+                }
                 let next_mentions =
                     parse_bot_mentions(&clean_reply, &members, Some(&bot.bot_id));
+                let created_ms = now_ms();
                 let bot_msg = TeamMessage {
                     message_id: format!("tmsg_{}", uuid::Uuid::new_v4().simple()),
                     channel_id: channel.channel_id.clone(),
+                    thread_id: thread_id.map(str::to_string),
                     sender_kind: TeamSenderKind::Bot,
                     sender_id: bot.bot_id.clone(),
                     sender_name: bot.name.clone(),
-                    content: clean_reply.clone(),
+                    content: if clean_reply.is_empty() {
+                        "Updated shared task status.".to_string()
+                    } else {
+                        clean_reply.clone()
+                    },
                     mentions: next_mentions.clone(),
+                    reply_to_message_id: None,
+                    images: Vec::new(),
                     assignment_id: Some(assignment_id.clone()),
                     hop,
-                    created_at_ms: now_ms(),
+                    created_at_ms: created_ms,
                 };
                 let store_dir = self.data_dir.clone();
                 let bm = bot_msg.clone();
-                let task_updates = parse_task_updates(&clean_reply);
                 let cid_copy = channel.channel_id.clone();
+                let tid_copy = thread_id.map(str::to_string);
+                let bot_id_copy = bot.bot_id.clone();
+                let session_id_copy = assignment.target_session_id.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     if let Ok(store) = Store::open(&store_dir) {
                         let _ = store.append_team_message(&bm);
+                        if let Some(sid) = session_id_copy {
+                            let _ = store.upsert_team_member_session_in_thread(
+                                &cid_copy,
+                                tid_copy.as_deref(),
+                                &bot_id_copy,
+                                &sid,
+                                created_ms,
+                            );
+                        }
                         if !task_updates.is_empty() {
                             let existing_tasks = store.list_team_tasks(&cid_copy);
                             for upd in task_updates {
@@ -340,31 +974,49 @@ impl TeamManager {
                     }
                 })
                 .await;
+                self.notify_updated(Some(channel.channel_id.clone()));
                 bot_messages.push(bot_msg);
 
-                for next_bot in next_mentions {
-                    queue.push_back((next_bot, hop + 1, Some(assignment_id.clone())));
+                // Do not auto-cascade if the Bot explicitly asked the human a blocking question
+                // or if this turn was cancelled.
+                if !cancel.load(Ordering::SeqCst) {
+                    for next_bot in next_mentions {
+                        if !queue.iter().any(|(id, _, _)| id == &next_bot) {
+                            queue.push_back((next_bot, hop + 1, Some(assignment_id.clone())));
+                        }
+                    }
                 }
             }
         }
 
+        self.notify_updated(Some(channel.channel_id.clone()));
         Ok(TeamSendOutcome {
             human_message,
             bot_messages,
             assignments,
             halted_reason,
+            queued: false,
         })
     }
 
-    async fn append_system_notice(&self, channel_id: &str, text: &str, hop: u32) {
+    async fn append_system_notice(
+        &self,
+        channel_id: &str,
+        thread_id: Option<&str>,
+        text: &str,
+        hop: u32,
+    ) {
         let msg = TeamMessage {
             message_id: format!("tmsg_{}", uuid::Uuid::new_v4().simple()),
             channel_id: channel_id.to_string(),
+            thread_id: thread_id.map(str::to_string),
             sender_kind: TeamSenderKind::System,
             sender_id: "system".to_string(),
             sender_name: "System".to_string(),
             content: text.to_string(),
             mentions: Vec::new(),
+            reply_to_message_id: None,
+            images: Vec::new(),
             assignment_id: None,
             hop,
             created_at_ms: now_ms(),
@@ -376,28 +1028,214 @@ impl TeamManager {
             }
         })
         .await;
+        self.notify_updated(Some(channel_id.to_string()));
     }
 
+    /// Ensure a persistent, isolated `(channel_id, thread_id, bot_id)` session exists and return
+    /// `(session_id, last_seen_ms)`.
+    async fn ensure_member_session(
+        &self,
+        channel: &TeamChannel,
+        thread_id: Option<&str>,
+        bot: &BotProfile,
+    ) -> Result<(String, u64), String> {
+        let bound_ws = channel
+            .workspaces
+            .iter()
+            .find(|w| !w.cwd.trim().is_empty())
+            .cloned();
+        let desired_cwd = bound_ws.as_ref().map(|w| PathBuf::from(&w.cwd));
+        let desired_remote = bound_ws
+            .as_ref()
+            .and_then(|w| w.device_id.as_deref())
+            .filter(|d| !d.is_empty() && *d != "local")
+            .map(str::to_string);
+
+        // Check if we already have a persistent session for this (channel, thread, bot) tuple.
+        let existing = {
+            let dir = self.data_dir.clone();
+            let cid = channel.channel_id.clone();
+            let tid = thread_id.map(str::to_string);
+            let bid = bot.bot_id.clone();
+            tokio::task::spawn_blocking(move || -> Option<(String, u64, PathBuf, Option<String>)> {
+                let store = Store::open(&dir).ok()?;
+                let (sid, last_seen_ms) =
+                    store.get_team_member_session_in_thread(&cid, tid.as_deref(), &bid)?;
+                let meta = store.get_session(&sid)?;
+                if meta.archived {
+                    return None;
+                }
+                Some((sid, last_seen_ms, meta.cwd, meta.remote_device_id))
+            })
+            .await
+            .ok()
+            .flatten()
+        };
+
+        if let Some((sid, last_seen_ms, current_cwd, current_remote)) = existing {
+            // Re-open the session in core Manager in case daemon restarted since last turn.
+            let mut rx = self.events.subscribe();
+            let _ = self
+                .agent_ops
+                .send(Op::OpenSession {
+                    session_id: sid.clone(),
+                })
+                .await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match tokio::time::timeout(remaining, rx.recv()).await {
+                    Ok(Ok(Event::SessionConfigured { session_id, .. })) if session_id == sid => {
+                        break;
+                    }
+                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    _ => break,
+                }
+            }
+            // If the channel's bound workspace changed, dynamically update the session binding.
+            if let Some(new_cwd) = &desired_cwd {
+                let norm_new = pig_utils::paths::normalize_workspace_path_for(
+                    new_cwd,
+                    desired_remote.as_deref(),
+                );
+                if current_cwd != norm_new || current_remote != desired_remote {
+                    let _ = self
+                        .agent_ops
+                        .send(Op::BindSessionWorkspace {
+                            session_id: sid.clone(),
+                            cwd: Some(norm_new),
+                            remote_device_id: desired_remote.clone(),
+                        })
+                        .await;
+                }
+            }
+            return Ok((sid, last_seen_ms));
+        }
+
+        // Cold start: create a dedicated persistent session tagged with `channel_id`.
+        let global = false;
+        let session_id = {
+            let _guard = self.creating_session.lock().await;
+            let mut rx = self.events.subscribe();
+            self.agent_ops
+                .send(Op::NewSession {
+                    cwd: desired_cwd.unwrap_or_default(),
+                    provider_id: bot.provider_id.clone(),
+                    model_id: bot.model_id.clone(),
+                    reasoning_level: bot.reasoning_level.clone(),
+                    permissions: Some(ExecMode::Auto.permissions()),
+                    plan_enabled: Some(false),
+                    bot_id: Some(bot.bot_id.clone()),
+                    global,
+                    remote_device_id: desired_remote,
+                    worktree: false,
+                    channel_id: Some(channel.channel_id.clone()),
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            let deadline = tokio::time::Instant::now() + SESSION_CREATE_TIMEOUT;
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err("timed out creating team member session".to_string());
+                }
+                match tokio::time::timeout(remaining, rx.recv()).await {
+                    Ok(Ok(Event::SessionConfigured {
+                        session_id,
+                        channel_id: Some(cid),
+                        ..
+                    })) if cid == channel.channel_id => break session_id,
+                    Ok(Ok(Event::SessionConfigured {
+                        session_id,
+                        channel_id: None,
+                        bot_id: Some(bid),
+                        ..
+                    })) if bid == bot.bot_id => break session_id,
+                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(broadcast::error::RecvError::Closed)) => {
+                        return Err("daemon event stream closed".to_string());
+                    }
+                    Err(_) => return Err("timed out creating team member session".to_string()),
+                }
+            }
+        };
+
+        let dir = self.data_dir.clone();
+        let cid = channel.channel_id.clone();
+        let tid = thread_id.map(str::to_string);
+        let bid = bot.bot_id.clone();
+        let sid_copy = session_id.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(store) = Store::open(&dir) {
+                let _ = store.upsert_team_member_session_in_thread(
+                    &cid,
+                    tid.as_deref(),
+                    &bid,
+                    &sid_copy,
+                    0,
+                );
+            }
+        })
+        .await;
+
+        Ok((session_id, 0))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn run_member_turn(
         &self,
         channel: &TeamChannel,
+        thread_id: Option<&str>,
         members: &[BotProfile],
         bot: &BotProfile,
         hop: u32,
         parent_assignment_id: Option<String>,
+        images: Vec<PendingImage>,
+        cancel: &Arc<AtomicBool>,
+        active_session_id: &Arc<Mutex<Option<String>>>,
     ) -> Result<(Assignment, Option<String>), String> {
         let now = now_ms();
         let assignment_id = format!("asg_{}", uuid::Uuid::new_v4().simple());
 
-        // Gather fresh channel transcript & shared task board snapshot.
-        let (recent_messages, tasks) = {
+        let (session_id, last_seen_ms) = self.ensure_member_session(channel, thread_id, bot).await?;
+
+        // Gather either the cold-start window (last 25 messages) or incremental delta
+        // since this Bot's last turn in this topic room.
+        let (messages_for_prompt, tasks, latest_msg_ms, is_delta) = {
             let data_dir = self.data_dir.clone();
             let cid = channel.channel_id.clone();
+            let tid = thread_id.map(str::to_string);
+            let bid = bot.bot_id.clone();
             tokio::task::spawn_blocking(move || {
                 let Ok(store) = Store::open(&data_dir) else {
-                    return (Vec::new(), Vec::new());
+                    return (Vec::new(), Vec::new(), 0u64, false);
                 };
-                (store.list_team_messages(&cid, 20), store.list_team_tasks(&cid))
+                let all_recent = store.list_team_messages_in_thread(&cid, tid.as_deref(), 30);
+                let latest = all_recent.last().map(|m| m.created_at_ms).unwrap_or(0);
+                let tasks = store.list_team_tasks(&cid);
+                if last_seen_ms == 0 {
+                    let window: Vec<TeamMessage> = all_recent
+                        .into_iter()
+                        .rev()
+                        .take(25)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    (window, tasks, latest, false)
+                } else {
+                    let delta: Vec<TeamMessage> = all_recent
+                        .into_iter()
+                        .filter(|m| {
+                            m.created_at_ms > last_seen_ms
+                                && !(m.sender_kind == TeamSenderKind::Bot && m.sender_id == bid)
+                        })
+                        .collect();
+                    (delta, tasks, latest, true)
+                }
             })
             .await
             .unwrap_or_default()
@@ -408,9 +1246,10 @@ impl TeamManager {
             members,
             bot,
             hop,
-            &recent_messages,
+            &messages_for_prompt,
             &tasks,
             &pig_core::memory::shared_memory_dir(&self.data_dir, &channel.shared_memory_scope),
+            is_delta,
         );
 
         let initial = Assignment {
@@ -419,7 +1258,7 @@ impl TeamManager {
             parent_assignment_id,
             channel_id: Some(channel.channel_id.clone()),
             device_id: None,
-            target_session_id: None,
+            target_session_id: Some(session_id.clone()),
             source_bot_id: None,
             target_bot_id: Some(bot.bot_id.clone()),
             prompt: prompt.clone(),
@@ -439,79 +1278,36 @@ impl TeamManager {
         {
             let dir = self.data_dir.clone();
             let init = initial.clone();
-            tokio::task::spawn_blocking(move || {
+            let aid = assignment_id.clone();
+            let sid = session_id.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
                 let mut store = Store::open(&dir)?;
-                store.create_assignment(&init, "Queued channel member turn")
+                store.create_assignment(&init, "Queued channel member turn")?;
+                let _ = store.transition_assignment(
+                    &aid,
+                    AssignmentStatus::Running,
+                    now_ms(),
+                    "Started channel member turn",
+                    |a| a.target_session_id = Some(sid),
+                );
+                Ok(())
             })
             .await
             .map_err(|error| error.to_string())??;
         }
 
-        // Resolve optional workspace binding ONLY if this Bot is allowed workspace tools.
-        let local_cwd = if bot.capabilities.workspace_tools {
-            channel
-                .workspaces
-                .iter()
-                .find(|w| w.device_id.as_deref().unwrap_or("local") == "local" && !w.cwd.is_empty())
-                .map(|w| PathBuf::from(&w.cwd))
-        } else {
-            None
-        };
-        let global = local_cwd.is_none();
-
-        let session_id = {
-            let _guard = self.creating_session.lock().await;
-            let mut rx = self.events.subscribe();
-            self.agent_ops
-                .send(Op::NewSession {
-                    cwd: local_cwd.unwrap_or_default(),
-                    provider_id: bot.provider_id.clone(),
-                    model_id: bot.model_id.clone(),
-                    reasoning_level: bot.reasoning_level.clone(),
-                    permissions: Some(ExecMode::Auto.permissions()),
-                    plan_enabled: Some(false),
-                    bot_id: Some(bot.bot_id.clone()),
-                    global,
-                    remote_device_id: None,
-                    worktree: false,
-                })
-                .await
-                .map_err(|error| error.to_string())?;
-            let deadline = tokio::time::Instant::now() + SESSION_CREATE_TIMEOUT;
-            loop {
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
-                    return Err("timed out creating team member session".to_string());
-                }
-                match tokio::time::timeout(remaining, rx.recv()).await {
-                    Ok(Ok(Event::SessionConfigured { session_id, .. })) => break session_id,
-                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
-                    Ok(Err(broadcast::error::RecvError::Closed)) => {
-                        return Err("daemon event stream closed".to_string());
-                    }
-                    Err(_) => return Err("timed out creating team member session".to_string()),
-                }
-            }
-        };
-
-        // Transition Queued -> Running.
-        {
-            let dir = self.data_dir.clone();
-            let aid = assignment_id.clone();
-            let sid = session_id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Ok(mut store) = Store::open(&dir) {
-                    let _ = store.transition_assignment(
-                        &aid,
-                        AssignmentStatus::Running,
-                        now_ms(),
-                        "Started channel member turn",
-                        |a| a.target_session_id = Some(sid),
-                    );
-                }
-            })
-            .await;
-        }
+        *active_session_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(session_id.clone());
+        let stream_thread_id = thread_id.map(str::to_string);
+        self.emit_stream(TeamStreamUpdate {
+            channel_id: channel.channel_id.clone(),
+            thread_id: stream_thread_id.clone(),
+            bot_id: bot.bot_id.clone(),
+            bot_name: bot.name.clone(),
+            session_id: Some(session_id.clone()),
+            running: true,
+            text: String::new(),
+            tool_status: None,
+        });
 
         let mut rx = self.events.subscribe();
         self.agent_ops
@@ -519,7 +1315,7 @@ impl TeamManager {
                 session_id: session_id.clone(),
                 content: prompt,
                 files: Vec::new(),
-                images: Vec::new(),
+                images,
                 permissions: ExecMode::Auto.permissions(),
                 delivery: MessageDelivery::Queue,
             })
@@ -530,10 +1326,23 @@ impl TeamManager {
         let turn_deadline = tokio::time::Instant::now() + MEMBER_TURN_TIMEOUT;
         let mut pending_approval: Option<(String, tokio::time::Instant)> = None;
         let mut reply_text = String::new();
+        let mut live_text = String::new();
+        let mut current_tool: Option<String> = None;
+        let mut last_stream_emit = Instant::now() - Duration::from_secs(1);
         let final_status: AssignmentStatus;
         let mut final_error: Option<String> = None;
 
         loop {
+            if cancel.load(Ordering::SeqCst) {
+                let _ = self
+                    .agent_ops
+                    .send(Op::Interrupt {
+                        session_id: session_id.clone(),
+                    })
+                    .await;
+                final_status = AssignmentStatus::Cancelled;
+                break;
+            }
             let next_deadline = match &pending_approval {
                 Some((_, appr_dl)) => (*appr_dl).min(turn_deadline),
                 None => turn_deadline,
@@ -567,7 +1376,41 @@ impl TeamManager {
                         }
                     };
                     match event {
+                        Event::TextDelta { session_id: sid, delta, .. } if sid == session_id => {
+                            live_text.push_str(&delta);
+                            if last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
+                                last_stream_emit = Instant::now();
+                                self.emit_stream(TeamStreamUpdate {
+                                    channel_id: channel.channel_id.clone(),
+                                    thread_id: stream_thread_id.clone(),
+                                    bot_id: bot.bot_id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    session_id: Some(session_id.clone()),
+                                    running: true,
+                                    text: live_text.clone(),
+                                    tool_status: current_tool.clone(),
+                                });
+                            }
+                        }
                         Event::ToolCallBegin { session_id: sid, tool, detail, .. } if sid == session_id => {
+                            let label = if detail.trim().is_empty() {
+                                tool.clone()
+                            } else {
+                                let short: String = detail.chars().take(60).collect();
+                                format!("{tool} · {short}")
+                            };
+                            current_tool = Some(label.clone());
+                            last_stream_emit = Instant::now();
+                            self.emit_stream(TeamStreamUpdate {
+                                channel_id: channel.channel_id.clone(),
+                                thread_id: stream_thread_id.clone(),
+                                bot_id: bot.bot_id.clone(),
+                                bot_name: bot.name.clone(),
+                                session_id: Some(session_id.clone()),
+                                running: true,
+                                text: live_text.clone(),
+                                tool_status: Some(label),
+                            });
                             if is_external_side_effect(&tool, &detail) {
                                 let dir = self.data_dir.clone();
                                 let aid = assignment_id.clone();
@@ -580,6 +1423,7 @@ impl TeamManager {
                             }
                         }
                         Event::ToolCallEnd { session_id: sid, is_error, output, .. } if sid == session_id => {
+                            current_tool = None;
                             if is_error {
                                 if let Err(reason) = stall_guard.record_tool_error("tool", &output) {
                                     let _ = self.agent_ops.send(Op::Interrupt { session_id: session_id.clone() }).await;
@@ -593,6 +1437,17 @@ impl TeamManager {
                         }
                         Event::ApprovalRequested { session_id: sid, request_id, tool, .. } if sid == session_id => {
                             pending_approval = Some((request_id, tokio::time::Instant::now() + MEMBER_APPROVAL_TIMEOUT));
+                            current_tool = Some(format!("Waiting for approval: {tool}"));
+                            self.emit_stream(TeamStreamUpdate {
+                                channel_id: channel.channel_id.clone(),
+                                thread_id: stream_thread_id.clone(),
+                                bot_id: bot.bot_id.clone(),
+                                bot_name: bot.name.clone(),
+                                session_id: Some(session_id.clone()),
+                                running: true,
+                                text: live_text.clone(),
+                                tool_status: current_tool.clone(),
+                            });
                             let dir = self.data_dir.clone();
                             let aid = assignment_id.clone();
                             let detail = format!("Waiting for human approval on tool `{tool}`");
@@ -605,6 +1460,7 @@ impl TeamManager {
                         Event::ApprovalResolved { session_id: sid, request_id } if sid == session_id => {
                             if pending_approval.as_ref().is_some_and(|(id, _)| id == &request_id) {
                                 pending_approval = None;
+                                current_tool = None;
                                 let dir = self.data_dir.clone();
                                 let aid = assignment_id.clone();
                                 let _ = tokio::task::spawn_blocking(move || {
@@ -619,6 +1475,7 @@ impl TeamManager {
                                 reply_text.push('\n');
                             }
                             reply_text.push_str(&full_text);
+                            live_text = reply_text.clone();
                         }
                         Event::TurnComplete { session_id: sid, .. } if sid == session_id => {
                             final_status = AssignmentStatus::Completed;
@@ -639,16 +1496,28 @@ impl TeamManager {
             }
         }
 
-        // Archive scratch member session so it does not clutter direct-message sidebars.
-        let _ = self
-            .agent_ops
-            .send(Op::UpdateSessionMeta {
-                session_id,
-                pinned: None,
-                archived: Some(true),
-                title: None,
+        *active_session_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
+
+        // Update delta cursor so even an empty/error turn does not re-inject old messages.
+        if latest_msg_ms > last_seen_ms {
+            let dir = self.data_dir.clone();
+            let cid = channel.channel_id.clone();
+            let tid = thread_id.map(str::to_string);
+            let bid = bot.bot_id.clone();
+            let sid = session_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(store) = Store::open(&dir) {
+                    let _ = store.upsert_team_member_session_in_thread(
+                        &cid,
+                        tid.as_deref(),
+                        &bid,
+                        &sid,
+                        latest_msg_ms,
+                    );
+                }
             })
             .await;
+        }
 
         let dir = self.data_dir.clone();
         let aid = assignment_id.clone();
@@ -673,28 +1542,50 @@ impl TeamManager {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_channel_member_prompt(
     channel: &TeamChannel,
     members: &[BotProfile],
     bot: &BotProfile,
     hop: u32,
-    recent_messages: &[TeamMessage],
+    messages: &[TeamMessage],
     tasks: &[TeamTask],
     shared_memory_path: &std::path::Path,
+    is_delta: bool,
 ) -> String {
+    let lead_id = channel.lead_bot_id.as_deref().unwrap_or("");
     let roster: Vec<String> = members
         .iter()
-        .map(|m| format!("@{} ({})", m.bot_id, m.name))
+        .map(|m| {
+            if m.bot_id == lead_id {
+                format!("{} (id: {}, Lead)", m.name, m.bot_id)
+            } else {
+                format!("{} (id: {})", m.name, m.bot_id)
+            }
+        })
         .collect();
+    let workspaces_line = if channel.workspaces.is_empty() {
+        "none bound yet".to_string()
+    } else {
+        channel
+            .workspaces
+            .iter()
+            .map(|w| w.cwd.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
     let mut out = format!(
-        "[Team Channel: {} (`{}`) | You are: {} (`@{}`) | Handoff hop: {}/{}]\n\
+        "[Team Channel: {} (`{}`) | You are: {} (id: `{}`) | Handoff hop: {}/{}]\n\
          Members: {}\n\
+         Channel workspaces: {}\n\
          Shared team memory dir: `{}`\n\
          Collaboration rules:\n\
-         - Reply concisely for the group.\n\
-         - To hand off work to another member, mention them explicitly with `@bot_id` (never mention yourself).\n\
-         - If no further handoff is needed, do NOT `@mention` anyone so the turn settles cleanly.\n\
-         - To update a shared task status, add a line `[TASK_UPDATE: id=<task_id> status=<todo|in_progress|blocked|done|cancelled> summary=<brief result>]`.\n",
+         - Reply concisely in Markdown directly to the channel.\n\
+         - IMPORTANT about `@mentions`: writing `@bot_id` or `@Name` immediately wakes that teammate for another turn. When you merely reference a colleague in prose (e.g. 'as Architect noted'), write their plain name WITHOUT `@`.\n\
+         - Only write `@bot_id` when you are explicitly handing off an immediate, actionable next step to them right now (never mention yourself).\n\
+         - If you are blocked waiting for information or a decision from the user (e.g. missing repo path or confirmation), ask the user directly and DO NOT `@mention` any colleague.\n\
+         - To update a shared task status, add a standalone line `[TASK_UPDATE: id=<task_id> status=<todo|in_progress|blocked|done|cancelled> summary=<brief result>]` (this line is hidden from the user).\n",
         channel.name,
         channel.channel_id,
         bot.name,
@@ -702,6 +1593,7 @@ fn build_channel_member_prompt(
         hop,
         channel.max_mention_hops,
         roster.join(", "),
+        workspaces_line,
         shared_memory_path.display(),
     );
 
@@ -718,10 +1610,19 @@ fn build_channel_member_prompt(
         }
     }
 
-    out.push_str("\n## Recent Channel Messages\n");
-    for msg in recent_messages {
-        out.push_str(&format!("[{}]: {}\n", msg.sender_name, msg.content));
+    if is_delta {
+        out.push_str("\n## New Channel Messages Since Your Last Turn\n");
+    } else {
+        out.push_str("\n## Recent Channel Messages\n");
+    }
+    if messages.is_empty() {
+        out.push_str("(No new messages since your last turn.)\n");
+    } else {
+        for msg in messages {
+            out.push_str(&format!("[{}]: {}\n", msg.sender_name, msg.content));
+        }
     }
     out.push_str("\nPlease contribute your response now.");
     out
 }
+

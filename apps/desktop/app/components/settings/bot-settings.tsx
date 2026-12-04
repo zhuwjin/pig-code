@@ -3,11 +3,10 @@ import { Button, Input, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { BotCapabilities, BotProfile } from "../../protocol";
 import type { UiContext } from "../../ui-context";
-import { BotAvatar } from "../bot-quick-create";
+import { BotAvatar, BotAvatarPicker } from "../bot-avatar";
 import { Icon } from "../icon";
 
 const DEFAULT_CAPABILITIES: BotCapabilities = {
-  workspace_tools: true,
   control_plane: false,
   mcp: true,
   skills: true,
@@ -19,7 +18,6 @@ const DEFAULT_CAPABILITIES: BotCapabilities = {
 const CAPABILITY_KEYS: Array<{
   key: keyof BotCapabilities;
   labelKey:
-    | "settings.bots.cap.workspace_tools"
     | "settings.bots.cap.control_plane"
     | "settings.bots.cap.mcp"
     | "settings.bots.cap.skills"
@@ -27,7 +25,6 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.browser"
     | "settings.bots.cap.subagents";
   descKey:
-    | "settings.bots.cap.workspace_tools_desc"
     | "settings.bots.cap.control_plane_desc"
     | "settings.bots.cap.mcp_desc"
     | "settings.bots.cap.skills_desc"
@@ -35,11 +32,6 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.browser_desc"
     | "settings.bots.cap.subagents_desc";
 }> = [
-  {
-    key: "workspace_tools",
-    labelKey: "settings.bots.cap.workspace_tools",
-    descKey: "settings.bots.cap.workspace_tools_desc",
-  },
   {
     key: "control_plane",
     labelKey: "settings.bots.cap.control_plane",
@@ -88,6 +80,7 @@ export function BotSettings(props: UiContext) {
   const editingBuiltin = signal(false);
   const botId = signal("");
   const name = signal("");
+  const avatar = signal<string | null>(null);
   const description = signal("");
   const systemPrompt = signal("");
   const capabilities = signal<BotCapabilities>({ ...DEFAULT_CAPABILITIES });
@@ -161,6 +154,7 @@ export function BotSettings(props: UiContext) {
     editingBuiltin.set(false);
     botId.set("");
     name.set("");
+    avatar.set(null);
     description.set("");
     systemPrompt.set("");
     capabilities.set({ ...DEFAULT_CAPABILITIES });
@@ -173,6 +167,7 @@ export function BotSettings(props: UiContext) {
     editingBuiltin.set(bot.builtin);
     botId.set(bot.bot_id);
     name.set(bot.name);
+    avatar.set(bot.avatar ?? null);
     description.set(bot.description);
     systemPrompt.set(bot.system_prompt);
     capabilities.set({ ...bot.capabilities });
@@ -202,7 +197,7 @@ export function BotSettings(props: UiContext) {
     store.upsertBot({
       bot_id: resolvedId,
       name: trimmedName,
-      avatar: existing?.avatar ?? null,
+      avatar: avatar() ?? existing?.avatar ?? null,
       description: description().trim(),
       system_prompt: systemPrompt().trim(),
       provider_id: existing?.provider_id ?? null,
@@ -327,6 +322,14 @@ export function BotSettings(props: UiContext) {
               <If when={formError().length > 0}>
                 <Text testID="bot-form-error" class="text-xs text-destructive">{formError()}</Text>
               </If>
+              <View class="rounded-xl border border-border/70 bg-muted/20 p-3">
+                <BotAvatarPicker
+                  compact
+                  value={avatar()}
+                  botId={botId().trim() || name().trim() || "new-bot"}
+                  onChange={(next) => avatar.set(next)}
+                />
+              </View>
               <View class="flex-row gap-3">
                 <View class="min-w-0 flex-1 gap-1.5">
                   <Text class="text-xs font-medium text-muted-foreground">{t("settings.bots.field_name")}</Text>
@@ -473,11 +476,6 @@ export function BotSettings(props: UiContext) {
                     </View>
                   </View>
                   <View class="flex-row flex-wrap gap-1.5">
-                    <If when={bot().capabilities.workspace_tools}>
-                      <View class="rounded-full border border-border px-2 py-0.5">
-                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.workspace_tools")}</Text>
-                      </View>
-                    </If>
                     <If when={bot().capabilities.mcp}>
                       <View class="rounded-full border border-border px-2 py-0.5">
                         <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.mcp")}</Text>

@@ -1,5 +1,5 @@
 use pig_protocol::{
-    Assignment, AssignmentEvent, AssignmentStatus, TeamChannel, TeamMessage, TeamTask,
+    Assignment, AssignmentEvent, AssignmentStatus, TeamChannel, TeamMessage, TeamTask, TeamThread,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -55,9 +55,51 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
         );
         CREATE INDEX IF NOT EXISTS idx_team_tasks_channel
             ON team_tasks(channel_id, updated_at_ms DESC);
+
+        CREATE TABLE IF NOT EXISTS team_member_sessions (
+            channel_id TEXT NOT NULL,
+            bot_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            last_seen_ms INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (channel_id, bot_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS team_threads (
+            thread_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_team_threads_channel
+            ON team_threads(channel_id, updated_at_ms DESC);
+
+        CREATE TABLE IF NOT EXISTS team_thread_member_sessions (
+            channel_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL DEFAULT '',
+            bot_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            last_seen_ms INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (channel_id, thread_id, bot_id)
+        );
         "#,
     )
     .map_err(|error| format!("store.sqlite team/assignment schema failed: {error}"))?;
+    let _ = conn.execute(
+        "ALTER TABLE team_messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_team_messages_thread ON team_messages(channel_id, thread_id, created_at_ms ASC)",
+        [],
+    );
+    let _ = conn.execute(
+        r#"
+        INSERT OR IGNORE INTO team_thread_member_sessions (channel_id, thread_id, bot_id, session_id, last_seen_ms)
+        SELECT channel_id, '', bot_id, session_id, last_seen_ms FROM team_member_sessions
+        "#,
+        [],
+    );
     Ok(())
 }
 
@@ -433,6 +475,18 @@ impl Store {
             "DELETE FROM team_tasks WHERE channel_id = ?1",
             params![channel_id],
         );
+        let _ = self.conn.execute(
+            "DELETE FROM team_member_sessions WHERE channel_id = ?1",
+            params![channel_id],
+        );
+        let _ = self.conn.execute(
+            "DELETE FROM team_thread_member_sessions WHERE channel_id = ?1",
+            params![channel_id],
+        );
+        let _ = self.conn.execute(
+            "DELETE FROM team_threads WHERE channel_id = ?1",
+            params![channel_id],
+        );
         let changed = self
             .conn
             .execute(
@@ -443,42 +497,153 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub fn append_team_message(&self, message: &TeamMessage) -> Result<TeamMessage, String> {
-        let payload_json = serde_json::to_string(message).map_err(|error| error.to_string())?;
+    pub fn list_team_threads(&self, channel_id: &str) -> Vec<TeamThread> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT thread_id, channel_id, title, created_at_ms, updated_at_ms FROM team_threads WHERE channel_id = ?1 ORDER BY updated_at_ms DESC, created_at_ms DESC",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        let Ok(rows) = stmt.query_map(params![channel_id], |row| {
+            Ok(TeamThread {
+                thread_id: row.get(0)?,
+                channel_id: row.get(1)?,
+                title: row.get(2)?,
+                created_at_ms: row.get::<_, i64>(3)?.max(0) as u64,
+                updated_at_ms: row.get::<_, i64>(4)?.max(0) as u64,
+            })
+        }) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub fn get_team_thread(&self, thread_id: &str) -> Option<TeamThread> {
+        self.conn
+            .query_row(
+                "SELECT thread_id, channel_id, title, created_at_ms, updated_at_ms FROM team_threads WHERE thread_id = ?1",
+                params![thread_id],
+                |row| {
+                    Ok(TeamThread {
+                        thread_id: row.get(0)?,
+                        channel_id: row.get(1)?,
+                        title: row.get(2)?,
+                        created_at_ms: row.get::<_, i64>(3)?.max(0) as u64,
+                        updated_at_ms: row.get::<_, i64>(4)?.max(0) as u64,
+                    })
+                },
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn upsert_team_thread(&self, thread: &TeamThread) -> Result<TeamThread, String> {
+        if thread.thread_id.trim().is_empty() {
+            return Err("thread_id cannot be empty".to_string());
+        }
+        if thread.channel_id.trim().is_empty() {
+            return Err("channel_id cannot be empty".to_string());
+        }
         self.conn
             .execute(
                 r#"
-                INSERT INTO team_messages (message_id, channel_id, created_at_ms, payload_json)
-                VALUES (?1, ?2, ?3, ?4)
+                INSERT INTO team_threads (thread_id, channel_id, title, created_at_ms, updated_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT(thread_id) DO UPDATE SET
+                    title = excluded.title,
+                    updated_at_ms = excluded.updated_at_ms
+                "#,
+                params![
+                    &thread.thread_id,
+                    &thread.channel_id,
+                    &thread.title,
+                    thread.created_at_ms as i64,
+                    thread.updated_at_ms as i64,
+                ],
+            )
+            .map_err(|error| format!("upsert team thread failed: {error}"))?;
+        Ok(thread.clone())
+    }
+
+    pub fn delete_team_thread(&self, thread_id: &str) -> Result<Option<String>, String> {
+        let Some(existing) = self.get_team_thread(thread_id) else {
+            return Ok(None);
+        };
+        let _ = self.conn.execute(
+            "DELETE FROM team_messages WHERE channel_id = ?1 AND thread_id = ?2",
+            params![&existing.channel_id, thread_id],
+        );
+        let _ = self.conn.execute(
+            "DELETE FROM team_thread_member_sessions WHERE channel_id = ?1 AND thread_id = ?2",
+            params![&existing.channel_id, thread_id],
+        );
+        let changed = self
+            .conn
+            .execute(
+                "DELETE FROM team_threads WHERE thread_id = ?1",
+                params![thread_id],
+            )
+            .map_err(|error| format!("delete team thread failed: {error}"))?;
+        Ok((changed > 0).then_some(existing.channel_id))
+    }
+
+    pub fn append_team_message(&self, message: &TeamMessage) -> Result<TeamMessage, String> {
+        let payload_json = serde_json::to_string(message).map_err(|error| error.to_string())?;
+        let thread_key = message.thread_id.as_deref().unwrap_or("");
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO team_messages (message_id, channel_id, thread_id, created_at_ms, payload_json)
+                VALUES (?1, ?2, ?3, ?4, ?5)
                 "#,
                 params![
                     &message.message_id,
                     &message.channel_id,
+                    thread_key,
                     message.created_at_ms as i64,
                     &payload_json
                 ],
             )
             .map_err(|error| format!("append team message failed: {error}"))?;
+        if !thread_key.is_empty() {
+            let _ = self.conn.execute(
+                "UPDATE team_threads SET updated_at_ms = MAX(updated_at_ms, ?2) WHERE thread_id = ?1",
+                params![thread_key, message.created_at_ms as i64],
+            );
+        }
         Ok(message.clone())
     }
 
     pub fn list_team_messages(&self, channel_id: &str, limit: usize) -> Vec<TeamMessage> {
+        self.list_team_messages_in_thread(channel_id, None, limit)
+    }
+
+    pub fn list_team_messages_in_thread(
+        &self,
+        channel_id: &str,
+        thread_id: Option<&str>,
+        limit: usize,
+    ) -> Vec<TeamMessage> {
         let limit = limit.clamp(1, 500) as i64;
+        let thread_key = thread_id.unwrap_or("");
         let mut stmt = match self.conn.prepare(
             r#"
             SELECT payload_json FROM (
                 SELECT payload_json, created_at_ms, message_id
                 FROM team_messages
-                WHERE channel_id = ?1
+                WHERE channel_id = ?1 AND thread_id = ?2
                 ORDER BY created_at_ms DESC, message_id DESC
-                LIMIT ?2
+                LIMIT ?3
             ) ORDER BY created_at_ms ASC, message_id ASC
             "#,
         ) {
             Ok(stmt) => stmt,
             Err(_) => return Vec::new(),
         };
-        let Ok(rows) = stmt.query_map(params![channel_id, limit], |row| row.get::<_, String>(0)) else {
+        let Ok(rows) = stmt.query_map(params![channel_id, thread_key, limit], |row| {
+            row.get::<_, String>(0)
+        }) else {
             return Vec::new();
         };
         rows.filter_map(Result::ok)
@@ -537,5 +702,75 @@ impl Store {
             .execute("DELETE FROM team_tasks WHERE task_id = ?1", params![task_id])
             .map_err(|error| format!("delete team task failed: {error}"))?;
         Ok(changed > 0)
+    }
+
+    pub fn get_team_member_session(&self, channel_id: &str, bot_id: &str) -> Option<(String, u64)> {
+        self.get_team_member_session_in_thread(channel_id, None, bot_id)
+    }
+
+    pub fn get_team_member_session_in_thread(
+        &self,
+        channel_id: &str,
+        thread_id: Option<&str>,
+        bot_id: &str,
+    ) -> Option<(String, u64)> {
+        let thread_key = thread_id.unwrap_or("");
+        self.conn
+            .query_row(
+                "SELECT session_id, last_seen_ms FROM team_thread_member_sessions WHERE channel_id = ?1 AND thread_id = ?2 AND bot_id = ?3",
+                params![channel_id, thread_key, bot_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn upsert_team_member_session(
+        &self,
+        channel_id: &str,
+        bot_id: &str,
+        session_id: &str,
+        last_seen_ms: u64,
+    ) -> Result<(), String> {
+        self.upsert_team_member_session_in_thread(channel_id, None, bot_id, session_id, last_seen_ms)
+    }
+
+    pub fn upsert_team_member_session_in_thread(
+        &self,
+        channel_id: &str,
+        thread_id: Option<&str>,
+        bot_id: &str,
+        session_id: &str,
+        last_seen_ms: u64,
+    ) -> Result<(), String> {
+        let thread_key = thread_id.unwrap_or("");
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO team_thread_member_sessions (channel_id, thread_id, bot_id, session_id, last_seen_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT(channel_id, thread_id, bot_id) DO UPDATE SET
+                    session_id = excluded.session_id,
+                    last_seen_ms = excluded.last_seen_ms
+                "#,
+                params![channel_id, thread_key, bot_id, session_id, last_seen_ms as i64],
+            )
+            .map_err(|error| format!("upsert team member session failed: {error}"))?;
+        Ok(())
+    }
+
+    pub fn get_team_message(&self, message_id: &str) -> Option<TeamMessage> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT payload_json FROM team_messages WHERE message_id = ?1",
+                params![message_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        raw.and_then(|s| serde_json::from_str::<TeamMessage>(&s).ok())
     }
 }

@@ -134,6 +134,7 @@ credential_dirs = []
                 global: false,
                 remote_device_id: None,
                 worktree: false,
+                channel_id: None,
             })
             .await
             .unwrap();

@@ -10,6 +10,8 @@
     "back": "返回",
     "collapse": "收起",
     "copy": "复制",
+    "remove": "移除",
+    "save": "保存",
     "not_provided": "未提供"
   },
   "window": {
@@ -120,8 +122,6 @@
       "error_name_required": "请输入 Bot 名称。",
       "error_id_required": "请输入有效的 Bot ID（仅支持字母、数字、- 或 _）。",
       "cap": {
-        "workspace_tools": "工作区工具",
-        "workspace_tools_desc": "允许在已绑定工作区中读写文件、搜索代码和执行命令。",
         "control_plane": "控制面权限",
         "control_plane_desc": "允许调度设备、管理 Bot 与执行编排控制（普通 Bot 默认关闭）。",
         "mcp": "MCP 工具",
@@ -307,6 +307,20 @@
         "light": "亮色",
         "dark": "暗色",
         "system": "跟随系统"
+      },
+      "hero_effect": {
+        "title": "开屏动效",
+        "description": "选择开屏页面品牌字标的 GPU Shader 动效；可在下方预览区悬停或点击体验。",
+        "chrome": "液态金属",
+        "chrome_description": "缎面金属斜向扫光、鼠标跟随高光与柔和外发光",
+        "aurora": "极光流体",
+        "aurora_description": "字形内部流动的极光丝带，悬停牵引光影",
+        "glass": "液态玻璃",
+        "glass_description": "悬停局部透镜折射与点击水波色散",
+        "matrix": "极客点阵",
+        "matrix_description": "四周羽化的微点阵探照光束与点击雷达波",
+        "nebula": "氛围星云",
+        "nebula_description": "缓慢漂移的多层柔光球与胶片颗粒防色带"
       },
       "badge": {
         "light": "亮色",
@@ -934,6 +948,7 @@
       "task": "任务输出",
       "compact": "压缩摘要",
       "bot": "Bot 信息",
+      "team": "群聊",
       "routines": "例行任务"
     },
     "add_tab": "新建标签页",
@@ -1033,7 +1048,8 @@
       "server": "服务错误",
       "empty_completion": "空响应",
       "network": "网络错误",
-      "progress": "正在重试（{attempt}/{max}）",
+      "progress": "等待重试（{attempt}/{max}）",
+      "in_progress": "重试中（{attempt}/{max}）",
       "wait": "，{secs} 秒后"
     },
     "retry_now": "立即重试",
@@ -1066,6 +1082,39 @@
     "select": "选择此文件夹"
   },
   "bot": {
+    "avatar": {
+      "picker_title": "自定义头像",
+      "change": "更换头像",
+      "prev": "上一个角色",
+      "next": "下一个角色",
+      "random": "随机",
+      "done": "完成",
+      "char": {
+        "piglet": "小猪",
+        "owl": "猫头鹰",
+        "octo": "小章鱼",
+        "penguin": "小企鹅",
+        "shiba": "柴犬",
+        "cat": "小猫咪",
+        "fox": "小狐狸",
+        "panda": "大熊猫",
+        "frog": "小青蛙",
+        "bunny": "小兔子"
+      },
+      "color": {
+        "sky": "天蓝",
+        "cloud": "纯白",
+        "lavender": "淡紫",
+        "blush": "樱花粉",
+        "peach": "蜜桃橘",
+        "butter": "奶油黄",
+        "sage": "鼠尾草绿",
+        "mint": "薄荷青",
+        "slate": "雾霾蓝",
+        "charcoal": "灰蓝",
+        "obsidian": "石墨黑"
+      }
+    },
     "contact": {
       "ready": "随时开始对话"
     },
@@ -1203,6 +1252,17 @@
     "channel": {
       "delete": "删除频道"
     },
+    "thread": {
+      "main": "主聊天",
+      "new": "新建话题",
+      "untitled": "新话题",
+      "delete": "删除话题"
+    },
+    "panel": {
+      "open": "展开频道面板",
+      "status_idle": "空闲",
+      "status_running": "协作中…"
+    },
     "header": {
       "default_desc": "多 Bot 协作频道，支持 @mention 接力派发与共享任务板。",
       "members_count": "{count} 位 Bot"
@@ -1212,13 +1272,38 @@
       "subtitle": "输入 @bot_id 指定 Bot 开始协作；成员间可在跳数上限内接力交接并同步更新共享任务板。"
     },
     "message": {
-      "hop": "接力 #{hop}"
+      "hop": "接力 #{hop}",
+      "reply": "回复"
+    },
+    "lead": {
+      "badge": "群主",
+      "label": "默认负责人 Bot",
+      "hint": "未 @ 任何人且未引用特定 Bot 消息时由其默认接棒；按 Bot ID 绑定，改名不受影响。",
+      "auto": "自动"
+    },
+    "workspace": {
+      "bind": "绑定工作区",
+      "label": "已绑定工作区",
+      "add": "添加目录",
+      "empty": "尚未绑定项目目录。绑定后，具备工作区能力的 Bot 可以直接读写该仓库。"
+    },
+    "settings": {
+      "title": "频道设置",
+      "button": "设置"
+    },
+    "stream": {
+      "thinking": "思考中…"
     },
     "composer": {
       "mention_label": "提及：",
-      "placeholder": "在频道中发言，或 @mention 指定 Bot…",
+      "placeholder": "在频道中发言、粘贴图片或 @mention 指定 Bot…（Shift+Enter 换行）",
+      "placeholder_collaborating": "Bot 正在协作中，随时发送补充说明或打断…",
+      "replying_to": "回复 {name}：{snippet}",
+      "mention_all_desc": "通知频道内所有 Bot",
+      "no_matching_bots": "没有匹配的 Bot",
       "send": "发送",
-      "sending": "协作中…"
+      "sending": "协作中…",
+      "stop": "停止"
     },
     "board": {
       "title": "共享任务板",

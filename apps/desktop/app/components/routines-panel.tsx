@@ -182,7 +182,7 @@ export function RoutinesPanel(props: UiContext & {
           prompt: trimmedPrompt,
           bot_id: currentScope.botId,
           cwd: currentScope.botId
-            ? (existing?.cwd ?? (store.botById(currentScope.botId)?.capabilities.workspace_tools ? store.cwd() : null))
+            ? (existing?.cwd ?? null)
             : currentScope.cwd,
           target_session_id: existing?.target_session_id ?? null,
           schedule,

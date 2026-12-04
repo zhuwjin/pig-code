@@ -579,6 +579,7 @@ impl RoutineManager {
                 global,
                 remote_device_id: None,
                 worktree: false,
+                channel_id: None,
             })
             .await
             .map_err(|error| error.to_string())?;

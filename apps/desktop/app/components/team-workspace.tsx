@@ -1,12 +1,56 @@
-import { Scroll, Text, View, signal, token } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
+import {
+  batch,
+  Clipboard,
+  effect,
+  Image,
+  keymap,
+  Scroll,
+  type ScrollRef,
+  Text,
+  View,
+  signal,
+  token,
+} from "nsh";
+import { Button, Dialog, focus as focusEditor, Input, RichEditor, TextView } from "nsh/base";
+import {
+  buildComposerDocument,
+  createComposerEditor,
+  insertComposerMention,
+  measureComposerEditorHeight,
+  measureComposerEditorLineHeight,
+  readComposerDocument,
+} from "../composer-editor";
+import { formatClock } from "../conversation";
 import { t, type MessageKey } from "../i18n";
-import type { TeamChannel, TeamMessage, TeamTask, TeamTaskStatus } from "../protocol";
+import { composerImage, imageDataUrl } from "../media";
+import type {
+  ComposerImage,
+  PendingImage,
+  TeamChannel,
+  TeamMessage,
+  TeamTask,
+  TeamTaskStatus,
+  TeamWorkspaceBinding,
+} from "../protocol";
 import type { UiContext } from "../ui-context";
-import { BotAvatar } from "./bot-quick-create";
+import { ApprovalCard } from "./approval-card";
+import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
+import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
+import { ImageViewer } from "./image-viewer";
+import { QuestionCard } from "./question-card";
 
 const TASK_STATUS_ORDER: TeamTaskStatus[] = ["todo", "in_progress", "done", "blocked"];
+const MAX_TEAM_IMAGES = 8;
+
+interface TeamMentionCandidate {
+  id: string;
+  label: string;
+  subtitle: string;
+  isAll?: boolean;
+  isLead?: boolean;
+  bot?: { bot_id: string; name: string; avatar?: string | null };
+}
 
 function nextTaskStatus(current: TeamTaskStatus): TeamTaskStatus {
   const idx = TASK_STATUS_ORDER.indexOf(current);
@@ -50,41 +94,891 @@ function slugifyChannelId(name: string): string {
   return base ? `ch-${base}` : `ch-${Date.now().toString(36)}`;
 }
 
+function shortWorkspaceName(path: string): string {
+  const normalized = path.replace(/[\\/]+$/, "");
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] || normalized;
+}
+
+function truncateQuote(text: string, maxLen = 72): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= maxLen) return oneLine;
+  return `${oneLine.slice(0, maxLen)}…`;
+}
+
+function markdownClasses(themeStore: UiContext["themeStore"]) {
+  return {
+    root: themeStore.classes("chat.markdown", "text-sm leading-6 text-foreground"),
+    codeBlock: themeStore.classes("markdown.code-block", "border-border bg-tool-surface"),
+    codeBlockHeader: "text-muted-foreground",
+    code: themeStore.classes("markdown.inline-code", "rounded bg-muted text-foreground"),
+    link: "text-info",
+    table: "border-border",
+    tableHead: "bg-muted",
+    rule: "border-border",
+    alertNote: "border-info/40 bg-info/10 text-info",
+    alertTip: "border-success/40 bg-success/10 text-success",
+    alertImportant: "border-primary/40 bg-primary/10 text-foreground",
+    alertWarning: "border-warning/40 bg-warning/10 text-warning",
+    alertCaution: "border-destructive/40 bg-destructive/10 text-destructive",
+  };
+}
+
+interface HumanTextSegment {
+  id: string;
+  kind: "text" | "mention";
+  text: string;
+}
+
+function splitHumanMentions(
+  content: string,
+  members: Array<{ bot_id: string; name: string }>,
+): HumanTextSegment[] {
+  if (!content) return [];
+  const labelByToken = new Map<string, string>([
+    ["@all", "@all"],
+    ["@everyone", "@all"],
+  ]);
+  for (const m of members) {
+    labelByToken.set(`@${m.bot_id.toLowerCase()}`, `@${m.name}`);
+    labelByToken.set(`@${m.name.toLowerCase()}`, `@${m.name}`);
+  }
+  const tokens = [...labelByToken.keys()].sort((a, b) => b.length - a.length);
+  const lower = content.toLowerCase();
+  const segments: HumanTextSegment[] = [];
+  let offset = 0;
+  let seq = 0;
+  const isWord = (ch: string | undefined) => Boolean(ch && /[a-z0-9_-]/i.test(ch));
+
+  while (offset < content.length) {
+    let bestPos = -1;
+    let bestLen = 0;
+    let bestLabel = "";
+    for (const tok of tokens) {
+      let searchFrom = offset;
+      while (searchFrom < lower.length) {
+        const pos = lower.indexOf(tok, searchFrom);
+        if (pos < 0) break;
+        const beforeOk = pos === 0 || !isWord(lower[pos - 1]);
+        const end = pos + tok.length;
+        const afterOk = end === lower.length || !isWord(lower[end]);
+        if (beforeOk && afterOk) {
+          if (bestPos < 0 || pos < bestPos || (pos === bestPos && tok.length > bestLen)) {
+            bestPos = pos;
+            bestLen = tok.length;
+            bestLabel = labelByToken.get(tok) ?? content.slice(pos, end);
+          }
+          break;
+        }
+        searchFrom = pos + 1;
+      }
+    }
+    if (bestPos < 0) {
+      segments.push({ id: `t-${seq++}`, kind: "text", text: content.slice(offset) });
+      break;
+    }
+    if (bestPos > offset) {
+      segments.push({ id: `t-${seq++}`, kind: "text", text: content.slice(offset, bestPos) });
+    }
+    segments.push({ id: `m-${seq++}`, kind: "mention", text: bestLabel });
+    offset = bestPos + bestLen;
+  }
+  return segments;
+}
+
+function TeamMentionCandidates(props: {
+  candidates: TeamMentionCandidate[];
+  selected: number;
+  onSelect: (candidate: TeamMentionCandidate) => void;
+}) {
+  return (
+    <View
+      testID="team-mention-candidates"
+      class="absolute bottom-full left-0 right-0 z-40 mb-2 max-h-64 gap-1 overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-xl"
+    >
+      <Each of={props.candidates} key={(item) => item.id}>
+        {(item, index) => (
+          <Button
+            testID={`team-mention-option-${item().id}`}
+            selected={index() === props.selected}
+            class="flex-row items-center gap-2.5 rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent"
+            onPress={() => props.onSelect(item())}
+          >
+            <If when={Boolean(item().isAll)}>
+              <View class="h-5 w-5 items-center justify-center rounded-full bg-primary/15">
+                <Icon name="users" size={12} color={token("primary")} />
+              </View>
+            </If>
+            <If when={!item().isAll && Boolean(item().bot)}>
+              <BotAvatar bot={item().bot!} size="sm" />
+            </If>
+            <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+              <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                {`@${item().label}`}
+              </Text>
+              <If when={Boolean(item().isLead)}>
+                <Icon name="crown" size={10} color={token("primary")} />
+              </If>
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                {item().subtitle}
+              </Text>
+            </View>
+          </Button>
+        )}
+      </Each>
+      <If when={props.candidates.length === 0}>
+        <Text class="px-3 py-3 text-xs text-muted-foreground">
+          {t("team.composer.no_matching_bots")}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
 export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
-  const { store } = props;
+  const { store, themeStore } = props;
   const draft = signal("");
-  const boardOpen = signal(true);
-  const taskTitle = signal("");
-  const taskAssigneeIndex = signal(0);
+  const draftImages = signal<ComposerImage[]>([]);
+  const replyTo = signal<TeamMessage | null>(null);
+  const inputFocused = signal(false);
+  const editorRevision = signal(0);
+  const mentionIndex = signal(0);
+  const editorHeight = signal(40);
+  const viewerState = signal<{ images: Array<{ src: string; label: string }>; index: number } | null>(null);
+  let messagesScroll: ScrollRef | undefined;
+  let editorResizeFrame: number | undefined;
+  let editorWidth = 0;
+  let editorLineHeight = 0;
 
   const channelId = () => props.channel.channel_id;
-  const messages = () => store.teamMessages()[channelId()] ?? [];
-  const tasks = () => store.teamTasks()[channelId()] ?? [];
-  const sending = () => Boolean(store.teamSending()[channelId()]);
+  const threadId = () => store.activeTeamThreadId();
+  const roomKey = () => store.teamRoomKey(channelId(), threadId());
+  const messages = () => store.teamMessages()[roomKey()] ?? [];
+  const sending = () => Boolean(store.teamSending()[roomKey()]);
+  const stream = () => store.teamStreams()[roomKey()] ?? null;
+  const isCollaborating = () => Boolean(stream()?.running);
+  const pendingApprovals = () => store.channelPendingApprovals(channelId());
+  const pendingQuestions = () => store.channelPendingQuestions(channelId());
+
   const members = () =>
     props.channel.member_bot_ids.map((id) => {
       const bot = store.botById(id);
-      return bot ?? { bot_id: id, name: id };
+      return bot ?? { bot_id: id, name: id, avatar: null };
     });
 
-  const appendMention = (botId: string) => {
-    const tokenText = `@${botId}`;
-    draft.update((current) => {
-      const trimmed = current.trimEnd();
-      if (!trimmed) return `${tokenText} `;
-      return `${trimmed} ${tokenText} `;
-    });
+  const effectiveLeadId = () => {
+    const explicit = props.channel.lead_bot_id;
+    if (explicit && props.channel.member_bot_ids.includes(explicit)) return explicit;
+    for (const id of props.channel.member_bot_ids) {
+      if (store.botById(id)?.capabilities.control_plane) return id;
+    }
+    return props.channel.member_bot_ids[0] ?? null;
+  };
+
+  const mention = () => {
+    editorRevision();
+    const state = editor.suggestion("mention");
+    return state?.active ? state : null;
+  };
+
+  const mentionCandidates = (): TeamMentionCandidate[] => {
+    const current = mention();
+    if (!current) return [];
+    const q = (current.query ?? "").trim().toLowerCase();
+    const leadId = effectiveLeadId();
+    const all: TeamMentionCandidate[] = [
+      {
+        id: "all",
+        label: "all",
+        subtitle: t("team.composer.mention_all_desc"),
+        isAll: true,
+      },
+      ...members().map((m) => ({
+        id: m.bot_id,
+        label: m.name,
+        subtitle: `@${m.bot_id}`,
+        isLead: m.bot_id === leadId,
+        bot: m,
+      })),
+    ];
+    if (!q) return all;
+    return all.filter(
+      (c) =>
+        c.id.toLowerCase().includes(q) ||
+        c.label.toLowerCase().includes(q) ||
+        (c.isAll && "everyone".includes(q)),
+    );
+  };
+
+  const chooseMentionCandidate = (candidate: TeamMentionCandidate) => {
+    const current = mention();
+    if (!current) return;
+    insertComposerMention(editor, "bot", candidate.id, candidate.label, current.range);
+    syncDraft();
+    editor.focus();
+  };
+
+  const insertQuickMention = (id: string, label: string) => {
+    insertComposerMention(editor, "bot", id, label);
+    syncDraft();
+    editor.run(focusEditor("end"));
   };
 
   const handleSend = () => {
+    const currentMention = mention();
+    if (currentMention) {
+      const list = mentionCandidates();
+      if (list.length > 0) {
+        chooseMentionCandidate(list[Math.min(mentionIndex(), list.length - 1)]!);
+        return;
+      }
+    }
+    syncDraft();
     const text = draft().trim();
-    if (!text || sending()) return;
+    const images = draftImages();
+    if ((!text && images.length === 0) || sending()) return;
+    const replyId = replyTo()?.message_id ?? null;
+    const payloadImages: PendingImage[] = images.map((img) => ({
+      bytes: img.bytes,
+      mime: img.mime,
+    }));
+    batch(() => {
+      draft.set("");
+      draftImages.set([]);
+      replyTo.set(null);
+      editorHeight.set(40);
+    });
+    editor.setContent(buildComposerDocument("", [], []));
+    void store.sendTeamMessage(channelId(), text, {
+      threadId: threadId(),
+      replyToMessageId: replyId,
+      images: payloadImages,
+    });
+  };
+
+  const editor = createComposerEditor(
+    () => handleSend(),
+    () => store.threadSearchOpen.set(true),
+  );
+
+  const syncDraft = () => {
+    const value = readComposerDocument(editor.doc, draftImages());
+    batch(() => {
+      if (draft() !== value.text) draft.set(value.text);
+      editorRevision.set(editor.revision);
+    });
+  };
+
+  const scheduleEditorResize = () => {
+    if (editorResizeFrame !== undefined) cancelAnimationFrame(editorResizeFrame);
+    editorResizeFrame = requestAnimationFrame(() => {
+      editorResizeFrame = undefined;
+      const measured = measureComposerEditorHeight(editor);
+      const lineHeight = measureComposerEditorLineHeight(editor);
+      if (lineHeight !== null) editorLineHeight = lineHeight;
+      const maxHeight = editorLineHeight > 0 ? 8 + editorLineHeight * 8 : 176;
+      if (measured !== null) editorHeight.set(Math.max(40, Math.min(maxHeight, measured)));
+    });
+  };
+
+  editor.on("revision", () => {
+    syncDraft();
+    scheduleEditorResize();
+  });
+
+  effect(() => () => {
+    if (editorResizeFrame !== undefined) cancelAnimationFrame(editorResizeFrame);
+  });
+
+  effect(() => {
+    draft();
+    mentionIndex.set(0);
+  });
+
+  effect(() => {
+    if (!inputFocused()) return;
+    const count = mentionCandidates().length;
+    if (count === 0) return;
+    return keymap.bind({
+      up: () => mentionIndex.update((index) => (index - 1 + count) % count),
+      down: () => mentionIndex.update((index) => (index + 1) % count),
+    }, { when: "always" });
+  });
+
+  // Reset draft attachments and reply banner on channel or topic switch.
+  effect(() => {
+    roomKey();
+    replyTo.set(null);
+    draftImages.set([]);
     draft.set("");
-    void store.sendTeamMessage(channelId(), text);
+    editor.setContent(buildComposerDocument("", [], []));
+  });
+
+  // Scroll to bottom when messages arrive or live streaming updates.
+  effect(() => {
+    messages().length;
+    stream()?.text.length;
+    pendingApprovals().length;
+    pendingQuestions().length;
+    requestAnimationFrame(() => {
+      messagesScroll?.scrollToEnd({ animated: false });
+    });
+  });
+
+  const handleStop = () => {
+    void store.stopTeamChannel(channelId(), threadId());
+  };
+
+  const removeDraftImage = (id: string) => {
+    draftImages.update((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  let handledMentionNonce = 0;
+  effect(() => {
+    const req = store.pendingTeamMention();
+    if (!req || req.channelId !== channelId() || req.nonce === handledMentionNonce) return;
+    handledMentionNonce = req.nonce;
+    insertQuickMention(req.botId, req.label);
+  });
+
+  const lookupMessage = (messageId?: string | null): TeamMessage | null => {
+    if (!messageId) return null;
+    return messages().find((item) => item.message_id === messageId) ?? null;
+  };
+
+  const renderQuotedHeader = (msg: TeamMessage) => {
+    if (!msg.reply_to_message_id) return null;
+    const target = lookupMessage(msg.reply_to_message_id);
+    if (!target) return null;
+    return (
+      <View class="mb-1.5 flex-row items-center gap-1.5 rounded border-l-2 border-primary/60 bg-background/50 px-2 py-1">
+        <Icon name="corner-up-left" size={11} color={token("muted-foreground")} />
+        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-[11px] text-muted-foreground">
+          {`${target.sender_name}: ${truncateQuote(target.content)}`}
+        </Text>
+      </View>
+    );
+  };
+
+  const renderMessageImages = (images?: PendingImage[]) => {
+    if (!images || images.length === 0) return null;
+    const urls = images.map((img, idx) => ({
+      id: `${idx}-${img.bytes.length}`,
+      src: imageDataUrl(img.bytes, img.mime),
+      label: t("messages.image_label", { index: idx + 1 }),
+    }));
+    return (
+      <View class="flex-row flex-wrap gap-2 pb-1.5">
+        <Each of={urls} key={(item) => item.id}>
+          {(item, idx) => (
+            <View class="relative h-14 w-14">
+              <Button
+                class="h-14 w-14 overflow-hidden rounded-lg border border-border"
+                onPress={() => viewerState.set({ images: urls, index: idx() })}
+              >
+                <Image
+                  src={item().src}
+                  style={{ objectFit: "cover" }}
+                  class="h-14 w-14"
+                />
+              </Button>
+              <View
+                class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
+                style={{ pointerEvents: "none" }}
+              >
+                <Text style={{ fontSize: 10, lineHeight: 12 }} class="text-foreground">
+                  {idx() + 1}
+                </Text>
+              </View>
+            </View>
+          )}
+        </Each>
+      </View>
+    );
+  };
+
+  const renderMessage = (msg: () => TeamMessage) => {
+    const kind = () => msg().sender_kind;
+    const isLead = () => kind() === "bot" && msg().sender_id === effectiveLeadId();
+    const copyKey = () => `team-copy-${msg().message_id}`;
+    const copied = () => store.copiedItems()[copyKey()] ?? false;
+    const humanSegments = () => splitHumanMentions(msg().content, members());
+
+    return (
+      <View class="w-full">
+        <If when={kind() === "human"}>
+          <View class="group items-end gap-1 px-1">
+            <View
+              testID={`team-msg-human-${msg().message_id}`}
+              class={themeStore.classes("chat.user", "rounded-2xl bg-accent px-3 py-2")}
+              style={{ maxWidth: "80%" }}
+            >
+              {renderQuotedHeader(msg())}
+              {renderMessageImages(msg().images)}
+              <If when={msg().content.trim().length > 0}>
+                <View selectable class="flex-row flex-wrap items-center">
+                  <Each of={humanSegments()} key={(seg) => seg.id}>
+                    {(seg) => (
+                      <View class="flex-row items-center">
+                        <If when={seg().kind === "text"}>
+                          <Text class="text-sm leading-6 text-foreground">{seg().text}</Text>
+                        </If>
+                        <If when={seg().kind === "mention"}>
+                          <View class="mx-0.5 flex-row items-center gap-0.5 rounded bg-primary/15 px-1.5 py-0.5">
+                            <Icon name="bot" size={11} color={token("primary")} />
+                            <Text class="text-xs font-medium text-primary">{seg().text}</Text>
+                          </View>
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+            <View class="flex-row items-center gap-1 opacity-0 group-hover:opacity-100">
+              <If when={msg().created_at_ms > 0}>
+                <Text class="mr-1 text-xs text-muted-foreground">{formatClock(msg().created_at_ms)}</Text>
+              </If>
+              <Button
+                testID={`team-msg-copy-${msg().message_id}`}
+                accessibilityLabel={t("common.copy")}
+                class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                onPress={() => {
+                  void Clipboard.writeText(msg().content).then(() => store.markCopied(copyKey()));
+                }}
+              >
+                <Icon name={copied() ? "check" : "copy"} size={12} color={token(copied() ? "success" : "muted-foreground")} />
+              </Button>
+              <Button
+                testID={`team-msg-reply-${msg().message_id}`}
+                accessibilityLabel={t("team.message.reply")}
+                class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                onPress={() => replyTo.set(msg())}
+              >
+                <Icon name="reply" size={12} color={token("muted-foreground")} />
+              </Button>
+            </View>
+          </View>
+        </If>
+
+        <If when={kind() === "bot"}>
+          <View
+            testID={`team-msg-from-${msg().sender_id}`}
+            class="group gap-1 px-1 py-1"
+          >
+            <View class="flex-row items-center gap-2">
+              <BotAvatar
+                bot={store.botById(msg().sender_id) ?? { bot_id: msg().sender_id, name: msg().sender_name }}
+                size="sm"
+              />
+              <Text class="text-xs font-semibold text-foreground">{msg().sender_name}</Text>
+              <Text class="text-[11px] text-muted-foreground">{`@${msg().sender_id}`}</Text>
+              <If when={isLead()}>
+                <View class="flex-row items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5">
+                  <Icon name="crown" size={10} color={token("primary")} />
+                  <Text class="text-[10px] font-medium text-primary">{t("team.lead.badge")}</Text>
+                </View>
+              </If>
+              <If when={msg().hop > 0}>
+                <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {t("team.message.hop", { hop: String(msg().hop) })}
+                </Text>
+              </If>
+            </View>
+            <View class="min-w-0 gap-1 pl-7">
+              {renderQuotedHeader(msg())}
+              <TextView
+                markdown={msg().content}
+                selectable
+                classes={markdownClasses(themeStore)}
+                codeBlockActions={[{ id: "copy", label: t("common.copy") }]}
+              />
+              {renderMessageImages(msg().images)}
+              <View class="flex-row items-center gap-1 pt-0.5 opacity-0 group-hover:opacity-100">
+                <Button
+                  testID={`team-msg-copy-${msg().message_id}`}
+                  accessibilityLabel={t("common.copy")}
+                  class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                  onPress={() => {
+                    void Clipboard.writeText(msg().content).then(() => store.markCopied(copyKey()));
+                  }}
+                >
+                  <Icon name={copied() ? "check" : "copy"} size={12} color={token(copied() ? "success" : "muted-foreground")} />
+                </Button>
+                <Button
+                  testID={`team-msg-reply-${msg().message_id}`}
+                  accessibilityLabel={t("team.message.reply")}
+                  class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+                  onPress={() => replyTo.set(msg())}
+                >
+                  <Icon name="reply" size={11} color={token("muted-foreground")} />
+                  <Text class="text-xs text-muted-foreground">{t("team.message.reply")}</Text>
+                </Button>
+                <If when={msg().created_at_ms > 0}>
+                  <Text class="ml-1 text-xs text-muted-foreground">{formatClock(msg().created_at_ms)}</Text>
+                </If>
+              </View>
+            </View>
+          </View>
+        </If>
+
+        <If when={kind() === "system"}>
+          <View
+            testID={`team-msg-system-${msg().message_id}`}
+            class="mx-auto max-w-xl flex-row items-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-1.5"
+          >
+            <Icon name="info" size={13} color={token("muted-foreground")} />
+            <Text style={{ userSelect: "text" }} class="flex-1 text-xs text-muted-foreground">
+              {msg().content}
+            </Text>
+          </View>
+        </If>
+      </View>
+    );
+  };
+
+  return (
+    <View testID="team-workspace" class="relative min-h-0 min-w-0 flex-1 bg-background">
+        <If when={store.teamError() !== ""}>
+          <View class="shrink-0 px-4 pt-2">
+            <View class="mx-auto w-full rounded-(--radius) bg-destructive/10 px-3 py-2" style={{ maxWidth: 860 }}>
+              <Text style={{ userSelect: "text" }} class="text-xs text-destructive">
+                {store.teamError()}
+              </Text>
+            </View>
+          </View>
+        </If>
+
+        <Scroll
+          ref={(el) => { messagesScroll = el; }}
+          testID="team-messages"
+          class="min-h-0 flex-1"
+          contentClass="mx-auto w-full gap-4 px-4 py-4"
+          contentStyle={{ maxWidth: 860 }}
+        >
+          <If when={messages().length === 0 && !isCollaborating()}>
+            <View class="items-center gap-2 py-12">
+              <Icon name="users" size={28} color={token("muted-foreground")} />
+              <Text class="text-sm font-medium text-foreground">
+                {t("team.empty.title", { name: props.channel.name })}
+              </Text>
+              <Text class="max-w-md text-center text-xs text-muted-foreground">
+                {t("team.empty.subtitle")}
+              </Text>
+            </View>
+          </If>
+          <Each of={messages()} key={(m) => m.message_id}>
+            {(m) => renderMessage(m)}
+          </Each>
+          <If when={isCollaborating()}>
+            <View
+              testID="team-live-stream"
+              class="gap-1 px-1 py-1"
+            >
+              <View class="flex-row items-center gap-2">
+                <BotAvatar
+                  bot={store.botById(stream()!.bot_id) ?? { bot_id: stream()!.bot_id, name: stream()!.bot_name }}
+                  size="sm"
+                />
+                <Text class="text-xs font-semibold text-foreground">{stream()!.bot_name}</Text>
+                <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                <If when={Boolean(stream()!.tool_status)}>
+                  <Text
+                    style={{ numberOfLines: 1 }}
+                    class="min-w-0 flex-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                  >
+                    {stream()!.tool_status}
+                  </Text>
+                </If>
+                <If when={!stream()!.tool_status}>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("team.stream.thinking")}
+                  </Text>
+                </If>
+              </View>
+              <If when={stream()!.text.trim().length > 0}>
+                <View class="min-w-0 pl-7">
+                  <TextView
+                    markdown={stream()!.text}
+                    options={{ streaming: true }}
+                    selectable
+                    classes={markdownClasses(themeStore)}
+                  />
+                </View>
+              </If>
+            </View>
+          </If>
+          <If when={pendingApprovals().length > 0 || pendingQuestions().length > 0}>
+            <View testID="team-pending-attention" class="gap-2 pt-1">
+              <Each of={pendingApprovals()} key={(entry) => `${entry.sessionId}:${entry.approval.requestId}`}>
+                {(entry) => {
+                  const botName = () => {
+                    const id = entry().botId;
+                    return id ? (store.botById(id)?.name ?? id) : undefined;
+                  };
+                  return (
+                    <ApprovalCard
+                      {...props}
+                      approval={entry().approval}
+                      sessionId={entry().sessionId}
+                      botName={botName()}
+                    />
+                  );
+                }}
+              </Each>
+              <Each of={pendingQuestions()} key={(entry) => `${entry.sessionId}:${entry.question.requestId}`}>
+                {(entry) => {
+                  const botName = () => {
+                    const id = entry().botId;
+                    return id ? (store.botById(id)?.name ?? id) : undefined;
+                  };
+                  return (
+                    <View class="rounded-xl border border-primary/35 bg-card">
+                      <QuestionCard
+                        {...props}
+                        question={entry().question}
+                        sessionId={entry().sessionId}
+                        botName={botName()}
+                      />
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+        </Scroll>
+
+        <View class="shrink-0 px-4 pb-3 pt-2">
+          <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
+            <View
+              class={themeStore.classes(
+                "composer.root",
+                inputFocused()
+                  ? "gap-2 rounded-2xl border border-ring/40 bg-composer px-2 pb-2 pt-2"
+                  : "gap-2 rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
+              )}
+            >
+              <If when={replyTo() !== null}>
+                <View
+                  testID="team-reply-banner"
+                  class="flex-row items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-2.5 py-1.5"
+                >
+                  <Icon name="corner-up-left" size={12} color={token("primary")} />
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">
+                    {t("team.composer.replying_to", {
+                      name: replyTo()!.sender_name,
+                      snippet: truncateQuote(replyTo()!.content, 56),
+                    })}
+                  </Text>
+                  <Button
+                    testID="team-reply-cancel"
+                    accessibilityLabel={t("common.cancel")}
+                    class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10"
+                    onPress={() => replyTo.set(null)}
+                  >
+                    <Icon name="x" size={11} color={token("muted-foreground")} />
+                  </Button>
+                </View>
+              </If>
+
+              <If when={draftImages().length > 0}>
+                <View class="w-full flex-row flex-wrap gap-2 px-1">
+                  <Each of={draftImages()} key={(img) => img.id}>
+                    {(img, index) => (
+                      <View class="group relative h-14 w-14">
+                        <Button
+                          class="h-14 w-14 overflow-hidden rounded-lg border border-border"
+                          onPress={() => {
+                            editor.blur();
+                            viewerState.set({
+                              images: draftImages().map((item, i) => ({
+                                src: item.preview,
+                                label: t("messages.image_label", { index: i + 1 }),
+                              })),
+                              index: index(),
+                            });
+                          }}
+                        >
+                          <Image
+                            src={img().preview}
+                            style={{ objectFit: "cover" }}
+                            class="h-14 w-14"
+                          />
+                        </Button>
+                        <Button
+                          accessibilityLabel={t("common.remove")}
+                          class="absolute -right-1.5 -top-1.5 h-5 w-5 items-center justify-center rounded-full border border-border bg-popover"
+                          onPress={() => removeDraftImage(img().id)}
+                        >
+                          <Icon name="x" size={10} color={token("foreground")} />
+                        </Button>
+                        <View
+                          class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
+                          style={{ pointerEvents: "none" }}
+                        >
+                          <Text style={{ fontSize: 10, lineHeight: 12 }} class="text-foreground">
+                            {index() + 1}
+                          </Text>
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+
+              <View class="relative">
+                <If when={mention() !== null}>
+                  <TeamMentionCandidates
+                    candidates={mentionCandidates()}
+                    selected={mentionIndex()}
+                    onSelect={chooseMentionCandidate}
+                  />
+                </If>
+                <RichEditor
+                  editor={editor}
+                  testID="team-composer-input"
+                  onFocus={() => inputFocused.set(true)}
+                  onBlur={() => inputFocused.set(false)}
+                  onLayout={({ bounds }) => {
+                    if (editorWidth === bounds.size.width) return;
+                    editorWidth = bounds.size.width;
+                    scheduleEditorResize();
+                  }}
+                  style={{ height: editorHeight() }}
+                  onPasteFiles={({ paste }) => {
+                    void (async () => {
+                      syncDraft();
+                      const text = await Clipboard.readText();
+                      if (text) editor.insertContent(text);
+                      syncDraft();
+                      const remaining = Math.max(0, MAX_TEAM_IMAGES - draftImages().length);
+                      const pastedImages = paste.files.filter((file) => file.mime.startsWith("image/"));
+                      const chosen = pastedImages.slice(0, remaining);
+                      if (chosen.length > 0) {
+                        draftImages.update((prev) => [
+                          ...prev,
+                          ...chosen.map((image) => composerImage({
+                            bytes: Array.from(image.data),
+                            mime: image.mime || "image/png",
+                          })),
+                        ]);
+                      }
+                    })();
+                  }}
+                  placeholder={t(
+                    isCollaborating()
+                      ? "team.composer.placeholder_collaborating"
+                      : "team.composer.placeholder",
+                  )}
+                  classes={{
+                    content: "min-h-10 p-1 text-sm text-foreground",
+                    caret: "bg-foreground",
+                    selection: "bg-foreground/20",
+                    placeholder: "text-muted-foreground",
+                    nodes: {
+                      file: "h-[18px] align-text-bottom",
+                      image: "h-[18px] align-text-bottom",
+                      command: "h-[18px] align-text-bottom",
+                      bot: "h-[18px] align-text-bottom",
+                      space: "px-0.5",
+                    },
+                  }}
+                  class={themeStore.classes("composer.input", "min-h-10 text-foreground")}
+                />
+              </View>
+
+              <View class="flex-row items-center gap-1.5 px-1">
+                <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1">
+                  <Button
+                    testID="team-mention-chip-all"
+                    class="shrink-0 flex-row items-center gap-1 rounded-full border border-border/60 bg-accent/50 px-2 py-0.5 hover:bg-accent"
+                    onPress={() => insertQuickMention("all", "all")}
+                  >
+                    <Text class="text-xs text-muted-foreground">@all</Text>
+                  </Button>
+                  <Each of={members()} key={(m) => m.bot_id}>
+                    {(member) => (
+                      <Button
+                        testID={`team-mention-chip-${member().bot_id}`}
+                        class="shrink-0 flex-row items-center gap-1 rounded-full border border-border/60 bg-accent/50 px-2 py-0.5 hover:bg-accent"
+                        onPress={() => insertQuickMention(member().bot_id, member().name)}
+                      >
+                        <Text class="text-xs text-muted-foreground">{`@${member().name}`}</Text>
+                      </Button>
+                    )}
+                  </Each>
+                </Scroll>
+                <If when={isCollaborating()}>
+                  <Button
+                    testID="team-composer-stop"
+                    accessibilityLabel={t("team.composer.stop")}
+                    class="h-6 w-6 shrink-0 items-center justify-center rounded-full border border-foreground/20 bg-secondary hover:border-destructive/50 hover:bg-destructive/15 active:bg-destructive/25"
+                    onPress={handleStop}
+                  >
+                    <View class="h-2 w-2 rounded-[2px] bg-foreground" />
+                  </Button>
+                </If>
+                <Button
+                  testID="team-composer-send"
+                  accessibilityLabel={t("team.composer.send")}
+                  disabled={sending() || (draft().trim().length === 0 && draftImages().length === 0)}
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary active:bg-primary/90 disabled:opacity-30"
+                  onPress={handleSend}
+                >
+                  <Icon name="arrow-up" size={14} color={token("primary-foreground")} />
+                </Button>
+              </View>
+            </View>
+          </View>
+        </View>
+      <ImageViewer
+        images={viewerState()?.images ?? []}
+        index={viewerState()?.index ?? null}
+        onIndexChange={(idx) => {
+          const current = viewerState();
+          if (current) viewerState.set({ ...current, index: idx });
+        }}
+        onClose={() => viewerState.set(null)}
+      />
+    </View>
+  );
+}
+
+export function TeamChannelPanel(props: UiContext & { channelId: string }) {
+  const { store } = props;
+  const settingsOpen = signal(false);
+  const quickWorkspacePickerOpen = signal(false);
+  const taskTitle = signal("");
+  const taskAssigneeIndex = signal(0);
+
+  const channel = () => store.teamChannels().find((c) => c.channel_id === props.channelId) ?? null;
+  const tasks = () => store.teamTasks()[props.channelId] ?? [];
+  const threadId = () => (store.activeTeamChannelId() === props.channelId ? store.activeTeamThreadId() : null);
+  const stream = () => store.teamStreams()[store.teamRoomKey(props.channelId, threadId())] ?? null;
+  const isCollaborating = () => store.isTeamChannelRunning(props.channelId);
+
+  const members = () => {
+    const ch = channel();
+    if (!ch) return [];
+    return ch.member_bot_ids.map((id) => {
+      const bot = store.botById(id);
+      return bot ?? { bot_id: id, name: id, avatar: null };
+    });
+  };
+
+  const effectiveLeadId = () => {
+    const ch = channel();
+    if (!ch) return null;
+    const explicit = ch.lead_bot_id;
+    if (explicit && ch.member_bot_ids.includes(explicit)) return explicit;
+    for (const id of ch.member_bot_ids) {
+      if (store.botById(id)?.capabilities.control_plane) return id;
+    }
+    return ch.member_bot_ids[0] ?? null;
   };
 
   const currentAssignee = () => {
-    const list = props.channel.member_bot_ids;
+    const list = channel()?.member_bot_ids ?? [];
     if (list.length === 0) return null;
     const idx = taskAssigneeIndex() % (list.length + 1);
     return idx === 0 ? null : (list[idx - 1] ?? null);
@@ -96,7 +990,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     const now = Date.now();
     const task: TeamTask = {
       task_id: `task-${now.toString(36)}`,
-      channel_id: channelId(),
+      channel_id: props.channelId,
       title,
       description: "",
       assignee_bot_id: currentAssignee(),
@@ -118,270 +1012,497 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     });
   };
 
-  const renderMessage = (msg: () => TeamMessage) => {
-    const kind = () => msg().sender_kind;
-    return (
-      <View class="w-full">
-        <If when={kind() === "human"}>
-          <View class="flex-row justify-end">
-            <View
-              testID={`team-msg-human-${msg().message_id}`}
-              class="max-w-[80%] rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5"
-            >
-              <Text style={{ userSelect: "text" }} class="text-sm text-foreground">
-                {msg().content}
-              </Text>
-            </View>
-          </View>
-        </If>
-        <If when={kind() === "bot"}>
-          <View
-            testID={`team-msg-from-${msg().sender_id}`}
-            class="flex-row items-start gap-2.5"
-          >
-            <BotAvatar bot={{ bot_id: msg().sender_id, name: msg().sender_name }} size="md" />
-            <View class="min-w-0 flex-1 gap-1 rounded-xl border border-border/80 bg-card px-3.5 py-2.5">
-              <View class="flex-row items-center gap-2">
-                <Text class="text-xs font-semibold text-foreground">{msg().sender_name}</Text>
-                <Text class="text-[11px] text-muted-foreground">{`@${msg().sender_id}`}</Text>
-                <If when={msg().hop > 0}>
-                  <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {t("team.message.hop", { hop: String(msg().hop) })}
-                  </Text>
-                </If>
-              </View>
-              <Text style={{ userSelect: "text" }} class="text-sm text-foreground">
-                {msg().content}
-              </Text>
-            </View>
-          </View>
-        </If>
-        <If when={kind() === "system"}>
-          <View
-            testID={`team-msg-system-${msg().message_id}`}
-            class="mx-auto max-w-xl flex-row items-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-1.5"
-          >
-            <Icon name="info" size={13} color={token("muted-foreground")} />
-            <Text style={{ userSelect: "text" }} class="flex-1 text-xs text-muted-foreground">
-              {msg().content}
-            </Text>
-          </View>
-        </If>
-      </View>
-    );
-  };
-
   return (
-    <View testID="team-workspace" class="min-h-0 min-w-0 flex-1 flex-row bg-background">
-      <View class="min-h-0 min-w-0 flex-1">
-        <View class="shrink-0 flex-row items-center justify-between gap-3 border-b border-border/70 px-4 py-2">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <View class="flex-row items-center gap-2">
-              <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-muted-foreground">
-                {props.channel.description || t("team.header.default_desc")}
+    <View testID="team-task-board" class="min-h-0 flex-1 bg-background">
+      <If when={channel() !== null}>
+        <View class="shrink-0 gap-2.5 border-b border-border/70 px-3 py-3">
+          <View class="flex-row items-center gap-2.5">
+            <GroupAvatarStack members={members()} size={34} />
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text style={{ numberOfLines: 1 }} class="text-sm font-semibold text-foreground">
+                {channel()!.name}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground">
+                {isCollaborating()
+                  ? t("team.panel.status_running")
+                  : t("team.panel.status_idle")}
               </Text>
             </View>
-            <View class="flex-row flex-wrap items-center gap-1.5">
-              <Each of={members()} key={(m) => m.bot_id}>
-                {(member) => (
-                  <View class="flex-row items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5">
-                    <BotAvatar bot={member()} size="sm" />
-                    <Text class="text-[11px] text-foreground">{member().name}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
+            <Button
+              testID="team-settings-btn"
+              accessibilityLabel={t("team.settings.title")}
+              class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted"
+              onPress={() => settingsOpen.set(true)}
+            >
+              <Icon name="settings" size={14} color={token("muted-foreground")} />
+            </Button>
           </View>
-          <Button
-            testID="team-board-toggle"
-            selected={boardOpen()}
-            class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-border px-2.5 py-1 hover:bg-muted selected:bg-accent"
-            onPress={() => boardOpen.update((v) => !v)}
-          >
-            <Icon name="list-checks" size={13} color={token("foreground")} />
-            <Text class="text-xs font-medium text-foreground">
-              {t("team.board.button", { count: String(tasks().length) })}
+
+          <If when={channel()!.description.trim().length > 0}>
+            <Text class="text-xs leading-5 text-muted-foreground">
+              {channel()!.description}
             </Text>
-          </Button>
-        </View>
-
-        <If when={store.teamError() !== ""}>
-          <View class="shrink-0 px-4 pt-2">
-            <View class="mx-auto w-full max-w-3xl rounded-(--radius) bg-destructive/10 px-3 py-2">
-              <Text style={{ userSelect: "text" }} class="text-xs text-destructive">
-                {store.teamError()}
-              </Text>
-            </View>
-          </View>
-        </If>
-
-        <Scroll
-          testID="team-messages"
-          class="min-h-0 flex-1"
-          contentClass="mx-auto w-full max-w-3xl gap-3 px-4 py-4"
-        >
-          <If when={messages().length === 0}>
-            <View class="items-center gap-2 py-12">
-              <Icon name="users" size={28} color={token("muted-foreground")} />
-              <Text class="text-sm font-medium text-foreground">
-                {t("team.empty.title", { name: props.channel.name })}
-              </Text>
-              <Text class="max-w-md text-center text-xs text-muted-foreground">
-                {t("team.empty.subtitle")}
-              </Text>
-            </View>
           </If>
-          <Each of={messages()} key={(m) => m.message_id}>
-            {(m) => renderMessage(m)}
-          </Each>
-        </Scroll>
 
-        <View class="shrink-0 border-t border-border/70 bg-background px-4 py-3">
-          <View class="mx-auto w-full max-w-3xl gap-2">
-            <View class="flex-row flex-wrap items-center gap-1.5">
-              <Text class="text-[11px] text-muted-foreground">{t("team.composer.mention_label")}</Text>
-              <Each of={members()} key={(m) => m.bot_id}>
-                {(member) => (
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <Each of={members()} key={(m) => m.bot_id}>
+              {(member) => {
+                const lead = () => member().bot_id === effectiveLeadId();
+                const speaking = () => Boolean(stream()?.running) && stream()?.bot_id === member().bot_id;
+                return (
                   <Button
-                    testID={`team-mention-chip-${member().bot_id}`}
-                    class="rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 hover:bg-accent"
-                    onPress={() => appendMention(member().bot_id)}
+                    testID={`team-header-member-${member().bot_id}`}
+                    class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent ${
+                      speaking()
+                        ? "border-primary/60 bg-primary/15"
+                        : "border-border/70 bg-background/60"
+                    }`}
+                    onPress={() => store.insertTeamMention(props.channelId, member().bot_id, member().name)}
                   >
-                    <Text class="text-[11px] text-foreground">{`@${member().bot_id}`}</Text>
-                  </Button>
-                )}
-              </Each>
-            </View>
-            <View class="flex-row items-center gap-2">
-              <Input
-                testID="team-composer-input"
-                value={draft()}
-                placeholder={t("team.composer.placeholder")}
-                onChange={({ value }) => draft.set(value)}
-                onSubmit={handleSend}
-                class="min-w-0 flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground"
-              />
-              <Button
-                testID="team-composer-send"
-                disabled={sending() || draft().trim().length === 0}
-                class="h-9 shrink-0 flex-row items-center gap-1.5 rounded-lg bg-primary px-3.5 hover:opacity-90 disabled:opacity-40"
-                onPress={handleSend}
-              >
-                <If when={sending()}>
-                  <Icon name="loader-circle" size={14} class="animate-spin" color={token("primary-foreground")} />
-                </If>
-                <If when={!sending()}>
-                  <Icon name="arrow-up" size={14} color={token("primary-foreground")} />
-                </If>
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {t(sending() ? "team.composer.sending" : "team.composer.send")}
-                </Text>
-              </Button>
-            </View>
-          </View>
-        </View>
-      </View>
-
-      <If when={boardOpen()}>
-        <View
-          testID="team-task-board"
-          class="w-72 shrink-0 border-l border-border bg-sidebar/30"
-        >
-          <View class="shrink-0 flex-row items-center justify-between border-b border-border/70 px-3 py-2.5">
-            <View class="flex-row items-center gap-1.5">
-              <Icon name="list-checks" size={14} color={token("primary")} />
-              <Text class="text-xs font-semibold text-foreground">{t("team.board.title")}</Text>
-            </View>
-            <Text class="text-[11px] text-muted-foreground">{String(tasks().length)}</Text>
-          </View>
-
-          <View class="shrink-0 gap-1.5 border-b border-border/70 p-2.5">
-            <Input
-              testID="team-task-title-input"
-              value={taskTitle()}
-              placeholder={t("team.task.placeholder")}
-              onChange={({ value }) => taskTitle.set(value)}
-              onSubmit={handleAddTask}
-              class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-            />
-            <View class="flex-row items-center justify-between gap-1.5">
-              <Button
-                testID="team-task-assignee-btn"
-                class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-border/70 bg-background px-2 py-1 hover:bg-muted"
-                onPress={() => taskAssigneeIndex.update((n) => n + 1)}
-              >
-                <Icon name="bot" size={11} color={token("muted-foreground")} />
-                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
-                  {currentAssignee()
-                    ? `@${currentAssignee()}`
-                    : t("team.task.unassigned")}
-                </Text>
-              </Button>
-              <Button
-                testID="team-task-add-btn"
-                disabled={taskTitle().trim().length === 0}
-                class="shrink-0 flex-row items-center gap-1 rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
-                onPress={handleAddTask}
-              >
-                <Icon name="plus" size={11} color={token("primary-foreground")} />
-                <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
-              </Button>
-            </View>
-          </View>
-
-          <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-2.5">
-            <If when={tasks().length === 0}>
-              <Text class="py-6 text-center text-xs text-muted-foreground">
-                {t("team.board.empty")}
-              </Text>
-            </If>
-            <Each of={tasks()} key={(task) => task.task_id}>
-              {(task) => (
-                <View
-                  testID={`team-task-${task().task_id}`}
-                  class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
-                >
-                  <View class="flex-row items-start justify-between gap-1.5">
-                    <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
-                      {task().title}
-                    </Text>
-                    <Button
-                      testID={`team-task-delete-${task().task_id}`}
-                      accessibilityLabel={t("team.task.delete")}
-                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                      onPress={() => void store.deleteTeamTask(channelId(), task().task_id)}
-                    >
-                      <Icon name="trash" size={11} color={token("muted-foreground")} />
-                    </Button>
-                  </View>
-                  <View class="flex-row flex-wrap items-center gap-1.5">
-                    <Button
-                      testID={`team-task-status-${task().task_id}`}
-                      class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
-                      onPress={() => cycleStatus(task())}
-                    >
-                      <Text class="text-[10px] font-medium">
-                        {t(taskStatusLabelKey(task().status))}
-                      </Text>
-                    </Button>
-                    <If when={Boolean(task().assignee_bot_id)}>
-                      <Text class="text-[10px] text-muted-foreground">
-                        {`@${task().assignee_bot_id}`}
-                      </Text>
+                    <BotAvatar bot={member()} size="xs" />
+                    <Text class="text-[11px] text-foreground">{member().name}</Text>
+                    <If when={lead()}>
+                      <Icon name="crown" size={10} color={token("primary")} />
                     </If>
-                  </View>
-                  <If when={Boolean(task().result_summary)}>
-                    <Text class="text-[11px] text-muted-foreground">
-                      {task().result_summary}
-                    </Text>
-                  </If>
+                    <If when={speaking()}>
+                      <Icon name="loader-circle" size={10} class="animate-spin" color={token("primary")} />
+                    </If>
+                  </Button>
+                );
+              }}
+            </Each>
+          </View>
+
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            <Each of={channel()!.workspaces} key={(ws) => `${ws.device_id ?? "local"}:${ws.cwd}`}>
+              {(ws) => (
+                <View class="flex-row items-center gap-1 rounded-full border border-border/70 bg-background/60 px-2 py-0.5">
+                  <Icon name="folder-open" size={11} color={token("muted-foreground")} />
+                  <Text class="text-[11px] text-muted-foreground">
+                    {shortWorkspaceName(ws().cwd)}
+                  </Text>
                 </View>
               )}
             </Each>
-          </Scroll>
+            <Button
+              testID="team-bind-workspace-btn"
+              class="flex-row items-center gap-1 rounded-full border border-dashed border-border px-2 py-0.5 hover:bg-muted"
+              onPress={() => quickWorkspacePickerOpen.set(true)}
+            >
+              <Icon name="folder-plus" size={11} color={token("muted-foreground")} />
+              <Text class="text-[11px] text-muted-foreground">{t("team.workspace.bind")}</Text>
+            </Button>
+          </View>
         </View>
+
+        <View class="shrink-0 flex-row items-center justify-between border-b border-border/70 px-3 py-2">
+          <View class="flex-row items-center gap-1.5">
+            <Icon name="list-checks" size={13} color={token("primary")} />
+            <Text class="text-xs font-semibold text-foreground">{t("team.board.title")}</Text>
+          </View>
+          <Text class="text-[11px] text-muted-foreground">{String(tasks().length)}</Text>
+        </View>
+
+        <View class="shrink-0 gap-1.5 border-b border-border/70 p-2.5">
+          <Input
+            testID="team-task-title-input"
+            value={taskTitle()}
+            placeholder={t("team.task.placeholder")}
+            onChange={({ value }) => taskTitle.set(value)}
+            onSubmit={handleAddTask}
+            class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+          />
+          <View class="flex-row items-center justify-between gap-1.5">
+            <Button
+              testID="team-task-assignee-btn"
+              class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-border/70 bg-background px-2 py-1 hover:bg-muted"
+              onPress={() => taskAssigneeIndex.update((n) => n + 1)}
+            >
+              <Icon name="bot" size={11} color={token("muted-foreground")} />
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
+                {currentAssignee()
+                  ? `@${currentAssignee()}`
+                  : t("team.task.unassigned")}
+              </Text>
+            </Button>
+            <Button
+              testID="team-task-add-btn"
+              disabled={taskTitle().trim().length === 0}
+              class="shrink-0 flex-row items-center gap-1 rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
+              onPress={handleAddTask}
+            >
+              <Icon name="plus" size={11} color={token("primary-foreground")} />
+              <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
+            </Button>
+          </View>
+        </View>
+
+        <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-2.5">
+          <If when={tasks().length === 0}>
+            <Text class="py-6 text-center text-xs text-muted-foreground">
+              {t("team.board.empty")}
+            </Text>
+          </If>
+          <Each of={tasks()} key={(task) => task.task_id}>
+            {(task) => (
+              <View
+                testID={`team-task-${task().task_id}`}
+                class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
+              >
+                <View class="flex-row items-start justify-between gap-1.5">
+                  <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
+                    {task().title}
+                  </Text>
+                  <Button
+                    testID={`team-task-delete-${task().task_id}`}
+                    accessibilityLabel={t("team.task.delete")}
+                    class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                    onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
+                  >
+                    <Icon name="trash" size={11} color={token("muted-foreground")} />
+                  </Button>
+                </View>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <Button
+                    testID={`team-task-status-${task().task_id}`}
+                    class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
+                    onPress={() => cycleStatus(task())}
+                  >
+                    <Text class="text-[10px] font-medium">
+                      {t(taskStatusLabelKey(task().status))}
+                    </Text>
+                  </Button>
+                  <If when={Boolean(task().assignee_bot_id)}>
+                    <Text class="text-[10px] text-muted-foreground">
+                      {`@${task().assignee_bot_id}`}
+                    </Text>
+                  </If>
+                </View>
+                <If when={Boolean(task().result_summary)}>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {task().result_summary}
+                  </Text>
+                </If>
+              </View>
+            )}
+          </Each>
+        </Scroll>
+
+        <TeamSettingsDialog
+          {...props}
+          channel={channel()!}
+          open={settingsOpen()}
+          onClose={() => settingsOpen.set(false)}
+        />
+
+        <If when={quickWorkspacePickerOpen()}>
+          <DirectoryPicker
+            {...props}
+            onSelect={(path, remoteDeviceId) => {
+              quickWorkspacePickerOpen.set(false);
+              const ch = channel();
+              if (!ch) return;
+              const binding: TeamWorkspaceBinding = {
+                device_id: remoteDeviceId ?? null,
+                cwd: path,
+              };
+              const existing = ch.workspaces.some(
+                (ws) => ws.cwd === binding.cwd && (ws.device_id ?? null) === (binding.device_id ?? null),
+              );
+              if (!existing) {
+                void store.upsertTeamChannel(
+                  { ...ch, workspaces: [...ch.workspaces, binding] },
+                  false,
+                );
+              }
+            }}
+            onClose={() => quickWorkspacePickerOpen.set(false)}
+          />
+        </If>
       </If>
     </View>
+  );
+}
+
+export function TeamSettingsDialog(props: UiContext & {
+  channel: TeamChannel;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { store } = props;
+  const name = signal("");
+  const description = signal("");
+  const selectedIds = signal<string[]>([]);
+  const leadBotId = signal<string | null>(null);
+  const workspaces = signal<TeamWorkspaceBinding[]>([]);
+  const maxHops = signal("2");
+  const error = signal("");
+  const pickerOpen = signal(false);
+
+  effect(() => {
+    if (!props.open) return;
+    name.set(props.channel.name);
+    description.set(props.channel.description);
+    selectedIds.set([...props.channel.member_bot_ids]);
+    leadBotId.set(props.channel.lead_bot_id ?? null);
+    workspaces.set([...props.channel.workspaces]);
+    maxHops.set(String(props.channel.max_mention_hops || 2));
+    error.set("");
+  });
+
+  const toggleMember = (botId: string) => {
+    selectedIds.update((list) => {
+      const next = list.includes(botId) ? list.filter((id) => id !== botId) : [...list, botId];
+      if (leadBotId() && !next.includes(leadBotId()!)) {
+        leadBotId.set(next[0] ?? null);
+      }
+      return next;
+    });
+  };
+
+  const removeWorkspace = (target: TeamWorkspaceBinding) => {
+    workspaces.update((list) =>
+      list.filter((ws) => !(ws.cwd === target.cwd && (ws.device_id ?? null) === (target.device_id ?? null))),
+    );
+  };
+
+  const save = async () => {
+    const trimmed = name().trim();
+    if (!trimmed) {
+      error.set(t("team.create.error_name_required"));
+      return;
+    }
+    const members = selectedIds();
+    if (members.length === 0) {
+      error.set(t("team.create.error_members_required"));
+      return;
+    }
+    const parsedHops = Math.max(1, Math.min(8, Number.parseInt(maxHops(), 10) || 2));
+    const chosenLead = leadBotId() && members.includes(leadBotId()!) ? leadBotId() : null;
+    const updated: TeamChannel = {
+      ...props.channel,
+      name: trimmed,
+      description: description().trim(),
+      member_bot_ids: members,
+      lead_bot_id: chosenLead,
+      workspaces: workspaces(),
+      max_mention_hops: parsedHops,
+      max_turns_per_trigger: Math.max(parsedHops * 2, 4),
+    };
+    try {
+      await store.upsertTeamChannel(updated, false);
+      props.onClose();
+    } catch (err) {
+      error.set(String(err));
+    }
+  };
+
+  const removeChannel = async () => {
+    await store.deleteTeamChannel(props.channel.channel_id);
+    props.onClose();
+  };
+
+  return (
+    <If when={props.open}>
+      <Dialog
+        open
+        animation="fade"
+        backdropClass="bg-popover/85"
+        onOpenChange={({ open }) => { if (!open) props.onClose(); }}
+        testID="team-settings-dialog"
+        class="mx-auto mt-[64px] w-[520px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+      >
+        <Scroll style={{ maxHeight: 560 }} contentClass="gap-4">
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="flex-row items-center gap-2">
+              <Icon name="sliders-horizontal" size={16} color={token("primary")} />
+              <Text class="text-base font-semibold text-foreground">{t("team.settings.title")}</Text>
+            </View>
+            <Button
+              testID="team-settings-close"
+              accessibilityLabel={t("common.close")}
+              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+              onPress={props.onClose}
+            >
+              <Icon name="x" size={14} color={token("muted-foreground")} />
+            </Button>
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-foreground">{t("team.create.name_label")}</Text>
+            <Input
+              testID="team-settings-name"
+              value={name()}
+              placeholder={t("team.create.name_placeholder")}
+              onChange={({ value }) => {
+                name.set(value);
+                if (error()) error.set("");
+              }}
+              class="w-full rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-foreground">{t("team.create.desc_label")}</Text>
+            <Input
+              testID="team-settings-description"
+              value={description()}
+              placeholder={t("team.create.desc_placeholder")}
+              onChange={({ value }) => description.set(value)}
+              class="w-full rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-foreground">{t("team.create.members_label")}</Text>
+            <View class="flex-row flex-wrap gap-1.5">
+              <Each of={store.bots()} key={(b) => b.bot_id}>
+                {(bot) => {
+                  const chosen = () => selectedIds().includes(bot().bot_id);
+                  return (
+                    <Button
+                      testID={`team-settings-member-${bot().bot_id}`}
+                      selected={chosen()}
+                      class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${chosen() ? "border-primary bg-primary/15" : "border-border bg-background hover:bg-muted"}`}
+                      onPress={() => toggleMember(bot().bot_id)}
+                    >
+                      <BotAvatar bot={bot()} size="sm" />
+                      <Text class="text-xs text-foreground">{bot().name}</Text>
+                      <If when={chosen()}>
+                        <Icon name="check" size={11} color={token("primary")} />
+                      </If>
+                    </Button>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-foreground">{t("team.lead.label")}</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("team.lead.hint")}</Text>
+            <View class="flex-row flex-wrap gap-1.5">
+              <Button
+                testID="team-settings-lead-auto"
+                selected={leadBotId() === null}
+                class={`rounded-full border px-2.5 py-1 ${leadBotId() === null ? "border-primary bg-primary/15" : "border-border bg-background hover:bg-muted"}`}
+                onPress={() => leadBotId.set(null)}
+              >
+                <Text class="text-xs text-foreground">{t("team.lead.auto")}</Text>
+              </Button>
+              <Each of={selectedIds()} key={(id) => id}>
+                {(id) => {
+                  const bot = () => store.botById(id()) ?? { bot_id: id(), name: id() };
+                  const active = () => leadBotId() === id();
+                  return (
+                    <Button
+                      testID={`team-settings-lead-${id()}`}
+                      selected={active()}
+                      class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${active() ? "border-primary bg-primary/15" : "border-border bg-background hover:bg-muted"}`}
+                      onPress={() => leadBotId.set(id())}
+                    >
+                      <Icon name="crown" size={11} color={active() ? token("primary") : token("muted-foreground")} />
+                      <Text class="text-xs text-foreground">{bot().name}</Text>
+                    </Button>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+
+          <View class="gap-1.5">
+            <View class="flex-row items-center justify-between">
+              <Text class="text-xs font-medium text-foreground">{t("team.workspace.label")}</Text>
+              <Button
+                testID="team-settings-add-workspace"
+                class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-muted"
+                onPress={() => pickerOpen.set(true)}
+              >
+                <Icon name="folder-plus" size={12} color={token("foreground")} />
+                <Text class="text-[11px] text-foreground">{t("team.workspace.add")}</Text>
+              </Button>
+            </View>
+            <If when={workspaces().length === 0}>
+              <Text class="text-[11px] text-muted-foreground">{t("team.workspace.empty")}</Text>
+            </If>
+            <Each of={workspaces()} key={(ws) => `${ws.device_id ?? "local"}:${ws.cwd}`}>
+              {(ws) => (
+                <View class="flex-row items-center gap-2 rounded-(--radius) border border-border/80 bg-background px-2.5 py-1.5">
+                  <Icon name="folder-open" size={13} color={token("muted-foreground")} />
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                    {ws().cwd}
+                  </Text>
+                  <Button
+                    accessibilityLabel={t("common.remove")}
+                    class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
+                    onPress={() => removeWorkspace(ws())}
+                  >
+                    <Icon name="x" size={12} color={token("muted-foreground")} />
+                  </Button>
+                </View>
+              )}
+            </Each>
+          </View>
+
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-xs font-medium text-foreground">{t("team.create.max_hops")}</Text>
+            <Input
+              testID="team-settings-hops"
+              value={maxHops()}
+              onChange={({ value }) => maxHops.set(value)}
+              class="w-20 rounded-(--radius) border border-border bg-background px-2.5 py-1 text-center font-mono text-xs text-foreground"
+            />
+          </View>
+
+          <If when={error() !== ""}>
+            <Text class="text-xs text-destructive">{error()}</Text>
+          </If>
+
+          <View class="flex-row items-center justify-between gap-2 pt-1">
+            <Button
+              testID="team-settings-delete"
+              class="flex-row items-center gap-1.5 rounded-(--radius) border border-destructive/40 px-3 py-1.5 hover:bg-destructive/10"
+              onPress={() => void removeChannel()}
+            >
+              <Icon name="trash" size={12} color={token("destructive")} />
+              <Text class="text-xs text-destructive">{t("team.channel.delete")}</Text>
+            </Button>
+            <View class="flex-row items-center gap-2">
+              <Button
+                testID="team-settings-cancel"
+                class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
+                onPress={props.onClose}
+              >
+                <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+              </Button>
+              <Button
+                testID="team-settings-save"
+                class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
+                onPress={() => void save()}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{t("common.save")}</Text>
+              </Button>
+            </View>
+          </View>
+        </Scroll>
+      </Dialog>
+
+      <If when={pickerOpen()}>
+        <DirectoryPicker
+          {...props}
+          onSelect={(path, remoteDeviceId) => {
+            pickerOpen.set(false);
+            const binding: TeamWorkspaceBinding = { device_id: remoteDeviceId ?? null, cwd: path };
+            workspaces.update((list) =>
+              list.some((ws) => ws.cwd === binding.cwd && (ws.device_id ?? null) === (binding.device_id ?? null))
+                ? list
+                : [...list, binding],
+            );
+          }}
+          onClose={() => pickerOpen.set(false)}
+        />
+      </If>
+    </If>
   );
 }
 
@@ -393,7 +1514,8 @@ export function TeamCreateDialog(props: UiContext & {
   const name = signal("");
   const description = signal("");
   const selectedIds = signal<string[]>([]);
-  const maxHops = signal("4");
+  const leadBotId = signal<string | null>(null);
+  const maxHops = signal("2");
   const error = signal("");
   const initialized = signal(false);
 
@@ -420,7 +1542,8 @@ export function TeamCreateDialog(props: UiContext & {
     name.set("");
     description.set("");
     selectedIds.set([]);
-    maxHops.set("4");
+    leadBotId.set(null);
+    maxHops.set("2");
     error.set("");
     initialized.set(false);
   };
@@ -432,9 +1555,13 @@ export function TeamCreateDialog(props: UiContext & {
 
   const toggleMember = (botId: string) => {
     ensureDefaultMembers();
-    selectedIds.update((list) =>
-      list.includes(botId) ? list.filter((id) => id !== botId) : [...list, botId],
-    );
+    selectedIds.update((list) => {
+      const next = list.includes(botId) ? list.filter((id) => id !== botId) : [...list, botId];
+      if (leadBotId() && !next.includes(leadBotId()!)) {
+        leadBotId.set(null);
+      }
+      return next;
+    });
   };
 
   const effectiveSelected = () => {
@@ -455,17 +1582,19 @@ export function TeamCreateDialog(props: UiContext & {
       error.set(t("team.create.error_members_required"));
       return;
     }
-    const parsedHops = Math.max(1, Math.min(12, Number.parseInt(maxHops(), 10) || 4));
+    const parsedHops = Math.max(1, Math.min(8, Number.parseInt(maxHops(), 10) || 2));
+    const chosenLead = leadBotId() && members.includes(leadBotId()!) ? leadBotId() : null;
     const cwd = store.cwd();
     const channel: TeamChannel = {
       channel_id: slugifyChannelId(trimmed),
       name: trimmed,
       description: description().trim(),
       member_bot_ids: members,
+      lead_bot_id: chosenLead,
       workspaces: cwd && cwd !== "." ? [{ device_id: null, cwd }] : [],
       shared_memory_scope: "",
       max_mention_hops: parsedHops,
-      max_turns_per_trigger: Math.max(parsedHops * 2, 6),
+      max_turns_per_trigger: Math.max(parsedHops * 2, 4),
       created_at_ms: 0,
       updated_at_ms: 0,
     };
@@ -485,7 +1614,7 @@ export function TeamCreateDialog(props: UiContext & {
         backdropClass="bg-popover/85"
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="team-create-dialog"
-        class="mx-auto mt-[96px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[84px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
       >
         <View class="gap-4">
           <View class="flex-row items-center justify-between gap-2">
@@ -549,6 +1678,37 @@ export function TeamCreateDialog(props: UiContext & {
                       <If when={chosen()}>
                         <Icon name="check" size={11} color={token("primary")} />
                       </If>
+                    </Button>
+                  );
+                }}
+              </Each>
+            </View>
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-foreground">{t("team.lead.label")}</Text>
+            <View class="flex-row flex-wrap gap-1.5">
+              <Button
+                testID="team-create-lead-auto"
+                selected={leadBotId() === null}
+                class={`rounded-full border px-2.5 py-1 ${leadBotId() === null ? "border-primary bg-primary/15" : "border-border bg-background hover:bg-muted"}`}
+                onPress={() => leadBotId.set(null)}
+              >
+                <Text class="text-xs text-foreground">{t("team.lead.auto")}</Text>
+              </Button>
+              <Each of={effectiveSelected()} key={(id) => id}>
+                {(id) => {
+                  const bot = () => store.botById(id()) ?? { bot_id: id(), name: id() };
+                  const active = () => leadBotId() === id();
+                  return (
+                    <Button
+                      testID={`team-create-lead-${id()}`}
+                      selected={active()}
+                      class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${active() ? "border-primary bg-primary/15" : "border-border bg-background hover:bg-muted"}`}
+                      onPress={() => leadBotId.set(id())}
+                    >
+                      <Icon name="crown" size={11} color={active() ? token("primary") : token("muted-foreground")} />
+                      <Text class="text-xs text-foreground">{bot().name}</Text>
                     </Button>
                   );
                 }}

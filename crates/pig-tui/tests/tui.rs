@@ -143,6 +143,8 @@ async fn until_event(
             | DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
             | DaemonMessage::RoutineRunFinished { .. }
+            | DaemonMessage::TeamUpdated { .. }
+            | DaemonMessage::TeamStream(_)
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Error { detail } => panic!("daemon error: {detail}"),

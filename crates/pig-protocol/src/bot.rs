@@ -13,10 +13,6 @@ fn default_true() -> bool {
 /// gate (`exec_tool_gated_ctx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotCapabilities {
-    /// Workspace file & shell tools (`Read`, `Write`, `Edit`, `ApplyPatch`,
-    /// `Glob`, `Grep`, `ExecCommand`, `WriteStdin`, `ReadMediaFile`, plan mode).
-    #[serde(default = "default_true")]
-    pub workspace_tools: bool,
     /// Cross-device / cross-session orchestration tools (explicitly granted
     /// only to orchestrator bots; defaults to false).
     #[serde(default)]
@@ -47,7 +43,6 @@ impl Default for BotCapabilities {
 impl BotCapabilities {
     pub const fn coding() -> Self {
         Self {
-            workspace_tools: true,
             control_plane: false,
             mcp: true,
             skills: true,
@@ -59,7 +54,6 @@ impl BotCapabilities {
 
     pub const fn global_assistant() -> Self {
         Self {
-            workspace_tools: false,
             control_plane: false,
             mcp: true,
             skills: true,
@@ -71,7 +65,6 @@ impl BotCapabilities {
 
     pub const fn orchestrator() -> Self {
         Self {
-            workspace_tools: false,
             control_plane: true,
             mcp: true,
             skills: true,
@@ -175,7 +168,6 @@ mod tests {
     #[test]
     fn bot_capabilities_default_disables_control_plane() {
         let caps = BotCapabilities::default();
-        assert!(caps.workspace_tools);
         assert!(!caps.control_plane);
         assert!(caps.mcp);
         assert!(caps.skills);
@@ -184,7 +176,15 @@ mod tests {
 
         let orchestrator = BotCapabilities::orchestrator();
         assert!(orchestrator.control_plane);
-        assert!(!orchestrator.workspace_tools);
+
+        // Legacy persisted JSON containing retired `workspace_tools` still deserializes cleanly.
+        let legacy: BotCapabilities = serde_json::from_str(
+            r#"{"workspace_tools":false,"control_plane":true,"mcp":true,"skills":false,"network":true,"browser":false,"subagents":true}"#,
+        )
+        .expect("deserialize legacy capabilities");
+        assert!(legacy.control_plane);
+        assert!(!legacy.skills);
+        assert!(!legacy.browser);
     }
 
     #[test]

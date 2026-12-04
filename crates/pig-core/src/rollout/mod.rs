@@ -1734,6 +1734,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         };
         let mut rollout = Rollout::create_with_limit(&dir, &meta, 2048).expect("create");
         rollout

@@ -50,7 +50,7 @@ test("loads the built-in official marketplace without network in selftest", asyn
     width: 1280,
     height: 800,
   });
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
   await app.press("id:settings-marketplace");
   await app.waitFor("id:plugin-marketplace-page");
   await app.waitFor("id:marketplace-no-packages", { timeout: 10000 });

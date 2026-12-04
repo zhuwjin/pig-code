@@ -179,6 +179,17 @@ function relayWsUrl(relayUrl: string, path: string): string {
 type EventListener = (rawEventsJson: string) => void;
 type PluginListener = (rawPayload: string) => void;
 type RoutineRunFinishedListener = (routine: unknown, run: unknown) => void;
+type TeamUpdatedListener = (channelId: string | null) => void;
+type TeamStreamListener = (update: {
+  channel_id: string;
+  thread_id?: string | null;
+  bot_id: string;
+  bot_name: string;
+  session_id?: string | null;
+  running: boolean;
+  text: string;
+  tool_status?: string | null;
+}) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
 type TerminalExitListener = (terminalId: string) => void;
 type CwdListener = (cwd: string) => void;
@@ -240,6 +251,8 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
         plan_enabled: c.plan_enabled ?? false,
         bot_id: c.bot_id ?? null,
         global: Boolean(c.global),
+        remote_device_id: c.remote_device_id ?? null,
+        channel_id: c.channel_id ?? null,
       },
     });
   }
@@ -250,6 +263,7 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
       title: null,
       subtitle: null,
       items: snapshot.items ?? [],
+      turns: snapshot.turns ?? [],
       running: Boolean(snapshot.running),
       run_id: null,
     },
@@ -368,6 +382,8 @@ export class DaemonAgent {
   private readonly eventListeners = new Set<EventListener>();
   private readonly pluginListeners = new Set<PluginListener>();
   private readonly routineRunFinishedListeners = new Set<RoutineRunFinishedListener>();
+  private readonly teamUpdatedListeners = new Set<TeamUpdatedListener>();
+  private readonly teamStreamListeners = new Set<TeamStreamListener>();
   private readonly terminalOutputListeners = new Set<TerminalOutputListener>();
   private readonly terminalExitListeners = new Set<TerminalExitListener>();
   private readonly cwdListeners = new Set<CwdListener>();
@@ -430,6 +446,16 @@ export class DaemonAgent {
   onRoutineRunFinished(listener: RoutineRunFinishedListener): () => void {
     this.routineRunFinishedListeners.add(listener);
     return () => this.routineRunFinishedListeners.delete(listener);
+  }
+
+  onTeamUpdated(listener: TeamUpdatedListener): () => void {
+    this.teamUpdatedListeners.add(listener);
+    return () => this.teamUpdatedListeners.delete(listener);
+  }
+
+  onTeamStream(listener: TeamStreamListener): () => void {
+    this.teamStreamListeners.add(listener);
+    return () => this.teamStreamListeners.delete(listener);
   }
 
   async listen(listener: EventListener): Promise<void> {
@@ -783,6 +809,31 @@ export class DaemonAgent {
         }
         break;
       }
+      case "team_updated": {
+        const channelId = typeof message.channel_id === "string" ? message.channel_id : null;
+        for (const listener of this.teamUpdatedListeners) {
+          listener(channelId);
+        }
+        break;
+      }
+      case "team_stream": {
+        if (typeof message.channel_id === "string" && typeof message.bot_id === "string") {
+          const update = {
+            channel_id: message.channel_id,
+            thread_id: typeof message.thread_id === "string" && message.thread_id.length > 0 ? message.thread_id : null,
+            bot_id: message.bot_id,
+            bot_name: typeof message.bot_name === "string" ? message.bot_name : message.bot_id,
+            session_id: typeof message.session_id === "string" ? message.session_id : null,
+            running: Boolean(message.running),
+            text: typeof message.text === "string" ? message.text : "",
+            tool_status: typeof message.tool_status === "string" ? message.tool_status : null,
+          };
+          for (const listener of this.teamStreamListeners) {
+            listener(update);
+          }
+        }
+        break;
+      }
       case "terminal_output": {
         if (typeof message.terminal_id === "string" && typeof message.data === "string") {
           for (const listener of this.terminalOutputListeners) {
@@ -1059,12 +1110,58 @@ export class DaemonAgent {
     return this.rpc<boolean>("team.channel.delete", { channel_id: channelId });
   }
 
-  listTeamMessages(channelId: string, limit = 100): Promise<unknown[]> {
-    return this.rpc<unknown[]>("team.message.list", { channel_id: channelId, limit });
+  listTeamThreads(channelId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.thread.list", { channel_id: channelId });
   }
 
-  sendTeamMessage(channelId: string, content: string): Promise<unknown> {
-    return this.rpc<unknown>("team.message.send", { channel_id: channelId, content });
+  createTeamThread(channelId: string, title?: string): Promise<unknown> {
+    return this.rpc<unknown>("team.thread.create", {
+      channel_id: channelId,
+      ...(title ? { title } : {}),
+    });
+  }
+
+  renameTeamThread(threadId: string, title: string): Promise<unknown> {
+    return this.rpc<unknown>("team.thread.rename", { thread_id: threadId, title });
+  }
+
+  deleteTeamThread(threadId: string): Promise<boolean> {
+    return this.rpc<boolean>("team.thread.delete", { thread_id: threadId });
+  }
+
+  listTeamMessages(channelId: string, limit = 100, threadId?: string | null): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.message.list", {
+      channel_id: channelId,
+      limit,
+      ...(threadId ? { thread_id: threadId } : {}),
+    });
+  }
+
+  sendTeamMessage(
+    channelId: string,
+    content: string,
+    options?: {
+      threadId?: string | null;
+      replyToMessageId?: string | null;
+      images?: unknown[];
+      wait?: boolean;
+    },
+  ): Promise<unknown> {
+    return this.rpc<unknown>("team.message.send", {
+      channel_id: channelId,
+      content,
+      ...(options?.threadId ? { thread_id: options.threadId } : {}),
+      ...(options?.replyToMessageId ? { reply_to_message_id: options.replyToMessageId } : {}),
+      ...(options?.images && options.images.length > 0 ? { images: options.images } : {}),
+      ...(options?.wait !== undefined ? { wait: options.wait } : {}),
+    });
+  }
+
+  stopTeamChannel(channelId: string, threadId?: string | null): Promise<boolean> {
+    return this.rpc<boolean>("team.stop", {
+      channel_id: channelId,
+      ...(threadId ? { thread_id: threadId } : {}),
+    });
   }
 
   listTeamTasks(channelId: string): Promise<unknown[]> {

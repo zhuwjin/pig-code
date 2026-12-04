@@ -110,6 +110,9 @@ pub enum Op {
         /// branched off `cwd` (local Git repositories only).
         #[serde(default)]
         worktree: bool,
+        /// Optional Team Channel ID owning this persistent member session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel_id: Option<String>,
     },
     ListBots,
     UpsertBot {

@@ -21,6 +21,7 @@ impl Manager {
         global: bool,
         remote_device_id: Option<String>,
         worktree: bool,
+        channel_id: Option<String>,
     ) {
         let config_path = self.config_path.clone();
         let sessions_dir = self.sessions_dir.clone();
@@ -43,11 +44,8 @@ impl Manager {
                 .map(str::trim)
                 .unwrap_or("")
                 .is_empty()
-            && bot
-                .as_ref()
-                .is_some_and(|b| b.capabilities.workspace_tools)
+            && let Some(b) = bot.as_ref()
         {
-            let b = bot.as_ref().expect("bot checked above");
             (
                 false,
                 crate::bots::resolve_bot_default_cwd(&data_dir, b),
@@ -148,6 +146,9 @@ impl Manager {
             bot_id: resolved_bot_id,
             global,
             remote_device_id: remote_device_id.clone(),
+            channel_id: channel_id
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty()),
         };
         // UI left the reasoning level unset and the model config has a default -> adopt the default tier
         // (written into meta; SessionConfigured syncs it back to the UI's level chip)
@@ -266,6 +267,7 @@ impl Manager {
                         bot_id: meta.bot_id.clone(),
                         global: meta.global,
                         remote_device_id: meta.remote_device_id.clone(),
+                        channel_id: meta.channel_id.clone(),
                     },
                 );
                 // New session: panels initialize to empty snapshots
@@ -399,6 +401,7 @@ impl Manager {
                         bot_id: meta.bot_id.clone(),
                         global: meta.global,
                         remote_device_id: meta.remote_device_id.clone(),
+                        channel_id: meta.channel_id.clone(),
                     },
                 );
                 // Switching back to an already-open session: re-emit panel snapshots so the UI resets its panels
@@ -475,7 +478,23 @@ impl Manager {
             self.replay_loaded_session(&event_tx, session_id);
             return;
         }
-        let resume_meta = store.lock().expect("store lock").get_session(&session_id);
+        let mut resume_meta = store.lock().expect("store lock").get_session(&session_id);
+        if let Some(meta) = resume_meta.as_mut()
+            && meta.remote_device_id.is_none()
+            && (meta.global || meta.cwd.as_os_str().is_empty())
+            && let Some(bot_id) = meta.bot_id.as_deref()
+        {
+            let maybe_bot = store.lock().expect("store lock").get_bot(bot_id);
+            if let Some(bot) = maybe_bot {
+                let resolved = crate::bots::resolve_bot_default_cwd(&data_dir, &bot);
+                meta.cwd = resolved.clone();
+                meta.global = false;
+                let _ = store.lock().expect("store lock").update_session(&session_id, |m| {
+                    m.cwd = resolved.clone();
+                    m.global = false;
+                });
+            }
+        }
         let resume_remote_id = resume_meta
             .as_ref()
             .and_then(|meta| meta.remote_device_id.clone());
@@ -608,6 +627,7 @@ impl Manager {
                         bot_id: meta.as_ref().and_then(|m| m.bot_id.clone()),
                         global: meta.as_ref().is_some_and(|m| m.global),
                         remote_device_id: meta.as_ref().and_then(|m| m.remote_device_id.clone()),
+                        channel_id: meta.as_ref().and_then(|m| m.channel_id.clone()),
                     },
                 );
                 emit(
@@ -784,9 +804,7 @@ impl Manager {
         match result {
             Ok(saved) => {
                 crate::memory::ensure_bot_initialized(&self.data_dir, &saved.bot_id);
-                if saved.capabilities.workspace_tools {
-                    crate::bots::ensure_bot_workspaces(&self.data_dir, &saved.bot_id);
-                }
+                crate::bots::ensure_bot_workspaces(&self.data_dir, &saved.bot_id);
                 // Refresh live sessions bound to this bot so capability/persona/workspace edits take effect cleanly.
                 for entry in self.sessions.values_mut() {
                     if let Some(session) = entry.session.as_mut()
@@ -878,7 +896,6 @@ impl Manager {
                 .get_session(&session_id)
                 .and_then(|meta| meta.bot_id)
                 .and_then(|bot_id| store.get_bot(&bot_id))
-                .filter(|bot| bot.capabilities.workspace_tools)
                 .map(|bot| crate::bots::resolve_bot_default_cwd(&self.data_dir, &bot))
         } else {
             None
@@ -959,6 +976,7 @@ impl Manager {
                 bot_id: meta.bot_id.clone(),
                 global: meta.global,
                 remote_device_id: meta.remote_device_id.clone(),
+                channel_id: meta.channel_id.clone(),
             },
         );
         emit(

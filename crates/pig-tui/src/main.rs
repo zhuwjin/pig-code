@@ -349,6 +349,7 @@ impl Tui {
                 global: false,
                 remote_device_id: None,
                 worktree: false,
+                channel_id: None,
             });
         }
         if let Some(session_id) = input.strip_prefix("/open ") {
@@ -600,6 +601,8 @@ async fn run(mut tui: Tui) -> Result<(), String> {
                         | DaemonMessage::RpcResult { .. }
                         | DaemonMessage::PluginEvent { .. }
                         | DaemonMessage::RoutineRunFinished { .. }
+                        | DaemonMessage::TeamUpdated { .. }
+                        | DaemonMessage::TeamStream(_)
                         | DaemonMessage::TerminalOutput { .. }
                         | DaemonMessage::TerminalExit { .. },
                     ) => {}
@@ -743,6 +746,7 @@ async fn main() {
                 global: false,
                 remote_device_id: None,
                 worktree: false,
+                channel_id: None,
             })?;
         } else if let Some(session_id) = &options.session_id {
             client.send_op(Op::OpenSession {
@@ -798,6 +802,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         }
     }
 

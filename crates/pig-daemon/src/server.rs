@@ -9,7 +9,7 @@ use pig_core::{AgentHandle, Projected, ProjectionRegistry, ProjectionResync};
 use pig_protocol::{
     ContextBreakdown, ContextUsageSnapshot, Event, EventCursor, EventEnvelope, Op,
     PendingApprovalRequest, PendingQuestionRequest, SessionStateSnapshot, TaskNotification,
-    TaskSummary, TodoItem,
+    TaskSummary, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot, TurnStatusSnapshot,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -33,10 +33,20 @@ pub struct DaemonConfig {
     pub selftest: bool,
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[derive(Default)]
 struct SessionOverlay {
     ready: bool,
     configuration: Option<pig_protocol::SessionConfigurationSnapshot>,
+    turns: Vec<TurnStateSnapshot>,
+    active_turn_id: Option<String>,
+    hook_seq: u64,
     pending_queue: Vec<pig_protocol::QueueItem>,
     steer_queue: Vec<pig_protocol::QueueItem>,
     approvals: HashMap<String, PendingApprovalRequest>,
@@ -49,8 +59,100 @@ struct SessionOverlay {
 }
 
 impl SessionOverlay {
+    fn active_turn_mut(&mut self) -> Option<&mut TurnStateSnapshot> {
+        if let Some(active_id) = self.active_turn_id.as_deref()
+            && let Some(pos) = self.turns.iter().position(|turn| turn.id == active_id)
+        {
+            return self.turns.get_mut(pos);
+        }
+        self.turns.last_mut()
+    }
+
     fn apply(&mut self, event: &Event) {
         match event {
+            Event::TurnStarted { turn_id, .. } => {
+                self.active_turn_id = Some(turn_id.clone());
+                if !self.turns.iter().any(|turn| turn.id == *turn_id) {
+                    self.turns.push(TurnStateSnapshot {
+                        id: turn_id.clone(),
+                        status: TurnStatusSnapshot::Running,
+                        started_at_ms: now_ms(),
+                        duration_ms: None,
+                        stats: None,
+                        finish_reason: None,
+                        changes: Vec::new(),
+                        hooks: Vec::new(),
+                    });
+                }
+            }
+            Event::TurnComplete {
+                duration_ms,
+                stats,
+                finish_reason,
+                ..
+            } => {
+                if let Some(turn) = self.active_turn_mut()
+                    && turn.status == TurnStatusSnapshot::Running
+                {
+                    turn.status = TurnStatusSnapshot::Done;
+                    turn.duration_ms = if *duration_ms > 0 {
+                        Some(*duration_ms)
+                    } else if let Some(s) = stats {
+                        Some(s.duration_ms)
+                    } else {
+                        Some(0)
+                    };
+                    turn.stats = stats.clone();
+                    turn.finish_reason = *finish_reason;
+                }
+                self.approvals.clear();
+                self.questions.clear();
+            }
+            Event::TurnFileChanges { files, .. } => {
+                if let Some(turn) = self.active_turn_mut() {
+                    turn.changes = files.clone();
+                }
+            }
+            Event::HookRunFinished {
+                hook_event,
+                label,
+                source,
+                duration_ms,
+                state,
+                reason,
+                ..
+            } => {
+                self.hook_seq += 1;
+                let id = format!("hook-{}", self.hook_seq);
+                if let Some(turn) = self.active_turn_mut() {
+                    turn.hooks.push(TurnHookRunSnapshot {
+                        id,
+                        hook_event: hook_event.clone(),
+                        label: label.clone(),
+                        source: source.clone(),
+                        duration_ms: *duration_ms,
+                        state: *state,
+                        reason: reason.clone(),
+                    });
+                }
+            }
+            Event::MessageRecalled { .. } => {
+                self.turns.pop();
+                self.active_turn_id = self.turns.last().map(|turn| turn.id.clone());
+            }
+            Event::Error { fatal, .. } => {
+                if *fatal {
+                    let now = now_ms();
+                    if let Some(turn) = self.active_turn_mut()
+                        && turn.status == TurnStatusSnapshot::Running
+                    {
+                        turn.status = TurnStatusSnapshot::Stopped;
+                        turn.duration_ms = Some(now.saturating_sub(turn.started_at_ms));
+                    }
+                    self.approvals.clear();
+                    self.questions.clear();
+                }
+            }
             Event::QueueChanged { items, .. } => self.pending_queue = items.clone(),
             Event::SteerChanged { items, .. } => self.steer_queue = items.clone(),
             Event::PermissionsChanged { permissions, .. } => {
@@ -126,6 +228,13 @@ impl SessionOverlay {
                 self.questions.remove(request_id);
             }
             Event::TurnAborted { .. } => {
+                let now = now_ms();
+                if let Some(turn) = self.active_turn_mut()
+                    && turn.status == TurnStatusSnapshot::Running
+                {
+                    turn.status = TurnStatusSnapshot::Stopped;
+                    turn.duration_ms = Some(now.saturating_sub(turn.started_at_ms));
+                }
                 self.approvals.clear();
                 self.questions.clear();
             }
@@ -375,6 +484,7 @@ impl SharedState {
             session_id: session_id.to_string(),
             configuration: overlay.and_then(|state| state.configuration.clone()),
             items: self.projection.session_items(session_id),
+            turns: overlay.map_or_else(Vec::new, |state| state.turns.clone()),
             pending_queue: overlay.map_or_else(Vec::new, |state| state.pending_queue.clone()),
             steer_queue: overlay.map_or_else(Vec::new, |state| state.steer_queue.clone()),
             pending_approvals: overlay.map_or_else(Vec::new, |state| {
@@ -445,6 +555,7 @@ impl SharedState {
             bot_id,
             global,
             remote_device_id,
+            channel_id,
             ..
         } = event
         {
@@ -462,8 +573,15 @@ impl SharedState {
                 bot_id: bot_id.clone(),
                 global: *global,
                 remote_device_id: remote_device_id.clone(),
+                channel_id: channel_id.clone(),
             };
             let overlay = self.sessions.entry(session_id.to_string()).or_default();
+            if !loading && overlay.ready {
+                // Warm reconfiguration (e.g. model/workspace change on an already-ready session):
+                // update configuration without discarding live turns/usage/todos.
+                overlay.configuration = Some(configuration);
+                return;
+            }
             // Core emits QueueChanged and SteerChanged right before SessionConfigured
             // when loading a persisted session from disk; preserve them while loading.
             let (pending_queue, steer_queue) = if loading {
@@ -869,7 +987,8 @@ pub async fn serve_with_ready(
     );
     let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone())
         .with_broadcast(broadcast.clone());
-    let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone());
+    let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone())
+        .with_broadcast(broadcast.clone());
     let remote_devices =
         crate::remote_devices::RemoteDeviceManager::new(config.data_dir.clone(), selftest_mode);
     let _ = agent.set_environment_resolver(Arc::new(remote_devices.clone()));
@@ -1219,11 +1338,19 @@ fn normalize_default_cwd(op: &mut Op, default_cwd: &Path) {
     match op {
         Op::NewSession {
             cwd,
+            bot_id,
             global,
             remote_device_id,
             ..
         } => {
-            if !*global && remote_device_id.is_none() && is_placeholder_cwd(cwd) {
+            // Bot sessions with empty cwd intentionally resolve to the Bot's
+            // private workspace (`{data_dir}/workspaces/bots/{bot_id}`) inside
+            // `pig-core`, never the daemon's own startup directory.
+            if !*global
+                && bot_id.as_deref().is_none_or(|id| id.trim().is_empty())
+                && remote_device_id.is_none()
+                && is_placeholder_cwd(cwd)
+            {
                 *cwd = default_cwd.to_path_buf();
             }
         }
@@ -1291,6 +1418,7 @@ mod tests {
             bot_id: None,
             global: false,
             remote_device_id: None,
+            channel_id: None,
         }
     }
 
@@ -1442,6 +1570,7 @@ mod tests {
             global: false,
             remote_device_id: None,
             worktree: false,
+            channel_id: None,
         });
         // Even if s-old configures before s-new, s-old stays loading until SessionReplayComplete.
         assert!(state.publish_envelope(&envelope(1, configured("s-old"))).is_none());
@@ -1593,5 +1722,137 @@ mod tests {
         };
         assert_eq!(batch.sequence, 1);
         assert!(replay.try_recv().is_err());
+    }
+
+    #[test]
+    fn normalize_default_cwd_keeps_bot_sessions_empty_for_private_workspace_resolution() {
+        let daemon_cwd = Path::new("/daemon/startup/repo");
+        let mut bot_op = Op::NewSession {
+            cwd: PathBuf::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: None,
+            plan_enabled: None,
+            bot_id: Some("pig-architect".to_string()),
+            global: false,
+            remote_device_id: None,
+            worktree: false,
+            channel_id: None,
+        };
+        normalize_default_cwd(&mut bot_op, daemon_cwd);
+        assert!(matches!(
+            bot_op,
+            Op::NewSession { ref cwd, .. } if cwd.as_os_str().is_empty()
+        ));
+
+        let mut project_op = Op::NewSession {
+            cwd: PathBuf::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: None,
+            plan_enabled: None,
+            bot_id: None,
+            global: false,
+            remote_device_id: None,
+            worktree: false,
+            channel_id: None,
+        };
+        normalize_default_cwd(&mut project_op, daemon_cwd);
+        assert!(matches!(
+            project_op,
+            Op::NewSession { ref cwd, .. } if cwd == daemon_cwd
+        ));
+    }
+
+    #[test]
+    fn snapshot_preserves_completed_turn_stats_for_reconnecting_clients() {
+        let mut state = SharedState::new("test-epoch".to_string());
+        let (sender, receiver) = async_channel::bounded(64);
+        let first = state.subscribe(None, None, sender);
+        assert!(state.begin_attach(first, "s1"));
+        assert!(state.publish_envelope(&envelope(1, configured("s1"))).is_none());
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    2,
+                    Event::TurnStarted {
+                        session_id: "s1".to_string(),
+                        turn_id: "turn-1".to_string(),
+                        run: None,
+                    },
+                ))
+                .is_none()
+        );
+        let stats = pig_protocol::TurnUsageStats {
+            input: 12000,
+            output: 440,
+            cache_read: 0,
+            duration_ms: 3000,
+            api_ms: 2900,
+            ttft_ms: 400,
+            ttft_steps: 1,
+            api_steps: 1,
+            tool_ms: 0,
+            tool_exec_ms: 0,
+            tool_wall_ms: 0,
+            user_wait_ms: 0,
+            compact_ms: 0,
+            hook_ms: 0,
+            review_ms: 0,
+            overhead_ms: 100,
+            ended_at_ms: 1_796_371_364_000,
+        };
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    3,
+                    Event::TurnComplete {
+                        session_id: "s1".to_string(),
+                        duration_ms: 0,
+                        run: None,
+                        stats: Some(stats),
+                        finish_reason: Some(pig_protocol::FinishReason::Stop),
+                    },
+                ))
+                .is_none()
+        );
+        // Trailing replay wrap-up sentinel with stats=None must not overwrite the completed turn.
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    4,
+                    Event::TurnComplete {
+                        session_id: "s1".to_string(),
+                        duration_ms: 0,
+                        run: None,
+                        stats: None,
+                        finish_reason: None,
+                    },
+                ))
+                .is_none()
+        );
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    5,
+                    Event::SessionReplayComplete {
+                        session_id: "s1".to_string(),
+                    },
+                ))
+                .is_none()
+        );
+        let _ = receiver.try_recv();
+        let Ok(DaemonMessage::Snapshot(snapshot)) = receiver.try_recv() else {
+            panic!("expected snapshot on replay complete");
+        };
+        assert_eq!(snapshot.turns.len(), 1);
+        let turn = &snapshot.turns[0];
+        assert_eq!(turn.id, "turn-1");
+        assert_eq!(turn.status, TurnStatusSnapshot::Done);
+        assert_eq!(turn.duration_ms, Some(3000));
+        assert_eq!(turn.stats.as_ref().map(|s| s.output), Some(440));
+        assert_eq!(turn.stats.as_ref().map(|s| s.api_steps), Some(1));
     }
 }

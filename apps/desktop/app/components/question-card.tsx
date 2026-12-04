@@ -25,11 +25,22 @@ function QuestionOptionContent(props: { option: () => QuestionOption; index: () 
 
 const optionRowClass = "group flex-row items-center gap-3 rounded-(--radius) border border-border bg-background/60 px-3 py-2 hover:bg-accent/60 checked:border-primary checked:bg-primary/10";
 
-export function QuestionCard(props: UiContext & { question: PendingQuestion }) {
+export function QuestionCard(props: UiContext & {
+  question: PendingQuestion;
+  sessionId?: string;
+  botName?: string;
+}) {
   const page = signal(0);
   const selections = signal<string[][]>([]);
   const others = signal<string[]>([]);
   const otherHeights = signal<number[]>([]);
+  const answer = (answers: string[][] | null) => {
+    if (props.sessionId) {
+      props.store.answerQuestionForSession(props.sessionId, answers);
+    } else {
+      props.store.answerQuestion(answers);
+    }
+  };
   effect(() => {
     props.question.requestId;
     page.set(0);
@@ -80,21 +91,27 @@ export function QuestionCard(props: UiContext & { question: PendingQuestion }) {
       if (custom) labels.push(custom);
       return labels;
     });
-    props.store.answerQuestion(answers);
+    answer(answers);
   };
   const advance = () => {
     if (!canContinue()) return;
     if (page() + 1 < props.question.questions.length) page.update((value) => value + 1);
     else submit();
   };
-  effect(() => keymap.bind("escape", () => props.store.answerQuestion(null), { when: "always" }));
-  effect(() => keymap.bind({
-    "1": () => toggleAt(0),
-    "2": () => toggleAt(1),
-    "3": () => toggleAt(2),
-    "4": () => toggleAt(3),
-    enter: advance,
-  }, { when: "notEditing" }));
+  effect(() => {
+    if (props.sessionId) return;
+    return keymap.bind("escape", () => answer(null), { when: "always" });
+  });
+  effect(() => {
+    if (props.sessionId) return;
+    return keymap.bind({
+      "1": () => toggleAt(0),
+      "2": () => toggleAt(1),
+      "3": () => toggleAt(2),
+      "4": () => toggleAt(3),
+      enter: advance,
+    }, { when: "notEditing" });
+  });
   return (
     <View
       testID="question-card"
@@ -107,6 +124,7 @@ export function QuestionCard(props: UiContext & { question: PendingQuestion }) {
             <View class="gap-3">
               <View class="gap-1">
                 <Text class="text-xs text-muted-foreground">
+                  {props.botName ? `${props.botName} · ` : ""}
                   {t("question.progress", { current: page() + 1, total: props.question.questions.length })}
                   {question().header ? ` · ${question().header}` : ""}
                 </Text>
@@ -198,7 +216,7 @@ export function QuestionCard(props: UiContext & { question: PendingQuestion }) {
         <Button
           testID="question-skip"
           class="flex-row items-center gap-2 rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
-          onPress={() => props.store.answerQuestion(null)}
+          onPress={() => answer(null)}
         >
           <Text class="text-sm text-muted-foreground">{t("question.skip")}</Text>
           <Kbd>Esc</Kbd>

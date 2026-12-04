@@ -3,7 +3,6 @@ import type { CanvasRenderingContext2D } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { iconTint, paintIcon } from "../app/components/icon";
 import { ICON_ELEMENTS } from "../app/components/icon-elements";
-import { createParticles, scatterParticles, stepParticles } from "../app/hero-particles";
 import en from "../app/locales/en.json";
 import zhCN from "../app/locales/zh-CN.json";
 import { ThemeStore } from "../app/theme";
@@ -31,7 +30,7 @@ async function openApp() {
 }
 
 async function installMoon(app: Awaited<ReturnType<typeof openApp>>) {
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
   await app.waitFor("id:settings-plugins");
   await app.press("id:settings-plugins");
   await app.waitFor("id:plugin-package-path");
@@ -99,40 +98,6 @@ test("keeps the macOS traffic-light zone clear and places the interactive wordma
   await app.hover("id:hero-pig-code-wordmark");
   await app.press("id:hero-pig-code-wordmark");
   await app.wait(50);
-});
-
-test("samples the original glyph and returns scattered particles home", async () => {
-  const particles = createParticles();
-  expect(particles.length).toBeGreaterThan(713);
-  expect(particles.length <= 1800).toBe(true);
-  expect(particles.every((particle) =>
-    particle.home.x >= 0 && particle.home.x <= 420 &&
-    particle.home.y >= 0 && particle.home.y <= 120 &&
-    particle.radius >= 1.05 && particle.radius <= 1.75
-  )).toBe(true);
-
-  const home = { ...particles[0].home };
-  for (let frame = 0; frame < 10; frame += 1) {
-    stepParticles(particles, home, 1 / 60, false, false);
-  }
-  expect(Math.hypot(
-    particles[0].position.x - home.x,
-    particles[0].position.y - home.y,
-  )).toBeGreaterThan(0);
-
-  scatterParticles(particles, { value: 0x123456789abcdefn });
-  expect(particles.every((particle) => Math.hypot(
-    particle.velocity.x,
-    particle.velocity.y,
-  ) > 200)).toBe(true);
-  for (let frame = 0; frame < 540; frame += 1) {
-    stepParticles(particles, null, 1 / 60, true, false);
-    if (frame % 90 === 89) await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  expect(Math.hypot(
-    particles[0].position.x - home.x,
-    particles[0].position.y - home.y,
-  )).toBeLessThan(0.05);
 });
 
 test("creates, streams and replays a session", async () => {
@@ -291,10 +256,6 @@ test("switches appearance, list view and folds the sidebar", async () => {
   await app.press("id:list-view-workspace");
   expect(app.count("id:workspace-row")).toBe(1);
 
-  const initial = app.count("id:appearance-dark") === 1 ? "dark" : "light";
-  await app.press(`id:appearance-${initial}`);
-  const next = initial === "dark" ? "light" : "dark";
-  expect(app.count(`id:appearance-${next}`)).toBe(1);
   await app.press("id:sidebar-toggle");
   await app.wait(300);
   await app.press("id:sidebar-toggle >> nth=0");
@@ -305,7 +266,8 @@ test("switches appearance, list view and folds the sidebar", async () => {
 
 test("applies named themes and appearance modes to native styles", async () => {
   const app = await openApp();
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
+  await app.press("id:settings-appearance");
   expect(app.count("id:theme-picker")).toBe(1);
   await app.press("id:theme-mode-dark");
   await app.press("id:theme-option-ocean");
@@ -321,7 +283,8 @@ test("applies named themes and appearance modes to native styles", async () => {
 
 test("filters themes and switches appearance for single-mode palettes", async () => {
   const app = await openApp();
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
+  await app.press("id:settings-appearance");
 
   await app.press("id:theme-filter-dark");
   expect(app.count("id:theme-option-aurora-light")).toBe(0);
@@ -347,7 +310,8 @@ test("locale catalogs keep the same keys", () => {
 
 test("switches language and applies fonts from appearance settings", async () => {
   const app = await openApp();
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
+  await app.press("id:settings-appearance");
   await app.press("id:language-select");
   await app.press("id:language-option-en");
   expect(app.texts()).toContain("Theme");
@@ -408,7 +372,8 @@ test("renders the theme page in English for en-US", async () => {
     width: 1280,
     height: 800,
   });
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
+  await app.press("id:settings-appearance");
   expect(app.texts()).toContain("Theme");
   expect(app.texts()).toContain("Theme mode");
   expect(app.texts()).toContain("Follow the system, or pin light or dark.");
@@ -417,7 +382,8 @@ test("renders the theme page in English for en-US", async () => {
 test("loads, applies, disables and restores plugin themes", async () => {
   const app = await openApp();
   await installMoon(app);
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
+  await app.press("id:settings-appearance");
   await app.waitFor("id:theme-option-moon");
   await app.press("id:theme-mode-dark");
   await app.press("id:theme-option-moon");
@@ -437,7 +403,7 @@ test("loads, applies, disables and restores plugin themes", async () => {
 test("saves numeric enum plugin configuration without changing its JSON type", async () => {
   const app = await openApp();
   await installMoon(app);
-  await app.press("id:title-theme-settings");
+  await app.press("id:settings-open");
   await app.press("id:settings-plugins");
   await app.press("id:plugin-config-com.pigcode.plugins.moon");
   await app.press("id:plugin-config-select-com.pigcode.plugins.moon-max_results");

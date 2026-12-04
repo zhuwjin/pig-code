@@ -614,10 +614,10 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
                 <Button
                   testID="stop-button"
                   accessibilityLabel={t("composer.stop")}
-                  class="h-6 w-6 items-center justify-center rounded-full bg-destructive"
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded-full border border-foreground/20 bg-secondary hover:border-destructive/50 hover:bg-destructive/15 active:bg-destructive/25"
                   onPress={() => store.stop()}
                 >
-                  <Icon name="square" size={10} color="#ffffff" />
+                  <View class="h-2 w-2 rounded-[2px] bg-foreground" />
                 </Button>
               </If>
               {sendButton()}

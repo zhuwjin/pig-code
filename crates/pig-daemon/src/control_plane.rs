@@ -397,6 +397,7 @@ impl ControlPlaneService {
                 global: effective_global,
                 remote_device_id: exec_remote.clone(),
                 worktree: false,
+                channel_id: None,
             })
             .await
             .map_err(|error| error.to_string())?;
@@ -844,9 +845,6 @@ impl ControlPlaneService {
                 .map(str::to_string)
                 .collect();
         }
-        if let Some(flag) = obj.get("workspace_tools").and_then(Value::as_bool) {
-            bot.capabilities.workspace_tools = flag;
-        }
         if let Some(flag) = obj.get("control_plane").and_then(Value::as_bool) {
             bot.capabilities.control_plane = flag;
         }
@@ -1019,6 +1017,7 @@ impl ControlPlaneService {
             name: name.clone(),
             description: String::new(),
             member_bot_ids: member_bot_ids.clone(),
+            lead_bot_id: None,
             workspaces: Vec::new(),
             shared_memory_scope: String::new(),
             max_mention_hops: 0,
@@ -1028,6 +1027,13 @@ impl ControlPlaneService {
         });
         channel.name = name;
         channel.member_bot_ids = member_bot_ids;
+        if let Some(lead) = obj.get("lead_bot_id") {
+            channel.lead_bot_id = lead
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
         if let Some(description) = obj.get("description").and_then(Value::as_str) {
             channel.description = description.trim().to_string();
         }

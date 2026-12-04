@@ -772,17 +772,97 @@ pub async fn handle_rpc(
             let deleted = ctx.team.delete_channel(channel_id).await?;
             Ok(Value::Bool(deleted))
         }
+        "team.thread.list" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let threads = ctx.team.list_threads(channel_id).await?;
+            serde_json::to_value(threads).map_err(|error| error.to_string())
+        }
+        "team.thread.create" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let title = params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let saved = ctx.team.create_thread(channel_id, title).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "team.thread.rename" => {
+            let thread_id = required_str(&params, "thread_id")?.to_string();
+            let title = required_str(&params, "title")?.to_string();
+            let saved = ctx.team.rename_thread(thread_id, title).await?;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "team.thread.delete" => {
+            let thread_id = required_str(&params, "thread_id")?.to_string();
+            let deleted = ctx.team.delete_thread(thread_id).await?;
+            Ok(Value::Bool(deleted))
+        }
         "team.message.list" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();
+            let thread_id = params
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-            let messages = ctx.team.list_messages(channel_id, limit).await?;
+            let messages = ctx
+                .team
+                .list_messages_in_thread(channel_id, thread_id, limit)
+                .await?;
             serde_json::to_value(messages).map_err(|error| error.to_string())
         }
         "team.message.send" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();
-            let content = required_str(&params, "content")?.to_string();
-            let outcome = ctx.team.send_human_message(channel_id, content).await?;
+            let thread_id = params
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let content = params
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let reply_to_message_id = params
+                .get("reply_to_message_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let images: Vec<pig_protocol::PendingImage> = match params.get("images") {
+                Some(val) if !val.is_null() => serde_json::from_value(val.clone())
+                    .map_err(|error| format!("invalid images payload: {error}"))?,
+                _ => Vec::new(),
+            };
+            if content.trim().is_empty() && images.is_empty() {
+                return Err("missing non-empty `content` or `images`".to_string());
+            }
+            let wait = params.get("wait").and_then(Value::as_bool).unwrap_or(false);
+            let outcome = ctx
+                .team
+                .send_human_message_with_options(
+                    channel_id,
+                    thread_id,
+                    content,
+                    reply_to_message_id,
+                    images,
+                    wait,
+                )
+                .await?;
             serde_json::to_value(outcome).map_err(|error| error.to_string())
+        }
+        "team.stop" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let thread_id = params
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let stopped = ctx.team.stop_channel_thread(channel_id, thread_id).await?;
+            Ok(Value::Bool(stopped))
         }
         "team.task.list" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();

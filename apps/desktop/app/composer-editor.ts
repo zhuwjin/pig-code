@@ -19,7 +19,7 @@ import {
 import { composerChipExtensions } from "./composer-chips";
 import { t } from "./i18n";
 
-export type ComposerMentionKind = "file" | "image" | "command";
+export type ComposerMentionKind = "file" | "image" | "command" | "bot";
 
 function spaceNode(): RichNodeJSON {
   return { type: "space", attrs: { id: "", label: "" } };
@@ -132,6 +132,10 @@ export function readComposerDocument(
     if (node.type === "command") {
       if (!id) current = false;
       return id;
+    }
+    if (node.type === "bot") {
+      if (!id) current = false;
+      return `@${id}`;
     }
     return (node.content ?? []).map(readInline).join("");
   };

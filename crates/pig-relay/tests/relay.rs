@@ -323,6 +323,7 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
             global: false,
             remote_device_id: None,
             worktree: false,
+            channel_id: None,
         })
         .expect("send remote NewSession");
 
