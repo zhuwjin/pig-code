@@ -50,6 +50,14 @@ Agent 卡片由 `SubagentActivity` 分配完成序号，Swarm 按完成优先及
 
 0.4.0 期间曾使用 `maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}`，后来把阈值降到 0 仍存在用户上滚与流式新增行的时序竞态，最终改为应用侧延迟跟随。0.5.0 已按 Noop 的写法接入 `alignment="bottom"` + `maintainVisibleContentPosition`，见下面的「0.5.0 升级与窗口」。
 
+## 0.8.1 升级
+
+### 1. 升级到 0.8.1 与 Windows 原生 `<Input>` 字体字符集修复（已完成）
+
+桌面端本地与 GitHub Actions（`.github/workflows/check.yml`）使用的 NSH CLI 从 `v0.8.0` 升级到 `v0.8.1`，公开 API 兼容无需业务代码迁移，`apps/desktop` 的 `nsh check` 与 `nsh build` 通过。
+
+此前记录的 [longbridge/nsh#3956](https://github.com/longbridge/nsh/issues/3956)（Windows 通过 `noMeiryoUI` 修改 `WindowMetrics\MessageFont` 字符集后，原生 `<Input>` 忽略 `font-mono` / `Consolas` / `Cascadia Mono` 纯西文等宽字体且新旧手打文本字形不一致的问题）已在 `v0.8.1` 实机验证修复，从 [NSH_UPSTREAM_PENDING.md](./NSH_UPSTREAM_PENDING.md) 移出归档。其余 3 项待办（插件 Engine 真实内存/CPU、macOS 原生 Input 滚动短暂空白实机验收、VT `CSI < u` 防护）继续保留在待办文档中。
+
 ## 0.7.0 升级
 
 ### 1. 升级到 0.7.0（已完成）

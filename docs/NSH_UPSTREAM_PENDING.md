@@ -1,6 +1,6 @@
 # NSH 新版本待办
 
-当前桌面端与 CI 使用的 NSH CLI 版本为 `v0.8.0`（见 `.github/workflows/check.yml`；Rust 后端已解耦，不再直接依赖 `nsh-*` crate）。
+当前桌面端与 CI 使用的 NSH CLI 版本为 `v0.8.1`（见 `.github/workflows/check.yml`；Rust 后端已解耦，不再直接依赖 `nsh-*` crate）。
 
 本文只记录尚未完成的、依赖 NSH 新版本的事项，不记录 Pig Code 自己的功能 TODO，也不记录已经接入的历史。已完成的历史记录见 [NSH_UPSTREAM_HISTORY.md](./NSH_UPSTREAM_HISTORY.md)。NSH main 中存在某项实现，不代表它已经发布，也不代表可以直接替换当前版本；升级时必须重新检查公开 API 和兼容性。
 
@@ -104,27 +104,6 @@ NSH 0.6.0 的 `crates/nsh-base/src/term/vt.rs` 仍在 `csi_dispatch` 中通过 `
 **当前规避**
 
 `crates/pig-daemon/src/terminal.rs` 的 `filter_kitty_keyboard` 在 PTY 输出进入官方 Terminal 前丢弃带 `<`、`>` 或 `=` 中间字节、以 `u` 结尾的 CSI 序列，并用 `filter_carry` 处理跨读取块的拆分。`0.8.0` 的 `crates/nsh-base/src/term/vt.rs` 仍未为 `'s'` / `'u'` 增加 `intermediates.is_empty()` 条件，因此继续保留此过滤；上游修复后应删除。
-
-### 4. Windows（`noMeiryoUI` 修改系统字体字符集后）原生 `<Input>` 忽略纯西文等宽字体（`font-mono` / `Consolas` / `Cascadia Mono`）
-
-**现状**
-
-当 Windows 通过 `noMeiryoUI` 等工具把 `WindowMetrics\MessageFont` 改为含具体中文字符集的字体（`lfCharSet = GB2312_CHARSET (134)`，而非 Windows 默认的 `DEFAULT_CHARSET (1)`）时，前台运行 `nsh run` 的 `<Input>`（`crates/nsh-platform-windows/src/text_input.rs` 无窗口 RichEdit）设置纯西文等宽字体——包括 Tailwind `font-mono`（在 `text.rs` 中映射到 `Consolas`）以及显式 `style={{ fontFamily: "Consolas" }}` / `"Cascadia Mono"`——会失效并回退为非等宽无衬线字体；在同一输入框内交互键入新字符时，新旧文本还会出现字形与字号不一致。同页 `<Text class="font-mono">`（DirectWrite）、含 CJK 字形的等宽字体（如 `Sarasa Mono SC`），以及恢复 Windows 默认 `WindowMetrics`（`lfCharSet = DEFAULT_CHARSET`）后均正常。
-
-已向 NSH 上游提交 Issue：[longbridge/nsh#3956](https://github.com/longbridge/nsh/issues/3956)。
-
-**定位原因**
-
-- `noMeiryoUI` 调用 `SPI_SETNONCLIENTMETRICS` 时会将所选字体的具体 `lfCharSet`（如 `134` = `GB2312_CHARSET`）写入 `WindowMetrics\MessageFont`。
-- `text_input.rs` 的 `apply_formats_to` 构造 `CHARFORMAT2W` 时仅设置了 `CFM_FACE` + `szFaceName`，未包含 `CFM_CHARSET`（例如 `DEFAULT_CHARSET`），导致 RichEdit 继承系统的 `GB2312_CHARSET` 并拒绝不声明该字符集的纯西文等宽字体。
-
-**临时规避**
-
-恢复系统默认 `WindowMetrics`（取消 `noMeiryoUI` 设置），或在「设置 → 外观 → 等宽字体」中显式选择包含 CJK 字符集的等宽字体（如 `Sarasa Mono SC` / `等距更纱黑体 SC`）。
-
-**升级后的处理与验收**
-
-- 关注 [longbridge/nsh#3956](https://github.com/longbridge/nsh/issues/3956) 修复进展；升级后验证即使在自定义 `WindowMetrics`（非 `DEFAULT_CHARSET`）下，`font-mono`、`Consolas`、`Cascadia Mono` 输入框的初始值与手打字符仍稳定渲染为对应等宽字体。
 
 ## 升级检查
 
