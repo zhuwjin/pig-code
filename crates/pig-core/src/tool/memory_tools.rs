@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::{Tool, ToolContext, ToolEffect};
 use crate::control_plane::BoxFuture;
 use crate::memory::{
-    MemoryUpdateRequest, apply_memory_update, bot_memory_dir, search_memory_roots, today,
-    workspace_memory_dir,
+    MemoryUpdateRequest, apply_memory_update, bot_memory_dir, search_memory_roots,
+    shared_memory_dir, today, workspace_memory_dir,
 };
 
 /// Active host memory scopes available to a session.
@@ -23,6 +23,7 @@ pub struct MemoryToolScope {
     pub data_dir: PathBuf,
     pub bot_id: Option<String>,
     pub workspace_cwd: Option<PathBuf>,
+    pub shared_scope: Option<String>,
 }
 
 impl MemoryToolScope {
@@ -33,7 +34,7 @@ impl MemoryToolScope {
                 let bot_id = self
                     .bot_id
                     .as_deref()
-                    .ok_or_else(|| "no Bot is bound to this session; use scope=\"workspace\"".to_string())?;
+                    .ok_or_else(|| "no Bot is bound to this session; use scope=\"workspace\" or scope=\"shared\"".to_string())?;
                 Ok((
                     "bot",
                     bot_memory_dir(&self.data_dir, bot_id),
@@ -42,7 +43,7 @@ impl MemoryToolScope {
             }
             Some("workspace") => {
                 let cwd = self.workspace_cwd.as_deref().ok_or_else(|| {
-                    "this is a global session with no bound workspace; use scope=\"bot\"".to_string()
+                    "this is a global session with no bound workspace; use scope=\"bot\" or scope=\"shared\"".to_string()
                 })?;
                 Ok((
                     "workspace",
@@ -50,8 +51,18 @@ impl MemoryToolScope {
                     "Memory".to_string(),
                 ))
             }
+            Some("shared") => {
+                let scope = self.shared_scope.as_deref().ok_or_else(|| {
+                    "no shared Team Channel memory is bound to this session; use scope=\"bot\" or scope=\"workspace\"".to_string()
+                })?;
+                Ok((
+                    "shared",
+                    shared_memory_dir(&self.data_dir, scope),
+                    format!("Shared Memory ({scope})"),
+                ))
+            }
             Some(other) => Err(format!(
-                "invalid memory scope `{other}` — expected `bot` or `workspace`"
+                "invalid memory scope `{other}` — expected `bot`, `workspace`, or `shared`"
             )),
             None => {
                 if let Some(bot_id) = self.bot_id.as_deref() {
@@ -65,6 +76,12 @@ impl MemoryToolScope {
                         "workspace",
                         workspace_memory_dir(&self.data_dir, cwd),
                         "Memory".to_string(),
+                    ))
+                } else if let Some(scope) = self.shared_scope.as_deref() {
+                    Ok((
+                        "shared",
+                        shared_memory_dir(&self.data_dir, scope),
+                        format!("Shared Memory ({scope})"),
                     ))
                 } else {
                     Err("no active memory scope is available for this session".to_string())
@@ -84,6 +101,9 @@ impl MemoryToolScope {
                 if let Some(cwd) = self.workspace_cwd.as_deref() {
                     out.push(("workspace", workspace_memory_dir(&self.data_dir, cwd)));
                 }
+                if let Some(scope) = self.shared_scope.as_deref() {
+                    out.push(("shared", shared_memory_dir(&self.data_dir, scope)));
+                }
             }
             "bot" => {
                 let bot_id = self
@@ -99,9 +119,16 @@ impl MemoryToolScope {
                     .ok_or_else(|| "this session has no bound workspace".to_string())?;
                 out.push(("workspace", workspace_memory_dir(&self.data_dir, cwd)));
             }
+            "shared" => {
+                let scope = self
+                    .shared_scope
+                    .as_deref()
+                    .ok_or_else(|| "no shared Team Channel memory is bound to this session".to_string())?;
+                out.push(("shared", shared_memory_dir(&self.data_dir, scope)));
+            }
             other => {
                 return Err(format!(
-                    "invalid memory scope `{other}` — expected `all`, `bot`, or `workspace`"
+                    "invalid memory scope `{other}` — expected `all`, `bot`, `workspace`, or `shared`"
                 ));
             }
         }
@@ -142,7 +169,7 @@ impl Tool for MemoryUpdateTool {
             "type": "function",
             "function": {
                 "name": self.name(),
-                "description": "Update persistent long-term memory (Bot personal memory or Workspace memory) directly without touching workspace files. Works in global, remote SSH/WSL/Docker, and local sessions with automatic secret redaction, atomic writes, expiration (`until`), and archive rotation. Prefer this over Write/Edit for memory.",
+                "description": "Update persistent long-term memory (Bot personal memory, Workspace memory, or Team Channel shared memory) directly without touching workspace files. Works in global, remote SSH/WSL/Docker, and local sessions with automatic secret redaction, atomic writes, expiration (`until`), and archive rotation. Prefer this over Write/Edit for memory.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -161,8 +188,8 @@ impl Tool for MemoryUpdateTool {
                         },
                         "scope": {
                             "type": "string",
-                            "enum": ["bot", "workspace"],
-                            "description": "Target memory scope. Defaults to `bot` when a Bot is active, otherwise `workspace`."
+                            "enum": ["bot", "workspace", "shared"],
+                            "description": "Target memory scope. Use `shared` in Team Channels for durable cross-bot decisions; defaults to `bot` when a Bot is active, otherwise `workspace`."
                         },
                         "topic": {
                             "type": "string",
@@ -228,7 +255,7 @@ impl Tool for MemorySearchTool {
             "type": "function",
             "function": {
                 "name": self.name(),
-                "description": "Search, list, or read persistent memory files (Bot personal memory, Workspace memory, topic notes, and `archive.md`) directly without requiring a local workspace or Read tool.",
+                "description": "Search, list, or read persistent memory files (Bot personal memory, Workspace memory, Team Channel shared memory, topic notes, and `archive.md`) directly without requiring a local workspace or Read tool.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -242,7 +269,7 @@ impl Tool for MemorySearchTool {
                         },
                         "scope": {
                             "type": "string",
-                            "enum": ["all", "bot", "workspace"],
+                            "enum": ["all", "bot", "workspace", "shared"],
                             "description": "Memory scope to search (default `all`)."
                         },
                         "include_archive": {
@@ -325,6 +352,7 @@ mod tests {
             data_dir: data_dir.clone(),
             bot_id: Some("pig-orchestrator".to_string()),
             workspace_cwd: None,
+            shared_scope: None,
         };
         let update_tool = MemoryUpdateTool(scope.clone());
         let search_tool = MemorySearchTool(scope);
@@ -445,6 +473,87 @@ mod tests {
             Ok(_) => panic!("workspace scope must fail in global session"),
         };
         assert!(err.contains("global session"), "unexpected err: {err}");
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn memory_update_and_search_support_shared_team_scope() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let data_dir = std::env::temp_dir().join(format!(
+            "pig-shared-memory-tools-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&data_dir).expect("data_dir");
+
+        let scope = MemoryToolScope {
+            data_dir: data_dir.clone(),
+            bot_id: Some("pig-coder".to_string()),
+            workspace_cwd: None,
+            shared_scope: Some("team-release".to_string()),
+        };
+        let update_tool = MemoryUpdateTool(scope.clone());
+        let search_tool = MemorySearchTool(scope);
+
+        let state = SessionToolState::for_test();
+        let mut tracker = ChangeTracker::default();
+        fn make_ctx<'a>(
+            tracker: &'a mut ChangeTracker,
+            state: &'a SessionToolState,
+        ) -> ToolContext<'a> {
+            ToolContext {
+                cwd: Path::new(""),
+                tracker,
+                state,
+                fs_grant: None,
+                sandbox_override: Default::default(),
+                sandbox_profile: Default::default(),
+                additional_permissions: Default::default(),
+            }
+        }
+
+        let res = update_tool
+            .execute(
+                json!({
+                    "action": "append",
+                    "scope": "shared",
+                    "topic": "release-checklist",
+                    "text": "Run cargo test --workspace before tagging. Secret: ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"
+                }),
+                make_ctx(&mut tracker, &state),
+            )
+            .await
+            .expect("append shared memory");
+        let parsed: Value = serde_json::from_str(&res.output).expect("parse shared append");
+        assert_eq!(parsed["scope"], "shared");
+        assert_eq!(parsed["file"], "release-checklist.md");
+        assert!(parsed["redacted_count"].as_u64().unwrap_or(0) >= 1);
+
+        let found = search_tool
+            .execute(
+                json!({ "scope": "shared", "query": "cargo test" }),
+                make_ctx(&mut tracker, &state),
+            )
+            .await
+            .expect("search shared memory");
+        let found_json: Value = serde_json::from_str(&found.output).expect("parse shared search");
+        let matches = found_json["matches"].as_array().expect("matches array");
+        assert!(!matches.is_empty(), "expected shared match: {found_json}");
+        assert_eq!(matches[0]["scope"], "shared");
+        assert!(!found.output.contains("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234"));
+
+        // Searching with scope="all" also discovers shared team memory entries.
+        let found_all = search_tool
+            .execute(
+                json!({ "scope": "all", "query": "cargo test" }),
+                make_ctx(&mut tracker, &state),
+            )
+            .await
+            .expect("search all memory");
+        assert!(found_all.output.contains("release-checklist.md"));
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }

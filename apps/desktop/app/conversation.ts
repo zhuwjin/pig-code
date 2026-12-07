@@ -534,9 +534,14 @@ export function parseMemorySearch(detail: string, output: string): MemorySearchI
   const snippets: Array<{ scope?: string; file: string; preview: string }> = [];
   let hitCount = 0;
   let fileCount = 0;
-  if (Array.isArray(res?.hits)) {
-    hitCount = res.hits.length;
-    for (const entry of res.hits as Array<Record<string, unknown>>) {
+  const rawMatches = Array.isArray(res?.matches)
+    ? (res.matches as Array<Record<string, unknown>>)
+    : Array.isArray(res?.hits)
+      ? (res.hits as Array<Record<string, unknown>>)
+      : null;
+  if (rawMatches) {
+    hitCount = rawMatches.length;
+    for (const entry of rawMatches) {
       if (typeof entry?.file === "string") {
         snippets.push({
           scope: typeof entry.scope === "string" ? entry.scope : undefined,
@@ -545,7 +550,9 @@ export function parseMemorySearch(detail: string, output: string): MemorySearchI
             ? entry.snippet
             : typeof entry.passage === "string"
               ? entry.passage
-              : "",
+              : typeof entry.text === "string"
+                ? entry.text
+                : "",
         });
       }
     }

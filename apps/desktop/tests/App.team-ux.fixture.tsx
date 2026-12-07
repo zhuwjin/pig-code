@@ -4,11 +4,14 @@ import { ToolRow } from "../app/components/tool-card";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
 import type {
+  Assignment,
+  AssignmentEvent,
   BotMemoryInspection,
   BotProfile,
   TeamChannel,
   TeamMessage,
   TeamStreamUpdate,
+  TeamTask,
   ToolItem,
 } from "../app/protocol";
 
@@ -177,8 +180,114 @@ const sharedMem: BotMemoryInspection = {
   ],
 };
 
-// Stub memory & stop RPCs on the fixture store so UI interactions run deterministically.
+const initialTasks: TeamTask[] = [
+  {
+    task_id: "task-1",
+    channel_id: channel.channel_id,
+    title: "Verify canary metrics",
+    description: "Check error rate after rollout",
+    assignee_bot_id: "pig-coder",
+    status: "todo",
+    result_summary: null,
+    assignment_id: null,
+    created_at_ms: 1700000001000,
+    updated_at_ms: 1700000001000,
+  },
+  {
+    task_id: "task-2",
+    channel_id: channel.channel_id,
+    title: "Sign off architecture",
+    description: "",
+    assignee_bot_id: "pig-architect",
+    status: "done",
+    result_summary: "Approved",
+    assignment_id: "asgn-1",
+    created_at_ms: 1700000002000,
+    updated_at_ms: 1700000002500,
+  },
+];
+
+const initialAssignments: Assignment[] = [
+  {
+    assignment_id: "asgn-1",
+    kind: "channel_member_turn",
+    parent_assignment_id: null,
+    channel_id: channel.channel_id,
+    device_id: null,
+    target_session_id: "sess-coder-1",
+    source_bot_id: null,
+    target_bot_id: "pig-coder",
+    prompt: "Check deployment pipeline",
+    status: "completed",
+    depth: 0,
+    hop: 0,
+    has_external_side_effect: false,
+    stall_count: 0,
+    consecutive_error_count: 0,
+    last_error_signature: null,
+    summary: "Verified deployment pipeline and recorded shared decision.",
+    error: null,
+    created_at_ms: 1700000001000,
+    updated_at_ms: 1700000002800,
+    ended_at_ms: 1700000002800,
+  },
+  {
+    assignment_id: "asgn-2",
+    kind: "channel_member_turn",
+    parent_assignment_id: "asgn-1",
+    channel_id: channel.channel_id,
+    device_id: null,
+    target_session_id: "sess-arch-ux",
+    source_bot_id: "pig-coder",
+    target_bot_id: "pig-architect",
+    prompt: "Review rollout safety",
+    status: "completed",
+    depth: 0,
+    hop: 1,
+    has_external_side_effect: true,
+    stall_count: 0,
+    consecutive_error_count: 0,
+    last_error_signature: null,
+    summary: "Tagged release candidate after external git push.",
+    error: null,
+    created_at_ms: 1700000003000,
+    updated_at_ms: 1700000005200,
+    ended_at_ms: 1700000005200,
+  },
+];
+
+const assignmentEventsMap: Record<string, AssignmentEvent[]> = {
+  "asgn-2": [
+    {
+      event_id: "ev-1",
+      assignment_id: "asgn-2",
+      from_status: null,
+      to_status: "queued",
+      detail: "Queued channel member turn",
+      created_at_ms: 1700000003000,
+    },
+    {
+      event_id: "ev-2",
+      assignment_id: "asgn-2",
+      from_status: "queued",
+      to_status: "running",
+      detail: "Started channel member turn",
+      created_at_ms: 1700000003100,
+    },
+    {
+      event_id: "ev-3",
+      assignment_id: "asgn-2",
+      from_status: "running",
+      to_status: "completed",
+      detail: "External side effect recorded: git push",
+      created_at_ms: 1700000005200,
+    },
+  ],
+};
+
+// Stub memory, task, assignment & stop RPCs on the fixture store so UI interactions run deterministically.
 let memoryFilesState = [...sharedMem.files];
+let tasksState = [...initialTasks];
 store.inspectTeamMemory = async (cid: string) => {
   const next: BotMemoryInspection = {
     ...sharedMem,
@@ -212,6 +321,41 @@ store.deleteTeamMemory = async (cid: string, path: string) => {
   await store.inspectTeamMemory(cid);
   return true;
 };
+store.upsertTeamTask = async (task: TeamTask) => {
+  const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
+  if (idx >= 0) tasksState[idx] = task;
+  else tasksState.push(task);
+  store.teamTasks.update((all) => ({ ...all, [task.channel_id]: [...tasksState] }));
+  return task;
+};
+store.sendTeamMessage = async (cid: string, content: string) => {
+  const room = store.teamRoomKey(cid, null);
+  const humanMsg: TeamMessage = {
+    message_id: `tmsg-sent-${Date.now()}`,
+    channel_id: cid,
+    thread_id: null,
+    sender_kind: "human",
+    sender_id: "user",
+    sender_name: "User",
+    content,
+    mentions: [],
+    reply_to_message_id: null,
+    assignment_id: null,
+    hop: 0,
+    created_at_ms: Date.now(),
+  };
+  store.teamMessages.update((all) => ({ ...all, [room]: [...(all[room] ?? []), humanMsg] }));
+  return { human_message: humanMsg, bot_messages: [], assignments: [], queued: true };
+};
+store.loadTeamAssignments = async (cid: string) => {
+  store.teamAssignments.update((all) => ({ ...all, [cid]: initialAssignments }));
+  return initialAssignments;
+};
+store.loadAssignmentEvents = async (assignmentId: string) => {
+  const events = assignmentEventsMap[assignmentId] ?? [];
+  store.assignmentEvents.update((all) => ({ ...all, [assignmentId]: events }));
+  return events;
+};
 store.stopTeamChannel = async () => {
   store.teamStreams.set({});
   return true;
@@ -223,6 +367,8 @@ store.teamChannels.set([channel]);
 store.activeTeamChannelId.set(channel.channel_id);
 store.activeTeamThreadId.set(null);
 store.teamMessages.set({ [store.teamRoomKey(channel.channel_id, null)]: messages });
+store.teamTasks.set({ [channel.channel_id]: initialTasks });
+store.teamAssignments.set({ [channel.channel_id]: initialAssignments });
 store.teamStreams.set({ [store.teamRoomKey(channel.channel_id, null)]: liveStream });
 store.teamMemories.set({ [channel.channel_id]: sharedMem });
 store.workMode.set("bot");

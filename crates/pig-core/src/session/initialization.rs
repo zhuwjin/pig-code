@@ -26,6 +26,7 @@ impl SessionFrozen {
         runtime: Option<&crate::config::RuntimeConfig>,
         bot: Option<&pig_protocol::BotProfile>,
         global: bool,
+        shared_memory_scope: Option<&str>,
         env: &crate::task::ExecutionEnvironment,
     ) -> Self {
         let app_config = runtime.map(|runtime| runtime.config());
@@ -50,15 +51,25 @@ impl SessionFrozen {
         let bot_id = bot.map(|b| b.bot_id.as_str());
         let workspace_cwd = (!global).then_some(cwd);
         let memory_enabled =
-            app_config.is_some_and(|config| config.memory.enabled) || bot.is_some();
+            app_config.is_some_and(|config| config.memory.enabled) || bot.is_some() || shared_memory_scope.is_some();
         if memory_enabled {
             // The directories must genuinely exist before the prompt says
             // "this directory already exists" (also makes the RW roots
             // canonicalizable for the path gates).
-            crate::memory::ensure_layered_initialized(data_dir, bot_id, workspace_cwd, None);
+            crate::memory::ensure_layered_initialized(
+                data_dir,
+                bot_id,
+                workspace_cwd,
+                shared_memory_scope,
+            );
         }
         let memory_rw_roots = if memory_enabled {
-            crate::memory::layered_memory_roots(data_dir, bot_id, workspace_cwd, None)
+            crate::memory::layered_memory_roots(
+                data_dir,
+                bot_id,
+                workspace_cwd,
+                shared_memory_scope,
+            )
         } else {
             vec![]
         };
@@ -69,7 +80,12 @@ impl SessionFrozen {
             vec![]
         };
         let memory_prompt = if memory_enabled {
-            crate::memory::layered_memory_section_raw(data_dir, bot_id, workspace_cwd, None)
+            crate::memory::layered_memory_section_raw(
+                data_dir,
+                bot_id,
+                workspace_cwd,
+                shared_memory_scope,
+            )
         } else {
             String::new()
         };
@@ -113,6 +129,7 @@ struct SessionParts {
     session_start_source: &'static str,
     bot: Option<pig_protocol::BotProfile>,
     global: bool,
+    shared_memory_scope: Option<String>,
     env: crate::task::ExecutionEnvironment,
 }
 
@@ -260,6 +277,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         session_start_source: parts.session_start_source,
         bot: parts.bot,
         global: parts.global,
+        shared_memory_scope: parts.shared_memory_scope,
         control_plane: crate::control_plane::ControlPlaneHandle::new(),
     };
     session.state.agents.register_root(session.agent.id.clone());
@@ -317,6 +335,12 @@ impl Session {
             .bot_id
             .as_deref()
             .and_then(|id| store.lock().expect("store lock").get_bot(id));
+        let shared_memory_scope = meta
+            .channel_id
+            .as_deref()
+            .and_then(|cid| store.lock().expect("store lock").get_team_channel(cid))
+            .map(|ch| ch.shared_memory_scope)
+            .filter(|s| !s.trim().is_empty());
         let frozen = SessionFrozen::capture(
             &meta.id,
             &meta.cwd,
@@ -325,6 +349,7 @@ impl Session {
             runtime.as_deref(),
             bot.as_ref(),
             meta.global,
+            shared_memory_scope.as_deref(),
             &env,
         );
         Ok(assemble_session(
@@ -345,6 +370,7 @@ impl Session {
                 session_start_source: "startup",
                 bot,
                 global: meta.global,
+                shared_memory_scope,
                 env,
             },
             frozen,
@@ -425,6 +451,12 @@ impl Session {
             .as_ref()
             .and_then(|meta| meta.bot_id.as_deref())
             .and_then(|bot_id| store.lock().expect("store lock").get_bot(bot_id));
+        let shared_memory_scope = session_meta
+            .as_ref()
+            .and_then(|meta| meta.channel_id.as_deref())
+            .and_then(|cid| store.lock().expect("store lock").get_team_channel(cid))
+            .map(|ch| ch.shared_memory_scope)
+            .filter(|s| !s.trim().is_empty());
         let global = session_meta.as_ref().is_some_and(|meta| meta.global);
         let effective_cwd = session_meta
             .as_ref()
@@ -438,6 +470,7 @@ impl Session {
             runtime.as_deref(),
             bot.as_ref(),
             global,
+            shared_memory_scope.as_deref(),
             &env,
         );
         let selection = session_meta.as_ref().and_then(|meta| {
@@ -584,6 +617,7 @@ impl Session {
                 session_start_source: "resume",
                 bot,
                 global,
+                shared_memory_scope,
                 env,
             },
             frozen,
@@ -660,6 +694,7 @@ impl Session {
             self.runtime.as_deref(),
             self.bot.as_ref(),
             global,
+            self.shared_memory_scope.as_deref(),
             &env,
         );
         self.trust = frozen.trust;

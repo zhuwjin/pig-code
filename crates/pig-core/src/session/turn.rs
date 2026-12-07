@@ -393,7 +393,7 @@ impl Session {
                 &self.data_dir,
                 bot_id,
                 workspace_cwd,
-                None,
+                self.shared_memory_scope.as_deref(),
             )
         } else {
             String::new()

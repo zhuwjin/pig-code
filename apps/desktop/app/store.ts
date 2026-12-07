@@ -14,6 +14,8 @@ import { t } from "./i18n";
 import {
   AppConfig,
   ApprovalDecision,
+  Assignment,
+  AssignmentEvent,
   BotMemoryInspection,
   BotMemorySaveResult,
   BotProfile,
@@ -161,8 +163,10 @@ export class AgentStore {
   readonly teamStreams = signal<Record<string, TeamStreamUpdate>>({});
   readonly teamUnread = signal<Record<string, number>>({});
   readonly teamMemories = signal<Record<string, BotMemoryInspection>>({});
+  readonly teamAssignments = signal<Record<string, Assignment[]>>({});
+  readonly assignmentEvents = signal<Record<string, AssignmentEvent[]>>({});
   readonly teamHighlightMessageId = signal<string | null>(null);
-  readonly teamPanelTab = signal<"board" | "memory">("board");
+  readonly teamPanelTab = signal<"board" | "activity" | "memory">("board");
   readonly botInspectorTab = signal<"profile" | "capabilities" | "memory" | "routines">("profile");
   readonly memoryTargetFile = signal<{ owner: string; file: string; nonce: number } | null>(null);
   readonly teamError = signal("");
@@ -616,7 +620,7 @@ export class AgentStore {
 
   openTeamPanel(
     channelId: string,
-    tab?: "board" | "memory",
+    tab?: "board" | "activity" | "memory",
     memoryFile?: string,
   ): void {
     if (tab) {
@@ -624,6 +628,8 @@ export class AgentStore {
     }
     if (tab === "memory") {
       void this.inspectTeamMemory(channelId);
+    } else if (tab === "activity") {
+      void this.loadTeamAssignments(channelId);
     }
     if (memoryFile) {
       this.memoryTargetFile.set({ owner: `team:${channelId}`, file: memoryFile, nonce: Date.now() + Math.random() });
@@ -1241,17 +1247,39 @@ export class AgentStore {
     threadId: string | null = this.activeTeamChannelId() === channelId ? this.activeTeamThreadId() : null,
   ): Promise<void> {
     try {
-      const [messages, tasks, threads] = await Promise.all([
+      const [messages, tasks, threads, assignments] = await Promise.all([
         this.agent.listTeamMessages(channelId, 100, threadId) as Promise<TeamMessage[]>,
         this.agent.listTeamTasks(channelId) as Promise<TeamTask[]>,
         this.agent.listTeamThreads(channelId) as Promise<TeamThread[]>,
+        this.agent.listAssignments(channelId, 40).catch(() => this.teamAssignments()[channelId] ?? []) as Promise<Assignment[]>,
       ]);
       const key = this.teamRoomKey(channelId, threadId);
       this.teamMessages.update((all) => ({ ...all, [key]: messages }));
       this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
       this.teamThreads.update((all) => ({ ...all, [channelId]: threads }));
+      this.teamAssignments.update((all) => ({ ...all, [channelId]: assignments }));
     } catch (error) {
       this.teamError.set(errorMessage(error));
+    }
+  }
+
+  async loadTeamAssignments(channelId: string, limit = 40): Promise<Assignment[]> {
+    try {
+      const list = await this.agent.listAssignments(channelId, limit) as Assignment[];
+      this.teamAssignments.update((all) => ({ ...all, [channelId]: list }));
+      return list;
+    } catch {
+      return this.teamAssignments()[channelId] ?? [];
+    }
+  }
+
+  async loadAssignmentEvents(assignmentId: string): Promise<AssignmentEvent[]> {
+    try {
+      const list = await this.agent.listAssignmentEvents(assignmentId) as AssignmentEvent[];
+      this.assignmentEvents.update((all) => ({ ...all, [assignmentId]: list }));
+      return list;
+    } catch {
+      return this.assignmentEvents()[assignmentId] ?? [];
     }
   }
 

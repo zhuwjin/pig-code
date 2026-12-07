@@ -59,7 +59,7 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   expect(app.shows("id:team-memory-file-decisions.md")).toBe(true);
 
   // 5. Editing & saving shared memory triggers automatic secret redaction notice.
-  await app.type("id:team-memory-editor", "# decisions\n- Token sk-secret-token\n", { clear: true });
+  await app.type("id:team-memory-editor", "\n- Token sk-secret-token\n");
   await app.press("id:team-memory-save");
   await app.waitFor("id:team-memory-notice", { timeout: 5000 });
   expect(app.texts().some((t) => t.includes("脱敏"))).toBe(true);
@@ -72,4 +72,33 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   await app.waitFor("id:team-memory-file-runbook.md", { timeout: 5000 });
   await app.press("id:team-memory-delete");
   await app.waitFor("id:team-memory-file-runbook.md", { state: "gone", timeout: 5000 });
+
+  // 7. Switching back to Task Board: filter pills, inline edit, and one-click Dispatch work end-to-end.
+  await app.press("id:team-panel-tabs-board");
+  await app.waitFor("id:team-task-filter-todo", { timeout: 5000 });
+  await app.press("id:team-task-filter-todo");
+  expect(app.shows("id:team-task-task-1")).toBe(true);
+  expect(app.count("id:team-task-task-2")).toBe(0);
+  await app.press("id:team-task-filter-all");
+  await app.waitFor("id:team-task-task-2", { timeout: 5000 });
+
+  await app.press("id:team-task-edit-task-1");
+  await app.waitFor("id:team-task-edit-title-task-1", { timeout: 5000 });
+  await app.type("id:team-task-edit-title-task-1", " + latency");
+  await app.press("id:team-task-edit-save-task-1");
+  await app.waitFor("text:Verify canary metrics + latency", { timeout: 5000 });
+
+  await app.press("id:team-task-dispatch-task-1");
+  await app.waitFor("text:进行中 1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("请处理任务「Verify canary metrics + latency」[task:task-1]。"))).toBe(true);
+
+  // 8. Switching to Activity Audit tab shows assignments, hop & side-effect badges, and expandable events.
+  await app.press("id:team-panel-tabs-activity");
+  await app.waitFor("id:team-activity-panel", { timeout: 5000 });
+  expect(app.shows("id:team-assignment-asgn-1")).toBe(true);
+  expect(app.shows("id:team-assignment-asgn-2")).toBe(true);
+  expect(app.shows("id:team-assignment-side-effect-asgn-2")).toBe(true);
+  await app.press("id:team-assignment-toggle-asgn-2");
+  await app.waitFor("id:team-assignment-events-asgn-2", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("External side effect recorded: git push"))).toBe(true);
 });

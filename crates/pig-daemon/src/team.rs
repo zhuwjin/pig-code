@@ -1912,7 +1912,7 @@ fn build_channel_member_prompt(
         "[Team Channel: {} (`{}`) | You are: {} (id: `{}`) | Handoff hop: {}/{}]\n\
          Members: {}\n\
          Channel workspaces: {}\n\
-         Shared team memory dir: `{}`\n\
+         Shared team memory dir: `{}` (use `MemoryUpdate` / `MemorySearch` with `scope=\"shared\"` to record durable cross-bot decisions)\n\
          Collaboration rules:\n\
          - Reply concisely in Markdown directly to the channel.\n\
          - IMPORTANT about `@mentions`: writing `@bot_id` or `@Name` immediately wakes that teammate for another turn. When you merely reference a colleague in prose (e.g. 'as Architect noted'), write their plain name WITHOUT `@`.\n\

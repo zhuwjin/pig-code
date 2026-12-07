@@ -1322,6 +1322,7 @@
       "status_running": "Collaborating…",
       "tab": {
         "board": "Tasks",
+        "activity": "Activity",
         "memory": "Shared Memory"
       }
     },
@@ -1387,18 +1388,41 @@
     "board": {
       "title": "Shared Task Board",
       "button": "Tasks ({count})",
-      "empty": "No shared tasks yet. Add tasks here so every Bot in this channel can track progress."
+      "empty": "No shared tasks yet. Add tasks here so every Bot in this channel can track progress.",
+      "filter_empty": "No tasks match this filter."
     },
     "task": {
       "placeholder": "Add a shared task...",
+      "description_placeholder": "Optional task details or acceptance criteria...",
       "unassigned": "Unassigned",
       "add": "Add",
+      "edit": "Edit task",
+      "dispatch": "Dispatch",
+      "dispatch_prompt": "Please work on task \"{title}\" [task:{id}].",
       "delete": "Delete task",
+      "filter": {
+        "all": "All"
+      },
       "status": {
         "todo": "To do",
         "in_progress": "In progress",
         "blocked": "Blocked",
         "done": "Done",
+        "cancelled": "Cancelled"
+      }
+    },
+    "activity": {
+      "title": "Collaboration Audit",
+      "empty": "No Bot turns or handoffs recorded yet.",
+      "no_events": "No state transition events yet.",
+      "side_effect": "Side effect",
+      "status": {
+        "queued": "Queued",
+        "running": "Running",
+        "waiting": "Waiting",
+        "needs_input": "Needs approval",
+        "completed": "Completed",
+        "failed": "Failed",
         "cancelled": "Cancelled"
       }
     },

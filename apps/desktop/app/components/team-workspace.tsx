@@ -21,10 +21,12 @@ import {
   measureComposerEditorLineHeight,
   readComposerDocument,
 } from "../composer-editor";
-import { formatClock } from "../conversation";
+import { formatClock, formatCompactDuration } from "../conversation";
 import { t, type MessageKey } from "../i18n";
 import { composerImage, imageDataUrl } from "../media";
 import type {
+  Assignment,
+  AssignmentStatus,
   BotMemoryFile,
   ComposerImage,
   PendingImage,
@@ -34,10 +36,11 @@ import type {
   TeamTaskStatus,
   TeamWorkspaceBinding,
 } from "../protocol";
-import type { UiContext } from "../ui-context";
+import { toggleExpanded, type UiContext } from "../ui-context";
 import { ApprovalCard } from "./approval-card";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { DirectoryPicker } from "./directory-picker";
+import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
@@ -45,8 +48,33 @@ import { Segmented } from "./segmented";
 import { TeamProcessFold } from "./team-process";
 
 const TASK_STATUS_ORDER: TeamTaskStatus[] = ["todo", "in_progress", "done", "blocked"];
+type TaskFilter = "all" | "todo" | "in_progress" | "blocked" | "done";
+const TASK_FILTERS: TaskFilter[] = ["all", "todo", "in_progress", "blocked", "done"];
 const MAX_TEAM_IMAGES = 8;
 const TEAM_FOLLOW_THRESHOLD = 24;
+
+function assignmentStatusLabelKey(status: AssignmentStatus): MessageKey {
+  switch (status) {
+    case "queued": return "team.activity.status.queued";
+    case "running": return "team.activity.status.running";
+    case "waiting": return "team.activity.status.waiting";
+    case "needs_input": return "team.activity.status.needs_input";
+    case "completed": return "team.activity.status.completed";
+    case "failed": return "team.activity.status.failed";
+    case "cancelled": return "team.activity.status.cancelled";
+  }
+}
+
+function assignmentStatusClass(status: AssignmentStatus): string {
+  switch (status) {
+    case "completed": return "border-success/35 bg-success/10 text-success";
+    case "running": return "border-primary/40 bg-primary/15 text-primary";
+    case "needs_input":
+    case "waiting": return "border-warning/40 bg-warning/15 text-warning";
+    case "failed": return "border-destructive/40 bg-destructive/10 text-destructive";
+    default: return "border-border/70 bg-muted/60 text-muted-foreground";
+  }
+}
 
 interface TeamMentionCandidate {
   id: string;
@@ -1249,6 +1277,11 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
   const quickWorkspacePickerOpen = signal(false);
   const taskTitle = signal("");
   const taskAssigneeIndex = signal(0);
+  const taskFilter = signal<TaskFilter>("all");
+  const editingTaskId = signal<string | null>(null);
+  const editTitle = signal("");
+  const editDescription = signal("");
+  const editAssignee = signal<string | null>(null);
   const panelTab = () => store.teamPanelTab();
 
   // Shared memory editor state
@@ -1264,6 +1297,16 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
 
   const channel = () => store.teamChannels().find((c) => c.channel_id === props.channelId) ?? null;
   const tasks = () => store.teamTasks()[props.channelId] ?? [];
+  const assignments = () => store.teamAssignments()[props.channelId] ?? [];
+  const filteredTasks = () => {
+    const filter = taskFilter();
+    if (filter === "all") return tasks();
+    return tasks().filter((task) => task.status === filter);
+  };
+  const taskCountForFilter = (filter: TaskFilter) => {
+    if (filter === "all") return tasks().length;
+    return tasks().filter((task) => task.status === filter).length;
+  };
   const threadId = () => (store.activeTeamChannelId() === props.channelId ? store.activeTeamThreadId() : null);
   const stream = () => store.teamStreams()[store.teamRoomKey(props.channelId, threadId())] ?? null;
   const isCollaborating = () => store.isTeamChannelRunning(props.channelId);
@@ -1272,6 +1315,8 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     const id = props.channelId;
     if (panelTab() === "memory") {
       void store.inspectTeamMemory(id);
+    } else if (panelTab() === "activity") {
+      void store.loadTeamAssignments(id);
     }
   });
 
@@ -1447,6 +1492,187 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     });
   };
 
+  const startEditTask = (task: TeamTask) => {
+    editingTaskId.set(task.task_id);
+    editTitle.set(task.title);
+    editDescription.set(task.description ?? "");
+    editAssignee.set(task.assignee_bot_id ?? null);
+  };
+
+  const cycleEditAssignee = () => {
+    const list = channel()?.member_bot_ids ?? [];
+    if (list.length === 0) {
+      editAssignee.set(null);
+      return;
+    }
+    const current = editAssignee();
+    if (!current) {
+      editAssignee.set(list[0] ?? null);
+      return;
+    }
+    const idx = list.indexOf(current);
+    editAssignee.set(idx < 0 || idx + 1 >= list.length ? null : (list[idx + 1] ?? null));
+  };
+
+  const saveEditTask = (task: TeamTask) => {
+    const title = editTitle().trim();
+    if (!title) return;
+    editingTaskId.set(null);
+    void store.upsertTeamTask({
+      ...task,
+      title,
+      description: editDescription().trim(),
+      assignee_bot_id: editAssignee(),
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const dispatchTask = (task: TeamTask) => {
+    const targetBotId = task.assignee_bot_id || effectiveLeadId();
+    const prefix = targetBotId ? `@${targetBotId} ` : "";
+    const detail = task.description.trim() ? `\n${task.description.trim()}` : "";
+    const message = `${prefix}${t("team.task.dispatch_prompt", { title: task.title, id: task.task_id })}${detail}`;
+    if (task.status === "todo" || task.status === "blocked") {
+      void store.upsertTeamTask({
+        ...task,
+        status: "in_progress",
+        updated_at_ms: Date.now(),
+      });
+    }
+    void store.sendTeamMessage(props.channelId, message, { threadId: threadId() });
+  };
+
+  const renderAssignmentRow = (item: () => Assignment) => {
+    const expandKey = () => `team-asgn-${item().assignment_id}`;
+    const open = () => store.isExpanded(expandKey());
+    const events = () => store.assignmentEvents()[item().assignment_id] ?? [];
+    const targetBot = () => {
+      const id = item().target_bot_id;
+      if (!id) return null;
+      return store.botById(id) ?? { bot_id: id, name: id };
+    };
+    const duration = () => {
+      const a = item();
+      if (a.ended_at_ms && a.ended_at_ms >= a.created_at_ms) {
+        return formatCompactDuration(a.ended_at_ms - a.created_at_ms);
+      }
+      return null;
+    };
+    const toggle = () => {
+      const willOpen = !open();
+      toggleExpanded(props, expandKey());
+      if (willOpen) {
+        void store.loadAssignmentEvents(item().assignment_id);
+      }
+    };
+    return (
+      <View
+        testID={`team-assignment-${item().assignment_id}`}
+        class="rounded-lg border border-border/80 bg-card px-2.5 py-2"
+      >
+        <Disclosure
+          open={open}
+          customTrigger
+          contentTestID={`team-assignment-events-${item().assignment_id}`}
+          contentClass="mt-2 gap-1.5 border-t border-border/60 pt-2"
+          content={
+            <View class="gap-1.5">
+              <If when={Boolean(item().error)}>
+                <Text class="rounded bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+                  {item().error}
+                </Text>
+              </If>
+              <If when={events().length === 0}>
+                <Text class="text-[11px] text-muted-foreground">{t("team.activity.no_events")}</Text>
+              </If>
+              <Each of={events()} key={(ev) => ev.event_id}>
+                {(ev) => (
+                  <View class="flex-row items-start gap-2">
+                    <Text class="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {formatClock(ev().created_at_ms)}
+                    </Text>
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-[11px] font-medium text-foreground">
+                        {ev().from_status
+                          ? `${t(assignmentStatusLabelKey(ev().from_status!))} → ${t(assignmentStatusLabelKey(ev().to_status))}`
+                          : t(assignmentStatusLabelKey(ev().to_status))}
+                      </Text>
+                      <If when={ev().detail.trim().length > 0}>
+                        <Text class="text-[11px] text-muted-foreground">{ev().detail}</Text>
+                      </If>
+                    </View>
+                  </View>
+                )}
+              </Each>
+            </View>
+          }
+        >
+          <DisclosureTrigger
+            role="button"
+            testID={`team-assignment-toggle-${item().assignment_id}`}
+            accessibilityState={{ expanded: open() }}
+            class="group w-full gap-1.5"
+            onPress={toggle}
+          >
+            {(hovered) => (
+              <>
+                <View class="flex-row items-center gap-1.5">
+                  <If when={targetBot() !== null}>
+                    <BotAvatar bot={targetBot()!} sizePx={16} />
+                  </If>
+                  <Text
+                    style={{ numberOfLines: 1 }}
+                    class={hovered()
+                      ? "min-w-0 flex-1 text-left text-xs font-medium text-foreground"
+                      : "min-w-0 flex-1 text-left text-xs font-medium text-foreground"}
+                  >
+                    {targetBot()?.name ?? item().assignment_id}
+                  </Text>
+                  <View class={`rounded-full border px-1.5 py-0.5 ${assignmentStatusClass(item().status)}`}>
+                    <Text class="text-[10px] font-medium">
+                      {t(assignmentStatusLabelKey(item().status))}
+                    </Text>
+                  </View>
+                  <Icon
+                    name={open() ? "chevron-down" : "chevron-right"}
+                    size={12}
+                    color={token(hovered() ? "foreground" : "muted-foreground")}
+                  />
+                </View>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <Text class="text-[10px] text-muted-foreground">
+                    {formatClock(item().created_at_ms)}
+                  </Text>
+                  <If when={duration() !== null}>
+                    <Text class="font-mono text-[10px] text-muted-foreground">{duration()}</Text>
+                  </If>
+                  <If when={item().hop > 0}>
+                    <Text class="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      {t("team.handoff.hop", { hop: String(item().hop) })}
+                    </Text>
+                  </If>
+                  <If when={item().has_external_side_effect}>
+                    <Text
+                      testID={`team-assignment-side-effect-${item().assignment_id}`}
+                      class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+                    >
+                      {t("team.activity.side_effect")}
+                    </Text>
+                  </If>
+                </View>
+                <If when={item().summary.trim().length > 0}>
+                  <Text style={{ numberOfLines: 2 }} class="text-left text-[11px] text-muted-foreground">
+                    {item().summary}
+                  </Text>
+                </If>
+              </>
+            )}
+          </DisclosureTrigger>
+        </Disclosure>
+      </View>
+    );
+  };
+
   return (
     <View testID="team-task-board" class="min-h-0 flex-1 bg-background">
       <If when={channel() !== null}>
@@ -1537,9 +1763,11 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
             onChange={(next) => {
               store.teamPanelTab.set(next);
               if (next === "memory") void store.inspectTeamMemory(props.channelId);
+              else if (next === "activity") void store.loadTeamAssignments(props.channelId);
             }}
             options={[
               { value: "board", label: t("team.panel.tab.board") },
+              { value: "activity", label: t("team.panel.tab.activity") },
               { value: "memory", label: t("team.panel.tab.memory") },
             ]}
           />
@@ -1586,58 +1814,205 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                 <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
               </Button>
             </View>
+            <If when={tasks().length > 0}>
+              <Scroll horizontal class="w-full" contentClass="flex-row items-center gap-1 pt-0.5">
+                <Each of={TASK_FILTERS} key={(f) => f}>
+                  {(filter) => {
+                    const active = () => taskFilter() === filter();
+                    const count = () => taskCountForFilter(filter());
+                    const label = () => filter() === "all"
+                      ? t("team.task.filter.all")
+                      : t(taskStatusLabelKey(filter() as TeamTaskStatus));
+                    return (
+                      <Button
+                        testID={`team-task-filter-${filter()}`}
+                        selected={active()}
+                        class={`shrink-0 rounded-full border px-2 py-0.5 ${
+                          active()
+                            ? "border-primary/60 bg-primary/15"
+                            : "border-border/70 bg-background/60 hover:bg-muted"
+                        }`}
+                        onPress={() => taskFilter.set(filter())}
+                      >
+                        <Text class={`text-[10px] ${active() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                          {`${label()} ${count()}`}
+                        </Text>
+                      </Button>
+                    );
+                  }}
+                </Each>
+              </Scroll>
+            </If>
           </View>
 
           <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-2.5">
-            <If when={tasks().length === 0}>
+            <If when={filteredTasks().length === 0}>
               <Text class="py-6 text-center text-xs text-muted-foreground">
-                {t("team.board.empty")}
+                {tasks().length === 0 ? t("team.board.empty") : t("team.board.filter_empty")}
               </Text>
             </If>
-            <Each of={tasks()} key={(task) => task.task_id}>
-              {(task) => (
-                <View
-                  testID={`team-task-${task().task_id}`}
-                  class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
-                >
-                  <View class="flex-row items-start justify-between gap-1.5">
-                    <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
-                      {task().title}
-                    </Text>
-                    <Button
-                      testID={`team-task-delete-${task().task_id}`}
-                      accessibilityLabel={t("team.task.delete")}
-                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                      onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
-                    >
-                      <Icon name="trash" size={11} color={token("muted-foreground")} />
-                    </Button>
-                  </View>
-                  <View class="flex-row flex-wrap items-center gap-1.5">
-                    <Button
-                      testID={`team-task-status-${task().task_id}`}
-                      class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
-                      onPress={() => cycleStatus(task())}
-                    >
-                      <Text class="text-[10px] font-medium">
-                        {t(taskStatusLabelKey(task().status))}
-                      </Text>
-                    </Button>
-                    <If when={Boolean(task().assignee_bot_id)}>
-                      <Text class="text-[10px] text-muted-foreground">
-                        {`@${task().assignee_bot_id}`}
-                      </Text>
+            <Each of={filteredTasks()} key={(task) => task.task_id}>
+              {(task) => {
+                const isEditing = () => editingTaskId() === task().task_id;
+                const canDispatch = () => task().status !== "done" && task().status !== "cancelled";
+                return (
+                  <View
+                    testID={`team-task-${task().task_id}`}
+                    class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
+                  >
+                    <If when={!isEditing()}>
+                      <View class="flex-row items-start justify-between gap-1.5">
+                        <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
+                          {task().title}
+                        </Text>
+                        <View class="shrink-0 flex-row items-center gap-0.5">
+                          <If when={canDispatch()}>
+                            <Button
+                              testID={`team-task-dispatch-${task().task_id}`}
+                              accessibilityLabel={t("team.task.dispatch")}
+                              class="h-5 flex-row items-center gap-0.5 rounded px-1.5 hover:bg-primary/15"
+                              onPress={() => dispatchTask(task())}
+                            >
+                              <Icon name="play" size={10} color={token("primary")} />
+                              <Text class="text-[10px] font-medium text-primary">{t("team.task.dispatch")}</Text>
+                            </Button>
+                          </If>
+                          <Button
+                            testID={`team-task-edit-${task().task_id}`}
+                            accessibilityLabel={t("team.task.edit")}
+                            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => startEditTask(task())}
+                          >
+                            <Icon name="pencil" size={10} color={token("muted-foreground")} />
+                          </Button>
+                          <Button
+                            testID={`team-task-delete-${task().task_id}`}
+                            accessibilityLabel={t("team.task.delete")}
+                            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
+                          >
+                            <Icon name="trash" size={11} color={token("muted-foreground")} />
+                          </Button>
+                        </View>
+                      </View>
+                      <If when={task().description.trim().length > 0}>
+                        <Text class="text-[11px] leading-4 text-muted-foreground">
+                          {task().description}
+                        </Text>
+                      </If>
+                      <View class="flex-row flex-wrap items-center gap-1.5">
+                        <Button
+                          testID={`team-task-status-${task().task_id}`}
+                          class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
+                          onPress={() => cycleStatus(task())}
+                        >
+                          <Text class="text-[10px] font-medium">
+                            {t(taskStatusLabelKey(task().status))}
+                          </Text>
+                        </Button>
+                        <If when={Boolean(task().assignee_bot_id)}>
+                          <Text class="text-[10px] text-muted-foreground">
+                            {`@${task().assignee_bot_id}`}
+                          </Text>
+                        </If>
+                      </View>
+                      <If when={Boolean(task().result_summary)}>
+                        <Text class="text-[11px] text-muted-foreground">
+                          {task().result_summary}
+                        </Text>
+                      </If>
+                    </If>
+
+                    <If when={isEditing()}>
+                      <View class="gap-1.5">
+                        <Input
+                          testID={`team-task-edit-title-${task().task_id}`}
+                          autoFocus
+                          value={editTitle()}
+                          placeholder={t("team.task.placeholder")}
+                          onChange={({ value }) => editTitle.set(value)}
+                          onSubmit={() => saveEditTask(task())}
+                          class="w-full rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
+                        />
+                        <Input
+                          testID={`team-task-edit-desc-${task().task_id}`}
+                          multiline
+                          value={editDescription()}
+                          placeholder={t("team.task.description_placeholder")}
+                          onChange={({ value }) => editDescription.set(value)}
+                          class="min-h-14 w-full rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
+                        />
+                        <View class="flex-row items-center justify-between gap-1.5">
+                          <Button
+                            testID={`team-task-edit-assignee-${task().task_id}`}
+                            class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-border/70 bg-background px-2 py-1 hover:bg-muted"
+                            onPress={cycleEditAssignee}
+                          >
+                            <Icon name="bot" size={11} color={token("muted-foreground")} />
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
+                              {editAssignee() ? `@${editAssignee()}` : t("team.task.unassigned")}
+                            </Text>
+                          </Button>
+                          <Button
+                            testID={`team-task-edit-cancel-${task().task_id}`}
+                            class="rounded-(--radius) border border-border px-2 py-1 hover:bg-muted"
+                            onPress={() => editingTaskId.set(null)}
+                          >
+                            <Text class="text-[11px] text-muted-foreground">{t("common.cancel")}</Text>
+                          </Button>
+                          <Button
+                            testID={`team-task-edit-save-${task().task_id}`}
+                            disabled={editTitle().trim().length === 0}
+                            class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
+                            onPress={() => saveEditTask(task())}
+                          >
+                            <Text class="text-[11px] font-medium text-primary-foreground">{t("settings.bots.save")}</Text>
+                          </Button>
+                        </View>
+                      </View>
                     </If>
                   </View>
-                  <If when={Boolean(task().result_summary)}>
-                    <Text class="text-[11px] text-muted-foreground">
-                      {task().result_summary}
-                    </Text>
-                  </If>
-                </View>
-              )}
+                );
+              }}
             </Each>
           </Scroll>
+        </If>
+
+        <If when={panelTab() === "activity"}>
+          <View testID="team-activity-panel" class="min-h-0 flex-1">
+            <View class="shrink-0 flex-row items-center justify-between border-b border-border/70 px-3 py-2">
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="clock" size={13} color={token("primary")} />
+                <Text class="text-xs font-semibold text-foreground">{t("team.activity.title")}</Text>
+                <Text class="text-[11px] text-muted-foreground">{String(assignments().length)}</Text>
+              </View>
+              <Button
+                testID="team-activity-refresh"
+                accessibilityLabel={t("bot.inspector.memory.refresh")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
+                onPress={() => void store.loadTeamAssignments(props.channelId)}
+              >
+                <Icon name="refresh-cw" size={12} color={token("muted-foreground")} />
+              </Button>
+            </View>
+            <List
+              class="min-h-0 flex-1"
+              contentClass="gap-2 p-2.5"
+              each={assignments()}
+              keyExtractor={(item) => item.assignment_id}
+              estimatedItemSize={76}
+              scrollbar
+              header={
+                <If when={assignments().length === 0}>
+                  <Text class="py-6 text-center text-xs text-muted-foreground">
+                    {t("team.activity.empty")}
+                  </Text>
+                </If>
+              }
+            >
+              {(item) => renderAssignmentRow(item)}
+            </List>
+          </View>
         </If>
 
         <If when={panelTab() === "memory"}>

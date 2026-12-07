@@ -967,8 +967,10 @@ pub(crate) fn shared_memory_section_raw(scope: &str, root: &Path, index: &str) -
     let body = format_index_body(index);
     format!(
         "## Shared team memory (`{scope}`)\n\
-         Shared multi-bot memory is located at `{}/`. Use Read/Write/Edit for durable cross-bot \
-         decisions and shared conventions, indexed in `MEMORY.md`.\n\
+         Shared multi-bot memory is located at `{}/`. Prefer the dedicated `MemoryUpdate` and \
+         `MemorySearch` tools with `scope=\"shared\"` for durable cross-bot decisions, architecture \
+         agreements, and shared conventions (indexed in `MEMORY.md`, with automatic secret \
+         redaction, expiration, and archive rotation).\n\
          {PROVENANCE_CONTRACT_LINE}\n\
          \n\
          Contents of {}:\n\

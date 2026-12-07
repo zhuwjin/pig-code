@@ -1322,6 +1322,7 @@
       "status_running": "协作中…",
       "tab": {
         "board": "任务板",
+        "activity": "协作轨迹",
         "memory": "共享记忆"
       }
     },
@@ -1387,18 +1388,41 @@
     "board": {
       "title": "共享任务板",
       "button": "任务板 ({count})",
-      "empty": "暂无共享任务。在这里添加任务，频道内所有 Bot 都能实时看到并更新状态。"
+      "empty": "暂无共享任务。在这里添加任务，频道内所有 Bot 都能实时看到并更新状态。",
+      "filter_empty": "当前筛选下暂无任务。"
     },
     "task": {
       "placeholder": "添加一条共享任务…",
+      "description_placeholder": "可选：补充任务说明或验收标准…",
       "unassigned": "未指派",
       "add": "添加",
+      "edit": "编辑任务",
+      "dispatch": "派发",
+      "dispatch_prompt": "请处理任务「{title}」[task:{id}]。",
       "delete": "删除任务",
+      "filter": {
+        "all": "全部"
+      },
       "status": {
         "todo": "待办",
         "in_progress": "进行中",
         "blocked": "阻塞",
         "done": "已完成",
+        "cancelled": "已取消"
+      }
+    },
+    "activity": {
+      "title": "协作轨迹",
+      "empty": "暂无 Bot 协作派发记录。",
+      "no_events": "暂无状态流转明细。",
+      "side_effect": "含外部副作用",
+      "status": {
+        "queued": "排队中",
+        "running": "执行中",
+        "waiting": "等待中",
+        "needs_input": "等待审批",
+        "completed": "已完成",
+        "failed": "失败",
         "cancelled": "已取消"
       }
     },

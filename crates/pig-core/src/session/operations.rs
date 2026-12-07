@@ -30,13 +30,15 @@ impl Session {
         let bot_id = self.bot_id().map(str::to_string);
         let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
             .then(|| self.agent.cwd.clone());
-        if bot_id.is_none() && workspace_cwd.is_none() {
+        let shared_scope = self.shared_memory_scope.clone();
+        if bot_id.is_none() && workspace_cwd.is_none() && shared_scope.is_none() {
             return None;
         }
         Some(tool::MemoryToolScope {
             data_dir: self.data_dir.clone(),
             bot_id,
             workspace_cwd,
+            shared_scope,
         })
     }
 
@@ -393,7 +395,7 @@ impl Session {
                 &self.data_dir,
                 self.bot_id(),
                 workspace_cwd,
-                None,
+                self.shared_memory_scope.as_deref(),
             );
         }
         self.permissions_reminded = None;
