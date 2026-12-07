@@ -1227,6 +1227,28 @@ export class DaemonAgent {
     });
   }
 
+  prepareTeamTaskWorktree(params: {
+    task_id: string;
+    repo_path?: string;
+    base_ref?: string;
+    session_id?: string;
+    bot_id?: string;
+  }): Promise<unknown> {
+    return this.rpc<unknown>("team.task.prepare_worktree", params);
+  }
+
+  getTeamTaskWorktreeStatus(taskId: string): Promise<unknown> {
+    return this.rpc<unknown>("team.task.worktree_status", { task_id: taskId });
+  }
+
+  acceptTeamTaskReview(params: {
+    task_id: string;
+    action: "merge_and_cleanup" | "keep_branch" | "done_only";
+    commit_message?: string;
+  }): Promise<unknown> {
+    return this.rpc<unknown>("team.task.review_accept", params);
+  }
+
   inspectTeamMemory(channelId: string): Promise<unknown> {
     return this.rpc<unknown>("team.memory.inspect", { channel_id: channelId });
   }

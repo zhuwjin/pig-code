@@ -6,15 +6,17 @@ import {
   token,
   View,
 } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button, Dialog, Input } from "nsh/base";
 import { formatClock } from "../conversation";
 import { t } from "../i18n";
 import type {
+  TaskReviewAcceptAction,
   TeamChannel,
   TeamTask,
   TeamTaskAttachment,
   TeamTaskComment,
   TeamTaskStatus,
+  WorktreeStatus,
 } from "../protocol";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -63,6 +65,9 @@ function TeamTaskDetailView(props: UiContext & {
   const editingDeps = signal(false);
   const workspacePickerOpen = signal(false);
   const handoffConflictLabel = signal<string | null>(null);
+  const acceptModalOpen = signal(false);
+  const acceptAction = signal<TaskReviewAcceptAction>("merge_and_cleanup");
+  const acceptCommitMessage = signal("");
 
   const channel = (): TeamChannel | null =>
     props.task().channel_id
@@ -82,6 +87,49 @@ function TeamTaskDetailView(props: UiContext & {
     if (!sid) return null;
     return store.sessions().find((s) => s.id === sid) ?? null;
   };
+  const formatSystemComment = (raw: string): string => {
+    const trimmed = raw.trim();
+    const resolveSessionLabel = (sid: string): string =>
+      store.sessions().find((s) => s.id === sid)?.title?.trim() || sid;
+
+    // Handles both legacy `Claimed by session `s1` (session `s1`)` and clean `Claimed by session `s1``.
+    const claimSessionMatch = /^Claimed by session `([^`]+)`(?:\s*\(session `[^`]+`\))?$/.exec(trimmed);
+    if (claimSessionMatch) {
+      return t("team.task.system.claimed_by_session", {
+        session: resolveSessionLabel(claimSessionMatch[1]!),
+      });
+    }
+    const claimBotMatch = /^Claimed by @([^\s`]+)\s*\(session `([^`]+)`\)$/.exec(trimmed);
+    if (claimBotMatch) {
+      const botId = claimBotMatch[1]!;
+      const botName = store.botById(botId)?.name || `@${botId}`;
+      return t("team.task.system.claimed_by_bot", {
+        bot: botName,
+        session: resolveSessionLabel(claimBotMatch[2]!),
+      });
+    }
+    const mergedMatch = /^Accepted & merged branch `([^`]+)` into `([^`]+)`/.exec(trimmed);
+    if (mergedMatch) {
+      return t("team.task.review.merged_notice", {
+        branch: mergedMatch[1]!,
+        target: mergedMatch[2]!,
+      });
+    }
+    const keepBranchMatch = /^Accepted as done\. Clean worktree removed; branch `([^`]+)` retained\.$/.exec(trimmed);
+    if (keepBranchMatch) {
+      return t("team.task.system.accepted_keep_branch", {
+        branch: keepBranchMatch[1]!,
+      });
+    }
+    if (trimmed.startsWith("Accepted as done. Worktree has uncommitted files")) {
+      return t("team.task.review.kept_dirty_notice");
+    }
+    if (trimmed === "Accepted as done.") {
+      return t("team.task.system.accepted_done");
+    }
+    return raw;
+  };
+
   const comments = (): TeamTaskComment[] => store.teamTaskComments()[props.task().task_id] ?? [];
   const parentTask = (): TeamTask | null => {
     const pid = props.task().parent_task_id;
@@ -101,6 +149,13 @@ function TeamTaskDetailView(props: UiContext & {
       (item) => item.task_id !== props.task().task_id && item.task_id !== props.task().parent_task_id,
     );
   const pendingDeps = () => unsatisfiedDepLabelsForTask(props.task(), channelTasks());
+  const dependents = (): TeamTask[] =>
+    channelTasks().filter((item) => (item.depends_on ?? []).includes(props.task().task_id));
+  const worktreeStatus = (): WorktreeStatus | null =>
+    store.taskWorktrees()[props.task().task_id] ?? null;
+  const worktreeBusy = () => store.taskWorktreeBusy() === props.task().task_id;
+  const hasWorktreeMode = () =>
+    props.task().execution_mode === "worktree" || Boolean(props.task().worktree_id) || worktreeStatus() !== null;
 
   effect(() => {
     const id = props.task().task_id;
@@ -109,8 +164,10 @@ function TeamTaskDetailView(props: UiContext & {
     reviewRejectOpen.set(false);
     reviewFeedback.set("");
     handoffConflictLabel.set(null);
+    acceptModalOpen.set(false);
     detailError.set("");
     void store.loadTeamTaskComments(id);
+    void store.loadTaskWorktreeStatus(id);
   });
 
   const updateTask = async (patch: Partial<TeamTask>) => {
@@ -147,9 +204,32 @@ function TeamTaskDetailView(props: UiContext & {
       const res = await store.dispatchTeamTask(props.task(), { forceHandoff });
       if (res.conflict) {
         handoffConflictLabel.set(res.activeLabel || t("team.task.handoff.active_unknown"));
+      } else if (res.error) {
+        detailError.set(res.error);
       }
     } catch (err) {
       detailError.set(errorMessage(err));
+    }
+  };
+
+  const openAcceptModal = () => {
+    const wt = worktreeStatus();
+    const cur = props.task();
+    acceptAction.set(wt && wt.exists ? "merge_and_cleanup" : "done_only");
+    acceptCommitMessage.set(
+      cur.number && cur.number > 0 ? `feat(task-#${cur.number}): ${cur.title}` : `feat: ${cur.title}`,
+    );
+    acceptModalOpen.set(true);
+  };
+
+  const confirmAcceptReview = async () => {
+    const res = await store.acceptTeamTaskReview(
+      props.task(),
+      acceptAction(),
+      acceptAction() === "merge_and_cleanup" ? acceptCommitMessage() : undefined,
+    );
+    if (res) {
+      acceptModalOpen.set(false);
     }
   };
 
@@ -157,19 +237,16 @@ function TeamTaskDetailView(props: UiContext & {
     const feedback = reviewFeedback().trim();
     if (!feedback) return;
     const current = props.task();
-    const ch = channel();
-    const targetBotId = current.assignee_bot_id || ch?.lead_bot_id || ch?.member_bot_ids[0] || null;
-    const prefix = targetBotId ? `@${targetBotId} ` : "";
-    const commentText = `${prefix}${t("team.task.review_prompt", {
-      ref: taskRefLabel(current),
-      title: current.title,
-      feedback,
-    })}`;
     reviewRejectOpen.set(false);
     reviewFeedback.set("");
-    await updateTask({ status: "in_progress" });
+    detailError.set("");
     try {
-      await store.addTeamTaskComment(current.task_id, commentText, [], true);
+      const res = await store.sendBackTeamTask(current, feedback);
+      if (res.conflict) {
+        handoffConflictLabel.set(res.activeLabel || t("team.task.handoff.active_unknown"));
+      } else if (res.error) {
+        detailError.set(res.error);
+      }
     } catch (err) {
       detailError.set(errorMessage(err));
     }
@@ -369,6 +446,129 @@ function TeamTaskDetailView(props: UiContext & {
             </If>
           </View>
 
+          {/* Worktree & Diff Review Panel */}
+          <If when={hasWorktreeMode() || store.taskWorktreeNotice().length > 0 || store.taskWorktreeError().length > 0}>
+            <View testID="task-detail-worktree-card" class="gap-2.5 rounded-xl border border-border/80 bg-card p-4">
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <View class="flex-row items-center gap-2">
+                  <Icon name="git-branch" size={14} color={token("primary")} />
+                  <Text class="text-xs font-semibold text-foreground">
+                    {t("team.task.worktree.card_title")}
+                  </Text>
+                  <If when={worktreeStatus() !== null}>
+                    <Text class="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary">
+                      {worktreeStatus()!.worktree.branch}
+                    </Text>
+                    <Text class="font-mono text-[10px] text-muted-foreground">
+                      {`← ${worktreeStatus()!.worktree.base_branch}`}
+                    </Text>
+                  </If>
+                </View>
+
+                <View class="flex-row items-center gap-1.5">
+                  <If when={worktreeStatus() !== null}>
+                    <Button
+                      testID="task-worktree-refresh"
+                      disabled={worktreeBusy()}
+                      class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-40"
+                      onPress={() => void store.loadTaskWorktreeStatus(props.task().task_id)}
+                    >
+                      <Icon name="refresh-cw" size={10} color={token("muted-foreground")} />
+                      <Text class="text-[11px] text-foreground">{t("team.task.worktree.refresh")}</Text>
+                    </Button>
+                  </If>
+                  <If when={Boolean(props.task().active_session_id) && worktreeStatus() !== null}>
+                    <Button
+                      testID="task-worktree-open-diff"
+                      class="flex-row items-center gap-1 rounded-(--radius) border border-primary/40 bg-primary/10 px-2.5 py-1 hover:bg-primary/20"
+                      onPress={() => store.openTaskDiffReview(props.task())}
+                    >
+                      <Icon name="file-diff" size={11} color={token("primary")} />
+                      <Text class="text-[11px] font-medium text-primary">
+                        {t("team.task.worktree.open_diff")}
+                      </Text>
+                    </Button>
+                  </If>
+                  <If when={worktreeStatus() !== null && worktreeStatus()!.exists}>
+                    <Button
+                      testID="task-worktree-discard"
+                      disabled={worktreeBusy()}
+                      class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-destructive/10 disabled:opacity-40"
+                      onPress={() => void store.discardTaskWorktree(props.task(), true)}
+                    >
+                      <Icon name="trash" size={10} color={token("destructive")} />
+                      <Text class="text-[11px] text-destructive">
+                        {t("team.task.worktree.discard")}
+                      </Text>
+                    </Button>
+                  </If>
+                </View>
+              </View>
+
+              <If when={store.taskWorktreeNotice().length > 0}>
+                <View testID="task-worktree-notice" class="rounded-lg border border-success/35 bg-success/10 px-3 py-1.5">
+                  <Text class="text-xs text-success">{store.taskWorktreeNotice()}</Text>
+                </View>
+              </If>
+
+              <If when={store.taskWorktreeError().length > 0}>
+                <View testID="task-worktree-error" class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5">
+                  <Text class="text-xs text-destructive">{store.taskWorktreeError()}</Text>
+                </View>
+              </If>
+
+              <If when={worktreeStatus() === null && props.task().execution_mode === "worktree"}>
+                <Text class="text-xs text-muted-foreground">
+                  {t("team.task.worktree.pending_hint")}
+                </Text>
+              </If>
+
+              <If when={worktreeStatus() !== null}>
+                <View class="gap-2">
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Text class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+                      {t("team.task.worktree.commits_ahead", { count: worktreeStatus()!.commits_ahead })}
+                    </Text>
+                    <Text class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
+                      {t("team.task.worktree.dirty_files", { count: worktreeStatus()!.dirty_files })}
+                    </Text>
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground">
+                      {worktreeStatus()!.worktree.worktree_path}
+                    </Text>
+                  </View>
+
+                  <If when={worktreeStatus()!.diff_files.length > 0}>
+                    <View class="gap-1 rounded-lg border border-border/60 bg-background/70 p-2">
+                      <Each of={worktreeStatus()!.diff_files.slice(0, 12)} key={(f) => f.path}>
+                        {(file) => (
+                          <View class="flex-row items-center gap-2 py-0.5">
+                            <Text class="w-4 shrink-0 text-center font-mono text-[10px] font-semibold text-primary">
+                              {file().status}
+                            </Text>
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-[11px] text-foreground">
+                              {file().path}
+                            </Text>
+                            <Text class="shrink-0 font-mono text-[10px] text-success">
+                              {`+${file().additions}`}
+                            </Text>
+                            <Text class="shrink-0 font-mono text-[10px] text-destructive">
+                              {`-${file().deletions}`}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                      <If when={worktreeStatus()!.diff_files.length > 12}>
+                        <Text class="pt-1 text-[10px] text-muted-foreground">
+                          {t("team.task.worktree.more_files", { count: worktreeStatus()!.diff_files.length - 12 })}
+                        </Text>
+                      </If>
+                    </View>
+                  </If>
+                </View>
+              </If>
+            </View>
+          </If>
+
           {/* Subtasks Section (if any) */}
           <If when={subtasks().length > 0}>
             <View class="gap-2">
@@ -432,7 +632,7 @@ function TeamTaskDetailView(props: UiContext & {
                     >
                       <Icon name="arrow-right-left" size={11} color={token("primary")} />
                       <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-                        {comment().content}
+                        {formatSystemComment(comment().content)}
                       </Text>
                       <Text class="shrink-0 font-mono text-[10px] text-muted-foreground">
                         {formatClock(comment().created_at_ms)}
@@ -562,15 +762,17 @@ function TeamTaskDetailView(props: UiContext & {
               <View class="flex-row items-center gap-1.5">
                 <Button
                   testID="task-detail-approve"
-                  class="flex-1 flex-row items-center justify-center gap-1 rounded-(--radius) border border-success/40 bg-success/10 px-2 py-1.5 hover:bg-success/20"
-                  onPress={() => void updateTask({ status: "done" })}
+                  disabled={worktreeBusy()}
+                  class="flex-1 flex-row items-center justify-center gap-1 rounded-(--radius) border border-success/40 bg-success/10 px-2 py-1.5 hover:bg-success/20 disabled:opacity-40"
+                  onPress={openAcceptModal}
                 >
                   <Icon name="check" size={11} color={token("success")} />
                   <Text class="text-xs font-medium text-success">{t("team.task.approve")}</Text>
                 </Button>
                 <Button
                   testID="task-detail-reject"
-                  class="flex-1 flex-row items-center justify-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1.5 hover:bg-muted"
+                  disabled={worktreeBusy()}
+                  class="flex-1 flex-row items-center justify-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1.5 hover:bg-muted disabled:opacity-40"
                   onPress={() => reviewRejectOpen.update((v) => !v)}
                 >
                   <Icon name="reply" size={11} color={token("muted-foreground")} />
@@ -582,16 +784,16 @@ function TeamTaskDetailView(props: UiContext & {
                   <Input
                     testID="task-detail-review-input"
                     autoFocus
+                    multiline
                     value={reviewFeedback()}
                     placeholder={t("team.task.review_placeholder")}
                     onChange={({ value }) => reviewFeedback.set(value)}
-                    onSubmit={() => void submitReviewFeedback()}
-                    class="w-full rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
+                    class="min-h-16 w-full rounded-(--radius) border border-border bg-background px-2 py-1.5 text-xs text-foreground"
                   />
                   <Button
                     testID="task-detail-review-send"
                     disabled={reviewFeedback().trim().length === 0}
-                    class="w-full items-center rounded-(--radius) bg-primary py-1 hover:opacity-90 disabled:opacity-40"
+                    class="w-full items-center rounded-(--radius) bg-primary py-1.5 hover:opacity-90 disabled:opacity-40"
                     onPress={() => void submitReviewFeedback()}
                   >
                     <Text class="text-xs font-medium text-primary-foreground">{t("team.task.review_send")}</Text>
@@ -604,17 +806,27 @@ function TeamTaskDetailView(props: UiContext & {
           {/* Assignee */}
           <View class="gap-1.5">
             <Text class="text-[11px] font-medium text-muted-foreground">{t("team.task.dialog.assignee_label")}</Text>
-            <View class="flex-row flex-wrap gap-1">
+            <View class="flex-row flex-wrap gap-1.5">
               <Button
                 selected={!props.task().assignee_bot_id}
-                class={`rounded-full border px-2 py-0.5 ${
+                class={`flex-row items-center gap-1.5 rounded-full border px-2 py-0.5 ${
                   !props.task().assignee_bot_id
                     ? "border-primary bg-primary/15"
                     : "border-border/70 bg-background hover:bg-muted"
                 }`}
                 onPress={() => void updateTask({ assignee_bot_id: null })}
               >
-                <Text class="text-[11px] text-foreground">
+                <View
+                  class="items-center justify-center rounded-full bg-muted"
+                  style={{ width: 18, height: 18 }}
+                >
+                  <Icon
+                    name={channel() ? "user" : "terminal"}
+                    size={10}
+                    color={token(!props.task().assignee_bot_id ? "primary" : "muted-foreground")}
+                  />
+                </View>
+                <Text class={`text-[11px] ${!props.task().assignee_bot_id ? "font-medium text-foreground" : "text-foreground"}`}>
                   {channel() ? t("team.task.unassigned") : t("team.task.assignee_project_default")}
                 </Text>
               </Button>
@@ -624,7 +836,7 @@ function TeamTaskDetailView(props: UiContext & {
                   return (
                     <Button
                       selected={active()}
-                      class={`flex-row items-center gap-1 rounded-full border px-2 py-0.5 ${
+                      class={`flex-row items-center gap-1.5 rounded-full border px-2 py-0.5 ${
                         active()
                           ? "border-primary bg-primary/15"
                           : "border-border/70 bg-background hover:bg-muted"
@@ -632,7 +844,9 @@ function TeamTaskDetailView(props: UiContext & {
                       onPress={() => void updateTask({ assignee_bot_id: member().bot_id })}
                     >
                       <BotAvatar bot={member()} size="xs" />
-                      <Text class="text-[11px] text-foreground">{member().name}</Text>
+                      <Text class={`text-[11px] ${active() ? "font-medium text-foreground" : "text-foreground"}`}>
+                        {member().name}
+                      </Text>
                     </Button>
                   );
                 }}
@@ -669,6 +883,29 @@ function TeamTaskDetailView(props: UiContext & {
             </If>
             <If when={!props.task().workspace_cwd}>
               <Text class="text-xs text-muted-foreground">{t("team.task.workspace_default")}</Text>
+            </If>
+          </View>
+
+          {/* Execution Mode */}
+          <View class="gap-1.5">
+            <Text class="text-[11px] font-medium text-muted-foreground">
+              {t("team.task.execution_mode.label")}
+            </Text>
+            <Segmented
+              testID="task-detail-execution-mode"
+              class="w-full"
+              tabClass="flex-1"
+              value={props.task().execution_mode ?? "local"}
+              onChange={(next) => void updateTask({ execution_mode: next })}
+              options={[
+                { value: "local", label: t("team.task.execution_mode.local") },
+                { value: "worktree", label: t("team.task.execution_mode.worktree") },
+              ]}
+            />
+            <If when={Boolean(props.task().base_branch)}>
+              <Text class="font-mono text-[10px] text-muted-foreground">
+                {`${t("team.task.execution_mode.base_branch_label")}: ${props.task().base_branch}`}
+              </Text>
             </If>
           </View>
 
@@ -838,6 +1075,152 @@ function TeamTaskDetailView(props: UiContext & {
           }}
           onClose={() => workspacePickerOpen.set(false)}
         />
+      </If>
+
+      {/* Review Acceptance Dialog (Merge vs Keep Branch + Dependent Unlock Preview) */}
+      <If when={acceptModalOpen()}>
+        <Dialog
+          open
+          animation="fade"
+          backdropClass="bg-popover/85"
+          onOpenChange={({ open }) => {
+            if (!open && !worktreeBusy()) acceptModalOpen.set(false);
+          }}
+          testID="task-review-accept-dialog"
+          class="mx-auto mt-[80px] w-[520px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        >
+          <View class="gap-4">
+            <View class="flex-row items-center justify-between gap-2">
+              <View class="flex-row items-center gap-2">
+                <Icon name="circle-check" size={16} color={token("success")} />
+                <Text class="text-sm font-semibold text-foreground">
+                  {t("team.task.review.accept_title")}
+                </Text>
+              </View>
+              <Button
+                accessibilityLabel={t("common.close")}
+                disabled={worktreeBusy()}
+                class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+                onPress={() => acceptModalOpen.set(false)}
+              >
+                <Icon name="x" size={14} color={token("muted-foreground")} />
+              </Button>
+            </View>
+
+            <View class="flex-row items-center gap-2">
+              <View class={`rounded-full border px-2 py-0.5 ${taskStatusClass("in_review")}`}>
+                <Text class="text-[11px] font-medium">{t("team.task.status.in_review")}</Text>
+              </View>
+              <Text class="text-xs text-muted-foreground">→</Text>
+              <View class={`rounded-full border px-2 py-0.5 ${taskStatusClass("done")}`}>
+                <Text class="text-[11px] font-medium">{t("team.task.status.done")}</Text>
+              </View>
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                {`${taskRefLabel(props.task())} ${props.task().title}`}
+              </Text>
+            </View>
+
+            <If when={worktreeStatus() !== null && worktreeStatus()!.exists}>
+              <View class="gap-2">
+                <Text class="text-xs font-medium text-foreground">
+                  {t("team.task.review.worktree_finish_label", {
+                    branch: worktreeStatus()!.worktree.branch,
+                  })}
+                </Text>
+                <Button
+                  testID="task-review-option-merge"
+                  selected={acceptAction() === "merge_and_cleanup"}
+                  class={`items-start gap-1 rounded-lg border p-3 ${
+                    acceptAction() === "merge_and_cleanup"
+                      ? "border-primary bg-primary/10"
+                      : "border-border bg-background hover:bg-muted/50"
+                  }`}
+                  onPress={() => acceptAction.set("merge_and_cleanup")}
+                >
+                  <Text class="text-xs font-semibold text-foreground">
+                    {t("team.task.review.action_merge_title")}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("team.task.review.action_merge_desc", {
+                      branch: worktreeStatus()!.worktree.branch,
+                      target: worktreeStatus()!.worktree.base_branch,
+                    })}
+                  </Text>
+                </Button>
+                <If when={acceptAction() === "merge_and_cleanup"}>
+                  <Input
+                    testID="task-review-commit-message"
+                    value={acceptCommitMessage()}
+                    placeholder={t("team.task.review.commit_msg_placeholder")}
+                    onChange={({ value }) => acceptCommitMessage.set(value)}
+                    class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                  />
+                </If>
+                <Button
+                  testID="task-review-option-keep-branch"
+                  selected={acceptAction() === "keep_branch"}
+                  class={`items-start gap-1 rounded-lg border p-3 ${
+                    acceptAction() === "keep_branch"
+                      ? "border-primary bg-primary/10"
+                      : "border-border bg-background hover:bg-muted/50"
+                  }`}
+                  onPress={() => acceptAction.set("keep_branch")}
+                >
+                  <Text class="text-xs font-semibold text-foreground">
+                    {t("team.task.review.action_keep_branch_title")}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("team.task.review.action_keep_branch_desc", {
+                      branch: worktreeStatus()!.worktree.branch,
+                    })}
+                  </Text>
+                </Button>
+              </View>
+            </If>
+
+            <If when={dependents().length > 0}>
+              <View class="gap-1.5 rounded-lg border border-border/70 bg-muted/35 p-3">
+                <Text class="text-[11px] font-medium text-muted-foreground">
+                  {t("team.task.review.dependents_waiting", { count: dependents().length })}
+                </Text>
+                <Each of={dependents()} key={(d) => d.task_id}>
+                  {(dep) => (
+                    <Text style={{ numberOfLines: 1 }} class="text-xs text-foreground">
+                      {`${taskRefLabel(dep())} ${dep().title}`}
+                    </Text>
+                  )}
+                </Each>
+              </View>
+            </If>
+
+            <If when={store.taskWorktreeError().length > 0}>
+              <View class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
+                <Text class="text-xs text-destructive">{store.taskWorktreeError()}</Text>
+              </View>
+            </If>
+
+            <View class="flex-row items-center justify-end gap-2 border-t border-border/70 pt-3">
+              <Button
+                disabled={worktreeBusy()}
+                class="rounded-(--radius) border border-border bg-background px-3 py-1.5 hover:bg-muted disabled:opacity-40"
+                onPress={() => acceptModalOpen.set(false)}
+              >
+                <Text class="text-xs text-muted-foreground">{t("common.cancel")}</Text>
+              </Button>
+              <Button
+                testID="task-review-confirm-accept"
+                disabled={worktreeBusy()}
+                class="flex-row items-center gap-1.5 rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
+                onPress={() => void confirmAcceptReview()}
+              >
+                <Icon name="check" size={12} color={token("primary-foreground")} />
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {t("team.task.review.confirm_accept")}
+                </Text>
+              </Button>
+            </View>
+          </View>
+        </Dialog>
       </If>
     </View>
   );
@@ -1015,6 +1398,9 @@ export function TeamTasksWorkspace(props: UiContext) {
               <If when={store.isTaskRunning(task())}>
                 <Icon name="loader-circle" size={10} class="animate-spin" color={token("primary")} />
               </If>
+              <If when={task().execution_mode === "worktree" || Boolean(task().worktree_id)}>
+                <Icon name="git-branch" size={10} color={token("primary")} />
+              </If>
             </View>
             <If when={parent() !== null}>
               <Text class="rounded bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -1082,7 +1468,13 @@ export function TeamTasksWorkspace(props: UiContext) {
             <Button
               testID={`tasks-board-approve-${task().task_id}`}
               class="flex-1 flex-row items-center justify-center gap-1 rounded-(--radius) border border-success/40 bg-success/10 py-1 hover:bg-success/20"
-              onPress={() => void store.upsertTeamTask({ ...task(), status: "done", updated_at_ms: Date.now() })}
+              onPress={() => {
+                if (task().worktree_id || task().execution_mode === "worktree") {
+                  store.openTaskDetail(task().task_id);
+                } else {
+                  void store.acceptTeamTaskReview(task(), "done_only");
+                }
+              }}
             >
               <Icon name="check" size={10} color={token("success")} />
               <Text class="text-[10px] font-medium text-success">{t("team.task.approve")}</Text>
@@ -1369,6 +1761,9 @@ export function TeamTasksWorkspace(props: UiContext) {
                             <Text class="shrink-0 font-mono text-xs font-semibold text-primary">
                               {taskRefLabel(task())}
                             </Text>
+                            <If when={task().execution_mode === "worktree" || Boolean(task().worktree_id)}>
+                              <Icon name="git-branch" size={11} color={token("primary")} />
+                            </If>
                             <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs font-medium text-foreground">
                               {task().title}
                             </Text>

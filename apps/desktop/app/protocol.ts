@@ -891,6 +891,8 @@ export interface TeamMessage {
 
 export type TeamTaskStatus = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 
+export type TeamTaskExecutionMode = "local" | "worktree";
+
 export type TeamTaskAttachmentKind = "image" | "video" | "file";
 
 export interface TeamTaskAttachment {
@@ -928,6 +930,8 @@ export interface TeamTask {
   depends_on?: string[];
   parent_task_id?: string | null;
   thread_id?: string | null;
+  execution_mode?: TeamTaskExecutionMode;
+  base_branch?: string | null;
   worktree_id?: string | null;
   workspace_cwd?: string | null;
   active_session_id?: string | null;
@@ -936,6 +940,24 @@ export interface TeamTask {
   comment_count?: number;
   created_at_ms: number;
   updated_at_ms: number;
+}
+
+export interface TaskWorktreePrepareResult {
+  task: TeamTask;
+  status: WorktreeStatus;
+  cwd: string;
+  derived_base?: string | null;
+  reused: boolean;
+}
+
+export type TaskReviewAcceptAction = "merge_and_cleanup" | "keep_branch" | "done_only";
+
+export interface TaskReviewAcceptResult {
+  task: TeamTask;
+  merge_result?: WorktreeMergeResult | null;
+  worktree_removed: boolean;
+  branch_retained: boolean;
+  kept_dirty_worktree: boolean;
 }
 
 export interface TeamSendOutcome {

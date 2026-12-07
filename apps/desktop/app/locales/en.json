@@ -1513,9 +1513,53 @@
         "to_channel": "Dispatched to channel \"{channel}\" ({target})",
         "to_bot": "Handed off to Bot \"{bot}\" (workspace: {workspace})",
         "to_project": "Handed off to Project session (workspace: {workspace})",
+        "to_channel_worktree": "Dispatched to channel \"{channel}\" ({target}) in isolated worktree branch `{branch}`",
+        "worktree": "Dispatched to {target} in isolated worktree branch `{branch}`",
         "conflict": "Currently running in \"{active}\". Stop it before handing off to avoid concurrent file edits.",
         "force": "Stop previous & hand off",
         "active_unknown": "another session"
+      },
+      "execution_mode": {
+        "label": "Execution mode",
+        "local": "Local directory",
+        "worktree": "Isolated Worktree",
+        "local_hint": "Edits files directly in the workspace checkout (zero extra setup).",
+        "worktree_hint": "Runs in a dedicated Git worktree branch (pig/task-#N) so parallel tasks never collide.",
+        "base_branch_label": "Base branch",
+        "base_branch_placeholder": "Auto (prerequisite branch or current HEAD)"
+      },
+      "worktree": {
+        "card_title": "Isolated Git Worktree",
+        "refresh": "Refresh",
+        "open_diff": "Inspect Diff & Session",
+        "discard": "Discard",
+        "pending_hint": "A dedicated Git worktree branch (pig/task-#N) will be prepared automatically when you dispatch this task.",
+        "commits_ahead": "{count} commits ahead",
+        "dirty_files": "{count} uncommitted",
+        "more_files": "+{count} more changed files",
+        "discarded_notice": "Worktree discarded.",
+        "discarded_comment": "Discarded the task's managed Git worktree."
+      },
+      "review": {
+        "accept_title": "Accept & Complete Task",
+        "worktree_finish_label": "How should branch `{branch}` be finalized?",
+        "action_merge_title": "Merge into base branch & clean up worktree",
+        "action_merge_desc": "Auto-commits pending worktree edits, merges `{branch}` into `{target}`, and removes the temporary worktree cleanly. Conflicts abort safely.",
+        "commit_msg_placeholder": "Optional commit message for uncommitted worktree changes...",
+        "action_keep_branch_title": "Mark done & keep Git branch (PR workflow)",
+        "action_keep_branch_desc": "Removes the worktree directory only if clean and retains `{branch}` for manual review or Pull Request.",
+        "dependents_waiting": "{count} downstream task(s) waiting on this task:",
+        "confirm_accept": "Confirm & complete",
+        "send_back_prompt": "Review feedback for task {ref} ({title}) — please address these changes in the current workspace/worktree and move back to in_review when ready:",
+        "merged_notice": "Merged `{branch}` into `{target}` and cleaned up worktree.",
+        "kept_branch_notice": "Marked done. Git branch retained.",
+        "kept_dirty_notice": "Marked done. Worktree had uncommitted edits so both directory and branch were kept."
+      },
+      "system": {
+        "claimed_by_session": "Claimed by session \"{session}\"",
+        "claimed_by_bot": "Claimed by {bot} in session \"{session}\"",
+        "accepted_keep_branch": "Accepted as done. Clean worktree removed; branch `{branch}` retained.",
+        "accepted_done": "Accepted as done."
       },
       "filter": {
         "all": "All"

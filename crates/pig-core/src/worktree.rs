@@ -441,6 +441,219 @@ pub fn merge_worktree(
     })
 }
 
+/// Return `true` when `path` is inside a Git working tree.
+pub fn is_git_repo(path: &Path) -> bool {
+    resolve_repo_root(path).is_ok()
+}
+
+/// Result of preparing or reusing a deterministic task-scoped Git worktree.
+#[derive(Clone, Debug)]
+pub struct PreparedTaskWorktree {
+    pub worktree: ManagedWorktree,
+    /// Effective working directory inside the worktree (preserving monorepo subdirectory if `repo_path` was a subdir).
+    pub cwd: PathBuf,
+    /// `true` when an existing worktree directory for this task was reused.
+    pub reused: bool,
+}
+
+fn resolve_worktree_subdir(repo_root: &Path, requested_path: &Path) -> PathBuf {
+    let normalized_req = pig_utils::paths::normalize_workspace_path(requested_path);
+    if let Ok(rel) = normalized_req.strip_prefix(repo_root) {
+        if !rel.as_os_str().is_empty() {
+            return rel.to_path_buf();
+        }
+    }
+    if let Ok(prefix) = run_git_read(requested_path, &["rev-parse", "--show-prefix"]) {
+        let trimmed = prefix.trim().trim_matches('/');
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    PathBuf::new()
+}
+
+fn task_worktree_slug(task_number: u32, task_id: &str) -> String {
+    if task_number > 0 {
+        format!("task-{task_number}")
+    } else {
+        let short = sanitize_slug(task_id, "task");
+        let clipped: String = short.chars().take(16).collect();
+        format!("task-{}", if clipped.is_empty() { "item" } else { &clipped })
+    }
+}
+
+/// Prepare (or reuse) a deterministic Git worktree for a specific task (`pig/task-<number>`).
+///
+/// - If `existing_worktree` still exists on disk inside the same repository, reuses it so reruns and
+///   review send-backs continue in the exact same directory and branch.
+/// - If the branch `pig/task-<number>` already exists (e.g. retained after a previous clean cleanup),
+///   attaches the worktree to that existing branch instead of failing or overwriting commits.
+/// - Preserves any monorepo subdirectory offset when computing the returned `cwd`.
+pub fn prepare_task_worktree(
+    data_dir: &Path,
+    repo_path: &Path,
+    task_number: u32,
+    task_id: &str,
+    existing_worktree: Option<&ManagedWorktree>,
+    base_ref: Option<&str>,
+    session_id: Option<&str>,
+    bot_id: Option<&str>,
+) -> Result<PreparedTaskWorktree, String> {
+    let repo_root = resolve_repo_root(repo_path)?;
+    let subdir = resolve_worktree_subdir(&repo_root, repo_path);
+
+    if let Some(existing) = existing_worktree {
+        if existing.worktree_path.is_dir() && existing.repo_root == repo_root {
+            let mut updated = existing.clone();
+            if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                updated.session_id = Some(sid.to_string());
+            }
+            if let Some(bid) = bot_id.map(str::trim).filter(|s| !s.is_empty()) {
+                updated.bot_id = Some(bid.to_string());
+            }
+            let candidate_cwd = if subdir.as_os_str().is_empty() {
+                updated.worktree_path.clone()
+            } else {
+                let joined = updated.worktree_path.join(&subdir);
+                if joined.is_dir() {
+                    joined
+                } else {
+                    updated.worktree_path.clone()
+                }
+            };
+            return Ok(PreparedTaskWorktree {
+                worktree: updated,
+                cwd: pig_utils::paths::normalize_workspace_path(&candidate_cwd),
+                reused: true,
+            });
+        }
+    }
+
+    let repo_name = repo_root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "repo".to_string());
+    let repo_slug = sanitize_slug(&repo_name, "repo");
+    let slug = task_worktree_slug(task_number, task_id);
+    let branch = format!("pig/{slug}");
+
+    let base_ref_trimmed = base_ref.map(str::trim).filter(|s| !s.is_empty());
+    let base_branch = if let Some(explicit) = base_ref_trimmed {
+        explicit.to_string()
+    } else {
+        run_git_read(&repo_root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "HEAD".to_string())
+    };
+    let rev_spec = format!("{}^{{commit}}", base_ref_trimmed.unwrap_or("HEAD"));
+    let base_sha = run_git_read(
+        &repo_root,
+        &["rev-parse", "--verify", "--end-of-options", &rev_spec],
+    )
+    .map_err(|error| {
+        format!(
+            "Cannot prepare task worktree for {}: base ref `{}` is not a resolvable commit ({error})",
+            repo_root.display(),
+            base_branch
+        )
+    })?
+    .trim()
+    .to_string();
+
+    let parent_dir = data_dir.join("worktrees").join(&repo_slug);
+    std::fs::create_dir_all(&parent_dir).map_err(|error| {
+        format!(
+            "Failed to create worktrees directory {}: {error}",
+            parent_dir.display()
+        )
+    })?;
+    let raw_worktree_path = parent_dir.join(&slug);
+    let worktree_str = raw_worktree_path.to_string_lossy().to_string();
+    let now_ms = crate::bots::now_ms();
+    let reused;
+
+    if raw_worktree_path.is_dir() {
+        reused = true;
+    } else if branch_exists(&repo_root, &branch) {
+        reused = false;
+        if let Err(error) = run_git_write(&repo_root, &["worktree", "add", &worktree_str, &branch]) {
+            let _ = std::fs::remove_dir_all(&raw_worktree_path);
+            return Err(format!(
+                "Failed to attach existing branch `{branch}` to task worktree: {error}"
+            ));
+        }
+    } else {
+        reused = false;
+        if let Err(error) = run_git_write(
+            &repo_root,
+            &["worktree", "add", "-b", &branch, &worktree_str, &base_sha],
+        ) {
+            let _ = std::fs::remove_dir_all(&raw_worktree_path);
+            return Err(format!("Failed to create task Git worktree: {error}"));
+        }
+    }
+
+    let worktree_path = pig_utils::paths::normalize_workspace_path(&raw_worktree_path);
+    let effective_cwd = if subdir.as_os_str().is_empty() {
+        worktree_path.clone()
+    } else {
+        let joined = worktree_path.join(&subdir);
+        if joined.is_dir() {
+            pig_utils::paths::normalize_workspace_path(&joined)
+        } else {
+            worktree_path.clone()
+        }
+    };
+    let id = existing_worktree
+        .map(|wt| wt.id.clone())
+        .unwrap_or_else(|| format!("wt-{repo_slug}-{slug}"));
+
+    let wt = ManagedWorktree {
+        id,
+        repo_root,
+        repo_name,
+        worktree_path,
+        branch,
+        base_branch,
+        base_sha,
+        created_at_ms: existing_worktree.map(|w| w.created_at_ms).unwrap_or(now_ms),
+        session_id: session_id.map(str::to_string),
+        bot_id: bot_id.map(str::to_string),
+    };
+    Ok(PreparedTaskWorktree {
+        worktree: wt,
+        cwd: effective_cwd,
+        reused,
+    })
+}
+
+/// Remove a managed worktree directory ONLY when it has no uncommitted changes,
+/// while always retaining its Git branch (so commits stay available for PRs or reopening).
+/// Returns `Ok(true)` if the worktree directory was removed (or already absent),
+/// or `Ok(false)` if uncommitted changes were detected and the directory was preserved.
+pub fn cleanup_clean_worktree(wt: &ManagedWorktree) -> Result<bool, String> {
+    if !wt.worktree_path.is_dir() {
+        if wt.repo_root.is_dir() {
+            let _ = run_git_write(&wt.repo_root, &["worktree", "prune"]);
+        }
+        return Ok(true);
+    }
+    let porcelain = run_git_read(&wt.worktree_path, &["status", "--porcelain"]).unwrap_or_default();
+    if !porcelain.trim().is_empty() {
+        return Ok(false);
+    }
+    let wt_str = wt.worktree_path.to_string_lossy().to_string();
+    if wt.repo_root.is_dir() {
+        run_git_write(&wt.repo_root, &["worktree", "remove", &wt_str])?;
+        let _ = run_git_write(&wt.repo_root, &["worktree", "prune"]);
+    }
+    Ok(true)
+}
+
 /// Remove a managed worktree from disk and prune Git metadata, optionally
 /// force-deleting its branch as well.
 pub fn discard_worktree(wt: &ManagedWorktree, delete_branch: bool) -> Result<(), String> {
@@ -545,6 +758,100 @@ mod tests {
 
         discard_worktree(&wt, true).expect("discard worktree");
         assert!(!wt.worktree_path.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_task_worktree_preserves_subdir_reuses_and_reattaches_retained_branch() {
+        let (root, repo, data) = init_temp_repo("task-wt");
+        let sub = repo.join("apps").join("web");
+        std::fs::create_dir_all(&sub).expect("create subdir");
+        std::fs::write(sub.join("index.ts"), "export const x = 1;\n").expect("write subdir file");
+        run_git_write(&repo, &["add", "."]).expect("git add");
+        run_git_write(&repo, &["commit", "-m", "add subdir"]).expect("git commit");
+
+        let prepared = prepare_task_worktree(
+            &data,
+            &sub,
+            7,
+            "task-7",
+            None,
+            None,
+            Some("sess-1"),
+            Some("pig-coder"),
+        )
+        .expect("prepare task #7");
+        assert!(!prepared.reused);
+        assert_eq!(prepared.worktree.branch, "pig/task-7");
+        assert!(prepared.cwd.ends_with(Path::new("apps").join("web")));
+        assert!(prepared.cwd.is_dir());
+
+        // Calling prepare again reuses the exact same worktree directory.
+        let reused = prepare_task_worktree(
+            &data,
+            &sub,
+            7,
+            "task-7",
+            Some(&prepared.worktree),
+            None,
+            Some("sess-2"),
+            None,
+        )
+        .expect("reuse task #7");
+        assert!(reused.reused);
+        assert_eq!(reused.worktree.worktree_path, prepared.worktree.worktree_path);
+        assert_eq!(reused.worktree.session_id.as_deref(), Some("sess-2"));
+
+        // Dirty worktree is preserved by cleanup_clean_worktree.
+        std::fs::write(prepared.cwd.join("draft.ts"), "draft\n").expect("write dirty file");
+        assert!(
+            !cleanup_clean_worktree(&reused.worktree).expect("dirty check"),
+            "dirty worktree must not be removed"
+        );
+        assert!(reused.worktree.worktree_path.is_dir());
+
+        // Once committed, cleanup_clean_worktree removes the directory but retains the branch.
+        run_git_write(&reused.worktree.worktree_path, &["add", "."]).expect("stage");
+        run_git_write(&reused.worktree.worktree_path, &["commit", "-m", "task 7 work"]).expect("commit");
+        assert!(
+            cleanup_clean_worktree(&reused.worktree).expect("clean cleanup"),
+            "clean worktree should be removed"
+        );
+        assert!(!reused.worktree.worktree_path.exists());
+        assert!(branch_exists(&reused.worktree.repo_root, "pig/task-7"));
+
+        // Re-preparing task #7 re-attaches the retained branch with its previous commit intact.
+        let reopened = prepare_task_worktree(
+            &data,
+            &sub,
+            7,
+            "task-7",
+            None,
+            None,
+            Some("sess-3"),
+            None,
+        )
+        .expect("reattach task #7");
+        assert!(!reopened.reused);
+        assert!(reopened.cwd.join("draft.ts").is_file());
+
+        // Downstream task #8 branching from task #7's unmerged branch sees #7's commit.
+        let downstream = prepare_task_worktree(
+            &data,
+            &repo,
+            8,
+            "task-8",
+            None,
+            Some(&reopened.worktree.branch),
+            None,
+            None,
+        )
+        .expect("prepare downstream #8");
+        assert_eq!(downstream.worktree.base_branch, "pig/task-7");
+        assert!(downstream.worktree.worktree_path.join("apps/web/draft.ts").is_file());
+
+        discard_worktree(&downstream.worktree, true).expect("discard #8");
+        discard_worktree(&reopened.worktree, true).expect("discard #7");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

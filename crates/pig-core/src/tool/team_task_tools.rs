@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pig_protocol::{TeamSenderKind, TeamTask, TeamTaskComment, TeamTaskStatus};
+use pig_protocol::{
+    TeamSenderKind, TeamTask, TeamTaskComment, TeamTaskExecutionMode, TeamTaskStatus,
+};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolEffect};
@@ -65,6 +67,16 @@ fn parse_status(raw: &str) -> Result<TeamTaskStatus, String> {
         "cancelled" | "canceled" => Ok(TeamTaskStatus::Cancelled),
         other => Err(format!(
             "invalid task status `{other}` — expected `todo`, `in_progress`, `in_review`, `blocked`, `done`, or `cancelled`"
+        )),
+    }
+}
+
+fn parse_execution_mode(raw: &str) -> Result<TeamTaskExecutionMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "local" => Ok(TeamTaskExecutionMode::Local),
+        "worktree" => Ok(TeamTaskExecutionMode::Worktree),
+        other => Err(format!(
+            "invalid execution_mode `{other}` — expected `local` or `worktree`"
         )),
     }
 }
@@ -187,6 +199,8 @@ fn serialize_task_summary(task: &TeamTask, all: &[TeamTask]) -> Value {
         "ready": task.status == TeamTaskStatus::Todo && unsatisfied.is_empty(),
         "parent_task_id": task.parent_task_id,
         "thread_id": task.thread_id,
+        "execution_mode": task.execution_mode,
+        "base_branch": task.base_branch,
         "worktree_id": task.worktree_id,
         "comment_count": task.comment_count,
     })
@@ -324,6 +338,15 @@ impl Tool for TeamTaskCreateTool {
                         "parent_task_id": {
                             "type": "string",
                             "description": "Optional parent task (`#1` or `task_id`) when breaking a large feature into subtasks."
+                        },
+                        "execution_mode": {
+                            "type": "string",
+                            "enum": ["local", "worktree"],
+                            "description": "Whether this task runs directly in the workspace (`local`, default) or in an isolated Git worktree (`worktree`)."
+                        },
+                        "base_branch": {
+                            "type": "string",
+                            "description": "Optional base git branch/ref when `execution_mode` is `worktree` (defaults to unmerged prerequisite branch or HEAD)."
                         }
                     },
                     "required": ["title"],
@@ -343,6 +366,11 @@ impl Tool for TeamTaskCreateTool {
                 .ok_or_else(|| "missing required parameter `title`".to_string())?;
             let description = opt_str(&args, "description").unwrap_or_default();
             let assignee_bot_id = opt_str(&args, "assignee_bot_id");
+            let execution_mode = match opt_str(&args, "execution_mode").as_deref() {
+                Some(raw) => parse_execution_mode(raw)?,
+                None => TeamTaskExecutionMode::Local,
+            };
+            let base_branch = opt_str(&args, "base_branch");
             let claim = args.get("claim").and_then(Value::as_bool).unwrap_or(false);
             let status = match opt_str(&args, "status").as_deref() {
                 Some(raw) => parse_status(raw)?,
@@ -386,6 +414,8 @@ impl Tool for TeamTaskCreateTool {
                 depends_on,
                 parent_task_id,
                 thread_id: None,
+                execution_mode,
+                base_branch,
                 worktree_id: None,
                 workspace_cwd: if target_channel_id.is_empty() {
                     self.0.workspace_cwd.clone()
@@ -473,6 +503,15 @@ impl Tool for TeamTaskUpdateTool {
                             "type": "array",
                             "items": { "type": "string" },
                             "description": "Optional replacement list of prerequisite tasks (`#N` or `task_id`)."
+                        },
+                        "execution_mode": {
+                            "type": "string",
+                            "enum": ["local", "worktree"],
+                            "description": "Optional execution mode (`local` or `worktree`)."
+                        },
+                        "base_branch": {
+                            "type": "string",
+                            "description": "Optional base git branch/ref for worktree mode, or empty string to clear."
                         }
                     },
                     "required": ["task"],
@@ -551,17 +590,22 @@ impl Tool for TeamTaskUpdateTool {
             if let Some(arr) = args.get("depends_on").and_then(Value::as_array) {
                 task.depends_on = resolve_dep_refs(&store, &task_channel_id, arr)?;
             }
+            if let Some(raw_mode) = opt_str(&args, "execution_mode") {
+                task.execution_mode = parse_execution_mode(&raw_mode)?;
+            }
+            if let Some(raw_base) = args.get("base_branch").and_then(Value::as_str) {
+                let clean = raw_base.trim().to_string();
+                task.base_branch = (!clean.is_empty()).then_some(clean);
+            }
             let now = now_ms();
             task.updated_at_ms = now;
 
             let saved = store.upsert_team_task(&task)?;
             if claimed_now {
-                let actor = self
-                    .0
-                    .bot_id
-                    .as_deref()
-                    .map(|b| format!("@{b}"))
-                    .unwrap_or_else(|| format!("session `{}`", self.0.session_id));
+                let claim_note = match self.0.bot_id.as_deref() {
+                    Some(b) => format!("Claimed by @{b} (session `{}`)", self.0.session_id),
+                    None => format!("Claimed by session `{}`", self.0.session_id),
+                };
                 let _ = store.add_team_task_comment(&TeamTaskComment {
                     comment_id: format!(
                         "tcmt_{now:x}_{:x}_{:x}",
@@ -573,7 +617,7 @@ impl Tool for TeamTaskUpdateTool {
                     author_kind: TeamSenderKind::System,
                     author_id: "system".to_string(),
                     author_name: "System".to_string(),
-                    content: format!("Claimed by {actor} (session `{}`)", self.0.session_id),
+                    content: claim_note,
                     attachments: Vec::new(),
                     created_at_ms: now,
                 });

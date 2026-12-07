@@ -262,6 +262,14 @@ impl TeamTaskStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskExecutionMode {
+    #[default]
+    Local,
+    Worktree,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TeamTaskAttachmentKind {
@@ -330,6 +338,12 @@ pub struct TeamTask {
     /// Optional associated Team Thread ID for focused execution/review discussion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    /// Execution mode: directly in the workspace directory (`local`) or in a task-scoped git worktree (`worktree`).
+    #[serde(default)]
+    pub execution_mode: TeamTaskExecutionMode,
+    /// Optional git base branch/commit/ref used when creating a task worktree (derived from deps or HEAD if omitted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
     /// Optional managed git worktree ID when executed in an isolated branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_id: Option<String>,

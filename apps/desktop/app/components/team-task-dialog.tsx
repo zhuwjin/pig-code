@@ -18,6 +18,7 @@ import type {
   TeamChannel,
   TeamTask,
   TeamTaskAttachment,
+  TeamTaskExecutionMode,
   TeamTaskStatus,
 } from "../protocol";
 import { errorMessage } from "../protocol";
@@ -481,6 +482,8 @@ export function TeamTaskDialog(props: UiContext & {
   const channelId = signal("");
   const workspaceCwd = signal<string>("");
   const workspacePickerOpen = signal(false);
+  const executionMode = signal<TeamTaskExecutionMode>("local");
+  const baseBranch = signal("");
   const assigneeBotId = signal<string | null>(null);
   const parentTaskId = signal<string | null>(null);
   const dependsOn = signal<string[]>([]);
@@ -542,6 +545,8 @@ export function TeamTaskDialog(props: UiContext & {
       description.set(editing.description ?? "");
       channelId.set(editing.channel_id ?? "");
       workspaceCwd.set(editing.workspace_cwd ?? "");
+      executionMode.set(editing.execution_mode ?? "local");
+      baseBranch.set(editing.base_branch ?? "");
       assigneeBotId.set(editing.assignee_bot_id ?? null);
       parentTaskId.set(editing.parent_task_id ?? null);
       dependsOn.set([...(editing.depends_on ?? [])]);
@@ -552,6 +557,8 @@ export function TeamTaskDialog(props: UiContext & {
       description.set("");
       channelId.set(fallbackChannel);
       workspaceCwd.set(fallbackCwd);
+      executionMode.set("local");
+      baseBranch.set("");
       const ch = fallbackChannel ? store.teamChannels().find((c) => c.channel_id === fallbackChannel) : null;
       assigneeBotId.set(ch ? (ch.lead_bot_id ?? ch.member_bot_ids[0] ?? null) : null);
       parentTaskId.set(null);
@@ -614,6 +621,8 @@ export function TeamTaskDialog(props: UiContext & {
             title: trimmedTitle,
             description: description().trim(),
             workspace_cwd: targetWorkspace,
+            execution_mode: executionMode(),
+            base_branch: executionMode() === "worktree" ? (baseBranch().trim() || null) : null,
             assignee_bot_id: assigneeBotId(),
             parent_task_id: parentTaskId(),
             depends_on: deps,
@@ -631,6 +640,8 @@ export function TeamTaskDialog(props: UiContext & {
             assignment_id: null,
             depends_on: deps,
             parent_task_id: parentTaskId(),
+            execution_mode: executionMode(),
+            base_branch: executionMode() === "worktree" ? (baseBranch().trim() || null) : null,
             workspace_cwd: targetWorkspace,
             active_session_id: null,
             attachments: attachments(),
@@ -766,6 +777,45 @@ export function TeamTaskDialog(props: UiContext & {
             </View>
           </View>
 
+          {/* Execution Mode: Local directory vs Isolated Git Worktree */}
+          <View class="gap-1.5">
+            <View class="flex-row items-center justify-between gap-2">
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-xs font-medium text-foreground">{t("team.task.execution_mode.label")}</Text>
+                <Text class="text-[11px] text-muted-foreground">
+                  {executionMode() === "worktree"
+                    ? t("team.task.execution_mode.worktree_hint")
+                    : t("team.task.execution_mode.local_hint")}
+                </Text>
+              </View>
+              <Segmented
+                testID="task-dialog-execution-mode"
+                class="shrink-0"
+                value={executionMode()}
+                onChange={(next) => executionMode.set(next)}
+                options={[
+                  { value: "local", label: t("team.task.execution_mode.local") },
+                  { value: "worktree", label: t("team.task.execution_mode.worktree") },
+                ]}
+              />
+            </View>
+            <If when={executionMode() === "worktree"}>
+              <View class="flex-row items-center gap-2 rounded-lg border border-border/70 bg-muted/25 px-2.5 py-1.5">
+                <Icon name="git-branch" size={12} color={token("primary")} />
+                <Text class="shrink-0 text-[11px] text-muted-foreground">
+                  {t("team.task.execution_mode.base_branch_label")}
+                </Text>
+                <Input
+                  testID="task-dialog-base-branch"
+                  value={baseBranch()}
+                  placeholder={t("team.task.execution_mode.base_branch_placeholder")}
+                  onChange={({ value }) => baseBranch.set(value)}
+                  class="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground"
+                />
+              </View>
+            </If>
+          </View>
+
           <If when={!props.editingTask}>
             <View class="gap-1.5">
               <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.channel_label")}</Text>
@@ -817,14 +867,24 @@ export function TeamTaskDialog(props: UiContext & {
               <Button
                 testID="task-dialog-assignee-none"
                 selected={assigneeBotId() === null}
-                class={`rounded-full border px-2.5 py-1 ${
+                class={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${
                   assigneeBotId() === null
                     ? "border-primary bg-primary/15"
                     : "border-border bg-background hover:bg-muted"
                 }`}
                 onPress={() => assigneeBotId.set(null)}
               >
-                <Text class="text-xs text-foreground">
+                <View
+                  class="items-center justify-center rounded-full bg-muted"
+                  style={{ width: 18, height: 18 }}
+                >
+                  <Icon
+                    name={channelId() ? "user" : "terminal"}
+                    size={10}
+                    color={token(assigneeBotId() === null ? "primary" : "muted-foreground")}
+                  />
+                </View>
+                <Text class={`text-xs ${assigneeBotId() === null ? "font-medium text-foreground" : "text-foreground"}`}>
                   {channelId() ? t("team.task.unassigned") : t("team.task.assignee_project_default")}
                 </Text>
               </Button>

@@ -108,6 +108,9 @@ let tasksState: TeamTask[] = [
     status: "in_review",
     depends_on: [],
     parent_task_id: null,
+    execution_mode: "worktree",
+    worktree_id: "wt-epic",
+    workspace_cwd: "D:/Code/RustProjects/pig-code",
     attachments: sampleAttachments,
     creator_name: "我",
     comment_count: 1,
@@ -268,6 +271,65 @@ store.sendTeamMessage = async (cid: string, content: string) => {
 };
 store.taskAttachmentDataUrl = () =>
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+const worktreeState: Record<string, import("../app/protocol").WorktreeStatus | null> = {
+  "task-epic": {
+    worktree: {
+      id: "wt-epic",
+      repo_root: "D:/Code/RustProjects/pig-code",
+      repo_name: "pig-code",
+      worktree_path: "D:/Data/worktrees/pig-code/task-1",
+      branch: "pig/task-1",
+      base_branch: "main",
+      base_sha: "abc1234",
+      created_at_ms: 1700000001000,
+      session_id: "sess-epic",
+      bot_id: "pig-architect",
+    },
+    exists: true,
+    commits_ahead: 2,
+    dirty_files: 1,
+    diff_files: [
+      { path: "apps/web/login.tsx", additions: 42, deletions: 11, status: "M" },
+    ],
+  },
+};
+
+store.loadTaskWorktreeStatus = async (taskId: string) => {
+  const status = worktreeState[taskId] ?? null;
+  store.taskWorktrees.update((all) => ({ ...all, [taskId]: status }));
+  return status;
+};
+
+store.acceptTeamTaskReview = async (task, action) => {
+  const updated: TeamTask = {
+    ...task,
+    status: "done",
+    worktree_id: action === "merge_and_cleanup" ? null : task.worktree_id,
+    updated_at_ms: Date.now(),
+  };
+  await store.upsertTeamTask(updated);
+  if (action === "merge_and_cleanup") {
+    worktreeState[task.task_id] = null;
+    store.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
+    store.taskWorktreeNotice.set("已将 `pig/task-1` 合并至 `main` 并清理 Worktree。");
+  }
+  return {
+    task: updated,
+    merge_result: action === "merge_and_cleanup"
+      ? {
+          id: "wt-epic",
+          merged_branch: "pig/task-1",
+          target_branch: "main",
+          removed_worktree: true,
+          summary: "Merged pig/task-1 into main",
+        }
+      : null,
+    worktree_removed: action === "merge_and_cleanup",
+    branch_retained: action !== "merge_and_cleanup",
+    kept_dirty_worktree: false,
+  };
+};
 
 store.bots.set(bots);
 store.teamChannels.set(channels);

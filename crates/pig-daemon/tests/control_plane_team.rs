@@ -232,6 +232,8 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             depends_on: Vec::new(),
             parent_task_id: None,
             thread_id: None,
+            execution_mode: Default::default(),
+            base_branch: None,
             worktree_id: None,
             workspace_cwd: None,
             active_session_id: None,
@@ -395,6 +397,8 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             depends_on: vec!["t1".to_string()],
             parent_task_id: None,
             thread_id: None,
+            execution_mode: Default::default(),
+            base_branch: None,
             worktree_id: None,
             workspace_cwd: None,
             active_session_id: None,
@@ -422,6 +426,8 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             depends_on: vec!["t2".to_string()],
             parent_task_id: None,
             thread_id: None,
+            execution_mode: Default::default(),
+            base_branch: None,
             worktree_id: None,
             workspace_cwd: None,
             active_session_id: None,
@@ -525,6 +531,8 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             depends_on: Vec::new(),
             parent_task_id: None,
             thread_id: None,
+            execution_mode: Default::default(),
+            base_branch: None,
             worktree_id: None,
             workspace_cwd: Some(root.join("workspace").to_string_lossy().to_string()),
             active_session_id: Some("sess-proj-1".to_string()),
@@ -1601,5 +1609,175 @@ max_output_tokens = 4096
 
     drop(client);
     daemon_task.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
+    let root = temp_root("pig-task-worktree");
+    let data_dir = root.join("data");
+    let repo_dir = root.join("repo");
+    std::fs::create_dir_all(&data_dir).expect("create data_dir");
+    std::fs::create_dir_all(&repo_dir).expect("create repo_dir");
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&repo_dir, &["init", "-b", "main"]);
+    run_git(&repo_dir, &["config", "user.name", "Test User"]);
+    run_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+    run_git(&repo_dir, &["config", "core.autocrlf", "false"]);
+    std::fs::write(repo_dir.join("README.md"), "base\n").expect("write readme");
+    run_git(&repo_dir, &["add", "."]);
+    run_git(&repo_dir, &["commit", "-m", "initial"]);
+
+    let (ops_tx, _ops_rx) = async_channel::unbounded::<Op>();
+    let manager = TeamManager::new(data_dir.clone(), ops_tx);
+
+    // 1. Create standalone worktree task #1 and prepare its isolated worktree.
+    let t1 = manager
+        .upsert_task(TeamTask {
+            task_id: "wt-t1".to_string(),
+            channel_id: String::new(),
+            number: 0,
+            title: "Add feature A".to_string(),
+            description: "Implement feature A in isolated worktree".to_string(),
+            assignee_bot_id: None,
+            status: TeamTaskStatus::Todo,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: Vec::new(),
+            parent_task_id: None,
+            thread_id: None,
+            execution_mode: pig_protocol::TeamTaskExecutionMode::Worktree,
+            base_branch: None,
+            worktree_id: None,
+            workspace_cwd: Some(repo_dir.to_string_lossy().to_string()),
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: Some("User".to_string()),
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create wt-t1");
+    assert_eq!(t1.number, 1);
+
+    let prep1 = manager
+        .prepare_task_worktree("wt-t1".to_string(), None, None, Some("sess-1".to_string()), None)
+        .await
+        .expect("prepare wt-t1 worktree");
+    assert_eq!(prep1["reused"], false);
+    assert_eq!(prep1["status"]["worktree"]["branch"], "pig/task-1");
+    let wt1_path = std::path::PathBuf::from(prep1["cwd"].as_str().expect("wt1 cwd"));
+    std::fs::write(wt1_path.join("feature_a.txt"), "hello A\n").expect("write feature A");
+    run_git(&wt1_path, &["add", "feature_a.txt"]);
+    run_git(&wt1_path, &["commit", "-m", "feat: add feature A"]);
+
+    let status1 = manager
+        .get_task_worktree_status("wt-t1".to_string())
+        .await
+        .expect("status wt-t1")
+        .expect("status present");
+    assert_eq!(status1.commits_ahead, 1);
+    assert!(status1.diff_files.iter().any(|f| f.path == "feature_a.txt"));
+
+    // Move #1 to in_review (not yet merged into main).
+    let mut t1_review = serde_json::from_value::<TeamTask>(prep1["task"].clone()).expect("t1 task");
+    t1_review.status = TeamTaskStatus::InReview;
+    manager.upsert_task(t1_review).await.expect("mark #1 in_review");
+
+    // 2. Create task #2 depending on #1; prepare_task_worktree must derive base branch = pig/task-1.
+    let t2 = manager
+        .upsert_task(TeamTask {
+            task_id: "wt-t2".to_string(),
+            channel_id: String::new(),
+            number: 0,
+            title: "Build feature B on A".to_string(),
+            description: String::new(),
+            assignee_bot_id: None,
+            status: TeamTaskStatus::Todo,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: vec!["wt-t1".to_string()],
+            parent_task_id: None,
+            thread_id: None,
+            execution_mode: pig_protocol::TeamTaskExecutionMode::Worktree,
+            base_branch: None,
+            worktree_id: None,
+            workspace_cwd: Some(repo_dir.to_string_lossy().to_string()),
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: Some("User".to_string()),
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create wt-t2");
+    assert_eq!(t2.number, 2);
+
+    let prep2 = manager
+        .prepare_task_worktree("wt-t2".to_string(), None, None, None, None)
+        .await
+        .expect("prepare wt-t2 worktree");
+    assert_eq!(prep2["derived_base"], "pig/task-1");
+    let wt2_path = std::path::PathBuf::from(prep2["cwd"].as_str().expect("wt2 cwd"));
+    assert!(
+        wt2_path.join("feature_a.txt").is_file(),
+        "downstream worktree should branch from #1's unmerged branch"
+    );
+    std::fs::write(wt2_path.join("feature_b.txt"), "hello B\n").expect("write feature B");
+    run_git(&wt2_path, &["add", "feature_b.txt"]);
+    run_git(&wt2_path, &["commit", "-m", "feat: add feature B"]);
+
+    // 3. Accept #1 with merge_and_cleanup -> feature_a.txt lands on main and #1's worktree is removed.
+    let accept1 = manager
+        .accept_task_review(
+            "wt-t1".to_string(),
+            "merge_and_cleanup".to_string(),
+            Some("feat(task-#1): feature A".to_string()),
+        )
+        .await
+        .expect("accept wt-t1 merge");
+    assert_eq!(accept1["task"]["status"], "done");
+    assert_eq!(accept1["worktree_removed"], true);
+    assert!(repo_dir.join("feature_a.txt").is_file());
+    assert!(!wt1_path.exists());
+
+    // 4. Accept #2 with keep_branch -> clean worktree directory removed, branch pig/task-2 retained.
+    let accept2 = manager
+        .accept_task_review("wt-t2".to_string(), "keep_branch".to_string(), None)
+        .await
+        .expect("accept wt-t2 keep_branch");
+    assert_eq!(accept2["task"]["status"], "done");
+    assert_eq!(accept2["worktree_removed"], true);
+    assert_eq!(accept2["branch_retained"], true);
+    assert!(!wt2_path.exists());
+
+    let branch_check = std::process::Command::new("git")
+        .current_dir(&repo_dir)
+        .args(["show-ref", "--verify", "--quiet", "refs/heads/pig/task-2"])
+        .status()
+        .expect("check retained branch");
+    assert!(branch_check.success(), "pig/task-2 branch should remain retained");
+
+    let comments1 = manager
+        .list_task_comments("wt-t1".to_string())
+        .await
+        .expect("list wt-t1 comments");
+    assert!(comments1.iter().any(|c| c.content.contains("pig/task-1")));
+
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -32,10 +32,13 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.press("id:tasks-workspace-group-toggle");
   expect(app.texts().some((t) => t.includes("分组：所属父任务"))).toBe(true);
 
-  // 3. Create a standalone/project task without choosing any channel, and also create a channel task with parent + prerequisite.
+  // 3. Create a standalone/project task in Worktree mode without choosing any channel, and also create a channel task with parent + prerequisite.
   await app.press("id:tasks-workspace-create-btn");
   await app.waitFor("id:team-task-dialog", { timeout: 5000 });
   await app.type("id:task-dialog-title", "Standalone lint cleanup");
+  await app.press("id:task-dialog-execution-mode-worktree");
+  await app.waitFor("id:task-dialog-base-branch", { timeout: 5000 });
+  await app.type("id:task-dialog-base-branch", "main");
   await app.press("id:task-dialog-submit");
   await app.waitFor("id:team-task-dialog", { state: "gone", timeout: 5000 });
   await app.waitFor("text:Standalone lint cleanup", { timeout: 5000 });
@@ -57,11 +60,14 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.waitFor("text:Verify mobile Safari", { timeout: 5000 });
   expect(app.texts().some((t) => t.includes("等待 #2"))).toBe(true);
 
-  // 4. Open GitHub-Issue Detail view for #1 (task-epic): verify description, image/file attachments, subtasks, and comments!
+  // 4. Open GitHub-Issue Detail view for #1 (task-epic): verify description, image/file attachments, worktree diff card, subtasks, and comments!
   await app.press("id:tasks-list-open-task-epic");
   await app.waitFor("id:task-detail-view", { timeout: 5000 });
   expect(app.shows("id:task-desc-att-att-img-1")).toBe(true);
   expect(app.shows("id:task-desc-att-att-file-1")).toBe(true);
+  expect(app.shows("id:task-detail-worktree-card")).toBe(true);
+  expect(app.texts().some((t) => t.includes("pig/task-1"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("apps/web/login.tsx"))).toBe(true);
   expect(app.shows("id:task-detail-subtask-task-sub")).toBe(true);
   expect(app.shows("id:task-comment-cmt-1")).toBe(true);
 
@@ -80,9 +86,15 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.waitFor("text:Looks ready, shipping today!", { timeout: 5000 }).catch(() => {});
   expect(app.texts().some((t) => t.includes("Looks ready, shipping today!"))).toBe(true);
 
-  // Approve InReview task #1 from detail metadata sidebar -> status transitions to Done.
+  // Approve InReview task #1 from detail metadata sidebar -> opens Review Acceptance dialog with Merge & Keep Branch options!
   await app.press("id:task-detail-approve");
+  await app.waitFor("id:task-review-accept-dialog", { timeout: 5000 });
+  expect(app.shows("id:task-review-option-merge")).toBe(true);
+  expect(app.shows("id:task-review-option-keep-branch")).toBe(true);
+  await app.press("id:task-review-confirm-accept");
+  await app.waitFor("id:task-review-accept-dialog", { state: "gone", timeout: 5000 });
   await app.waitFor("id:task-detail-approve", { state: "gone", timeout: 5000 });
+  expect(app.shows("id:task-worktree-notice")).toBe(true);
 
   // Return back to task list cleanly and test single-active handoff guard on running project task.
   await app.press("id:task-detail-back");

@@ -59,6 +59,9 @@ import {
   RoutineRun,
   RoutineRunStatus,
   SandboxConfig,
+  TaskReviewAcceptAction,
+  TaskReviewAcceptResult,
+  TaskWorktreePrepareResult,
   TeamChannel,
   TeamMessage,
   TeamMessageSearchHit,
@@ -135,6 +138,10 @@ export class AgentStore {
   readonly worktreeBusy = signal<string | null>(null);
   readonly worktreeNotice = signal("");
   readonly worktreeError = signal("");
+  readonly taskWorktrees = signal<Record<string, WorktreeStatus | null>>({});
+  readonly taskWorktreeBusy = signal<string | null>(null);
+  readonly taskWorktreeNotice = signal("");
+  readonly taskWorktreeError = signal("");
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
   readonly draftImages = signal<ComposerImage[]>([]);
@@ -368,7 +375,10 @@ export class AgentStore {
       void this.loadTeamChannels();
       void this.loadAllTeamTasks();
       const detailId = this.activeTaskDetailId();
-      if (detailId) void this.loadTeamTaskComments(detailId);
+      if (detailId) {
+        void this.loadTeamTaskComments(detailId);
+        void this.loadTaskWorktreeStatus(detailId);
+      }
       if (channelId) {
         if (this.activeTeamChannelId() === channelId && this.workMode() === "bot") {
           void this.refreshTeamChannel(channelId, this.activeTeamThreadId());
@@ -1291,8 +1301,14 @@ export class AgentStore {
 
   async dispatchTeamTask(
     task: TeamTask,
-    options?: { forceHandoff?: boolean; threadId?: string | null },
-  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string }> {
+    options?: {
+      forceHandoff?: boolean;
+      threadId?: string | null;
+      resumeExistingSession?: boolean;
+      feedbackNote?: string;
+    },
+  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string; error?: string }> {
+    this.taskWorktreeError.set("");
     const prevSessionRunning = Boolean(task.active_session_id && this.running()[task.active_session_id]);
     const prevChannelRunning = Boolean(task.channel_id && this.isTeamChannelRunning(task.channel_id));
 
@@ -1312,28 +1328,63 @@ export class AgentStore {
       }
     }
 
-    const recentComments = (await this.loadTeamTaskComments(task.task_id)).slice(-5);
-    const ref = task.number && task.number > 0 ? `#${task.number}` : `[task:${task.task_id}]`;
-    const parts: string[] = [];
     const targetChannel = task.channel_id
       ? (this.teamChannels().find((c) => c.channel_id === task.channel_id) ?? null)
       : null;
+    const assigneeBotInitial = task.assignee_bot_id ? this.botById(task.assignee_bot_id) : null;
 
-    if (targetChannel) {
-      const targetBotId = task.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
+    let workingTask = task;
+    let preparedWorktree: TaskWorktreePrepareResult | null = null;
+    if (task.execution_mode === "worktree") {
+      const repoCandidate = task.workspace_cwd?.trim()
+        || targetChannel?.workspaces?.[0]?.cwd?.trim()
+        || (!assigneeBotInitial ? (this.localCwd() || this.cwd() || "") : "");
+      try {
+        preparedWorktree = await this.prepareTaskWorktree(task, repoCandidate || undefined);
+        workingTask = preparedWorktree.task;
+      } catch (error) {
+        const msg = errorMessage(error);
+        this.taskWorktreeError.set(msg);
+        return { dispatched: false, error: msg };
+      }
+    }
+
+    const recentComments = (await this.loadTeamTaskComments(workingTask.task_id)).slice(-5);
+    const ref = workingTask.number && workingTask.number > 0 ? `#${workingTask.number}` : `[task:${workingTask.task_id}]`;
+    const parts: string[] = [];
+
+    if (options?.feedbackNote?.trim()) {
+      const header = targetChannel
+        ? (() => {
+            const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
+            return `${targetBotId ? `@${targetBotId} ` : ""}${t("team.task.review.send_back_prompt", { ref, title: workingTask.title })}`;
+          })()
+        : t("team.task.review.send_back_prompt", { ref, title: workingTask.title });
+      parts.push(header);
+      parts.push(options.feedbackNote.trim());
+    } else if (targetChannel) {
+      const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
       const prefix = targetBotId ? `@${targetBotId} ` : "";
-      parts.push(`${prefix}${t("team.task.dispatch_prompt", { ref, title: task.title })}`);
+      parts.push(`${prefix}${t("team.task.dispatch_prompt", { ref, title: workingTask.title })}`);
     } else {
-      parts.push(t("team.task.dispatch_prompt", { ref, title: task.title }));
+      parts.push(t("team.task.dispatch_prompt", { ref, title: workingTask.title }));
     }
 
-    if (task.description.trim()) {
-      parts.push(task.description.trim());
+    if (!options?.feedbackNote?.trim() && workingTask.description.trim()) {
+      parts.push(workingTask.description.trim());
     }
-    if (task.result_summary?.trim()) {
-      parts.push(`${t("team.task.detail.result_summary")}: ${task.result_summary.trim()}`);
+    if (!options?.feedbackNote?.trim() && workingTask.result_summary?.trim()) {
+      parts.push(`${t("team.task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
     }
-    if (recentComments.length > 0) {
+    if (preparedWorktree) {
+      const baseInfo = preparedWorktree.derived_base
+        ? ` (branched from prerequisite \`${preparedWorktree.derived_base}\`)`
+        : ` (base: \`${preparedWorktree.status.worktree.base_branch}\`)`;
+      parts.push(
+        `Isolated Git Worktree: branch \`${preparedWorktree.status.worktree.branch}\`${baseInfo}\nWorking directory: \`${preparedWorktree.cwd}\``,
+      );
+    }
+    if (!options?.feedbackNote?.trim() && recentComments.length > 0) {
       const contextLines = recentComments
         .filter((c) => c.content.trim().length > 0)
         .map((c) => `- [${c.author_name}]: ${c.content.trim().slice(0, 240)}`);
@@ -1341,30 +1392,36 @@ export class AgentStore {
         parts.push(`Recent task notes:\n${contextLines.join("\n")}`);
       }
     }
-    if ((task.attachments?.length ?? 0) > 0) {
-      const attLines = task.attachments!.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
+    if (!options?.feedbackNote?.trim() && (workingTask.attachments?.length ?? 0) > 0) {
+      const attLines = workingTask.attachments!.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
       parts.push(`Attachments:\n${attLines.join("\n")}`);
     }
     if (!targetChannel) {
       parts.push(
-        `When you finish or hit a blocker, call TeamTaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment to leave notes on the task board.`,
+        `When you finish or hit a blocker, call TeamTaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment to leave notes on the task board.`,
       );
     }
     const prompt = parts.join("\n\n");
 
     const nextTask: TeamTask = {
-      ...task,
-      status: task.status === "done" || task.status === "cancelled" ? task.status : "in_progress",
+      ...workingTask,
+      status: workingTask.status === "done" || workingTask.status === "cancelled" ? workingTask.status : "in_progress",
       updated_at_ms: Date.now(),
     };
     const saved = await this.upsertTeamTask(nextTask);
 
     if (targetChannel) {
       const targetBotId = saved.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || "";
-      const handoffNote = t("team.task.handoff.to_channel", {
-        channel: targetChannel.name,
-        target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
-      });
+      const handoffNote = preparedWorktree
+        ? t("team.task.handoff.to_channel_worktree", {
+            channel: targetChannel.name,
+            target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
+            branch: preparedWorktree.status.worktree.branch,
+          })
+        : t("team.task.handoff.to_channel", {
+            channel: targetChannel.name,
+            target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
+          });
       void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
       await this.sendTeamMessage(targetChannel.channel_id, prompt, {
         threadId: options?.threadId ?? saved.thread_id ?? null,
@@ -1372,18 +1429,45 @@ export class AgentStore {
       return { dispatched: true };
     }
 
+    // Resume existing session directly when sending back review feedback (preserves full context & worktree).
+    const existingSession = options?.resumeExistingSession && saved.active_session_id
+      ? (this.sessions().find((s) => s.id === saved.active_session_id) ?? null)
+      : null;
+    if (existingSession) {
+      this.activeTeamChannelId.set(null);
+      this.tasksWorkspaceOpen.set(false);
+      this.openSession(existingSession.id);
+      this.command({
+        SendMessage: {
+          session_id: existingSession.id,
+          content: prompt,
+          files: [],
+          images: [],
+          permissions: this.configuration().permissions,
+          delivery: "queue",
+        },
+      }, existingSession.id);
+      return { dispatched: true };
+    }
+
     // Standalone Bot or Project Mode session dispatch.
     const assigneeBot = saved.assignee_bot_id ? this.botById(saved.assignee_bot_id) : null;
-    const targetCwd = saved.workspace_cwd?.trim()
+    const targetCwd = preparedWorktree?.cwd
+      || saved.workspace_cwd?.trim()
       || (assigneeBot ? "" : (this.localCwd() || this.cwd() || ""));
-    const handoffNote = assigneeBot
-      ? t("team.task.handoff.to_bot", {
-          bot: assigneeBot.name,
-          workspace: targetCwd || t("team.task.workspace_default"),
+    const handoffNote = preparedWorktree
+      ? t("team.task.handoff.worktree", {
+          target: assigneeBot ? assigneeBot.name : t("team.task.assignee_project_default"),
+          branch: preparedWorktree.status.worktree.branch,
         })
-      : t("team.task.handoff.to_project", {
-          workspace: targetCwd || t("team.task.workspace_default"),
-        });
+      : assigneeBot
+        ? t("team.task.handoff.to_bot", {
+            bot: assigneeBot.name,
+            workspace: targetCwd || t("team.task.workspace_default"),
+          })
+        : t("team.task.handoff.to_project", {
+            workspace: targetCwd || t("team.task.workspace_default"),
+          });
     void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
 
     this.autoOpen = false;
@@ -1435,8 +1519,137 @@ export class AgentStore {
 
   openTaskDetail(taskId: string | null): void {
     this.activeTaskDetailId.set(taskId);
+    this.taskWorktreeError.set("");
+    this.taskWorktreeNotice.set("");
     if (taskId) {
       void this.loadTeamTaskComments(taskId);
+      void this.loadTaskWorktreeStatus(taskId);
+    }
+  }
+
+  async loadTaskWorktreeStatus(taskId: string): Promise<WorktreeStatus | null> {
+    try {
+      const status = (await this.agent.getTeamTaskWorktreeStatus(taskId)) as WorktreeStatus | null;
+      this.taskWorktrees.update((all) => ({ ...all, [taskId]: status ?? null }));
+      return status ?? null;
+    } catch {
+      return this.taskWorktrees()[taskId] ?? null;
+    }
+  }
+
+  async prepareTaskWorktree(task: TeamTask, repoPath?: string): Promise<TaskWorktreePrepareResult> {
+    this.taskWorktreeBusy.set(task.task_id);
+    this.taskWorktreeError.set("");
+    try {
+      const res = (await this.agent.prepareTeamTaskWorktree({
+        task_id: task.task_id,
+        ...(repoPath ? { repo_path: repoPath } : {}),
+        ...(task.base_branch ? { base_ref: task.base_branch } : {}),
+        ...(task.assignee_bot_id ? { bot_id: task.assignee_bot_id } : {}),
+      })) as TaskWorktreePrepareResult;
+      this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: res.status }));
+      await this.loadAllTeamTasks();
+      void this.refreshWorktrees();
+      return res;
+    } finally {
+      this.taskWorktreeBusy.set(null);
+    }
+  }
+
+  async sendBackTeamTask(
+    task: TeamTask,
+    feedback: string,
+  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string; error?: string }> {
+    const trimmed = feedback.trim();
+    if (!trimmed) return { dispatched: false };
+    await this.addTeamTaskComment(task.task_id, trimmed, [], false, "human");
+    return this.dispatchTeamTask(task, {
+      forceHandoff: false,
+      resumeExistingSession: true,
+      feedbackNote: trimmed,
+    });
+  }
+
+  async acceptTeamTaskReview(
+    task: TeamTask,
+    action: TaskReviewAcceptAction,
+    commitMessage?: string,
+  ): Promise<TaskReviewAcceptResult | null> {
+    this.taskWorktreeBusy.set(task.task_id);
+    this.taskWorktreeError.set("");
+    this.taskWorktreeNotice.set("");
+    try {
+      const res = (await this.agent.acceptTeamTaskReview({
+        task_id: task.task_id,
+        action,
+        ...(commitMessage?.trim() ? { commit_message: commitMessage.trim() } : {}),
+      })) as TaskReviewAcceptResult;
+      if (res.merge_result) {
+        this.taskWorktreeNotice.set(
+          t("team.task.review.merged_notice", {
+            branch: res.merge_result.merged_branch,
+            target: res.merge_result.target_branch,
+          }),
+        );
+      } else if (res.kept_dirty_worktree) {
+        this.taskWorktreeNotice.set(t("team.task.review.kept_dirty_notice"));
+      } else if (res.branch_retained) {
+        this.taskWorktreeNotice.set(t("team.task.review.kept_branch_notice"));
+      }
+      await this.loadAllTeamTasks();
+      await this.loadTeamTaskComments(task.task_id);
+      await this.loadTaskWorktreeStatus(task.task_id);
+      void this.refreshWorktrees();
+      return res;
+    } catch (error) {
+      this.taskWorktreeError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.taskWorktreeBusy.set(null);
+    }
+  }
+
+  async discardTaskWorktree(task: TeamTask, deleteBranch = true): Promise<boolean> {
+    if (!task.worktree_id) return false;
+    this.taskWorktreeBusy.set(task.task_id);
+    this.taskWorktreeError.set("");
+    this.taskWorktreeNotice.set("");
+    try {
+      await this.agent.worktreeDiscard(task.worktree_id, deleteBranch);
+      await this.upsertTeamTask({
+        ...task,
+        worktree_id: null,
+        updated_at_ms: Date.now(),
+      });
+      this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
+      this.taskWorktreeNotice.set(t("team.task.worktree.discarded_notice"));
+      void this.addTeamTaskComment(
+        task.task_id,
+        t("team.task.worktree.discarded_comment"),
+        [],
+        false,
+        "system",
+      ).catch(() => {});
+      void this.refreshWorktrees();
+      return true;
+    } catch (error) {
+      this.taskWorktreeError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.taskWorktreeBusy.set(null);
+    }
+  }
+
+  openTaskDiffReview(task: TeamTask): void {
+    if (task.active_session_id) {
+      this.tasksWorkspaceOpen.set(false);
+      this.openSession(task.active_session_id);
+      void this.refreshWorktrees();
+      this.refreshGitStatus();
+      this.rightPanelRequest.set({ kind: "changes", key: `changes-${Date.now()}` });
+    } else if (task.channel_id) {
+      this.tasksWorkspaceOpen.set(false);
+      void this.openTeamChannel(task.channel_id, task.thread_id ?? null);
     }
   }
 

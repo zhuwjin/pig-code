@@ -567,8 +567,15 @@ impl TeamManager {
 
     pub async fn delete_task(&self, task_id: String) -> Result<bool, String> {
         let data_dir = self.data_dir.clone();
-        let deleted = tokio::task::spawn_blocking(move || {
+        let deleted = tokio::task::spawn_blocking(move || -> Result<bool, String> {
             let store = Store::open(&data_dir)?;
+            if let Some(existing) = store.get_team_task(&task_id)
+                && let Some(wt_id) = existing.worktree_id.as_deref()
+                && let Some(wt) = store.get_worktree(wt_id)
+                && pig_core::worktree::cleanup_clean_worktree(&wt).unwrap_or(false)
+            {
+                let _ = store.delete_worktree(wt_id);
+            }
             store.delete_team_task(&task_id)
         })
         .await
@@ -577,6 +584,328 @@ impl TeamManager {
             self.notify_updated(None);
         }
         Ok(deleted)
+    }
+
+    /// Prepare or reuse a task-scoped Git worktree (`pig/task-#N`) for the given task.
+    ///
+    /// If neither `base_ref` nor `task.base_branch` is specified, derives the base branch
+    /// from an unmerged prerequisite task's worktree branch (Eta-style stacked branches),
+    /// falling back to the repository's current `HEAD`.
+    pub async fn prepare_task_worktree(
+        &self,
+        task_id: String,
+        repo_path: Option<String>,
+        base_ref: Option<String>,
+        session_id: Option<String>,
+        bot_id: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let data_dir = self.data_dir.clone();
+        let (saved_task, status, cwd, derived_base, reused) = tokio::task::spawn_blocking(
+            move || -> Result<
+                (
+                    TeamTask,
+                    pig_protocol::WorktreeStatus,
+                    String,
+                    Option<String>,
+                    bool,
+                ),
+                String,
+            > {
+                let store = Store::open(&data_dir)?;
+                let mut task = store
+                    .get_team_task(&task_id)
+                    .ok_or_else(|| format!("task `{task_id}` not found"))?;
+
+                let resolved_repo = repo_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        task.workspace_cwd
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(PathBuf::from)
+                    })
+                    .or_else(|| {
+                        if task.channel_id.is_empty() {
+                            None
+                        } else {
+                            store
+                                .get_team_channel(&task.channel_id)
+                                .and_then(|ch| ch.workspaces.into_iter().next())
+                                .map(|ws| PathBuf::from(ws.cwd))
+                        }
+                    })
+                    .ok_or_else(|| {
+                        "Worktree mode requires a Git repository directory; bind a project workspace to this task first."
+                            .to_string()
+                    })?;
+
+                let existing_wt = task
+                    .worktree_id
+                    .as_deref()
+                    .and_then(|id| store.get_worktree(id));
+
+                let explicit_base = base_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        task.base_branch
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    });
+
+                let mut derived_base: Option<String> = None;
+                let effective_base = if let Some(explicit) = explicit_base {
+                    Some(explicit)
+                } else {
+                    // Derive from a prerequisite task's unmerged worktree branch if available.
+                    let mut candidate: Option<String> = None;
+                    for dep_id in &task.depends_on {
+                        if let Some(dep_task) = store.get_team_task(dep_id)
+                            && dep_task.status != pig_protocol::TeamTaskStatus::Done
+                            && let Some(dep_wt_id) = dep_task.worktree_id.as_deref()
+                            && let Some(dep_wt) = store.get_worktree(dep_wt_id)
+                        {
+                            candidate = Some(dep_wt.branch);
+                            break;
+                        }
+                    }
+                    derived_base = candidate.clone();
+                    candidate
+                };
+
+                let prepared = pig_core::worktree::prepare_task_worktree(
+                    &data_dir,
+                    &resolved_repo,
+                    task.number,
+                    &task.task_id,
+                    existing_wt.as_ref(),
+                    effective_base.as_deref(),
+                    session_id.as_deref().or(task.active_session_id.as_deref()),
+                    bot_id.as_deref().or(task.assignee_bot_id.as_deref()),
+                )?;
+                store.insert_worktree(&prepared.worktree)?;
+                let status = pig_core::worktree::inspect_worktree(&prepared.worktree);
+
+                task.execution_mode = pig_protocol::TeamTaskExecutionMode::Worktree;
+                task.worktree_id = Some(prepared.worktree.id.clone());
+                if task.workspace_cwd.is_none() {
+                    task.workspace_cwd = Some(resolved_repo.to_string_lossy().to_string());
+                }
+                task.updated_at_ms = now_ms();
+                let saved = store.upsert_team_task(&task)?;
+
+                Ok((
+                    saved,
+                    status,
+                    prepared.cwd.to_string_lossy().to_string(),
+                    derived_base,
+                    prepared.reused,
+                ))
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let notify_cid = (!saved_task.channel_id.is_empty()).then(|| saved_task.channel_id.clone());
+        self.notify_updated(notify_cid);
+        Ok(serde_json::json!({
+            "task": saved_task,
+            "status": status,
+            "cwd": cwd,
+            "derived_base": derived_base,
+            "reused": reused,
+        }))
+    }
+
+    /// Inspect live Git status (branch, commits ahead, dirty files, changed files) for a task's worktree.
+    pub async fn get_task_worktree_status(
+        &self,
+        task_id: String,
+    ) -> Result<Option<pig_protocol::WorktreeStatus>, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<Option<pig_protocol::WorktreeStatus>, String> {
+            let store = Store::open(&data_dir)?;
+            let Some(task) = store.get_team_task(&task_id) else {
+                return Ok(None);
+            };
+            let Some(wt_id) = task.worktree_id.as_deref() else {
+                return Ok(None);
+            };
+            let Some(wt) = store.get_worktree(wt_id) else {
+                return Ok(None);
+            };
+            Ok(Some(pig_core::worktree::inspect_worktree(&wt)))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// Accept a task in review: optionally merge and clean up its worktree, or mark done while
+    /// keeping the branch (safely removing only a clean worktree directory).
+    pub async fn accept_task_review(
+        &self,
+        task_id: String,
+        action: String,
+        commit_message: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let data_dir = self.data_dir.clone();
+        let action_norm = action.trim().to_ascii_lowercase();
+        let (saved, unlocked, merge_result, worktree_removed, branch_retained, kept_dirty_worktree) =
+            tokio::task::spawn_blocking(
+                move || -> Result<
+                    (
+                        TeamTask,
+                        Vec<TeamTask>,
+                        Option<pig_protocol::WorktreeMergeResult>,
+                        bool,
+                        bool,
+                        bool,
+                    ),
+                    String,
+                > {
+                    let store = Store::open(&data_dir)?;
+                    let mut task = store
+                        .get_team_task(&task_id)
+                        .ok_or_else(|| format!("task `{task_id}` not found"))?;
+                    let before = store.list_team_tasks(&task.channel_id);
+
+                    let mut merge_result: Option<pig_protocol::WorktreeMergeResult> = None;
+                    let mut worktree_removed = false;
+                    let mut branch_retained = false;
+                    let mut kept_dirty_worktree = false;
+                    let system_note: String;
+
+                    let linked_wt = task
+                        .worktree_id
+                        .as_deref()
+                        .and_then(|id| store.get_worktree(id));
+
+                    match action_norm.as_str() {
+                        "merge_and_cleanup" => {
+                            let wt = linked_wt.ok_or_else(|| {
+                                "This task does not have an active managed worktree to merge."
+                                    .to_string()
+                            })?;
+                            let default_msg = if task.number > 0 {
+                                format!("feat(task-#{}): {}", task.number, task.title)
+                            } else {
+                                format!("feat: {}", task.title)
+                            };
+                            let msg = commit_message
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&default_msg);
+                            let merged = pig_core::worktree::merge_worktree(&wt, Some(msg), true)?;
+                            if merged.removed_worktree {
+                                let _ = store.delete_worktree(&wt.id);
+                                task.worktree_id = None;
+                                worktree_removed = true;
+                            }
+                            system_note = format!(
+                                "Accepted & merged branch `{}` into `{}` (worktree cleaned up).",
+                                merged.merged_branch, merged.target_branch
+                            );
+                            merge_result = Some(merged);
+                        }
+                        "keep_branch" => {
+                            if let Some(wt) = linked_wt {
+                                branch_retained = true;
+                                if pig_core::worktree::cleanup_clean_worktree(&wt)? {
+                                    let _ = store.delete_worktree(&wt.id);
+                                    task.worktree_id = None;
+                                    worktree_removed = true;
+                                    system_note = format!(
+                                        "Accepted as done. Clean worktree removed; branch `{}` retained.",
+                                        wt.branch
+                                    );
+                                } else {
+                                    kept_dirty_worktree = true;
+                                    system_note = format!(
+                                        "Accepted as done. Worktree has uncommitted files so directory and branch `{}` were kept.",
+                                        wt.branch
+                                    );
+                                }
+                            } else {
+                                system_note = "Accepted as done.".to_string();
+                            }
+                        }
+                        "done_only" | "" => {
+                            if let Some(wt) = &linked_wt {
+                                branch_retained = true;
+                                system_note = format!(
+                                    "Accepted as done (worktree & branch `{}` left intact).",
+                                    wt.branch
+                                );
+                            } else {
+                                system_note = "Accepted as done.".to_string();
+                            }
+                        }
+                        other => {
+                            return Err(format!(
+                                "invalid review action `{other}` — expected `merge_and_cleanup`, `keep_branch`, or `done_only`"
+                            ));
+                        }
+                    }
+
+                    let now = now_ms();
+                    task.status = pig_protocol::TeamTaskStatus::Done;
+                    task.updated_at_ms = now;
+                    let saved = store.upsert_team_task(&task)?;
+                    let after = store.list_team_tasks(&saved.channel_id);
+                    let unlocked =
+                        pig_core::store::newly_unlocked_team_tasks(&before, &after, &saved.task_id);
+
+                    if !system_note.is_empty() {
+                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                            comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                            task_id: saved.task_id.clone(),
+                            channel_id: saved.channel_id.clone(),
+                            author_kind: TeamSenderKind::System,
+                            author_id: "system".to_string(),
+                            author_name: "System".to_string(),
+                            content: system_note,
+                            attachments: Vec::new(),
+                            created_at_ms: now,
+                        });
+                    }
+
+                    Ok((
+                        saved,
+                        unlocked,
+                        merge_result,
+                        worktree_removed,
+                        branch_retained,
+                        kept_dirty_worktree,
+                    ))
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())??;
+
+        let notify_cid = (!saved.channel_id.is_empty()).then(|| saved.channel_id.clone());
+        self.notify_updated(notify_cid);
+        if !unlocked.is_empty() && !saved.channel_id.is_empty() {
+            let notice = format_unlocked_tasks_notice(&saved, &unlocked);
+            self.append_system_notice(&saved.channel_id, saved.thread_id.as_deref(), &notice, 0)
+                .await;
+        }
+
+        Ok(serde_json::json!({
+            "task": saved,
+            "merge_result": merge_result,
+            "worktree_removed": worktree_removed,
+            "branch_retained": branch_retained,
+            "kept_dirty_worktree": kept_dirty_worktree,
+        }))
     }
 
     pub async fn list_task_comments(

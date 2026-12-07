@@ -962,6 +962,48 @@ pub async fn handle_rpc(
             let url = ctx.team.read_task_attachment_data_url(path, mime).await?;
             Ok(Value::String(url))
         }
+        "team.task.prepare_worktree" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let repo_path = params
+                .get("repo_path")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let base_ref = params
+                .get("base_ref")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let session_id = params
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let bot_id = params
+                .get("bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.team
+                .prepare_task_worktree(task_id, repo_path, base_ref, session_id, bot_id)
+                .await
+        }
+        "team.task.worktree_status" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let status = ctx.team.get_task_worktree_status(task_id).await?;
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "team.task.review_accept" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let action = params
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("done_only")
+                .to_string();
+            let commit_message = params
+                .get("commit_message")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.team
+                .accept_task_review(task_id, action, commit_message)
+                .await
+        }
         "team.memory.inspect" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();
             let inspection = ctx.team.inspect_memory(channel_id).await?;
