@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,6 +191,7 @@ pub struct TeamManager {
     limits: ControlPlaneLimits,
     broadcast: Option<Arc<dyn Fn(DaemonMessage) + Send + Sync>>,
     runners: Arc<Mutex<HashMap<String, Arc<ChannelRunnerHandle>>>>,
+    task_tool_items: Arc<Mutex<HashSet<String>>>,
 }
 
 impl TeamManager {
@@ -204,6 +205,7 @@ impl TeamManager {
             limits: ControlPlaneLimits::default(),
             broadcast: None,
             runners: Arc::new(Mutex::new(HashMap::new())),
+            task_tool_items: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -228,6 +230,35 @@ impl TeamManager {
     }
 
     pub fn handle_core_event(&self, event: &Event) {
+        match event {
+            Event::ToolCallBegin { item_id, tool, .. }
+                if matches!(
+                    tool.as_str(),
+                    "TeamTaskCreate" | "TeamTaskUpdate" | "TeamTaskComment"
+                ) =>
+            {
+                self.task_tool_items
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(item_id.clone());
+            }
+            Event::ToolCallEnd {
+                item_id,
+                is_error,
+                stopped,
+                ..
+            } => {
+                let was_task_tool = self
+                    .task_tool_items
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(item_id);
+                if was_task_tool && !*is_error && !*stopped {
+                    self.notify_updated(None);
+                }
+            }
+            _ => {}
+        }
         let _ = self.events.send(event.clone());
     }
 
@@ -274,6 +305,38 @@ impl TeamManager {
             channel.created_at_ms = now;
         }
         channel.updated_at_ms = now;
+
+        // Validate, normalize, deduplicate, and cap bound channel workspaces.
+        let mut clean_workspaces = Vec::new();
+        for ws in channel.workspaces {
+            let remote = ws
+                .device_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && *d != "local")
+                .map(str::to_string);
+            let normalized = pig_core::bots::validate_channel_workspace_path(
+                &self.data_dir,
+                &ws.cwd,
+                remote.as_deref(),
+            )?;
+            let exists = clean_workspaces.iter().any(|existing: &pig_protocol::TeamWorkspaceBinding| {
+                existing.cwd == normalized && existing.device_id == remote
+            });
+            if !exists {
+                if clean_workspaces.len() >= pig_core::bots::MAX_CHANNEL_WORKSPACES {
+                    return Err(format!(
+                        "a team channel can bind at most {} workspaces",
+                        pig_core::bots::MAX_CHANNEL_WORKSPACES
+                    ));
+                }
+                clean_workspaces.push(pig_protocol::TeamWorkspaceBinding {
+                    device_id: remote,
+                    cwd: normalized,
+                });
+            }
+        }
+        channel.workspaces = clean_workspaces;
 
         // Normalize lead_bot_id: keep only if it is a valid channel member; otherwise
         // seed from first control_plane member or first member.
@@ -459,6 +522,16 @@ impl TeamManager {
         .map_err(|error| error.to_string())?
     }
 
+    pub async fn list_all_tasks(&self) -> Result<Vec<TeamTask>, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            Ok(store.list_all_team_tasks())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     pub async fn upsert_task(&self, mut task: TeamTask) -> Result<TeamTask, String> {
         let now = now_ms();
         if task.task_id.trim().is_empty() {
@@ -469,13 +542,26 @@ impl TeamManager {
         }
         task.updated_at_ms = now;
         let data_dir = self.data_dir.clone();
-        let saved = tokio::task::spawn_blocking(move || {
-            let store = Store::open(&data_dir)?;
-            store.upsert_team_task(&task)
-        })
+        let (saved, unlocked) = tokio::task::spawn_blocking(
+            move || -> Result<(TeamTask, Vec<TeamTask>), String> {
+                let store = Store::open(&data_dir)?;
+                let before = store.list_team_tasks(&task.channel_id);
+                let saved = store.upsert_team_task(&task)?;
+                let after = store.list_team_tasks(&saved.channel_id);
+                let unlocked =
+                    pig_core::store::newly_unlocked_team_tasks(&before, &after, &saved.task_id);
+                Ok((saved, unlocked))
+            },
+        )
         .await
         .map_err(|error| error.to_string())??;
-        self.notify_updated(Some(saved.channel_id.clone()));
+        let notify_cid = (!saved.channel_id.is_empty()).then(|| saved.channel_id.clone());
+        self.notify_updated(notify_cid);
+        if !unlocked.is_empty() && !saved.channel_id.is_empty() {
+            let notice = format_unlocked_tasks_notice(&saved, &unlocked);
+            self.append_system_notice(&saved.channel_id, saved.thread_id.as_deref(), &notice, 0)
+                .await;
+        }
         Ok(saved)
     }
 
@@ -491,6 +577,223 @@ impl TeamManager {
             self.notify_updated(None);
         }
         Ok(deleted)
+    }
+
+    pub async fn list_task_comments(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<pig_protocol::TeamTaskComment>, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            Ok(store.list_team_task_comments(&task_id))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn add_task_comment(
+        &self,
+        task_id: String,
+        content: String,
+        attachments: Vec<pig_protocol::TeamTaskAttachment>,
+        notify_channel: bool,
+        author_kind: TeamSenderKind,
+    ) -> Result<pig_protocol::TeamTaskComment, String> {
+        let trimmed = content.trim().to_string();
+        if trimmed.is_empty() && attachments.is_empty() {
+            return Err("comment content or attachments cannot be empty".to_string());
+        }
+        let now = now_ms();
+        let data_dir = self.data_dir.clone();
+        let tid = task_id.clone();
+        let content_copy = trimmed.clone();
+        let att_copy = attachments.clone();
+        let (author_id, author_name) = match author_kind {
+            TeamSenderKind::System => ("system".to_string(), "System".to_string()),
+            TeamSenderKind::Bot => ("bot".to_string(), "Bot".to_string()),
+            TeamSenderKind::Human => ("user".to_string(), "User".to_string()),
+        };
+        let (task, saved) = tokio::task::spawn_blocking(
+            move || -> Result<(TeamTask, pig_protocol::TeamTaskComment), String> {
+                let store = Store::open(&data_dir)?;
+                let task = store
+                    .get_team_task(&tid)
+                    .ok_or_else(|| format!("team task `{tid}` not found"))?;
+                let comment = pig_protocol::TeamTaskComment {
+                    comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                    task_id: task.task_id.clone(),
+                    channel_id: task.channel_id.clone(),
+                    author_kind,
+                    author_id,
+                    author_name,
+                    content: content_copy,
+                    attachments: att_copy,
+                    created_at_ms: now,
+                };
+                let saved = store.add_team_task_comment(&comment)?;
+                Ok((task, saved))
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let notify_cid = (!task.channel_id.is_empty()).then(|| task.channel_id.clone());
+        self.notify_updated(notify_cid);
+
+        if !task.channel_id.is_empty()
+            && author_kind != TeamSenderKind::System
+            && (notify_channel || trimmed.contains('@'))
+        {
+            let task_ref = if task.number > 0 {
+                format!("#{}", task.number)
+            } else {
+                task.task_id.clone()
+            };
+            let mut forward = format!("[Task {task_ref}: {}]\n{}", task.title, trimmed);
+            let mut pending_images = Vec::new();
+            let mut file_lines = Vec::new();
+            for att in &attachments {
+                if att.kind == pig_protocol::TeamTaskAttachmentKind::Image
+                    && pending_images.len() < 8
+                {
+                    if let Ok(bytes) = self.read_task_attachment_bytes(&att.path) {
+                        pending_images.push(PendingImage {
+                            bytes,
+                            mime: att.mime.clone(),
+                        });
+                    }
+                } else {
+                    file_lines.push(format!("- {} ({}): `{}`", att.name, att.mime, att.path));
+                }
+            }
+            if !file_lines.is_empty() {
+                forward.push_str("\nAttachments:\n");
+                forward.push_str(&file_lines.join("\n"));
+            }
+            let _ = self
+                .send_human_message_with_options(
+                    task.channel_id.clone(),
+                    task.thread_id.clone(),
+                    forward,
+                    None,
+                    pending_images,
+                    false,
+                )
+                .await;
+        }
+
+        Ok(saved)
+    }
+
+    pub async fn delete_task_comment(&self, comment_id: String) -> Result<bool, String> {
+        let data_dir = self.data_dir.clone();
+        let deleted = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            store.delete_team_task_comment(&comment_id)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if deleted.is_some() {
+            self.notify_updated(None);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub async fn upload_task_attachment(
+        &self,
+        name: String,
+        mime: String,
+        data_base64: String,
+    ) -> Result<pig_protocol::TeamTaskAttachment, String> {
+        const MAX_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let bytes = pig_utils::image::base64_decode(&data_base64)?;
+            if bytes.is_empty() {
+                return Err("attachment file is empty".to_string());
+            }
+            if bytes.len() > MAX_ATTACHMENT_BYTES {
+                return Err(format!(
+                    "attachment exceeds the 32 MiB limit ({} bytes)",
+                    bytes.len()
+                ));
+            }
+            write_task_attachment_bytes(&data_dir, &name, &mime, &bytes)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn import_task_attachment_path(
+        &self,
+        source_path: String,
+    ) -> Result<pig_protocol::TeamTaskAttachment, String> {
+        const MAX_ATTACHMENT_BYTES: u64 = 32 * 1024 * 1024;
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let path = PathBuf::from(source_path.trim());
+            let meta = std::fs::metadata(&path)
+                .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+            if !meta.is_file() {
+                return Err(format!("`{}` is not a file", path.display()));
+            }
+            if meta.len() == 0 {
+                return Err("attachment file is empty".to_string());
+            }
+            if meta.len() > MAX_ATTACHMENT_BYTES {
+                return Err(format!(
+                    "attachment exceeds the 32 MiB limit ({} bytes)",
+                    meta.len()
+                ));
+            }
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("attachment")
+                .to_string();
+            write_task_attachment_bytes(&data_dir, &name, "", &bytes)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    fn read_task_attachment_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
+        let base = self.data_dir.join("task-attachments");
+        let base_norm = pig_utils::paths::normalize_workspace_path(&base);
+        let candidate = PathBuf::from(path);
+        let cand_norm = pig_utils::paths::normalize_workspace_path(&candidate);
+        if !cand_norm.starts_with(&base_norm) {
+            return Err("attachment path must reside within task-attachments".to_string());
+        }
+        std::fs::read(&cand_norm).map_err(|error| format!("failed to read attachment: {error}"))
+    }
+
+    pub async fn read_task_attachment_data_url(
+        &self,
+        path: String,
+        mime: Option<String>,
+    ) -> Result<String, String> {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let bytes = this.read_task_attachment_bytes(&path)?;
+            let name = PathBuf::from(&path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            let resolved_mime = infer_attachment_mime(&name, mime.as_deref().unwrap_or(""));
+            Ok(format!(
+                "data:{resolved_mime};base64,{}",
+                pig_utils::image::base64_encode(&bytes)
+            ))
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     pub async fn inspect_memory(
@@ -1158,10 +1461,9 @@ impl TeamManager {
                             );
                         }
                         if !task_updates.is_empty() {
-                            let existing_tasks = store.list_team_tasks(&cid_copy);
                             for upd in task_updates {
                                 if let Some(mut task) =
-                                    existing_tasks.iter().find(|t| t.task_id == upd.task_id).cloned()
+                                    store.resolve_team_task(&cid_copy, &upd.task_id)
                                 {
                                     task.status = upd.status;
                                     if let Some(summary) = upd.summary {
@@ -1298,22 +1600,30 @@ impl TeamManager {
                     _ => break,
                 }
             }
-            // If the channel's bound workspace changed, dynamically update the session binding.
-            if let Some(new_cwd) = &desired_cwd {
-                let norm_new = pig_utils::paths::normalize_workspace_path_for(
-                    new_cwd,
-                    desired_remote.as_deref(),
-                );
-                if current_cwd != norm_new || current_remote != desired_remote {
-                    let _ = self
-                        .agent_ops
-                        .send(Op::BindSessionWorkspace {
-                            session_id: sid.clone(),
-                            cwd: Some(norm_new),
-                            remote_device_id: desired_remote.clone(),
-                        })
-                        .await;
-                }
+            // If the channel's bound workspace changed (including removing the last workspace),
+            // dynamically update the member session binding.
+            let (target_cwd, target_remote) = match &desired_cwd {
+                Some(new_cwd) => (
+                    pig_utils::paths::normalize_workspace_path_for(
+                        new_cwd,
+                        desired_remote.as_deref(),
+                    ),
+                    desired_remote.clone(),
+                ),
+                None => (
+                    pig_core::bots::resolve_bot_default_cwd(&self.data_dir, bot),
+                    None,
+                ),
+            };
+            if current_cwd != target_cwd || current_remote != target_remote {
+                let _ = self
+                    .agent_ops
+                    .send(Op::BindSessionWorkspace {
+                        session_id: sid.clone(),
+                        cwd: Some(target_cwd),
+                        remote_device_id: target_remote,
+                    })
+                    .await;
             }
             return Ok((sid, last_seen_ms));
         }
@@ -1692,7 +2002,9 @@ impl TeamManager {
                             }
                         }
                         Event::ToolCallEnd { session_id: sid, item_id, is_error, stopped, output, .. } if sid == session_id => {
+                            let mut finished_tool = String::new();
                             if let Some(step) = steps.iter_mut().rev().find(|s| s.id == item_id) {
+                                finished_tool = step.tool.clone();
                                 step.status = if is_error || stopped {
                                     TeamStepStatus::Error
                                 } else {
@@ -1711,6 +2023,28 @@ impl TeamManager {
                                 current_tool.clone(),
                                 steps.clone(),
                             ));
+                            if !is_error
+                                && !stopped
+                                && matches!(
+                                    finished_tool.as_str(),
+                                    "TeamTaskCreate" | "TeamTaskUpdate" | "TeamTaskComment"
+                                )
+                            {
+                                self.notify_updated(Some(channel.channel_id.clone()));
+                                if finished_tool == "TeamTaskUpdate" {
+                                    if let Some(notice) =
+                                        parse_unlocked_notice_from_tool_output(&output)
+                                    {
+                                        self.append_system_notice(
+                                            &channel.channel_id,
+                                            thread_id,
+                                            &notice,
+                                            hop,
+                                        )
+                                        .await;
+                                    }
+                                }
+                            }
                             if is_error {
                                 if let Err(reason) = stall_guard.record_tool_error("tool", &output) {
                                     let _ = self.agent_ops.send(Op::Interrupt { session_id: session_id.clone() }).await;
@@ -1918,7 +2252,9 @@ fn build_channel_member_prompt(
          - IMPORTANT about `@mentions`: writing `@bot_id` or `@Name` immediately wakes that teammate for another turn. When you merely reference a colleague in prose (e.g. 'as Architect noted'), write their plain name WITHOUT `@`.\n\
          - Only write `@bot_id` when you are explicitly handing off an immediate, actionable next step to them right now (never mention yourself).\n\
          - If you are blocked waiting for information or a decision from the user (e.g. missing repo path or confirmation), ask the user directly and DO NOT `@mention` any colleague.\n\
-         - To update a shared task status, add a standalone line `[TASK_UPDATE: id=<task_id> status=<todo|in_progress|blocked|done|cancelled> summary=<brief result>]` (this line is hidden from the user).\n",
+         - Shared Task Board tools: prefer calling `TeamTaskList`, `TeamTaskCreate`, `TeamTaskUpdate`, and `TeamTaskComment` to inspect, create, assign, link prerequisites (`depends_on`), post comments, and update channel tasks by `#number` or `task_id`.\n\
+         - When an implementation task is finished and ready for user/lead verification, mark it `in_review` with a concise `result_summary` (use `done` once verified).\n\
+         - Fallback (if tools are unavailable): standalone line `[TASK_UPDATE: id=<#N or task_id> status=<todo|in_progress|in_review|blocked|done|cancelled> summary=<brief result>]`.\n",
         channel.name,
         channel.channel_id,
         bot.name,
@@ -1932,13 +2268,42 @@ fn build_channel_member_prompt(
 
     if !tasks.is_empty() {
         out.push_str("\n## Shared Task Board\n");
-        for task in tasks.iter().take(20) {
+        for task in tasks.iter().take(25) {
+            let num = if task.number > 0 {
+                format!("#{} ", task.number)
+            } else {
+                String::new()
+            };
+            let deps_str = if task.depends_on.is_empty() {
+                String::new()
+            } else {
+                let labels: Vec<String> = task
+                    .depends_on
+                    .iter()
+                    .map(|dep_id| {
+                        tasks
+                            .iter()
+                            .find(|t| t.task_id == *dep_id)
+                            .map(|t| {
+                                if t.number > 0 {
+                                    format!("#{}", t.number)
+                                } else {
+                                    t.task_id.clone()
+                                }
+                            })
+                            .unwrap_or_else(|| dep_id.clone())
+                    })
+                    .collect();
+                format!(" | depends_on: {}", labels.join(", "))
+            };
             out.push_str(&format!(
-                "- [{}] `{}`: {} (assignee: {})\n",
-                format!("{:?}", task.status).to_lowercase(),
+                "- [{}] {}`{}`: {} (assignee: {}{})\n",
+                team_task_status_label(task.status),
+                num,
                 task.task_id,
                 task.title,
                 task.assignee_bot_id.as_deref().unwrap_or("unassigned"),
+                deps_str,
             ));
         }
     }
@@ -1957,5 +2322,194 @@ fn build_channel_member_prompt(
     }
     out.push_str("\nPlease contribute your response now.");
     out
+}
+
+fn team_task_status_label(status: pig_protocol::TeamTaskStatus) -> &'static str {
+    match status {
+        pig_protocol::TeamTaskStatus::Todo => "todo",
+        pig_protocol::TeamTaskStatus::InProgress => "in_progress",
+        pig_protocol::TeamTaskStatus::InReview => "in_review",
+        pig_protocol::TeamTaskStatus::Blocked => "blocked",
+        pig_protocol::TeamTaskStatus::Done => "done",
+        pig_protocol::TeamTaskStatus::Cancelled => "cancelled",
+    }
+}
+
+fn format_unlocked_tasks_notice(source: &TeamTask, unlocked: &[TeamTask]) -> String {
+    let source_ref = if source.number > 0 {
+        format!("#{}", source.number)
+    } else {
+        source.task_id.clone()
+    };
+    let status_label = team_task_status_label(source.status);
+    let items: Vec<String> = unlocked
+        .iter()
+        .map(|t| {
+            let num = if t.number > 0 {
+                format!("#{}", t.number)
+            } else {
+                t.task_id.clone()
+            };
+            match t.assignee_bot_id.as_deref() {
+                Some(bot_id) if !bot_id.is_empty() => format!("{num} {} (@{bot_id})", t.title),
+                _ => format!("{num} {}", t.title),
+            }
+        })
+        .collect();
+    format!(
+        "Task {source_ref} ({}) reached `{status_label}` — unlocked ready task(s): {}",
+        source.title,
+        items.join(", ")
+    )
+}
+
+fn parse_unlocked_notice_from_tool_output(output: &str) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(output.trim()).ok()?;
+    let unlocked = parsed.get("unlocked_tasks")?.as_array()?;
+    if unlocked.is_empty() {
+        return None;
+    }
+    let task = parsed.get("task")?;
+    let source_num = task.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
+    let source_ref = if source_num > 0 {
+        format!("#{source_num}")
+    } else {
+        task.get("task_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("task")
+            .to_string()
+    };
+    let source_title = task.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let status_label = task.get("status").and_then(|v| v.as_str()).unwrap_or("done");
+    let items: Vec<String> = unlocked
+        .iter()
+        .filter_map(|item| {
+            let num = item.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
+            let title = item.get("title").and_then(|v| v.as_str())?;
+            let id_label = if num > 0 {
+                format!("#{num}")
+            } else {
+                item.get("task_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("task")
+                    .to_string()
+            };
+            let assignee = item
+                .get("assignee_bot_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            Some(match assignee {
+                Some(bot_id) => format!("{id_label} {title} (@{bot_id})"),
+                None => format!("{id_label} {title}"),
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Task {source_ref} ({source_title}) reached `{status_label}` — unlocked ready task(s): {}",
+        items.join(", ")
+    ))
+}
+
+fn write_task_attachment_bytes(
+    data_dir: &std::path::Path,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<pig_protocol::TeamTaskAttachment, String> {
+    let clean_name = sanitize_attachment_filename(name);
+    let attachment_id = format!("tatt_{}", uuid::Uuid::new_v4().simple());
+    let dir = data_dir.join("task-attachments");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("failed to create task-attachments dir: {error}"))?;
+    let file_path = dir.join(format!("{attachment_id}_{clean_name}"));
+    std::fs::write(&file_path, bytes)
+        .map_err(|error| format!("failed to write attachment: {error}"))?;
+    let resolved_mime = infer_attachment_mime(&clean_name, mime);
+    let kind = classify_attachment_kind(&resolved_mime, &clean_name);
+    Ok(pig_protocol::TeamTaskAttachment {
+        attachment_id,
+        name: clean_name,
+        mime: resolved_mime,
+        kind,
+        path: file_path.to_string_lossy().to_string(),
+        size_bytes: bytes.len() as u64,
+        created_at_ms: now_ms(),
+    })
+}
+
+fn sanitize_attachment_filename(raw: &str) -> String {
+    let base = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("attachment");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    if cleaned.trim_matches('.').is_empty() {
+        "attachment".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn infer_attachment_mime(name: &str, provided: &str) -> String {
+    let trimmed = provided.trim();
+    if !trimmed.is_empty() && trimmed != "application/octet-stream" {
+        return trimmed.to_string();
+    }
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "pdf" => "application/pdf",
+        "md" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+fn classify_attachment_kind(mime: &str, name: &str) -> pig_protocol::TeamTaskAttachmentKind {
+    let lower_mime = mime.to_ascii_lowercase();
+    if lower_mime.starts_with("image/") {
+        return pig_protocol::TeamTaskAttachmentKind::Image;
+    }
+    if lower_mime.starts_with("video/") {
+        return pig_protocol::TeamTaskAttachmentKind::Video;
+    }
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
+        pig_protocol::TeamTaskAttachmentKind::Image
+    } else if matches!(ext.as_str(), "mp4" | "m4v" | "webm" | "mov" | "mkv") {
+        pig_protocol::TeamTaskAttachmentKind::Video
+    } else {
+        pig_protocol::TeamTaskAttachmentKind::File
+    }
 }
 

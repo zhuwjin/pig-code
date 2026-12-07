@@ -276,6 +276,8 @@ pub struct Session {
     pub(crate) bot: Option<pig_protocol::BotProfile>,
     /// True when this session is a global (non-project) session with no bound workspace.
     pub(crate) global: bool,
+    /// Optional Team Channel ID when this session belongs to a multi-Bot channel.
+    pub(crate) channel_id: Option<String>,
     /// Optional shared Team Channel memory scope (`memories/shared/{scope}/`).
     pub(crate) shared_memory_scope: Option<String>,
     /// Late-bound host control-plane provider (exposed ONLY when `bot.capabilities.control_plane`).

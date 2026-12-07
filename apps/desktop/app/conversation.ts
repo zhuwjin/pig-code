@@ -346,6 +346,10 @@ export function toolIcon(tool: string): IconName {
     case "AskUserQuestion": return "message-circle-question-mark";
     case "MemoryUpdate": return "book-marked";
     case "MemorySearch": return "book-search";
+    case "TeamTaskList": return "list-checks";
+    case "TeamTaskCreate": return "list-todo";
+    case "TeamTaskUpdate": return "list-checks";
+    case "TeamTaskComment": return "message-square";
     case "Agent":
     case "AgentSwarm": return "bot";
     default: return "settings";
@@ -373,6 +377,10 @@ export function toolLabel(tool: string, running: boolean): string {
     case "ExitPlanMode": return t("tools.exit_plan");
     case "MemoryUpdate": return running ? t("tools.memory_updating") : t("tools.memory_update");
     case "MemorySearch": return running ? t("tools.memory_searching") : t("tools.memory_search");
+    case "TeamTaskList": return running ? t("tools.team_task_listing") : t("tools.team_task_list");
+    case "TeamTaskCreate": return running ? t("tools.team_task_creating") : t("tools.team_task_create");
+    case "TeamTaskUpdate": return running ? t("tools.team_task_updating") : t("tools.team_task_update");
+    case "TeamTaskComment": return running ? t("tools.team_task_commenting") : t("tools.team_task_comment");
     default: return tool;
   }
 }
@@ -590,6 +598,121 @@ export function parseMemorySearch(detail: string, output: string): MemorySearchI
     hitCount,
     fileCount,
     snippets,
+  };
+}
+
+export function isTeamTaskTool(tool: string): boolean {
+  return tool === "TeamTaskList"
+    || tool === "TeamTaskCreate"
+    || tool === "TeamTaskUpdate"
+    || tool === "TeamTaskComment";
+}
+
+export type TeamTaskToolEntry = {
+  taskId: string;
+  number: number;
+  title: string;
+  status: string;
+  assignee?: string;
+  resultSummary?: string;
+  ready?: boolean;
+  waitingOn: string[];
+};
+
+export type TeamTaskToolInfo = {
+  action: "list" | "create" | "update";
+  channelId?: string;
+  task?: TeamTaskToolEntry;
+  tasks: TeamTaskToolEntry[];
+  unlocked: Array<{ taskId: string; number: number; title: string; assignee?: string }>;
+};
+
+function parseTaskEntry(raw: Record<string, unknown> | undefined): TeamTaskToolEntry | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const title = typeof raw.title === "string" ? raw.title : "";
+  const taskId = typeof raw.task_id === "string" ? raw.task_id : "";
+  const number = typeof raw.number === "number" ? raw.number : 0;
+  if (!title && !taskId && number <= 0) return undefined;
+  const waitingOn = Array.isArray(raw.waiting_on)
+    ? raw.waiting_on.filter((v): v is string => typeof v === "string")
+    : [];
+  return {
+    taskId,
+    number,
+    title,
+    status: typeof raw.status === "string" ? raw.status : "todo",
+    assignee: typeof raw.assignee_bot_id === "string" && raw.assignee_bot_id.trim()
+      ? raw.assignee_bot_id.trim()
+      : undefined,
+    resultSummary: typeof raw.result_summary === "string" && raw.result_summary.trim()
+      ? raw.result_summary.trim()
+      : undefined,
+    ready: typeof raw.ready === "boolean" ? raw.ready : undefined,
+    waitingOn,
+  };
+}
+
+export function parseTeamTaskTool(tool: string, detail: string, output: string): TeamTaskToolInfo | null {
+  let req: Record<string, unknown> | null = null;
+  let res: Record<string, unknown> | null = null;
+  try {
+    if (detail.trim()) req = JSON.parse(detail) as Record<string, unknown>;
+  } catch {
+    req = null;
+  }
+  try {
+    if (output.trim()) res = JSON.parse(output) as Record<string, unknown>;
+  } catch {
+    res = null;
+  }
+  if (!req && !res) return null;
+  const action: TeamTaskToolInfo["action"] = tool === "TeamTaskCreate"
+    ? "create"
+    : tool === "TeamTaskUpdate"
+      ? "update"
+      : "list";
+  const channelId = typeof res?.channel_id === "string" ? res.channel_id : undefined;
+  let task = parseTaskEntry(res?.task as Record<string, unknown> | undefined);
+  if (!task && req && (action === "create" || action === "update")) {
+    const ref = typeof req.task === "string" ? req.task : "";
+    const parsedNum = /^#?(\d+)$/.exec(ref.trim());
+    task = {
+      taskId: parsedNum ? "" : ref,
+      number: parsedNum ? Number(parsedNum[1]) : 0,
+      title: typeof req.title === "string" ? req.title : ref,
+      status: typeof req.status === "string" ? req.status : (action === "create" ? "todo" : ""),
+      assignee: typeof req.assignee_bot_id === "string" && req.assignee_bot_id.trim()
+        ? req.assignee_bot_id.trim()
+        : undefined,
+      resultSummary: typeof req.result_summary === "string" && req.result_summary.trim()
+        ? req.result_summary.trim()
+        : undefined,
+      waitingOn: [],
+    };
+  }
+  const tasks = Array.isArray(res?.tasks)
+    ? (res.tasks as Array<Record<string, unknown>>)
+      .map((entry) => parseTaskEntry(entry))
+      .filter((entry): entry is TeamTaskToolEntry => Boolean(entry))
+    : [];
+  const unlocked = Array.isArray(res?.unlocked_tasks)
+    ? (res.unlocked_tasks as Array<Record<string, unknown>>)
+      .map((entry) => ({
+        taskId: typeof entry.task_id === "string" ? entry.task_id : "",
+        number: typeof entry.number === "number" ? entry.number : 0,
+        title: typeof entry.title === "string" ? entry.title : "",
+        assignee: typeof entry.assignee_bot_id === "string" && entry.assignee_bot_id.trim()
+          ? entry.assignee_bot_id.trim()
+          : undefined,
+      }))
+      .filter((entry) => Boolean(entry.title || entry.taskId || entry.number > 0))
+    : [];
+  return {
+    action,
+    channelId,
+    task,
+    tasks,
+    unlocked,
   };
 }
 

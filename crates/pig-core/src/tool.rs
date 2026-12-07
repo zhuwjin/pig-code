@@ -204,6 +204,7 @@ mod fetch;
 mod worktree;
 mod media;
 mod memory_tools;
+mod team_task_tools;
 mod misc;
 mod patch;
 mod paths;
@@ -220,6 +221,7 @@ pub(crate) use write::atomic_write;
 pub(crate) use fetch::*;
 pub(crate) use media::*;
 pub(crate) use memory_tools::*;
+pub(crate) use team_task_tools::*;
 pub(crate) use misc::*;
 pub(crate) use paths::*;
 pub(crate) use read::*;
@@ -628,8 +630,16 @@ pub fn schemas_root(
 pub fn requires_approval(tool: &dyn Tool, permissions: PermissionSettings) -> bool {
     // Agent/AgentSwarm are always approval-free: each write operation inside the subagent goes through its own approval gate,
     // so the delegated call itself is not approved twice (dialog copy could not describe the whole subtask anyway).
-    // MemoryUpdate is strictly bounded to the session's own memory directory with mandatory secret redaction and budget archiving.
-    if matches!(tool.name(), "Agent" | "AgentSwarm" | "MemoryUpdate") {
+    // MemoryUpdate and TeamTask* are strictly bounded to the session's own memory/channel board.
+    if matches!(
+        tool.name(),
+        "Agent"
+            | "AgentSwarm"
+            | "MemoryUpdate"
+            | "TeamTaskCreate"
+            | "TeamTaskUpdate"
+            | "TeamTaskComment"
+    ) {
         return false;
     }
     if permissions.approval == ApprovalPolicy::Never {
@@ -809,6 +819,31 @@ pub fn summarize(call: &ToolCall) -> String {
             } else {
                 "list memory files".to_string()
             }
+        }
+        "TeamTaskList" => match args["status"].as_str().filter(|s| !s.is_empty()) {
+            Some(status) => format!("status={status}"),
+            None => "list channel tasks".to_string(),
+        },
+        "TeamTaskCreate" => args["title"]
+            .as_str()
+            .map(|s| s.chars().take(60).collect())
+            .unwrap_or_else(|| "create task".to_string()),
+        "TeamTaskUpdate" => {
+            let task = args["task"]
+                .as_str()
+                .or_else(|| args["task_id"].as_str())
+                .unwrap_or("?");
+            match args["status"].as_str().filter(|s| !s.is_empty()) {
+                Some(status) => format!("{task} -> {status}"),
+                None => task.to_string(),
+            }
+        }
+        "TeamTaskComment" => {
+            let task = args["task"]
+                .as_str()
+                .or_else(|| args["task_id"].as_str())
+                .unwrap_or("?");
+            format!("{task} comment")
         }
         "Skill" => args["skill"].as_str().unwrap_or("?").to_string(),
         "TaskList" => "list background tasks".to_string(),

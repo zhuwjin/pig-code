@@ -152,6 +152,8 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.waitFor("id:team-workspace", { timeout: 10000 });
   await app.waitFor("id:title-team-channel", { timeout: 10000 });
   await app.waitFor("id:team-task-board", { timeout: 10000 });
+  // New channels must NOT implicitly inherit the Project-mode cwd as a bound workspace.
+  expect(app.count("id:team-workspace-chip-0")).toBe(0);
 
   // 2. Add a shared task and cycle its status on the Shared Task Board.
   await app.type("id:team-task-title-input", "Verify release notes");

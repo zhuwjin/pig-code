@@ -152,6 +152,7 @@ impl Session {
             session_start_source: "subagent",
             bot: parent.bot.clone(),
             global: parent.global,
+            channel_id: parent.channel_id.clone(),
             shared_memory_scope: parent.shared_memory_scope.clone(),
             control_plane: parent.control_plane.clone(),
         }

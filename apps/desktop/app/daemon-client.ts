@@ -1172,12 +1172,59 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("team.task.list", { channel_id: channelId });
   }
 
+  listAllTeamTasks(): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.task.list_all", {});
+  }
+
   upsertTeamTask(task: Record<string, unknown>): Promise<unknown> {
     return this.rpc<unknown>("team.task.upsert", { task });
   }
 
   deleteTeamTask(taskId: string): Promise<boolean> {
     return this.rpc<boolean>("team.task.delete", { task_id: taskId });
+  }
+
+  listTeamTaskComments(taskId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.task.comments.list", { task_id: taskId });
+  }
+
+  addTeamTaskComment(
+    taskId: string,
+    content: string,
+    attachments: unknown[] = [],
+    notifyChannel = false,
+    authorKind?: "human" | "bot" | "system",
+  ): Promise<unknown> {
+    return this.rpc<unknown>("team.task.comments.add", {
+      task_id: taskId,
+      content,
+      attachments,
+      notify_channel: notifyChannel,
+      ...(authorKind ? { author_kind: authorKind } : {}),
+    });
+  }
+
+  deleteTeamTaskComment(commentId: string): Promise<boolean> {
+    return this.rpc<boolean>("team.task.comments.delete", { comment_id: commentId });
+  }
+
+  uploadTeamTaskAttachment(name: string, mime: string, dataBase64: string): Promise<unknown> {
+    return this.rpc<unknown>("team.task.attachment.upload", {
+      name,
+      mime,
+      data_base64: dataBase64,
+    });
+  }
+
+  importTeamTaskAttachmentPath(path: string): Promise<unknown> {
+    return this.rpc<unknown>("team.task.attachment.import_path", { path });
+  }
+
+  teamTaskAttachmentDataUrl(path: string, mime?: string): Promise<string> {
+    return this.rpc<string>("team.task.attachment.data_url", {
+      path,
+      ...(mime ? { mime } : {}),
+    });
   }
 
   inspectTeamMemory(channelId: string): Promise<unknown> {

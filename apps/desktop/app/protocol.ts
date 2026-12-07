@@ -889,17 +889,51 @@ export interface TeamMessage {
   created_at_ms: number;
 }
 
-export type TeamTaskStatus = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
+export type TeamTaskStatus = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
+
+export type TeamTaskAttachmentKind = "image" | "video" | "file";
+
+export interface TeamTaskAttachment {
+  attachment_id: string;
+  name: string;
+  mime: string;
+  kind: TeamTaskAttachmentKind;
+  path: string;
+  size_bytes: number;
+  created_at_ms: number;
+}
+
+export interface TeamTaskComment {
+  comment_id: string;
+  task_id: string;
+  channel_id: string;
+  author_kind: TeamSenderKind;
+  author_id: string;
+  author_name: string;
+  content: string;
+  attachments?: TeamTaskAttachment[];
+  created_at_ms: number;
+}
 
 export interface TeamTask {
   task_id: string;
   channel_id: string;
+  number?: number;
   title: string;
   description: string;
   assignee_bot_id?: string | null;
   status: TeamTaskStatus;
   result_summary?: string | null;
   assignment_id?: string | null;
+  depends_on?: string[];
+  parent_task_id?: string | null;
+  thread_id?: string | null;
+  worktree_id?: string | null;
+  workspace_cwd?: string | null;
+  active_session_id?: string | null;
+  attachments?: TeamTaskAttachment[];
+  creator_name?: string | null;
+  comment_count?: number;
   created_at_ms: number;
   updated_at_ms: number;
 }

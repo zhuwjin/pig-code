@@ -44,6 +44,7 @@ pub(super) struct SessionGateSnapshot {
     global_session: bool,
     control_plane: crate::control_plane::ControlPlaneHandle,
     memory_scope: Option<tool::MemoryToolScope>,
+    team_task_scope: Option<tool::TeamTaskToolScope>,
 }
 
 impl SessionGateSnapshot {
@@ -71,6 +72,9 @@ impl SessionGateSnapshot {
         extra.push(Box::new(tool::SendMessageTool));
         if let Some(scope) = self.memory_scope.clone() {
             extra.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.team_task_scope.clone() {
+            extra.extend(tool::team_task_tools(scope));
         }
         if self.bot_capabilities.is_some_and(|c| c.control_plane) {
             extra.extend(crate::control_plane::control_plane_tools(
@@ -140,6 +144,7 @@ impl Session {
             global_session: self.global,
             control_plane: self.control_plane.clone(),
             memory_scope: self.memory_tool_scope(),
+            team_task_scope: self.team_task_tool_scope(),
         }
     }
 

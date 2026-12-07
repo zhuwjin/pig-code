@@ -1149,6 +1149,7 @@ fn parse_task_status(raw: &str) -> Option<TeamTaskStatus> {
     match raw.to_ascii_lowercase().as_str() {
         "todo" => Some(TeamTaskStatus::Todo),
         "in_progress" | "in-progress" => Some(TeamTaskStatus::InProgress),
+        "in_review" | "in-review" | "review" => Some(TeamTaskStatus::InReview),
         "blocked" => Some(TeamTaskStatus::Blocked),
         "done" | "completed" => Some(TeamTaskStatus::Done),
         "cancelled" | "canceled" => Some(TeamTaskStatus::Cancelled),

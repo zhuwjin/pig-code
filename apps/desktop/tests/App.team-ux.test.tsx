@@ -43,13 +43,18 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   await app.press("id:team-search-close");
   await app.waitFor("id:team-search-bar", { state: "gone", timeout: 5000 });
 
-  // 4. Expanding Team Channel Bot process step with MemoryUpdate (scope: shared) renders card & jumps to Shared Memory tab!
+  // 4. Expanding Team Channel Bot process step with MemoryUpdate (scope: shared) & TeamTaskUpdate renders structured cards!
   await app.press("id:team-process-toggle-tmsg-2");
   await app.waitFor("id:team-step-tmsg-2-mem-step-1", { timeout: 5000 });
   await app.press("id:team-step-tmsg-2-mem-step-1");
   await app.waitFor("id:memory-card-team-tmsg-2-mem-step-1", { timeout: 5000 });
   expect(app.texts().some((t) => t.includes("共享记忆"))).toBe(true);
   expect(app.texts().some((t) => t.includes("已脱敏 1 处敏感信息"))).toBe(true);
+
+  await app.press("id:team-step-tmsg-2-task-step-1");
+  await app.waitFor("id:team-task-card-team-tmsg-2-task-step-1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("已解锁：#1 Verify canary metrics"))).toBe(true);
+  expect(app.shows("id:team-task-open-board-team-tmsg-2-task-step-1")).toBe(true);
 
   // Clicking "查看记忆" inside the shared MemoryUpdate step opens TeamChannelPanel's Shared Memory tab on decisions.md!
   await app.press("id:memory-open-panel-team-tmsg-2-mem-step-1");
@@ -73,9 +78,32 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   await app.press("id:team-memory-delete");
   await app.waitFor("id:team-memory-file-runbook.md", { state: "gone", timeout: 5000 });
 
-  // 7. Switching back to Task Board: filter pills, inline edit, and one-click Dispatch work end-to-end.
+  // 7. Switching back to Task Board: #N badges, dependency status, InReview Approve/Reject, filter pills, inline edit, and Dispatch.
   await app.press("id:team-panel-tabs-board");
-  await app.waitFor("id:team-task-filter-todo", { timeout: 5000 });
+  await app.waitFor("id:team-task-filter-in_review", { timeout: 5000 });
+  expect(app.shows("id:team-task-number-task-1")).toBe(true);
+  // Task #1 depends on #3 (which is in_review => satisfied => Ready badge!).
+  expect(app.shows("id:team-task-ready-task-1")).toBe(true);
+  // Task #4 depends on #1 (which is todo => Waiting on #1 badge!).
+  expect(app.shows("id:team-task-waiting-task-4")).toBe(true);
+  expect(app.texts().some((t) => t.includes("等待 #1"))).toBe(true);
+
+  // Filter to InReview -> inspect Approve & Request Changes flow on #3.
+  await app.press("id:team-task-filter-in_review");
+  expect(app.shows("id:team-task-task-3")).toBe(true);
+  expect(app.count("id:team-task-task-1")).toBe(0);
+  expect(app.shows("id:team-task-approve-task-3")).toBe(true);
+  expect(app.shows("id:team-task-reject-task-3")).toBe(true);
+
+  // Request changes opens inline feedback input and sends feedback to @pig-coder, returning #3 to in_progress.
+  await app.press("id:team-task-reject-task-3");
+  await app.waitFor("id:team-task-review-input-task-3", { timeout: 5000 });
+  await app.type("id:team-task-review-input-task-3", "Add rollback check");
+  await app.press("id:team-task-review-send-task-3");
+  await app.waitFor("text:进行中 1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("请按验收意见修改任务 #3「Prepare rollout script」：Add rollback check"))).toBe(true);
+
+  // Filter to To do -> edit #1 and dispatch #1 (prompt uses #1 reference!).
   await app.press("id:team-task-filter-todo");
   expect(app.shows("id:team-task-task-1")).toBe(true);
   expect(app.count("id:team-task-task-2")).toBe(0);
@@ -89,8 +117,8 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   await app.waitFor("text:Verify canary metrics + latency", { timeout: 5000 });
 
   await app.press("id:team-task-dispatch-task-1");
-  await app.waitFor("text:进行中 1", { timeout: 5000 });
-  expect(app.texts().some((t) => t.includes("请处理任务「Verify canary metrics + latency」[task:task-1]。"))).toBe(true);
+  await app.waitFor("text:进行中 2", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("请处理任务 #1「Verify canary metrics + latency」。"))).toBe(true);
 
   // 8. Switching to Activity Audit tab shows assignments, hop & side-effect badges, and expandable events.
   await app.press("id:team-panel-tabs-activity");

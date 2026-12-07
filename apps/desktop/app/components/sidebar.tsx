@@ -714,6 +714,31 @@ export function Sidebar(props: UiContext & {
               </Text>
             </View>
           </Button>
+          <Button
+            testID="sidebar-nav-tasks"
+            selected={store.tasksWorkspaceOpen()}
+            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent"
+            onPress={() => void store.openTasksWorkspace("all")}
+          >
+            <View class="flex-row items-center gap-2">
+              <Icon
+                name="list-checks"
+                color={store.tasksWorkspaceOpen() ? token("primary") : undefined}
+              />
+              <Text
+                class={`flex-1 text-left text-sm ${
+                  store.tasksWorkspaceOpen() ? "font-semibold text-foreground" : "text-sidebar-foreground"
+                }`}
+              >
+                {t("sidebar.tasks")}
+              </Text>
+              <If when={store.openTeamTaskCount() > 0}>
+                <Text class="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {String(store.openTeamTaskCount())}
+                </Text>
+              </If>
+            </View>
+          </Button>
         </View>
       </If>
       <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "workspace" && pinnedSessions().length > 0}>

@@ -6,12 +6,14 @@ import { Composer } from "./composer";
 import { EmptyWorkspace } from "./hero";
 import { Icon } from "./icon";
 import { MessageList } from "./messages";
+import { TeamTasksWorkspace } from "./team-tasks-workspace";
 import { TeamWorkspace } from "./team-workspace";
 
 export function Workspace(props: UiContext) {
   const { store } = props;
   const composerHeight = signal(0);
-  const activeChannel = () => store.activeTeamChannel();
+  const tasksOpen = () => store.tasksWorkspaceOpen();
+  const activeChannel = () => (tasksOpen() ? null : store.activeTeamChannel());
   const items = () => {
     const id = store.current();
     return id ? (store.items()[id] ?? []) : [];
@@ -32,10 +34,13 @@ export function Workspace(props: UiContext) {
   };
   return (
     <View class="relative min-h-0 min-w-0 flex-1 bg-background">
-      <If when={activeChannel() !== null}>
+      <If when={tasksOpen()}>
+        <TeamTasksWorkspace {...props} />
+      </If>
+      <If when={!tasksOpen() && activeChannel() !== null}>
         <TeamWorkspace {...props} channel={activeChannel()!} />
       </If>
-      <If when={activeChannel() === null}>
+      <If when={!tasksOpen() && activeChannel() === null}>
       <If when={setupBanner() !== null}>
         <View class="shrink-0 px-4 pt-2">
           <View

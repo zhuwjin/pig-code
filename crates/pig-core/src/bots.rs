@@ -276,6 +276,101 @@ pub fn resolve_bot_default_cwd(data_dir: &Path, bot: &BotProfile) -> PathBuf {
     pig_utils::paths::normalize_workspace_path(&bot_dir)
 }
 
+/// Maximum number of host folders that may be bound to a single Team Channel.
+pub const MAX_CHANNEL_WORKSPACES: usize = 8;
+
+fn canonicalize_for_prefix_check(path: &Path) -> PathBuf {
+    let normalized = pig_utils::paths::normalize_workspace_path(path);
+    if let Ok(canon) = normalized.canonicalize() {
+        return pig_utils::paths::normalize_workspace_path(&canon);
+    }
+    let mut tail = Vec::new();
+    let mut cursor = normalized.as_path();
+    while let Some(parent) = cursor.parent() {
+        if let Some(name) = cursor.file_name() {
+            tail.push(name.to_os_string());
+        }
+        if let Ok(canon_parent) = parent.canonicalize() {
+            let mut resolved = pig_utils::paths::normalize_workspace_path(&canon_parent);
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        cursor = parent;
+    }
+    normalized
+}
+
+/// Validate a Team Channel workspace path against dangerous/internal locations:
+/// rejects empty paths, filesystem roots (`/` or `C:\`), and any local path
+/// equal to, inside, or containing `data_dir` (e.g. `~/.pigcode`, Bot private
+/// workspaces, or the user home directory holding `~/.pigcode`).
+pub fn validate_channel_workspace_path(
+    data_dir: &Path,
+    raw: &str,
+    remote_device_id: Option<&str>,
+) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("workspace path cannot be empty".into());
+    }
+    let is_remote = remote_device_id
+        .map(str::trim)
+        .is_some_and(|id| !id.is_empty() && id != "local");
+    if is_remote {
+        if trimmed == "/"
+            || (trimmed.len() <= 3
+                && trimmed.as_bytes().get(1) == Some(&b':')
+                && trimmed.chars().skip(2).all(|c| c == '/' || c == '\\'))
+        {
+            return Err("cannot bind a filesystem root as a channel workspace".into());
+        }
+        return Ok(trimmed.to_string());
+    }
+
+    let expanded = expand_user_path(trimmed);
+    let normalized = pig_utils::paths::normalize_workspace_path(&expanded);
+    if normalized.parent().is_none() {
+        return Err("cannot bind a filesystem root as a channel workspace".into());
+    }
+
+    let cand_canon = canonicalize_for_prefix_check(&normalized);
+    let data_canon = canonicalize_for_prefix_check(data_dir);
+    if cand_canon.starts_with(&data_canon) || data_canon.starts_with(&cand_canon) {
+        return Err(
+            "cannot bind Pig Code's internal data directory (or a parent containing it) as a channel workspace"
+                .into(),
+        );
+    }
+
+    Ok(normalized.display().to_string())
+}
+
+/// Extract all existing local directories bound to a Team Channel so every
+/// member Bot session can read and edit files across all bound folders.
+pub fn channel_extra_rw_roots(workspaces: &[pig_protocol::TeamWorkspaceBinding]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for ws in workspaces {
+        let is_remote = ws
+            .device_id
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|id| !id.is_empty() && id != "local");
+        if is_remote || ws.cwd.trim().is_empty() {
+            continue;
+        }
+        let expanded = expand_user_path(&ws.cwd);
+        if expanded.is_dir() {
+            let canonical = expanded.canonicalize().unwrap_or(expanded);
+            if !out.contains(&canonical) {
+                out.push(canonical);
+            }
+        }
+    }
+    out
+}
+
 /// Extra writable roots granted to a local session of a Bot:
 /// - the Bot's private workspace (`{data_dir}/workspaces/bots/{bot_id}`)
 /// - the shared team directory (`{data_dir}/workspaces/shared`)
@@ -415,5 +510,33 @@ mod tests {
         assert!(check_tool_capability("mcp__github__issues", true, Some(&caps), false, false).is_err());
         assert!(check_tool_capability("Agent", false, Some(&caps), false, false).is_err());
         assert!(check_tool_capability("AgentSwarm", false, Some(&caps), false, false).is_err());
+    }
+
+    #[test]
+    fn channel_workspace_validation_blocks_roots_and_data_dir() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("pig-chan-ws-val-{}-{stamp}", std::process::id()));
+        let data_dir = root.join("data");
+        let project = root.join("project-a");
+        std::fs::create_dir_all(&data_dir).expect("data_dir");
+        std::fs::create_dir_all(&project).expect("project");
+
+        assert!(validate_channel_workspace_path(&data_dir, "", None).is_err());
+        assert!(validate_channel_workspace_path(&data_dir, &data_dir.display().to_string(), None).is_err());
+        assert!(validate_channel_workspace_path(&data_dir, &data_dir.join("memories").display().to_string(), None).is_err());
+        assert!(validate_channel_workspace_path(&data_dir, &root.display().to_string(), None).is_err());
+        #[cfg(windows)]
+        assert!(validate_channel_workspace_path(&data_dir, "C:\\", None).is_err());
+        #[cfg(not(windows))]
+        assert!(validate_channel_workspace_path(&data_dir, "/", None).is_err());
+
+        let ok = validate_channel_workspace_path(&data_dir, &project.display().to_string(), None)
+            .expect("sibling project directory must be allowed");
+        assert!(ok.contains("project-a"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

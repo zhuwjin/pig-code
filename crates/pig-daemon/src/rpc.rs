@@ -875,6 +875,10 @@ pub async fn handle_rpc(
             let tasks = ctx.team.list_tasks(channel_id).await?;
             serde_json::to_value(tasks).map_err(|error| error.to_string())
         }
+        "team.task.list_all" => {
+            let tasks = ctx.team.list_all_tasks().await?;
+            serde_json::to_value(tasks).map_err(|error| error.to_string())
+        }
         "team.task.upsert" => {
             let value = params.get("task").cloned().unwrap_or(params);
             let task: pig_protocol::TeamTask = serde_json::from_value(value)
@@ -886,6 +890,77 @@ pub async fn handle_rpc(
             let task_id = required_str(&params, "task_id")?.to_string();
             let deleted = ctx.team.delete_task(task_id).await?;
             Ok(Value::Bool(deleted))
+        }
+        "team.task.comments.list" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let comments = ctx.team.list_task_comments(task_id).await?;
+            serde_json::to_value(comments).map_err(|error| error.to_string())
+        }
+        "team.task.comments.add" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let content = params
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let attachments: Vec<pig_protocol::TeamTaskAttachment> = params
+                .get("attachments")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("invalid attachments payload: {error}"))?
+                .unwrap_or_default();
+            let notify_channel = params
+                .get("notify_channel")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let author_kind = match params
+                .get("author_kind")
+                .and_then(Value::as_str)
+                .unwrap_or("human")
+            {
+                "system" => pig_protocol::TeamSenderKind::System,
+                "bot" => pig_protocol::TeamSenderKind::Bot,
+                _ => pig_protocol::TeamSenderKind::Human,
+            };
+            let comment = ctx
+                .team
+                .add_task_comment(task_id, content, attachments, notify_channel, author_kind)
+                .await?;
+            serde_json::to_value(comment).map_err(|error| error.to_string())
+        }
+        "team.task.comments.delete" => {
+            let comment_id = required_str(&params, "comment_id")?.to_string();
+            let deleted = ctx.team.delete_task_comment(comment_id).await?;
+            Ok(Value::Bool(deleted))
+        }
+        "team.task.attachment.upload" => {
+            let name = required_str(&params, "name")?.to_string();
+            let mime = params
+                .get("mime")
+                .and_then(Value::as_str)
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let data_base64 = required_str(&params, "data_base64")?.to_string();
+            let attachment = ctx
+                .team
+                .upload_task_attachment(name, mime, data_base64)
+                .await?;
+            serde_json::to_value(attachment).map_err(|error| error.to_string())
+        }
+        "team.task.attachment.import_path" => {
+            let path = required_str(&params, "path")?.to_string();
+            let attachment = ctx.team.import_task_attachment_path(path).await?;
+            serde_json::to_value(attachment).map_err(|error| error.to_string())
+        }
+        "team.task.attachment.data_url" => {
+            let path = required_str(&params, "path")?.to_string();
+            let mime = params
+                .get("mime")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let url = ctx.team.read_task_attachment_data_url(path, mime).await?;
+            Ok(Value::String(url))
         }
         "team.memory.inspect" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();

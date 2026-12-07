@@ -168,10 +168,33 @@ fn assignment_restart_recovery_never_replays_external_side_effect() {
 async fn team_channel_mention_handoff_hop_limit_and_task_board() {
     let root = temp_root("pig-team-handoff");
     let data_dir = root.join("data");
+    let workspace_dir = root.join("workspace");
     std::fs::create_dir_all(&data_dir).expect("data dir");
+    std::fs::create_dir_all(&workspace_dir).expect("workspace dir");
 
     let (ops_tx, ops_rx) = async_channel::unbounded::<Op>();
     let manager = TeamManager::new(data_dir.clone(), ops_tx);
+
+    // Reject binding Pig Code's internal data directory as a channel workspace.
+    let bad = manager
+        .upsert_channel(TeamChannel {
+            channel_id: "ch-bad".to_string(),
+            name: "Bad".to_string(),
+            description: String::new(),
+            member_bot_ids: vec!["pig-coder".to_string()],
+            lead_bot_id: None,
+            workspaces: vec![TeamWorkspaceBinding {
+                device_id: None,
+                cwd: data_dir.display().to_string(),
+            }],
+            shared_memory_scope: String::new(),
+            max_mention_hops: 2,
+            max_turns_per_trigger: 4,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await;
+    assert!(bad.is_err(), "data_dir must be rejected as a channel workspace");
 
     let channel = manager
         .upsert_channel(TeamChannel {
@@ -182,7 +205,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             lead_bot_id: None,
             workspaces: vec![TeamWorkspaceBinding {
                 device_id: None,
-                cwd: root.display().to_string(),
+                cwd: workspace_dir.display().to_string(),
             }],
             shared_memory_scope: String::new(),
             max_mention_hops: 2,
@@ -199,12 +222,22 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
         .upsert_task(TeamTask {
             task_id: "t1".to_string(),
             channel_id: "ch-release".to_string(),
+            number: 0,
             title: "Ship checklist".to_string(),
             description: "Complete release checklist items".to_string(),
             assignee_bot_id: Some("pig-coder".to_string()),
             status: TeamTaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
+            depends_on: Vec::new(),
+            parent_task_id: None,
+            thread_id: None,
+            worktree_id: None,
+            workspace_cwd: None,
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: Some("User".to_string()),
+            comment_count: 0,
             created_at_ms: 0,
             updated_at_ms: 0,
         })
@@ -332,19 +365,182 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
         "expected System notice in channel transcript"
     );
 
-    // Verify Shared Task Board captured [TASK_UPDATE: id=t1 status=done ...].
+    // Verify Shared Task Board captured [TASK_UPDATE: id=t1 status=done ...] and auto-numbered #1.
     let tasks: Vec<TeamTask> = manager
         .list_tasks("ch-release".to_string())
         .await
         .expect("list tasks");
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].task_id, "t1");
+    assert_eq!(tasks[0].number, 1);
     assert_eq!(tasks[0].status, TeamTaskStatus::Done);
     assert_eq!(tasks[0].title, "Ship checklist");
     assert_eq!(
         tasks[0].result_summary.as_deref(),
         Some("All checks passed")
     );
+
+    // Verify monotonic numbering (#2, #3), cycle rejection, and System unlock notice when #2 reaches InReview.
+    let task2 = manager
+        .upsert_task(TeamTask {
+            task_id: "t2".to_string(),
+            channel_id: "ch-release".to_string(),
+            number: 0,
+            title: "Run staging smoke".to_string(),
+            description: String::new(),
+            assignee_bot_id: Some("pig-coder".to_string()),
+            status: TeamTaskStatus::InProgress,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: vec!["t1".to_string()],
+            parent_task_id: None,
+            thread_id: None,
+            worktree_id: None,
+            workspace_cwd: None,
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: None,
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create t2");
+    assert_eq!(task2.number, 2);
+
+    let task3 = manager
+        .upsert_task(TeamTask {
+            task_id: "t3".to_string(),
+            channel_id: "ch-release".to_string(),
+            number: 0,
+            title: "Tag production release".to_string(),
+            description: String::new(),
+            assignee_bot_id: Some("pig-architect".to_string()),
+            status: TeamTaskStatus::Todo,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: vec!["t2".to_string()],
+            parent_task_id: None,
+            thread_id: None,
+            worktree_id: None,
+            workspace_cwd: None,
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: None,
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create t3");
+    assert_eq!(task3.number, 3);
+
+    // Adding cyclic dependency t2 -> t3 must be rejected.
+    let mut cyclic = task2.clone();
+    cyclic.depends_on.push("t3".to_string());
+    assert!(
+        manager.upsert_task(cyclic).await.is_err(),
+        "cyclic depends_on must be rejected"
+    );
+
+    // Moving t2 to InReview satisfies t3's dependency and posts a System unlock notice.
+    let mut review_t2 = task2.clone();
+    review_t2.status = TeamTaskStatus::InReview;
+    review_t2.result_summary = Some("Staging green".to_string());
+    let saved_t2 = manager.upsert_task(review_t2).await.expect("review t2");
+    assert_eq!(saved_t2.status, TeamTaskStatus::InReview);
+
+    let messages_after_unlock = manager
+        .list_messages("ch-release".to_string(), 60)
+        .await
+        .expect("list messages after unlock");
+    assert!(
+        messages_after_unlock.iter().any(|m| {
+            m.sender_kind == TeamSenderKind::System
+                && m.content.contains("#2")
+                && m.content.contains("#3")
+                && m.content.contains("unlocked")
+        }),
+        "expected System unlock notice for #3 when #2 reached in_review"
+    );
+
+    // Verify list_all_tasks, attachment upload/read, and issue comments with comment_count sync.
+    let all_tasks = manager.list_all_tasks().await.expect("list_all_tasks");
+    assert_eq!(all_tasks.len(), 3);
+
+    let uploaded = manager
+        .upload_task_attachment(
+            "screenshot.png".to_string(),
+            "image/png".to_string(),
+            pig_utils::image::base64_encode(b"\x89PNG\r\n\x1a\nfake"),
+        )
+        .await
+        .expect("upload attachment");
+    assert_eq!(uploaded.kind, pig_protocol::TeamTaskAttachmentKind::Image);
+    let data_url = manager
+        .read_task_attachment_data_url(uploaded.path.clone(), Some(uploaded.mime.clone()))
+        .await
+        .expect("read data url");
+    assert!(data_url.starts_with("data:image/png;base64,"));
+
+    let comment = manager
+        .add_task_comment(
+            "t2".to_string(),
+            "Looks great, verified staging logs.".to_string(),
+            vec![uploaded],
+            false,
+            TeamSenderKind::Human,
+        )
+        .await
+        .expect("add comment");
+    let comments = manager
+        .list_task_comments("t2".to_string())
+        .await
+        .expect("list comments");
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].comment_id, comment.comment_id);
+    assert_eq!(comments[0].attachments.len(), 1);
+    let refreshed_tasks = manager
+        .list_tasks("ch-release".to_string())
+        .await
+        .expect("list refreshed tasks");
+    let refreshed_t2 = refreshed_tasks
+        .iter()
+        .find(|t| t.task_id == "t2")
+        .expect("t2 exists");
+    assert_eq!(refreshed_t2.comment_count, 1);
+
+    // Verify standalone / project-mode task (channel_id = "", workspace_cwd = Some, active_session_id = Some).
+    let project_task = manager
+        .upsert_task(TeamTask {
+            task_id: "proj-t1".to_string(),
+            channel_id: String::new(),
+            number: 0,
+            title: "Refactor auth middleware".to_string(),
+            description: "Standalone project task".to_string(),
+            assignee_bot_id: None,
+            status: TeamTaskStatus::Todo,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: Vec::new(),
+            parent_task_id: None,
+            thread_id: None,
+            worktree_id: None,
+            workspace_cwd: Some(root.join("workspace").to_string_lossy().to_string()),
+            active_session_id: Some("sess-proj-1".to_string()),
+            attachments: Vec::new(),
+            creator_name: Some("User".to_string()),
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create project task");
+    assert_eq!(project_task.number, 1);
+    assert!(project_task.channel_id.is_empty());
+    assert_eq!(project_task.active_session_id.as_deref(), Some("sess-proj-1"));
+    let all_with_proj = manager.list_all_tasks().await.expect("list_all_tasks with project");
+    assert_eq!(all_with_proj.len(), 4);
 
     // Verify Assignments were recorded in SQLite.
     let assignments = manager

@@ -143,7 +143,8 @@ export function TitleBar(props: UiContext & {
   onToggleTerminal: () => void;
 }) {
   const { store, themeStore } = props;
-  const activeChannel = () => store.activeTeamChannel();
+  const tasksOpen = () => store.tasksWorkspaceOpen();
+  const activeChannel = () => (tasksOpen() ? null : store.activeTeamChannel());
   const teamThreads = () => {
     const ch = activeChannel();
     return ch ? (store.teamThreads()[ch.channel_id] ?? []) : [];
@@ -153,7 +154,7 @@ export function TitleBar(props: UiContext & {
     if (!ch) return [];
     return ch.member_bot_ids.map((id) => store.botById(id) ?? { bot_id: id, name: id });
   };
-  const activeBot = () => (activeChannel() ? null : store.activeBot());
+  const activeBot = () => (tasksOpen() || activeChannel() ? null : store.activeBot());
   const botThreads = () => {
     const bot = activeBot();
     return bot ? store.botThreads(bot.bot_id) : [];
@@ -364,7 +365,15 @@ export function TitleBar(props: UiContext & {
             </Each>
           </OrcaTabStrip>
         </If>
-        <If when={activeChannel() === null && activeBot() === null}>
+        <If when={tasksOpen()}>
+          <View testID="title-tasks-workspace" class="min-w-0 flex-1 flex-row items-center gap-2">
+            <Icon size={14} color={token("primary")} name="list-checks" />
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-medium text-foreground">
+              {t("team.tasks.title")}
+            </Text>
+          </View>
+        </If>
+        <If when={!tasksOpen() && activeChannel() === null && activeBot() === null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
             <If when={store.activeRemoteDevice() !== null}>
               <View

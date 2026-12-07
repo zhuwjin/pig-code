@@ -1,0 +1,288 @@
+import { mount, View } from "nsh";
+import { TeamTasksWorkspace } from "../app/components/team-tasks-workspace";
+import { AgentStore } from "../app/store";
+import { ThemeStore } from "../app/theme";
+import type {
+  BotProfile,
+  TeamChannel,
+  TeamMessage,
+  TeamTask,
+  TeamTaskAttachment,
+  TeamTaskComment,
+} from "../app/protocol";
+
+const store = new AgentStore(true);
+const themeStore = new ThemeStore();
+
+const channels: TeamChannel[] = [
+  {
+    channel_id: "ch-web",
+    name: "Frontend Squad",
+    description: "Web UI & design polish",
+    member_bot_ids: ["pig-coder", "pig-architect"],
+    lead_bot_id: "pig-architect",
+    workspaces: [],
+    shared_memory_scope: "team-ch-web",
+    max_mention_hops: 3,
+    max_turns_per_trigger: 6,
+    created_at_ms: 1700000000000,
+    updated_at_ms: 1700000000000,
+  },
+  {
+    channel_id: "ch-ops",
+    name: "Release Ops",
+    description: "Deployment & monitoring",
+    member_bot_ids: ["pig-coder"],
+    lead_bot_id: "pig-coder",
+    workspaces: [],
+    shared_memory_scope: "team-ch-ops",
+    max_mention_hops: 2,
+    max_turns_per_trigger: 4,
+    created_at_ms: 1700000000000,
+    updated_at_ms: 1700000000000,
+  },
+];
+
+const bots: BotProfile[] = [
+  {
+    bot_id: "pig-coder",
+    name: "Pig Coder",
+    description: "General coder",
+    avatar: "coder",
+    system_prompt: "",
+    provider_id: null,
+    model_id: null,
+    reasoning_level: null,
+    allowed_folders: [],
+    capabilities: { control_plane: false, mcp: true, skills: true, network: true, browser: false, subagents: true },
+    builtin: true,
+    created_at_ms: 0,
+    updated_at_ms: 0,
+  },
+  {
+    bot_id: "pig-architect",
+    name: "Architect",
+    description: "System architect",
+    avatar: "architect",
+    system_prompt: "",
+    provider_id: null,
+    model_id: null,
+    reasoning_level: null,
+    allowed_folders: [],
+    capabilities: { control_plane: true, mcp: true, skills: true, network: true, browser: false, subagents: true },
+    builtin: true,
+    created_at_ms: 0,
+    updated_at_ms: 0,
+  },
+];
+
+const sampleAttachments: TeamTaskAttachment[] = [
+  {
+    attachment_id: "att-img-1",
+    name: "safari-bug.png",
+    mime: "image/png",
+    kind: "image",
+    path: "C:/tmp/task-attachments/att-img-1_safari-bug.png",
+    size_bytes: 24576,
+    created_at_ms: 1700000001000,
+  },
+  {
+    attachment_id: "att-file-1",
+    name: "console.log",
+    mime: "text/plain",
+    kind: "file",
+    path: "C:/tmp/task-attachments/att-file-1_console.log",
+    size_bytes: 4096,
+    created_at_ms: 1700000001100,
+  },
+];
+
+let tasksState: TeamTask[] = [
+  {
+    task_id: "task-epic",
+    channel_id: "ch-web",
+    number: 1,
+    title: "Login page redesign",
+    description: "Revamp login layout with responsive flex rules:\n\n![safari-bug.png](pig-att://att-img-1)\n\nSee attached log for details.",
+    assignee_bot_id: "pig-architect",
+    status: "in_review",
+    depends_on: [],
+    parent_task_id: null,
+    attachments: sampleAttachments,
+    creator_name: "我",
+    comment_count: 1,
+    result_summary: "Layout spec finalized.",
+    created_at_ms: 1700000001000,
+    updated_at_ms: 1700000003000,
+  },
+  {
+    task_id: "task-sub",
+    channel_id: "ch-web",
+    number: 2,
+    title: "Fix Safari flex height",
+    description: "Ensure modal centers properly on WebKit.",
+    assignee_bot_id: "pig-coder",
+    status: "todo",
+    depends_on: ["task-epic"],
+    parent_task_id: "task-epic",
+    attachments: [],
+    creator_name: "我",
+    comment_count: 0,
+    result_summary: null,
+    created_at_ms: 1700000002000,
+    updated_at_ms: 1700000002000,
+  },
+  {
+    task_id: "task-ops-1",
+    channel_id: "ch-ops",
+    number: 1,
+    title: "Enable canary alerts",
+    description: "Alert when p99 exceeds 500ms.",
+    assignee_bot_id: "pig-coder",
+    status: "in_progress",
+    depends_on: [],
+    parent_task_id: null,
+    attachments: [],
+    creator_name: "我",
+    comment_count: 0,
+    result_summary: null,
+    created_at_ms: 1700000002500,
+    updated_at_ms: 1700000002500,
+  },
+  {
+    task_id: "task-proj-1",
+    channel_id: "",
+    number: 1,
+    title: "Refactor auth middleware",
+    description: "Standalone project task with active session.",
+    assignee_bot_id: null,
+    status: "in_progress",
+    depends_on: [],
+    parent_task_id: null,
+    workspace_cwd: "D:/Code/RustProjects/pig-code",
+    active_session_id: "sess-proj-1",
+    attachments: [],
+    creator_name: "我",
+    comment_count: 0,
+    result_summary: null,
+    created_at_ms: 1700000002600,
+    updated_at_ms: 1700000002600,
+  },
+];
+
+const commentsState: Record<string, TeamTaskComment[]> = {
+  "task-epic": [
+    {
+      comment_id: "cmt-1",
+      task_id: "task-epic",
+      channel_id: "ch-web",
+      author_kind: "bot",
+      author_id: "pig-architect",
+      author_name: "Architect",
+      content: "Spec ready for review, attached Safari screenshot looks clear.",
+      attachments: [],
+      created_at_ms: 1700000002900,
+    },
+  ],
+};
+
+let dispatchedMessages: Array<{ channelId: string; content: string }> = [];
+
+const syncTasksToStore = () => {
+  const grouped: Record<string, TeamTask[]> = { "": [], "ch-web": [], "ch-ops": [] };
+  for (const t of tasksState) {
+    if (!grouped[t.channel_id]) grouped[t.channel_id] = [];
+    grouped[t.channel_id]!.push(t);
+  }
+  store.teamTasks.set(grouped);
+};
+
+store.loadAllTeamTasks = async () => {
+  syncTasksToStore();
+  return [...tasksState];
+};
+store.upsertTeamTask = async (task: TeamTask) => {
+  const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
+  let nextTask = { ...task };
+  if (idx >= 0) {
+    tasksState[idx] = nextTask;
+  } else {
+    const chTasks = tasksState.filter((t) => t.channel_id === task.channel_id);
+    const maxNum = chTasks.reduce((m, t) => Math.max(m, t.number ?? 0), 0);
+    nextTask = { ...nextTask, number: maxNum + 1 };
+    tasksState.push(nextTask);
+  }
+  syncTasksToStore();
+  return nextTask;
+};
+store.deleteTeamTask = async (_cid: string, taskId: string) => {
+  tasksState = tasksState.filter((t) => t.task_id !== taskId);
+  syncTasksToStore();
+  return true;
+};
+store.loadTeamTaskComments = async (taskId: string) => {
+  const list = [...(commentsState[taskId] ?? [])];
+  store.teamTaskComments.update((all) => ({ ...all, [taskId]: list }));
+  return list;
+};
+store.addTeamTaskComment = async (
+  taskId: string,
+  content: string,
+  attachments: TeamTaskAttachment[] = [],
+  _notify = false,
+  authorKind?: "human" | "bot" | "system",
+) => {
+  const target = tasksState.find((t) => t.task_id === taskId)!;
+  const saved: TeamTaskComment = {
+    comment_id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    task_id: taskId,
+    channel_id: target.channel_id,
+    author_kind: authorKind ?? "human",
+    author_id: authorKind === "system" ? "system" : "user",
+    author_name: authorKind === "system" ? "System" : "User",
+    content,
+    attachments,
+    created_at_ms: Date.now(),
+  };
+  commentsState[taskId] = [...(commentsState[taskId] ?? []), saved];
+  target.comment_count = commentsState[taskId]!.length;
+  store.teamTaskComments.update((all) => ({ ...all, [taskId]: [...commentsState[taskId]!] }));
+  syncTasksToStore();
+  return saved;
+};
+store.sendTeamMessage = async (cid: string, content: string) => {
+  dispatchedMessages.push({ channelId: cid, content });
+  const msg: TeamMessage = {
+    message_id: `msg-${Date.now()}`,
+    channel_id: cid,
+    thread_id: null,
+    sender_kind: "human",
+    sender_id: "user",
+    sender_name: "User",
+    content,
+    mentions: [],
+    hop: 0,
+    created_at_ms: Date.now(),
+  };
+  return { human_message: msg, bot_messages: [], assignments: [], queued: true };
+};
+store.taskAttachmentDataUrl = () =>
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+store.bots.set(bots);
+store.teamChannels.set(channels);
+store.running.set({ "sess-proj-1": true });
+store.workMode.set("bot");
+store.tasksWorkspaceOpen.set(true);
+store.tasksWorkspaceChannelFilter.set("all");
+syncTasksToStore();
+
+function Fixture() {
+  return (
+    <View class="h-full w-full bg-background">
+      <TeamTasksWorkspace store={store} themeStore={themeStore} />
+    </View>
+  );
+}
+
+mount(Fixture);

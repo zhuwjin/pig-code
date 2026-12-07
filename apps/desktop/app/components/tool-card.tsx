@@ -5,10 +5,12 @@ import type { AgentCard, ToolItem } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
 import {
   isExecTool,
+  isTeamTaskTool,
   parseMemorySearch,
   parseMemoryUpdate,
   parseReadOutput,
   parseSearchOutput,
+  parseTeamTaskTool,
   partialJsonField,
   pathParts,
   readFirstLine,
@@ -457,6 +459,158 @@ export function MemoryToolBody(props: UiContext & {
   );
 }
 
+function teamTaskStatusText(status: string): string {
+  switch (status) {
+    case "todo": return t("team.task.status.todo");
+    case "in_progress": return t("team.task.status.in_progress");
+    case "in_review": return t("team.task.status.in_review");
+    case "blocked": return t("team.task.status.blocked");
+    case "done": return t("team.task.status.done");
+    case "cancelled": return t("team.task.status.cancelled");
+    default: return status;
+  }
+}
+
+function teamTaskStatusBadgeClass(status: string): string {
+  switch (status) {
+    case "done": return "border-success/35 bg-success/10 text-success";
+    case "in_review": return "border-warning/40 bg-warning/15 text-warning";
+    case "in_progress": return "border-primary/40 bg-primary/15 text-primary";
+    case "blocked": return "border-destructive/40 bg-destructive/10 text-destructive";
+    default: return "border-border/70 bg-muted/60 text-muted-foreground";
+  }
+}
+
+export function TeamTaskToolBody(props: UiContext & {
+  id: string;
+  tool: string;
+  detail: () => string;
+  output: () => string;
+  error?: boolean;
+  channelId?: string | null;
+}) {
+  const info = () => parseTeamTaskTool(props.tool, props.detail(), props.output());
+  const targetChannelId = () => info()?.channelId ?? props.channelId ?? props.store.activeTeamChannelId();
+  const unlockedSummary = () => {
+    const list = info()?.unlocked ?? [];
+    if (list.length === 0) return "";
+    return list
+      .map((entry) => {
+        const ref = entry.number > 0 ? `#${entry.number}` : entry.taskId;
+        return entry.title ? `${ref} ${entry.title}` : ref;
+      })
+      .join(", ");
+  };
+
+  return (
+    <View testID={`team-task-card-${props.id}`} class="gap-2 rounded-xl border border-border bg-tool-surface p-3">
+      <If when={info()}>
+        {(parsed) => (
+          <>
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
+                <If when={Boolean(parsed().task)}>
+                  <If when={(parsed().task?.number ?? 0) > 0}>
+                    <Text class="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary">
+                      {`#${parsed().task!.number}`}
+                    </Text>
+                  </If>
+                  <If when={Boolean(parsed().task?.status)}>
+                    <Text class={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${teamTaskStatusBadgeClass(parsed().task!.status)}`}>
+                      {teamTaskStatusText(parsed().task!.status)}
+                    </Text>
+                  </If>
+                  <If when={Boolean(parsed().task?.title)}>
+                    <Text class="text-xs font-medium text-foreground">
+                      {parsed().task!.title}
+                    </Text>
+                  </If>
+                  <If when={Boolean(parsed().task?.assignee)}>
+                    <Text class="text-[11px] text-muted-foreground">
+                      {`@${parsed().task!.assignee}`}
+                    </Text>
+                  </If>
+                </If>
+                <If when={!parsed().task && parsed().action === "list"}>
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("tools.team_task.count", { count: parsed().tasks.length })}
+                  </Text>
+                </If>
+              </View>
+              <If when={Boolean(targetChannelId())}>
+                <Button
+                  testID={`team-task-open-board-${props.id}`}
+                  class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-accent"
+                  onPress={() => {
+                    const cid = targetChannelId();
+                    if (cid) props.store.openTeamPanel(cid, "board");
+                  }}
+                >
+                  <Icon name="list-checks" size={11} color={token("primary")} />
+                  <Text class="text-[11px] font-medium text-foreground">{t("tools.team_task.open_board")}</Text>
+                </Button>
+              </If>
+            </View>
+            <If when={Boolean(parsed().task?.resultSummary)}>
+              <View class="rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5">
+                <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-foreground">
+                  {parsed().task!.resultSummary}
+                </Text>
+              </View>
+            </If>
+            <If when={(parsed().task?.waitingOn.length ?? 0) > 0}>
+              <Text class="text-[11px] text-warning">
+                {t("team.task.waiting_on", { deps: parsed().task!.waitingOn.join(", ") })}
+              </Text>
+            </If>
+            <If when={unlockedSummary().length > 0}>
+              <View class="rounded-lg border border-success/30 bg-success/10 px-2.5 py-1.5">
+                <Text style={{ userSelect: "text" }} class="text-xs font-medium text-success">
+                  {t("tools.team_task.unlocked", { tasks: unlockedSummary() })}
+                </Text>
+              </View>
+            </If>
+            <If when={parsed().action === "list" && parsed().tasks.length > 0}>
+              <View class="gap-1">
+                <Each of={parsed().tasks.slice(0, 8)} key={(entry, idx) => entry.taskId || String(idx)}>
+                  {(entry) => (
+                    <View class="flex-row items-center gap-1.5 rounded-lg border border-border/70 bg-background/60 px-2 py-1">
+                      <If when={entry().number > 0}>
+                        <Text class="font-mono text-[11px] font-semibold text-primary">
+                          {`#${entry().number}`}
+                        </Text>
+                      </If>
+                      <Text class={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${teamTaskStatusBadgeClass(entry().status)}`}>
+                        {teamTaskStatusText(entry().status)}
+                      </Text>
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">
+                        {entry().title}
+                      </Text>
+                      <If when={Boolean(entry().assignee)}>
+                        <Text class="shrink-0 text-[10px] text-muted-foreground">
+                          {`@${entry().assignee}`}
+                        </Text>
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </>
+        )}
+      </If>
+      <If when={info() === null}>
+        <Text
+          style={{ userSelect: "text" }}
+          class={props.error ? "font-mono text-xs text-destructive" : "font-mono text-xs text-muted-foreground"}
+        >
+          {props.output() || props.detail() || t("tools.no_output")}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
 function ToolBody(props: UiContext & { item: Accessor<ToolItem> }) {
   const item = () => props.item();
   if ((item().status === "input" || item().status === "running") && (item().tool === "Write" || item().tool === "Edit")) {
@@ -507,12 +661,23 @@ function ToolBody(props: UiContext & { item: Accessor<ToolItem> }) {
           error={item().status === "error"}
         />
       </If>
+      <If when={!item().edit && isTeamTaskTool(item().tool) && item().status !== "input"}>
+        <TeamTaskToolBody
+          {...props}
+          id={item().id}
+          tool={item().tool}
+          detail={() => item().detail}
+          output={() => item().output}
+          error={item().status === "error"}
+        />
+      </If>
       <If when={
         !item().edit &&
         !(item().tool === "Read" && (item().status === "done" || item().status === "error")) &&
         !(isExecTool(item().tool) && item().status !== "input") &&
         !((item().tool === "Glob" || item().tool === "Grep") && item().status === "done") &&
-        !((item().tool === "MemoryUpdate" || item().tool === "MemorySearch") && item().status !== "input")
+        !((item().tool === "MemoryUpdate" || item().tool === "MemorySearch") && item().status !== "input") &&
+        !(isTeamTaskTool(item().tool) && item().status !== "input")
       }>
         <GenericBody {...props} />
       </If>
@@ -784,6 +949,17 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
       const parsed = parseMemorySearch(item().detail, item().output);
       if (parsed) {
         return parsed.query || parsed.file || memoryScopeLabel(parsed.scope);
+      }
+    }
+    if (isTeamTaskTool(item().tool)) {
+      const parsed = parseTeamTaskTool(item().tool, item().detail, item().output);
+      if (parsed?.task) {
+        const ref = parsed.task.number > 0 ? `#${parsed.task.number}` : "";
+        const status = parsed.task.status ? teamTaskStatusText(parsed.task.status) : "";
+        return [ref, parsed.task.title, status].filter(Boolean).join(" · ");
+      }
+      if (parsed?.action === "list") {
+        return t("tools.team_task.count", { count: parsed.tasks.length });
       }
     }
     if (item().tool === "TaskWait") {

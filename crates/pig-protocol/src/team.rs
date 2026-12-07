@@ -249,9 +249,57 @@ pub enum TeamTaskStatus {
     #[default]
     Todo,
     InProgress,
+    InReview,
     Blocked,
     Done,
     Cancelled,
+}
+
+impl TeamTaskStatus {
+    /// True once a prerequisite task is ready for downstream dependent tasks to start.
+    pub fn is_dependency_satisfied(self) -> bool {
+        matches!(self, Self::InReview | Self::Done)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskAttachmentKind {
+    Image,
+    Video,
+    File,
+}
+
+/// Media or file attachment linked to a Team Task description or comment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamTaskAttachment {
+    pub attachment_id: String,
+    pub name: String,
+    pub mime: String,
+    pub kind: TeamTaskAttachmentKind,
+    /// Local path stored under `{data_dir}/task-attachments/...`.
+    pub path: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub created_at_ms: u64,
+}
+
+/// Issue-style comment posted on a Team Task by a human, Bot, or system event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamTaskComment {
+    pub comment_id: String,
+    pub task_id: String,
+    pub channel_id: String,
+    pub author_kind: TeamSenderKind,
+    pub author_id: String,
+    pub author_name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<TeamTaskAttachment>,
+    #[serde(default)]
+    pub created_at_ms: u64,
 }
 
 /// Shared Task Board item visible to the human and all Bots in a Team Channel.
@@ -259,6 +307,9 @@ pub enum TeamTaskStatus {
 pub struct TeamTask {
     pub task_id: String,
     pub channel_id: String,
+    /// Monotonic per-channel human reference number (`#1`, `#2`, ...), assigned on creation.
+    #[serde(default)]
+    pub number: u32,
     pub title: String,
     #[serde(default)]
     pub description: String,
@@ -270,6 +321,33 @@ pub struct TeamTask {
     pub result_summary: Option<String>,
     #[serde(default)]
     pub assignment_id: Option<String>,
+    /// Optional prerequisite task IDs that must reach `in_review` or `done` first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// Optional parent task ID when decomposed into subtasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<String>,
+    /// Optional associated Team Thread ID for focused execution/review discussion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// Optional managed git worktree ID when executed in an isolated branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_id: Option<String>,
+    /// Optional bound project/workspace directory for project-mode or standalone tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_cwd: Option<String>,
+    /// Optional active or most recent execution session ID linked to this task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_session_id: Option<String>,
+    /// Media/file attachments linked directly to the task description.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<TeamTaskAttachment>,
+    /// Display name of the task creator (human or Bot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_name: Option<String>,
+    /// Cached number of comments posted on this task.
+    #[serde(default)]
+    pub comment_count: u32,
     #[serde(default)]
     pub created_at_ms: u64,
     #[serde(default)]

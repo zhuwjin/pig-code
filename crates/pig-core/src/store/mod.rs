@@ -28,6 +28,7 @@ pub use search::{
     SearchBackfillReport, SessionSearchHit, SessionSearchQuery, backfill_session_search,
 };
 pub use tasks::BackgroundTask;
+pub use team::{newly_unlocked_team_tasks, team_task_unsatisfied_deps};
 
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;

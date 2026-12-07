@@ -4,6 +4,7 @@ import {
   formatCompactDuration,
   formatDuration,
   isExecTool,
+  isTeamTaskTool,
   lastNonEmptyLine,
   toolIcon,
   toolLabel,
@@ -14,7 +15,7 @@ import { toggleExpanded, type UiContext } from "../ui-context";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ReasoningView } from "./reasoning-view";
-import { MemoryToolBody } from "./tool-card";
+import { MemoryToolBody, TeamTaskToolBody } from "./tool-card";
 
 const TEAM_PROCESS_MAX_HEIGHT = 380;
 
@@ -123,12 +124,13 @@ function TeamStepRow(props: UiContext & {
   const isError = () => step().status === "error";
   const isReasoning = () => step().kind === "reasoning";
   const isMemoryTool = () => !isReasoning() && (step().tool === "MemoryUpdate" || step().tool === "MemorySearch");
+  const isTaskTool = () => !isReasoning() && isTeamTaskTool(step().tool ?? "");
   const detailText = () => (step().detail ?? "").trim();
   const summaryText = () => (step().summary ?? "").trim();
   const outputText = () => (step().output ?? "").trim();
   const hasExpandableDetail = () => {
     if (isReasoning()) return detailText().length > 0;
-    return detailText().length > 0 || outputText().length > 0 || isMemoryTool();
+    return detailText().length > 0 || outputText().length > 0 || isMemoryTool() || isTaskTool();
   };
   const reasoningHeading = () => {
     if (isRunning()) return t("team.process.reasoning_running");
@@ -168,7 +170,18 @@ function TeamStepRow(props: UiContext & {
               channelId={props.channelId}
             />
           </If>
-          <If when={!isReasoning() && !isMemoryTool()}>
+          <If when={!isReasoning() && isTaskTool()}>
+            <TeamTaskToolBody
+              {...props}
+              id={`team-${props.scopeId}-${step().id}`}
+              tool={step().tool ?? "TeamTaskUpdate"}
+              detail={detailText}
+              output={outputText}
+              error={isError()}
+              channelId={props.channelId}
+            />
+          </If>
+          <If when={!isReasoning() && !isMemoryTool() && !isTaskTool()}>
             <If when={showInputBox()}>
               <StepDetailBox
                 {...props}

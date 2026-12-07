@@ -65,6 +65,8 @@ import {
   TeamSendOutcome,
   TeamStreamUpdate,
   TeamTask,
+  TeamTaskAttachment,
+  TeamTaskComment,
   TeamThread,
   ProviderConfig,
   ProviderCredentialStatus,
@@ -118,6 +120,7 @@ type PendingSubmission = {
   files: string[];
   images: PendingImage[];
   delivery: MessageDelivery;
+  taskForBinding?: TeamTask;
 };
 
 export class AgentStore {
@@ -156,6 +159,13 @@ export class AgentStore {
   readonly teamChannels = signal<TeamChannel[]>([]);
   readonly activeTeamChannelId = signal<string | null>(null);
   readonly activeTeamThreadId = signal<string | null>(null);
+  readonly tasksWorkspaceOpen = signal(false);
+  readonly tasksWorkspaceChannelFilter = signal<string>("all");
+  readonly tasksWorkspaceCwdFilter = signal<string>("all");
+  readonly activeTaskDetailId = signal<string | null>(null);
+  readonly teamTaskComments = signal<Record<string, TeamTaskComment[]>>({});
+  private readonly attachmentDataUrlCache = signal<Record<string, string>>({});
+  private readonly pendingAttachmentLoads = new Set<string>();
   readonly teamThreads = signal<Record<string, TeamThread[]>>({});
   readonly teamMessages = signal<Record<string, TeamMessage[]>>({});
   readonly teamTasks = signal<Record<string, TeamTask[]>>({});
@@ -356,6 +366,9 @@ export class AgentStore {
     });
     this.agent.onTeamUpdated((channelId) => {
       void this.loadTeamChannels();
+      void this.loadAllTeamTasks();
+      const detailId = this.activeTaskDetailId();
+      if (detailId) void this.loadTeamTaskComments(detailId);
       if (channelId) {
         if (this.activeTeamChannelId() === channelId && this.workMode() === "bot") {
           void this.refreshTeamChannel(channelId, this.activeTeamThreadId());
@@ -452,6 +465,7 @@ export class AgentStore {
       }
     } else {
       this.activeTeamChannelId.set(null);
+      this.tasksWorkspaceOpen.set(false);
       this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
@@ -520,6 +534,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -563,6 +578,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -1208,10 +1224,282 @@ export class AgentStore {
         }),
       );
       this.teamThreads.set(Object.fromEntries(threadEntries));
+      void this.loadAllTeamTasks();
       return list;
     } catch {
       return this.teamChannels();
     }
+  }
+
+  allTeamTasks(): TeamTask[] {
+    const map = this.teamTasks();
+    const list: TeamTask[] = [];
+    for (const tasks of Object.values(map)) {
+      list.push(...tasks);
+    }
+    return list.sort((a, b) => b.updated_at_ms - a.updated_at_ms || (b.number ?? 0) - (a.number ?? 0));
+  }
+
+  openTeamTaskCount(): number {
+    return this.allTeamTasks().filter(
+      (task) => task.status !== "done" && task.status !== "cancelled",
+    ).length;
+  }
+
+  async loadAllTeamTasks(): Promise<TeamTask[]> {
+    try {
+      const list = await this.agent.listAllTeamTasks() as TeamTask[];
+      const grouped: Record<string, TeamTask[]> = {};
+      for (const ch of this.teamChannels()) {
+        grouped[ch.channel_id] = [];
+      }
+      for (const task of list) {
+        if (!grouped[task.channel_id]) grouped[task.channel_id] = [];
+        grouped[task.channel_id]!.push(task);
+      }
+      this.teamTasks.set(grouped);
+      return list;
+    } catch {
+      return this.allTeamTasks();
+    }
+  }
+
+  async openTasksWorkspace(
+    channelFilter = "all",
+    taskId: string | null = null,
+    cwdFilter = "all",
+  ): Promise<void> {
+    this.autoOpen = false;
+    this.activeTeamChannelId.set(null);
+    this.activeTeamThreadId.set(null);
+    this.tasksWorkspaceChannelFilter.set(channelFilter);
+    this.tasksWorkspaceCwdFilter.set(cwdFilter);
+    this.activeTaskDetailId.set(taskId);
+    this.tasksWorkspaceOpen.set(true);
+    this.teamError.set("");
+    await this.loadAllTeamTasks();
+    if (taskId) {
+      void this.loadTeamTaskComments(taskId);
+    }
+  }
+
+  isTaskRunning(task: TeamTask): boolean {
+    if (task.active_session_id && this.running()[task.active_session_id]) return true;
+    if (task.channel_id && this.isTeamChannelRunning(task.channel_id)) return true;
+    return false;
+  }
+
+  async dispatchTeamTask(
+    task: TeamTask,
+    options?: { forceHandoff?: boolean; threadId?: string | null },
+  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string }> {
+    const prevSessionRunning = Boolean(task.active_session_id && this.running()[task.active_session_id]);
+    const prevChannelRunning = Boolean(task.channel_id && this.isTeamChannelRunning(task.channel_id));
+
+    if ((prevSessionRunning || prevChannelRunning) && !options?.forceHandoff) {
+      const activeLabel = prevSessionRunning
+        ? (this.sessions().find((s) => s.id === task.active_session_id)?.title || task.active_session_id || "")
+        : (this.teamChannels().find((c) => c.channel_id === task.channel_id)?.name || task.channel_id);
+      return { dispatched: false, conflict: true, activeLabel };
+    }
+
+    if (options?.forceHandoff) {
+      if (prevSessionRunning && task.active_session_id) {
+        this.command({ Interrupt: { session_id: task.active_session_id } }, task.active_session_id);
+      }
+      if (prevChannelRunning && task.channel_id) {
+        await this.stopTeamChannel(task.channel_id, task.thread_id ?? null);
+      }
+    }
+
+    const recentComments = (await this.loadTeamTaskComments(task.task_id)).slice(-5);
+    const ref = task.number && task.number > 0 ? `#${task.number}` : `[task:${task.task_id}]`;
+    const parts: string[] = [];
+    const targetChannel = task.channel_id
+      ? (this.teamChannels().find((c) => c.channel_id === task.channel_id) ?? null)
+      : null;
+
+    if (targetChannel) {
+      const targetBotId = task.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
+      const prefix = targetBotId ? `@${targetBotId} ` : "";
+      parts.push(`${prefix}${t("team.task.dispatch_prompt", { ref, title: task.title })}`);
+    } else {
+      parts.push(t("team.task.dispatch_prompt", { ref, title: task.title }));
+    }
+
+    if (task.description.trim()) {
+      parts.push(task.description.trim());
+    }
+    if (task.result_summary?.trim()) {
+      parts.push(`${t("team.task.detail.result_summary")}: ${task.result_summary.trim()}`);
+    }
+    if (recentComments.length > 0) {
+      const contextLines = recentComments
+        .filter((c) => c.content.trim().length > 0)
+        .map((c) => `- [${c.author_name}]: ${c.content.trim().slice(0, 240)}`);
+      if (contextLines.length > 0) {
+        parts.push(`Recent task notes:\n${contextLines.join("\n")}`);
+      }
+    }
+    if ((task.attachments?.length ?? 0) > 0) {
+      const attLines = task.attachments!.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
+      parts.push(`Attachments:\n${attLines.join("\n")}`);
+    }
+    if (!targetChannel) {
+      parts.push(
+        `When you finish or hit a blocker, call TeamTaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment to leave notes on the task board.`,
+      );
+    }
+    const prompt = parts.join("\n\n");
+
+    const nextTask: TeamTask = {
+      ...task,
+      status: task.status === "done" || task.status === "cancelled" ? task.status : "in_progress",
+      updated_at_ms: Date.now(),
+    };
+    const saved = await this.upsertTeamTask(nextTask);
+
+    if (targetChannel) {
+      const targetBotId = saved.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || "";
+      const handoffNote = t("team.task.handoff.to_channel", {
+        channel: targetChannel.name,
+        target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
+      });
+      void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
+      await this.sendTeamMessage(targetChannel.channel_id, prompt, {
+        threadId: options?.threadId ?? saved.thread_id ?? null,
+      });
+      return { dispatched: true };
+    }
+
+    // Standalone Bot or Project Mode session dispatch.
+    const assigneeBot = saved.assignee_bot_id ? this.botById(saved.assignee_bot_id) : null;
+    const targetCwd = saved.workspace_cwd?.trim()
+      || (assigneeBot ? "" : (this.localCwd() || this.cwd() || ""));
+    const handoffNote = assigneeBot
+      ? t("team.task.handoff.to_bot", {
+          bot: assigneeBot.name,
+          workspace: targetCwd || t("team.task.workspace_default"),
+        })
+      : t("team.task.handoff.to_project", {
+          workspace: targetCwd || t("team.task.workspace_default"),
+        });
+    void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
+
+    this.autoOpen = false;
+    this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
+    this.globalError.set("");
+    const configuration = this.configuration();
+
+    if (assigneeBot) {
+      this.workMode.set("bot");
+      this.desiredBotId = assigneeBot.bot_id;
+      this.heroBotId.set(assigneeBot.bot_id);
+      this.heroCwd.set(targetCwd || null);
+      this.heroGlobal.set(false);
+      this.applyBotHeroDefaults(assigneeBot.bot_id);
+    } else {
+      this.workMode.set("project");
+      this.desiredBotId = null;
+      this.heroBotId.set(null);
+      this.heroCwd.set(targetCwd || null);
+      this.heroGlobal.set(!targetCwd);
+    }
+
+    const botCfg = this.configuration();
+    this.current.set(null);
+    this.currentTitle.set(`${ref} ${saved.title}`);
+    this.currentModel.set("");
+    this.pendingSubmission = {
+      text: prompt,
+      files: [],
+      images: [],
+      delivery: "queue",
+      taskForBinding: saved,
+    };
+    this.command({
+      NewSession: {
+        cwd: targetCwd,
+        provider_id: assigneeBot?.provider_id ?? botCfg.providerId ?? configuration.providerId,
+        model_id: assigneeBot?.model_id ?? botCfg.modelId ?? configuration.modelId,
+        reasoning_level: assigneeBot?.reasoning_level ?? botCfg.reasoningLevel ?? configuration.reasoningLevel,
+        permissions: configuration.permissions,
+        plan_enabled: configuration.planEnabled,
+        ...(assigneeBot ? { bot_id: assigneeBot.bot_id } : {}),
+        global: !assigneeBot && !targetCwd,
+      },
+    });
+    return { dispatched: true };
+  }
+
+  openTaskDetail(taskId: string | null): void {
+    this.activeTaskDetailId.set(taskId);
+    if (taskId) {
+      void this.loadTeamTaskComments(taskId);
+    }
+  }
+
+  async loadTeamTaskComments(taskId: string): Promise<TeamTaskComment[]> {
+    try {
+      const list = await this.agent.listTeamTaskComments(taskId) as TeamTaskComment[];
+      this.teamTaskComments.update((all) => ({ ...all, [taskId]: list }));
+      return list;
+    } catch {
+      return this.teamTaskComments()[taskId] ?? [];
+    }
+  }
+
+  async addTeamTaskComment(
+    taskId: string,
+    content: string,
+    attachments: TeamTaskAttachment[] = [],
+    notifyChannel = false,
+    authorKind?: "human" | "bot" | "system",
+  ): Promise<TeamTaskComment> {
+    this.teamError.set("");
+    const saved = await this.agent.addTeamTaskComment(
+      taskId,
+      content,
+      attachments,
+      notifyChannel,
+      authorKind,
+    ) as TeamTaskComment;
+    await this.loadTeamTaskComments(taskId);
+    await this.loadAllTeamTasks();
+    return saved;
+  }
+
+  async deleteTeamTaskComment(taskId: string, commentId: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTeamTaskComment(commentId);
+    await this.loadTeamTaskComments(taskId);
+    await this.loadAllTeamTasks();
+    return deleted;
+  }
+
+  async uploadTeamTaskAttachment(
+    name: string,
+    mime: string,
+    dataBase64: string,
+  ): Promise<TeamTaskAttachment> {
+    return await this.agent.uploadTeamTaskAttachment(name, mime, dataBase64) as TeamTaskAttachment;
+  }
+
+  async importTeamTaskAttachmentPath(path: string): Promise<TeamTaskAttachment> {
+    return await this.agent.importTeamTaskAttachmentPath(path) as TeamTaskAttachment;
+  }
+
+  taskAttachmentDataUrl(path: string, mime?: string): string {
+    const cached = this.attachmentDataUrlCache()[path];
+    if (cached) return cached;
+    if (!path || this.pendingAttachmentLoads.has(path)) return "";
+    this.pendingAttachmentLoads.add(path);
+    void this.agent.teamTaskAttachmentDataUrl(path, mime).then((url) => {
+      this.attachmentDataUrlCache.update((all) => ({ ...all, [path]: url }));
+    }).catch(() => {}).finally(() => {
+      this.pendingAttachmentLoads.delete(path);
+    });
+    return "";
   }
 
   clearTeamHighlightMessage(): void {
@@ -1226,6 +1514,7 @@ export class AgentStore {
     const previousChannelId = this.activeTeamChannelId();
     this.autoOpen = false;
     this.workMode.set("bot");
+    this.tasksWorkspaceOpen.set(false);
     this.activeTeamChannelId.set(channelId);
     this.activeTeamThreadId.set(threadId);
     this.teamHighlightMessageId.set(highlightMessageId);
@@ -1389,15 +1678,13 @@ export class AgentStore {
   async upsertTeamTask(task: TeamTask): Promise<TeamTask> {
     this.teamError.set("");
     const saved = await this.agent.upsertTeamTask(task as unknown as Record<string, unknown>) as TeamTask;
-    const tasks = await this.agent.listTeamTasks(task.channel_id) as TeamTask[];
-    this.teamTasks.update((all) => ({ ...all, [task.channel_id]: tasks }));
+    await this.loadAllTeamTasks();
     return saved;
   }
 
-  async deleteTeamTask(channelId: string, taskId: string): Promise<boolean> {
+  async deleteTeamTask(_channelId: string, taskId: string): Promise<boolean> {
     const deleted = await this.agent.deleteTeamTask(taskId);
-    const tasks = await this.agent.listTeamTasks(channelId) as TeamTask[];
-    this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
+    await this.loadAllTeamTasks();
     return deleted;
   }
 
@@ -1512,6 +1799,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
     this.current.set(null);
     this.heroCwd.set(null);
     this.heroRemoteDeviceId.set(null);
@@ -1536,6 +1824,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.current.set(null);
     this.heroBotId.set(botId);
@@ -1795,6 +2084,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
+    this.tasksWorkspaceOpen.set(false);
     const meta = this.sessions().find((item) => item.id === sessionId);
     if (meta) {
       if (meta.bot_id) {
@@ -3257,6 +3547,16 @@ export class AgentStore {
         const pending = this.pendingSubmission;
         this.pendingSubmission = null;
         if (pending) {
+          if (pending.taskForBinding && sessionId) {
+            void this.upsertTeamTask({
+              ...pending.taskForBinding,
+              active_session_id: sessionId,
+              status: pending.taskForBinding.status === "done" || pending.taskForBinding.status === "cancelled"
+                ? pending.taskForBinding.status
+                : "in_progress",
+              updated_at_ms: Date.now(),
+            }).catch(() => {});
+          }
           this.command({
             SendMessage: {
               session_id: sessionId!,

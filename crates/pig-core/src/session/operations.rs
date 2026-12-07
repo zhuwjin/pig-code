@@ -42,6 +42,18 @@ impl Session {
         })
     }
 
+    pub(super) fn team_task_tool_scope(&self) -> Option<tool::TeamTaskToolScope> {
+        let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
+            .then(|| self.agent.cwd.to_string_lossy().to_string());
+        Some(tool::TeamTaskToolScope {
+            data_dir: self.data_dir.clone(),
+            channel_id: self.channel_id.clone(),
+            bot_id: self.bot_id().map(str::to_string),
+            session_id: self.event_session_id().to_string(),
+            workspace_cwd,
+        })
+    }
+
     /// Root session tool set: built-ins + Agent/AgentSwarm + MCP + plugins,
     /// projected through the active Bot's capability boundaries and global-session
     /// workspace isolation.
@@ -55,6 +67,9 @@ impl Session {
         );
         if let Some(scope) = self.memory_tool_scope() {
             tools.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.team_task_tool_scope() {
+            tools.extend(tool::team_task_tools(scope));
         }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             tools.extend(crate::control_plane::control_plane_tools(
@@ -85,6 +100,9 @@ impl Session {
         );
         if let Some(scope) = self.memory_tool_scope() {
             builtins.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.team_task_tool_scope() {
+            builtins.extend(tool::team_task_tools(scope));
         }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             builtins.extend(crate::control_plane::control_plane_tools(
