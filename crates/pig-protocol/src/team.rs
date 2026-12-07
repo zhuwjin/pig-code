@@ -179,6 +179,42 @@ pub struct TeamThread {
     pub updated_at_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamStepKind {
+    Reasoning,
+    Tool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamStepStatus {
+    Running,
+    Done,
+    Error,
+}
+
+/// One live or persisted execution step (reasoning block or tool invocation)
+/// performed by a Bot while producing a Team Channel reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamActivityStep {
+    pub id: String,
+    pub kind: TeamStepKind,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+    pub status: TeamStepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approval_pending: bool,
+}
+
 /// Single message inside a Team Channel transcript.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamMessage {
@@ -200,6 +236,10 @@ pub struct TeamMessage {
     pub assignment_id: Option<String>,
     #[serde(default)]
     pub hop: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TeamActivityStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub created_at_ms: u64,
 }
 
@@ -266,4 +306,89 @@ pub struct TeamStreamUpdate {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TeamActivityStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
+}
+
+/// One full-text search hit inside a Team Channel transcript.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamMessageSearchHit {
+    pub message_id: String,
+    pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub sender_kind: TeamSenderKind,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub before: String,
+    pub hit: String,
+    pub after: String,
+    pub created_at_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn team_message_roundtrips_activity_steps_and_stays_backward_compatible() {
+        let legacy_json = r#"{
+            "message_id": "tmsg_legacy",
+            "channel_id": "ch-1",
+            "sender_kind": "bot",
+            "sender_id": "pig-coder",
+            "sender_name": "Pig Coder",
+            "content": "Done.",
+            "created_at_ms": 1700000000000
+        }"#;
+        let legacy: TeamMessage = serde_json::from_str(legacy_json).expect("parse legacy message");
+        assert!(legacy.steps.is_empty());
+        assert_eq!(legacy.duration_ms, None);
+
+        let rich = TeamMessage {
+            message_id: "tmsg_rich".to_string(),
+            channel_id: "ch-1".to_string(),
+            thread_id: Some("thr_1".to_string()),
+            sender_kind: TeamSenderKind::Bot,
+            sender_id: "pig-coder".to_string(),
+            sender_name: "Pig Coder".to_string(),
+            content: "Tests pass.".to_string(),
+            mentions: Vec::new(),
+            reply_to_message_id: None,
+            images: Vec::new(),
+            assignment_id: Some("asgn_1".to_string()),
+            hop: 0,
+            steps: vec![
+                TeamActivityStep {
+                    id: "r1".to_string(),
+                    kind: TeamStepKind::Reasoning,
+                    tool: String::new(),
+                    summary: String::new(),
+                    detail: "Checking build logs first.".to_string(),
+                    output: String::new(),
+                    status: TeamStepStatus::Done,
+                    duration_ms: Some(420),
+                    approval_pending: false,
+                },
+                TeamActivityStep {
+                    id: "t1".to_string(),
+                    kind: TeamStepKind::Tool,
+                    tool: "ExecCommand".to_string(),
+                    summary: "cargo test".to_string(),
+                    detail: "{\"command\":\"cargo test\"}".to_string(),
+                    output: "test result: ok.".to_string(),
+                    status: TeamStepStatus::Done,
+                    duration_ms: Some(1250),
+                    approval_pending: false,
+                },
+            ],
+            duration_ms: Some(2100),
+            created_at_ms: 1700000001000,
+        };
+        let encoded = serde_json::to_string(&rich).expect("serialize rich message");
+        let decoded: TeamMessage = serde_json::from_str(&encoded).expect("deserialize rich message");
+        assert_eq!(decoded, rich);
+    }
 }

@@ -322,7 +322,11 @@ function App(props: UiContext) {
         </ResizablePanelGroup>
       </View>
       <If when={searchVisible()}>
-        <SearchPopup {...props} onClose={() => searchVisible.set(false)} />
+        <SearchPopup
+          {...props}
+          onClose={() => searchVisible.set(false)}
+          onNavigate={() => settingsVisible.set(false)}
+        />
       </If>
       <If when={store.config()?.developer?.show_fps}>
         <FpsMeter sample={() => store.processSample()} />

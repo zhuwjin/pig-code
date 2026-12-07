@@ -27,8 +27,8 @@ import type { ChatItem, MarkdownItem, NoteItem, NotificationItem, TaskNotificati
 import { toggleExpanded, toggleTurnExpanded, toggleUserExpanded, type UiContext } from "../ui-context";
 import {
   activitySummary,
+  buildConversationRows,
   conversationRowsEqual,
-  flattenConversationRows,
   groupConversationActivity,
   type ConversationRow,
   formatClock,
@@ -40,6 +40,7 @@ import {
   turnDurationMs,
   userMessageIsLong,
 } from "../conversation";
+import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { ReasoningView } from "./reasoning-view";
@@ -350,35 +351,34 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
       ? formatDuration(item().durationMs!, t("messages.thought_for"))
       : t("messages.thought_process");
   return (
-    <View class="w-full">
-      <View
-        role="button"
-        testID={`thinking-${item().id}`}
-        accessibilityState={{ expanded: open() }}
-        class="w-full flex-row items-center gap-2 py-1"
-        onPress={() => toggleExpanded(props, item().id)}
-      >
-        <Icon name="brain" size={16} color={token("muted-foreground")} />
-        <If when={item().streaming}>
-          <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm leading-5">
-            {label()}
-          </ShimmerText>
-        </If>
-        <If when={!item().streaming}>
-          <Text class="shrink-0 text-sm leading-5 text-muted-foreground">{label()}</Text>
-        </If>
-        <If when={item().streaming && !open() && reasoningTickerLine(props.textFor(item()))}>{ticker()}</If>
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
-      </View>
-      <If when={open()}>
-        <View
-          testID={`thinking-${item().id}-content`}
-          class="ml-2 mt-1 overflow-hidden border-l border-border pl-3.5"
-        >
-          <ReasoningView text={() => props.textFor(item())} accessibilityLabel={label()} />
-        </View>
-      </If>
-    </View>
+    <Disclosure
+      open={open}
+      onToggle={() => toggleExpanded(props, item().id)}
+      testID={`thinking-${item().id}`}
+      contentTestID={`thinking-${item().id}-content`}
+      rail
+      content={<ReasoningView text={() => props.textFor(item())} accessibilityLabel={label()} />}
+    >
+      <DisclosureTrigger class="group w-full flex-row items-center gap-2 py-1">
+        {(hovered) => (
+          <>
+            <Icon name="brain" size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+            <If when={item().streaming}>
+              <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm leading-5">
+                {label()}
+              </ShimmerText>
+            </If>
+            <If when={!item().streaming}>
+              <Text class={hovered() ? "shrink-0 text-sm leading-5 text-foreground" : "shrink-0 text-sm leading-5 text-muted-foreground"}>
+                {label()}
+              </Text>
+            </If>
+            <If when={item().streaming && !open() && reasoningTickerLine(props.textFor(item()))}>{ticker()}</If>
+            <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+          </>
+        )}
+      </DisclosureTrigger>
+    </Disclosure>
   );
 }
 
@@ -547,19 +547,20 @@ function ActivityRow(props: MessageProps & { row: Accessor<Extract<ConversationR
   const preview = () => open() ? undefined : active();
   const toggle = () => toggleExpanded(props, row().id);
   const header = () => (
-    <View
-      role="button"
-      testID={row().id}
-      accessibilityState={{ expanded: open() }}
-      class="w-full min-w-0 flex-row items-center gap-2 py-1"
-      onPress={toggle}
-    >
-      <Icon name="list-collapse" size={16} color={token("muted-foreground")} />
-      <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-muted-foreground">
-        {activitySummary(row().items)}
-      </Text>
-      <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
-    </View>
+    <DisclosureTrigger class="group w-full min-w-0 flex-row items-center gap-2 py-1">
+      {(hovered) => (
+        <>
+          <Icon name="list-collapse" size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+          <Text
+            style={{ numberOfLines: 1 }}
+            class={hovered() ? "min-w-0 shrink text-sm leading-5 text-foreground" : "min-w-0 shrink text-sm leading-5 text-muted-foreground"}
+          >
+            {activitySummary(row().items)}
+          </Text>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+        </>
+      )}
+    </DisclosureTrigger>
   );
   const body = () => (
     <Scroll
@@ -583,31 +584,22 @@ function ActivityRow(props: MessageProps & { row: Accessor<Extract<ConversationR
     </Scroll>
   );
   return (
-    <View class="w-full">
+    <Disclosure
+      open={open}
+      onToggle={toggle}
+      testID={row().id}
+      contentTestID={`${row().id}-content`}
+      rail
+      content={body()}
+    >
       <If when={preview()} else={header()}>
         {(item) => (
-          <View
-            role="button"
-            testID={row().id}
-            accessibilityState={{ expanded: false }}
-            class="w-full min-w-0"
-            onPress={toggle}
-          >
-            <View class="w-full min-w-0" style={{ pointerEvents: "none" }}>
-              <ItemMessageRow {...props} item={item} activityPreview />
-            </View>
+          <View class="w-full min-w-0" style={{ pointerEvents: "none" }}>
+            <ItemMessageRow {...props} item={item} activityPreview />
           </View>
         )}
       </If>
-      <If when={open()}>
-        <View
-          testID={`${row().id}-content`}
-          class="ml-2 mt-1 overflow-hidden border-l border-border pl-3.5 pt-1"
-        >
-          {body()}
-        </View>
-      </If>
-    </View>
+    </Disclosure>
   );
 }
 
@@ -615,46 +607,49 @@ function WorkRow(props: MessageProps & { row: Accessor<Extract<ConversationRow, 
   const row = () => props.row();
   const turn = () => row().turn;
   const open = () => props.store.isTurnExpanded(turn().id);
-  const flat = () => props.flat === true;
   const grouped = computed(() => groupConversationActivity(row().items));
   return (
-    <View class="w-full">
-      <Button
-        testID={`work-${turn().id}`}
-        class="flex-row items-center gap-1 self-start py-1"
-        onPress={() => toggleTurnExpanded(props, turn().id)}
-      >
-        <Text class="text-xs text-muted-foreground">
-          {turn().status === "stopped"
-            ? t("turn.stopped")
-            : (turnDurationMs(turn()) ?? 0) > 0
-              ? formatDuration(turnDurationMs(turn())!, t("turn.worked_for"))
-              : t("turn.processed")}
-        </Text>
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size={13} color={token("muted-foreground")} />
-      </Button>
-      <If when={open() && !flat()}>
-        <View class="pt-2">
-          <List
-            viewport="parent"
-            class="w-full"
-            contentClass="gap-2"
-            each={grouped()}
-            keyExtractor={(child) => child.id}
-            estimatedItemSize={32}
-          >
-            {(child) => (
-              <If
-                when={child().type === "activity"}
-                else={<ItemMessageRow {...props} item={() => (child() as Extract<ConversationRow, { type: "item" }>).item} />}
-              >
-                <ActivityRow {...props} row={() => child() as Extract<ConversationRow, { type: "activity" }>} />
-              </If>
-            )}
-          </List>
-        </View>
-      </If>
-    </View>
+    <Disclosure
+      open={open}
+      onToggle={() => toggleTurnExpanded(props, turn().id)}
+      testID={`work-${turn().id}`}
+      contentTestID={`work-${turn().id}-content`}
+      rail
+      content={
+        <List
+          viewport="parent"
+          class="w-full"
+          contentClass="gap-2"
+          each={grouped()}
+          keyExtractor={(child) => child.id}
+          estimatedItemSize={32}
+        >
+          {(child) => (
+            <If
+              when={child().type === "activity"}
+              else={<ItemMessageRow {...props} item={() => (child() as Extract<ConversationRow, { type: "item" }>).item} />}
+            >
+              <ActivityRow {...props} row={() => child() as Extract<ConversationRow, { type: "activity" }>} />
+            </If>
+          )}
+        </List>
+      }
+    >
+      <DisclosureTrigger class="group flex-row items-center gap-1.5 self-start py-1">
+        {(hovered) => (
+          <>
+            <Text class={hovered() ? "text-sm leading-5 text-foreground" : "text-sm leading-5 text-muted-foreground"}>
+              {turn().status === "stopped"
+                ? t("turn.stopped")
+                : (turnDurationMs(turn()) ?? 0) > 0
+                  ? formatDuration(turnDurationMs(turn())!, t("turn.worked_for"))
+                  : t("turn.processed")}
+            </Text>
+            <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+          </>
+        )}
+      </DisclosureTrigger>
+    </Disclosure>
   );
 }
 
@@ -766,7 +761,7 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
         <If when={running() && !retry()}>
           <View class="flex-row items-center gap-2">
             <Icon name="loader-circle" size={14} class="animate-spin" color={token("muted-foreground")} />
-            <Text class="text-xs text-muted-foreground animate-pulse">
+            <Text class="text-sm leading-5 text-muted-foreground animate-pulse">
               {formatDuration(turn() ? now() - turn()!.startedAt : 0, t("messages.working_for"))}
             </Text>
           </View>
@@ -817,10 +812,9 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
 
 export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: number; onScroll?: (event: ScrollEvent) => void; onLatestVisibleChange?: (visible: boolean) => void; activityListRef?: (list: ListRef) => void }) {
   const rows = computed(
-    () => flattenConversationRows(
+    () => buildConversationRows(
       props.items,
       props.store.currentTurns(),
-      (id) => props.store.isTurnExpanded(id),
     ),
     { equals: conversationRowsEqual },
   );
@@ -983,7 +977,6 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
             active={row().id === activeSearchRow()}
             navEligible={userRows().length >= 2}
             onImage={(src, label) => lightbox.set({ src, label })}
-            flat
           />
         )}
       </List>

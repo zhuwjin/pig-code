@@ -1,5 +1,6 @@
 use pig_protocol::{
-    Assignment, AssignmentEvent, AssignmentStatus, TeamChannel, TeamMessage, TeamTask, TeamThread,
+    Assignment, AssignmentEvent, AssignmentStatus, TeamChannel, TeamMessage, TeamMessageSearchHit,
+    TeamSenderKind, TeamTask, TeamThread,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -772,5 +773,58 @@ impl Store {
             .ok()
             .flatten();
         raw.and_then(|s| serde_json::from_str::<TeamMessage>(&s).ok())
+    }
+
+    /// Search human and Bot messages across all active Team Channels (main rooms and topic threads),
+    /// returning newest matching snippets first.
+    pub fn search_team_messages(&self, query: &str, limit: usize) -> Vec<TeamMessageSearchHit> {
+        let needle = query.trim();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let max_hits = limit.clamp(1, 50);
+        let mut stmt = match self.conn.prepare(
+            r#"
+            SELECT m.payload_json
+            FROM team_messages m
+            INNER JOIN team_channels c ON c.channel_id = m.channel_id
+            ORDER BY m.created_at_ms DESC, m.message_id DESC
+            LIMIT 2000
+            "#,
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        let mut hits = Vec::new();
+        for raw in rows.flatten() {
+            let Ok(msg) = serde_json::from_str::<TeamMessage>(&raw) else {
+                continue;
+            };
+            if msg.sender_kind == TeamSenderKind::System {
+                continue;
+            }
+            if let Some((before, hit, after)) = crate::rollout::content_snippet(&msg.content, needle)
+            {
+                hits.push(TeamMessageSearchHit {
+                    message_id: msg.message_id,
+                    channel_id: msg.channel_id,
+                    thread_id: msg.thread_id,
+                    sender_kind: msg.sender_kind,
+                    sender_id: msg.sender_id,
+                    sender_name: msg.sender_name,
+                    before,
+                    hit,
+                    after,
+                    created_at_ms: msg.created_at_ms,
+                });
+                if hits.len() >= max_hits {
+                    break;
+                }
+            }
+        }
+        hits
     }
 }

@@ -6,8 +6,8 @@ use pig_daemon::team::TeamManager;
 use pig_daemon::{DaemonClient, DaemonConfig, DaemonMessage, serve_with_ready};
 use pig_protocol::{
     Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, ControlPlaneLimits, Event,
-    ExecMode, Op, TeamChannel, TeamMessage, TeamSendOutcome, TeamSenderKind, TeamTask,
-    TeamTaskStatus, TeamWorkspaceBinding,
+    ExecMode, Op, TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome, TeamSenderKind,
+    TeamStepKind, TeamStepStatus, TeamStreamUpdate, TeamTask, TeamTaskStatus, TeamWorkspaceBinding,
 };
 use pig_provider::mock;
 use serde_json::{Value, json};
@@ -1077,6 +1077,272 @@ max_output_tokens = 8192
             .is_some_and(|arr| !arr.is_empty()),
         "expected MemorySearch hit for newly written lesson: {r8}"
     );
+
+    drop(client);
+    daemon_task.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn start_scripted_team_process_server(readme_path: String) -> u16 {
+    use tokio::io::AsyncWriteExt as _;
+    let (port_tx, port_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("scripted team process rt");
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind scripted team process mock");
+            port_tx
+                .send(listener.local_addr().expect("addr").port())
+                .expect("send port");
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let readme = readme_path.clone();
+                tokio::spawn(async move {
+                    let body = read_http_body(&mut stream).await;
+                    let req: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let tool_msgs = req["messages"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|m| m["role"].as_str() == Some("tool"))
+                        .count();
+                    let mut sse = String::new();
+                    if tool_msgs == 0 {
+                        sse.push_str(&sse_frame(
+                            json!({ "reasoning_content": "Let me inspect README.md before replying." }),
+                            None,
+                        ));
+                        sse.push_str(&sse_frame(
+                            json!({
+                                "tool_calls": [{
+                                    "index": 0,
+                                    "id": "call_read_readme",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "Read",
+                                        "arguments": json!({ "path": readme }).to_string(),
+                                    }
+                                }]
+                            }),
+                            None,
+                        ));
+                        sse.push_str(&sse_frame(json!({}), Some("tool_calls")));
+                    } else {
+                        sse.push_str(&sse_frame(
+                            json!({ "content": "Checked README and everything looks good." }),
+                            None,
+                        ));
+                        sse.push_str(&sse_frame(json!({}), Some("stop")));
+                    }
+                    sse.push_str("data: [DONE]\n\n");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        sse.len(),
+                        sse
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+    });
+    port_rx.recv().expect("scripted team process port")
+}
+
+#[tokio::test]
+async fn team_channel_captures_and_persists_bot_reasoning_and_tool_steps() {
+    let root = temp_root("pig-team-process");
+    let workspace = root.join("workspace");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+    std::fs::create_dir_all(&data_dir).expect("create data_dir");
+    let readme_path = workspace.join("README.md");
+    std::fs::write(
+        &readme_path,
+        "Hello team process trace\ntoken=sk-proj-TEAMSECRET1234567890ABCDEF\n",
+    )
+    .expect("write README.md");
+
+    let mock_port = start_scripted_team_process_server(readme_path.display().to_string());
+    let config_path = root.join("config.toml");
+    let config_toml = format!(
+        r#"default_provider = "mock"
+default_model = "mock-model"
+
+[[providers]]
+id = "mock"
+name = "Mock"
+api_format = "OpenAiChat"
+base_url = "http://127.0.0.1:{mock_port}/v1"
+api_key = "test-key"
+enabled = true
+
+[[providers.models]]
+id = "mock-model"
+context_window = 32768
+max_output_tokens = 4096
+"#
+    );
+    std::fs::write(&config_path, config_toml).expect("write config.toml");
+
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let cfg = DaemonConfig {
+        data_dir: data_dir.clone(),
+        cwd: workspace.clone(),
+        config_path: Some(config_path),
+        selftest: true,
+    };
+    let daemon_task = tokio::spawn(async move {
+        let _ = serve_with_ready(cfg, Some(ready_tx)).await;
+    });
+    let endpoint = ready_rx.await.expect("daemon ready");
+    let client = DaemonClient::connect(endpoint, None)
+        .await
+        .expect("connect daemon");
+
+    call_rpc(
+        &client,
+        "team.channel.upsert",
+        json!({
+            "channel": {
+                "channel_id": "ch-trace",
+                "name": "Trace Room",
+                "description": "Verify process step capture",
+                "member_bot_ids": ["pig-coder"],
+                "workspaces": [{ "cwd": workspace.display().to_string() }]
+            }
+        }),
+    )
+    .await
+    .expect("team.channel.upsert");
+
+    // Send message and collect live TeamStream frames until RPC resolves.
+    let request_id = format!("req-{}", uuid::Uuid::new_v4().simple());
+    client
+        .send_rpc(
+            request_id.clone(),
+            "team.message.send".to_string(),
+            json!({
+                "channel_id": "ch-trace",
+                "content": "@pig-coder please read README.md",
+                "wait": true
+            }),
+        )
+        .expect("send team.message.send");
+
+    let mut stream_frames: Vec<TeamStreamUpdate> = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let outcome: TeamSendOutcome = loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for team.message.send");
+        let msg = tokio::time::timeout(remaining, client.recv())
+            .await
+            .expect("recv timeout")
+            .expect("recv msg");
+        match msg {
+            DaemonMessage::TeamStream(update) if update.channel_id == "ch-trace" => {
+                stream_frames.push(update);
+            }
+            DaemonMessage::RpcResult { id, result, error } if id == request_id => {
+                assert!(error.is_none(), "RPC failed: {error:?}");
+                break serde_json::from_value(result.expect("rpc result")).expect("parse outcome");
+            }
+            _ => {}
+        }
+    };
+
+    assert!(
+        stream_frames
+            .iter()
+            .any(|f| f.running && f.started_at_ms.is_some() && !f.steps.is_empty()),
+        "expected live TeamStream frames with captured steps, got: {stream_frames:?}"
+    );
+
+    assert_eq!(outcome.bot_messages.len(), 1);
+    let bot_msg = &outcome.bot_messages[0];
+    assert!(
+        bot_msg.content.contains("Checked README"),
+        "unexpected bot content: {}",
+        bot_msg.content
+    );
+    assert!(bot_msg.duration_ms.is_some(), "expected persisted turn duration_ms");
+    let reasoning = bot_msg
+        .steps
+        .iter()
+        .find(|s| s.kind == TeamStepKind::Reasoning)
+        .expect("expected reasoning step");
+    assert_eq!(reasoning.status, TeamStepStatus::Done);
+    assert!(reasoning.detail.contains("Let me inspect README.md"));
+
+    let read_step = bot_msg
+        .steps
+        .iter()
+        .find(|s| s.kind == TeamStepKind::Tool && s.tool == "Read")
+        .expect("expected Read tool step");
+    assert_eq!(read_step.status, TeamStepStatus::Done);
+    assert!(read_step.duration_ms.is_some());
+    assert!(
+        read_step.output.contains("Hello team process trace"),
+        "expected README preview in tool output: {}",
+        read_step.output
+    );
+    assert!(
+        !read_step.output.contains("TEAMSECRET1234567890ABCDEF"),
+        "expected secrets to be redacted from persisted step output: {}",
+        read_step.output
+    );
+
+    // Reload from SQLite via team.message.list and ensure steps survive persistence.
+    let listed: Vec<TeamMessage> = serde_json::from_value(
+        call_rpc(
+            &client,
+            "team.message.list",
+            json!({ "channel_id": "ch-trace", "limit": 20 }),
+        )
+        .await
+        .expect("team.message.list"),
+    )
+    .expect("parse listed messages");
+    let reloaded = listed
+        .iter()
+        .find(|m| m.message_id == bot_msg.message_id)
+        .expect("reloaded bot message");
+    assert_eq!(reloaded.steps, bot_msg.steps);
+    assert_eq!(reloaded.duration_ms, bot_msg.duration_ms);
+
+    // Verify full-text search across Team Channel messages via team.message.search RPC.
+    let search_hits: Vec<TeamMessageSearchHit> = serde_json::from_value(
+        call_rpc(
+            &client,
+            "team.message.search",
+            json!({ "query": "Checked README", "limit": 10 }),
+        )
+        .await
+        .expect("team.message.search"),
+    )
+    .expect("parse search hits");
+    assert_eq!(search_hits.len(), 1, "expected 1 hit, got: {search_hits:?}");
+    assert_eq!(search_hits[0].channel_id, "ch-trace");
+    assert_eq!(search_hits[0].message_id, bot_msg.message_id);
+    assert_eq!(search_hits[0].hit, "Checked README");
+
+    let empty_hits: Vec<TeamMessageSearchHit> = serde_json::from_value(
+        call_rpc(
+            &client,
+            "team.message.search",
+            json!({ "query": "nonexistent-needle-xyz", "limit": 10 }),
+        )
+        .await
+        .expect("team.message.search empty"),
+    )
+    .expect("parse empty search hits");
+    assert!(empty_hits.is_empty());
 
     drop(client);
     daemon_task.abort();

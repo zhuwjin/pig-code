@@ -627,12 +627,20 @@
     "plugin_command": "插件命令",
     "close_label": "关闭搜索",
     "clear_label": "清空搜索",
-    "placeholder": "搜索会话或工作区…",
+    "placeholder": "搜索项目会话或工作区…",
+    "placeholder_bot": "搜索 Bot、群聊、话题或聊天记录…",
     "no_results": "没有匹配结果",
+    "scope": {
+      "project": "项目",
+      "bot": "Bot"
+    },
     "tabs": {
       "all": "全部",
       "workspaces": "工作区",
-      "sessions": "会话"
+      "sessions": "会话",
+      "bots": "Bot",
+      "channels": "群聊",
+      "messages": "消息"
     },
     "groups": {
       "workspaces": {
@@ -650,6 +658,30 @@
       "commands": {
         "one": "命令 {count}",
         "other": "命令 {count}"
+      },
+      "bots": {
+        "one": "Bot {count}",
+        "other": "Bot {count}"
+      },
+      "channels": {
+        "one": "协作群聊 {count}",
+        "other": "协作群聊 {count}"
+      },
+      "threads": {
+        "one": "群聊话题 {count}",
+        "other": "群聊话题 {count}"
+      },
+      "bot_sessions": {
+        "one": "Bot 对话 {count}",
+        "other": "Bot 对话 {count}"
+      },
+      "bot_content": {
+        "one": "Bot 聊天记录 {count}",
+        "other": "Bot 聊天记录 {count}"
+      },
+      "team_content": {
+        "one": "群聊消息 {count}",
+        "other": "群聊消息 {count}"
       }
     },
     "hints": {
@@ -1293,6 +1325,18 @@
     },
     "stream": {
       "thinking": "思考中…"
+    },
+    "process": {
+      "live_steps": "{count} 个步骤",
+      "reasoning_label": "思考过程",
+      "reasoning_running": "思考中…",
+      "approval_waiting": "等待审批",
+      "status_error": "失败",
+      "detail_input": "参数",
+      "detail_output": "输出",
+      "no_output": "（无输出）",
+      "expand": "展开执行过程",
+      "collapse": "收起执行过程"
     },
     "composer": {
       "mention_label": "提及：",

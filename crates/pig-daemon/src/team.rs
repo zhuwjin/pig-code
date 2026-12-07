@@ -12,8 +12,8 @@ use pig_core::store::Store;
 use pig_protocol::{
     ApprovalDecision, Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, BotProfile,
     ControlPlaneLimits, DaemonMessage, Event, ExecMode, MessageDelivery, Op, PendingImage,
-    TeamChannel, TeamMessage, TeamSendOutcome, TeamSenderKind, TeamStreamUpdate, TeamTask,
-    TeamThread,
+    TeamActivityStep, TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome,
+    TeamSenderKind, TeamStepKind, TeamStepStatus, TeamStreamUpdate, TeamTask, TeamThread,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -22,6 +22,103 @@ const MEMBER_APPROVAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MEMBER_TURN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const STREAM_THROTTLE_MS: u64 = 80;
 const MAX_AUTO_HANDOFFS_WITHOUT_HUMAN: u32 = 2;
+const MAX_TEAM_STEPS: usize = 64;
+const MAX_REASONING_CHARS: usize = 8_000;
+const MAX_TOOL_SUMMARY_CHARS: usize = 240;
+const MAX_TOOL_DETAIL_CHARS: usize = 1_500;
+const MAX_TOOL_OUTPUT_CHARS: usize = 4_000;
+
+struct MemberTurnOutput {
+    assignment: Assignment,
+    reply: Option<String>,
+    steps: Vec<TeamActivityStep>,
+    duration_ms: Option<u64>,
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let taken: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{taken}…")
+    } else {
+        taken
+    }
+}
+
+fn append_capped(target: &mut String, delta: &str, max_chars: usize) {
+    let current = target.chars().count();
+    if current >= max_chars {
+        return;
+    }
+    let remaining = max_chars - current;
+    let mut chars = delta.chars();
+    for ch in chars.by_ref().take(remaining) {
+        target.push(ch);
+    }
+    if chars.next().is_some() {
+        target.push('…');
+    }
+}
+
+fn active_tool_status(steps: &[TeamActivityStep]) -> Option<String> {
+    steps
+        .iter()
+        .rev()
+        .find(|s| s.kind == TeamStepKind::Tool && s.status == TeamStepStatus::Running)
+        .map(|s| {
+            if s.approval_pending {
+                format!("Waiting for approval: {}", s.tool)
+            } else {
+                let raw = if !s.summary.trim().is_empty() {
+                    s.summary.trim()
+                } else {
+                    s.detail.trim()
+                };
+                if raw.is_empty() {
+                    s.tool.clone()
+                } else {
+                    format!("{} · {}", s.tool, truncate_chars(raw, 60))
+                }
+            }
+        })
+}
+
+fn finalize_active_reasoning(
+    steps: &mut [TeamActivityStep],
+    active_reasoning_id: &mut Option<String>,
+    step_starts: &HashMap<String, Instant>,
+) {
+    let Some(rid) = active_reasoning_id.take() else {
+        return;
+    };
+    if let Some(step) = steps.iter_mut().rev().find(|s| s.id == rid)
+        && step.status == TeamStepStatus::Running
+    {
+        step.status = TeamStepStatus::Done;
+        if step.duration_ms.is_none() {
+            step.duration_ms = step_starts
+                .get(&rid)
+                .map(|started| started.elapsed().as_millis() as u64);
+        }
+    }
+}
+
+fn redact_activity_steps(steps: &mut [TeamActivityStep]) {
+    for step in steps {
+        if !step.summary.is_empty() {
+            let (clean, _) = pig_utils::redact::redact_memory_secrets(&step.summary);
+            step.summary = clean;
+        }
+        if !step.detail.is_empty() {
+            let (clean, _) = pig_utils::redact::redact_memory_secrets(&step.detail);
+            step.detail = clean;
+        }
+        if !step.output.is_empty() {
+            let (clean, _) = pig_utils::redact::redact_memory_secrets(&step.output);
+            step.output = clean;
+        }
+    }
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -323,6 +420,20 @@ impl TeamManager {
         self.list_messages_in_thread(channel_id, None, limit).await
     }
 
+    pub async fn search_messages(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> Result<Vec<TeamMessageSearchHit>, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            Ok(store.search_team_messages(&query, limit))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     pub async fn list_messages_in_thread(
         &self,
         channel_id: String,
@@ -474,6 +585,8 @@ impl TeamManager {
             running: false,
             text: String::new(),
             tool_status: None,
+            steps: Vec::new(),
+            started_at_ms: None,
         });
         self.notify_updated(Some(channel_id));
         Ok(true)
@@ -582,6 +695,8 @@ impl TeamManager {
             images: images.clone(),
             assignment_id: None,
             hop: 0,
+            steps: Vec::new(),
+            duration_ms: None,
             created_at_ms: now_ms(),
         };
         let persist_dir = self.data_dir.clone();
@@ -871,10 +986,12 @@ impl TeamManager {
                 running: false,
                 text: String::new(),
                 tool_status: None,
+                steps: Vec::new(),
+                started_at_ms: None,
             });
 
-            let (assignment, reply_opt) = match turn_result {
-                Ok(pair) => pair,
+            let turn_output = match turn_result {
+                Ok(output) => output,
                 Err(error) => {
                     self.append_system_notice(
                         &channel.channel_id,
@@ -886,6 +1003,7 @@ impl TeamManager {
                     continue;
                 }
             };
+            let assignment = turn_output.assignment;
             let assignment_id = assignment.assignment_id.clone();
             assignments.push(assignment.clone());
             speakers_in_trigger.push(bot.bot_id.clone());
@@ -909,7 +1027,7 @@ impl TeamManager {
                 break;
             }
 
-            if let Some(reply_text) = reply_opt {
+            if let Some(reply_text) = turn_output.reply {
                 let (redacted_reply, _) = pig_utils::redact::redact_memory_secrets(&reply_text);
                 let task_updates = parse_task_updates(&redacted_reply);
                 let clean_reply = strip_task_updates(&redacted_reply);
@@ -936,6 +1054,8 @@ impl TeamManager {
                     images: Vec::new(),
                     assignment_id: Some(assignment_id.clone()),
                     hop,
+                    steps: turn_output.steps,
+                    duration_ms: turn_output.duration_ms,
                     created_at_ms: created_ms,
                 };
                 let store_dir = self.data_dir.clone();
@@ -1019,6 +1139,8 @@ impl TeamManager {
             images: Vec::new(),
             assignment_id: None,
             hop,
+            steps: Vec::new(),
+            duration_ms: None,
             created_at_ms: now_ms(),
         };
         let data_dir = self.data_dir.clone();
@@ -1196,7 +1318,7 @@ impl TeamManager {
         images: Vec<PendingImage>,
         cancel: &Arc<AtomicBool>,
         active_session_id: &Arc<Mutex<Option<String>>>,
-    ) -> Result<(Assignment, Option<String>), String> {
+    ) -> Result<MemberTurnOutput, String> {
         let now = now_ms();
         let assignment_id = format!("asg_{}", uuid::Uuid::new_v4().simple());
 
@@ -1298,6 +1420,8 @@ impl TeamManager {
 
         *active_session_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(session_id.clone());
         let stream_thread_id = thread_id.map(str::to_string);
+        let turn_started = Instant::now();
+        let turn_started_ms = now_ms();
         self.emit_stream(TeamStreamUpdate {
             channel_id: channel.channel_id.clone(),
             thread_id: stream_thread_id.clone(),
@@ -1307,6 +1431,8 @@ impl TeamManager {
             running: true,
             text: String::new(),
             tool_status: None,
+            steps: Vec::new(),
+            started_at_ms: Some(turn_started_ms),
         });
 
         let mut rx = self.events.subscribe();
@@ -1327,10 +1453,14 @@ impl TeamManager {
         let mut pending_approval: Option<(String, tokio::time::Instant)> = None;
         let mut reply_text = String::new();
         let mut live_text = String::new();
+        let mut steps: Vec<TeamActivityStep> = Vec::new();
+        let mut step_starts: HashMap<String, Instant> = HashMap::new();
+        let mut active_reasoning_id: Option<String> = None;
         let mut current_tool: Option<String> = None;
         let mut last_stream_emit = Instant::now() - Duration::from_secs(1);
         let final_status: AssignmentStatus;
         let mut final_error: Option<String> = None;
+        let mut turn_duration_ms: Option<u64> = None;
 
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -1376,7 +1506,47 @@ impl TeamManager {
                         }
                     };
                     match event {
+                        Event::ReasoningDelta { session_id: sid, item_id, delta } if sid == session_id => {
+                            let is_new = active_reasoning_id.as_deref() != Some(item_id.as_str());
+                            if is_new {
+                                finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
+                                if steps.len() < MAX_TEAM_STEPS {
+                                    step_starts.insert(item_id.clone(), Instant::now());
+                                    steps.push(TeamActivityStep {
+                                        id: item_id.clone(),
+                                        kind: TeamStepKind::Reasoning,
+                                        tool: String::new(),
+                                        summary: String::new(),
+                                        detail: String::new(),
+                                        output: String::new(),
+                                        status: TeamStepStatus::Running,
+                                        duration_ms: None,
+                                        approval_pending: false,
+                                    });
+                                    active_reasoning_id = Some(item_id.clone());
+                                }
+                            }
+                            if let Some(step) = steps.iter_mut().rev().find(|s| s.id == item_id) {
+                                append_capped(&mut step.detail, &delta, MAX_REASONING_CHARS);
+                            }
+                            if is_new || last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
+                                last_stream_emit = Instant::now();
+                                self.emit_stream(TeamStreamUpdate {
+                                    channel_id: channel.channel_id.clone(),
+                                    thread_id: stream_thread_id.clone(),
+                                    bot_id: bot.bot_id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    session_id: Some(session_id.clone()),
+                                    running: true,
+                                    text: live_text.clone(),
+                                    tool_status: current_tool.clone(),
+                                    steps: steps.clone(),
+                                    started_at_ms: Some(turn_started_ms),
+                                });
+                            }
+                        }
                         Event::TextDelta { session_id: sid, delta, .. } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
                             live_text.push_str(&delta);
                             if last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
                                 last_stream_emit = Instant::now();
@@ -1389,17 +1559,35 @@ impl TeamManager {
                                     running: true,
                                     text: live_text.clone(),
                                     tool_status: current_tool.clone(),
+                                    steps: steps.clone(),
+                                    started_at_ms: Some(turn_started_ms),
                                 });
                             }
                         }
-                        Event::ToolCallBegin { session_id: sid, tool, detail, .. } if sid == session_id => {
-                            let label = if detail.trim().is_empty() {
-                                tool.clone()
-                            } else {
-                                let short: String = detail.chars().take(60).collect();
-                                format!("{tool} · {short}")
-                            };
-                            current_tool = Some(label.clone());
+                        Event::ToolCallBegin { session_id: sid, item_id, tool, input_summary, detail } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
+                            let clean_summary = truncate_chars(input_summary.trim(), MAX_TOOL_SUMMARY_CHARS);
+                            let clean_detail = truncate_chars(detail.trim(), MAX_TOOL_DETAIL_CHARS);
+                            if let Some(existing) = steps.iter_mut().rev().find(|s| s.id == item_id) {
+                                existing.tool = tool.clone();
+                                existing.summary = clean_summary;
+                                existing.detail = clean_detail;
+                                existing.status = TeamStepStatus::Running;
+                            } else if steps.len() < MAX_TEAM_STEPS {
+                                step_starts.insert(item_id.clone(), Instant::now());
+                                steps.push(TeamActivityStep {
+                                    id: item_id,
+                                    kind: TeamStepKind::Tool,
+                                    tool: tool.clone(),
+                                    summary: clean_summary,
+                                    detail: clean_detail,
+                                    output: String::new(),
+                                    status: TeamStepStatus::Running,
+                                    duration_ms: None,
+                                    approval_pending: false,
+                                });
+                            }
+                            current_tool = active_tool_status(&steps);
                             last_stream_emit = Instant::now();
                             self.emit_stream(TeamStreamUpdate {
                                 channel_id: channel.channel_id.clone(),
@@ -1409,7 +1597,9 @@ impl TeamManager {
                                 session_id: Some(session_id.clone()),
                                 running: true,
                                 text: live_text.clone(),
-                                tool_status: Some(label),
+                                tool_status: current_tool.clone(),
+                                steps: steps.clone(),
+                                started_at_ms: Some(turn_started_ms),
                             });
                             if is_external_side_effect(&tool, &detail) {
                                 let dir = self.data_dir.clone();
@@ -1422,8 +1612,53 @@ impl TeamManager {
                                 }).await;
                             }
                         }
-                        Event::ToolCallEnd { session_id: sid, is_error, output, .. } if sid == session_id => {
-                            current_tool = None;
+                        Event::ToolOutputDelta { session_id: sid, item_id, delta } if sid == session_id => {
+                            if let Some(step) = steps.iter_mut().rev().find(|s| s.id == item_id) {
+                                append_capped(&mut step.output, &delta, MAX_TOOL_OUTPUT_CHARS);
+                                if last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
+                                    last_stream_emit = Instant::now();
+                                    self.emit_stream(TeamStreamUpdate {
+                                        channel_id: channel.channel_id.clone(),
+                                        thread_id: stream_thread_id.clone(),
+                                        bot_id: bot.bot_id.clone(),
+                                        bot_name: bot.name.clone(),
+                                        session_id: Some(session_id.clone()),
+                                        running: true,
+                                        text: live_text.clone(),
+                                        tool_status: current_tool.clone(),
+                                        steps: steps.clone(),
+                                        started_at_ms: Some(turn_started_ms),
+                                    });
+                                }
+                            }
+                        }
+                        Event::ToolCallEnd { session_id: sid, item_id, is_error, stopped, output, .. } if sid == session_id => {
+                            if let Some(step) = steps.iter_mut().rev().find(|s| s.id == item_id) {
+                                step.status = if is_error || stopped {
+                                    TeamStepStatus::Error
+                                } else {
+                                    TeamStepStatus::Done
+                                };
+                                step.approval_pending = false;
+                                step.duration_ms = step_starts
+                                    .get(&item_id)
+                                    .map(|started| started.elapsed().as_millis() as u64);
+                                step.output = truncate_chars(output.trim_end(), MAX_TOOL_OUTPUT_CHARS);
+                            }
+                            current_tool = active_tool_status(&steps);
+                            last_stream_emit = Instant::now();
+                            self.emit_stream(TeamStreamUpdate {
+                                channel_id: channel.channel_id.clone(),
+                                thread_id: stream_thread_id.clone(),
+                                bot_id: bot.bot_id.clone(),
+                                bot_name: bot.name.clone(),
+                                session_id: Some(session_id.clone()),
+                                running: true,
+                                text: live_text.clone(),
+                                tool_status: current_tool.clone(),
+                                steps: steps.clone(),
+                                started_at_ms: Some(turn_started_ms),
+                            });
                             if is_error {
                                 if let Err(reason) = stall_guard.record_tool_error("tool", &output) {
                                     let _ = self.agent_ops.send(Op::Interrupt { session_id: session_id.clone() }).await;
@@ -1437,7 +1672,15 @@ impl TeamManager {
                         }
                         Event::ApprovalRequested { session_id: sid, request_id, tool, .. } if sid == session_id => {
                             pending_approval = Some((request_id, tokio::time::Instant::now() + MEMBER_APPROVAL_TIMEOUT));
-                            current_tool = Some(format!("Waiting for approval: {tool}"));
+                            if let Some(step) = steps
+                                .iter_mut()
+                                .rev()
+                                .find(|s| s.kind == TeamStepKind::Tool && s.status == TeamStepStatus::Running && s.tool == tool)
+                            {
+                                step.approval_pending = true;
+                            }
+                            current_tool = active_tool_status(&steps).or_else(|| Some(format!("Waiting for approval: {tool}")));
+                            last_stream_emit = Instant::now();
                             self.emit_stream(TeamStreamUpdate {
                                 channel_id: channel.channel_id.clone(),
                                 thread_id: stream_thread_id.clone(),
@@ -1447,6 +1690,8 @@ impl TeamManager {
                                 running: true,
                                 text: live_text.clone(),
                                 tool_status: current_tool.clone(),
+                                steps: steps.clone(),
+                                started_at_ms: Some(turn_started_ms),
                             });
                             let dir = self.data_dir.clone();
                             let aid = assignment_id.clone();
@@ -1460,7 +1705,23 @@ impl TeamManager {
                         Event::ApprovalResolved { session_id: sid, request_id } if sid == session_id => {
                             if pending_approval.as_ref().is_some_and(|(id, _)| id == &request_id) {
                                 pending_approval = None;
-                                current_tool = None;
+                                for step in steps.iter_mut() {
+                                    step.approval_pending = false;
+                                }
+                                current_tool = active_tool_status(&steps);
+                                last_stream_emit = Instant::now();
+                                self.emit_stream(TeamStreamUpdate {
+                                    channel_id: channel.channel_id.clone(),
+                                    thread_id: stream_thread_id.clone(),
+                                    bot_id: bot.bot_id.clone(),
+                                    bot_name: bot.name.clone(),
+                                    session_id: Some(session_id.clone()),
+                                    running: true,
+                                    text: live_text.clone(),
+                                    tool_status: current_tool.clone(),
+                                    steps: steps.clone(),
+                                    started_at_ms: Some(turn_started_ms),
+                                });
                                 let dir = self.data_dir.clone();
                                 let aid = assignment_id.clone();
                                 let _ = tokio::task::spawn_blocking(move || {
@@ -1471,21 +1732,27 @@ impl TeamManager {
                             }
                         }
                         Event::TextDone { session_id: sid, full_text, .. } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
                             if !reply_text.is_empty() {
                                 reply_text.push('\n');
                             }
                             reply_text.push_str(&full_text);
                             live_text = reply_text.clone();
                         }
-                        Event::TurnComplete { session_id: sid, .. } if sid == session_id => {
+                        Event::TurnComplete { session_id: sid, duration_ms, .. } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
+                            let elapsed = turn_started.elapsed().as_millis() as u64;
+                            turn_duration_ms = Some(if duration_ms > 0 { duration_ms } else { elapsed });
                             final_status = AssignmentStatus::Completed;
                             break;
                         }
                         Event::TurnAborted { session_id: sid, .. } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
                             final_status = AssignmentStatus::Cancelled;
                             break;
                         }
                         Event::Error { session_id: Some(sid), error, .. } if sid == session_id => {
+                            finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
                             final_status = AssignmentStatus::Failed;
                             final_error = Some(format!("{error:?}"));
                             break;
@@ -1495,6 +1762,29 @@ impl TeamManager {
                 }
             }
         }
+
+        // Settle any unfinished steps cleanly before persisting.
+        finalize_active_reasoning(&mut steps, &mut active_reasoning_id, &step_starts);
+        for step in steps.iter_mut() {
+            if step.status == TeamStepStatus::Running {
+                step.status = if final_status == AssignmentStatus::Completed {
+                    TeamStepStatus::Done
+                } else {
+                    TeamStepStatus::Error
+                };
+                step.approval_pending = false;
+                if step.duration_ms.is_none() {
+                    step.duration_ms = step_starts
+                        .get(&step.id)
+                        .map(|started| started.elapsed().as_millis() as u64);
+                }
+            }
+        }
+        redact_activity_steps(&mut steps);
+        let resolved_duration = turn_duration_ms.or_else(|| {
+            let elapsed = turn_started.elapsed().as_millis() as u64;
+            (elapsed > 0).then_some(elapsed)
+        });
 
         *active_session_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
 
@@ -1538,7 +1828,12 @@ impl TeamManager {
 
         let reply_opt = (final_status == AssignmentStatus::Completed && !reply_text.trim().is_empty())
             .then_some(reply_text);
-        Ok((final_assignment, reply_opt))
+        Ok(MemberTurnOutput {
+            assignment: final_assignment,
+            reply: reply_opt,
+            steps,
+            duration_ms: resolved_duration,
+        })
     }
 }
 

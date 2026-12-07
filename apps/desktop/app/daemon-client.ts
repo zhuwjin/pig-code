@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess } from "process";
 import websocket, { type WebSocketConnection } from "websocket";
+import type { TeamActivityStep, TeamStreamUpdate } from "./protocol";
 
 export interface DaemonEndpoint {
   protocol: number;
@@ -180,16 +181,7 @@ type EventListener = (rawEventsJson: string) => void;
 type PluginListener = (rawPayload: string) => void;
 type RoutineRunFinishedListener = (routine: unknown, run: unknown) => void;
 type TeamUpdatedListener = (channelId: string | null) => void;
-type TeamStreamListener = (update: {
-  channel_id: string;
-  thread_id?: string | null;
-  bot_id: string;
-  bot_name: string;
-  session_id?: string | null;
-  running: boolean;
-  text: string;
-  tool_status?: string | null;
-}) => void;
+type TeamStreamListener = (update: TeamStreamUpdate) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
 type TerminalExitListener = (terminalId: string) => void;
 type CwdListener = (cwd: string) => void;
@@ -818,7 +810,8 @@ export class DaemonAgent {
       }
       case "team_stream": {
         if (typeof message.channel_id === "string" && typeof message.bot_id === "string") {
-          const update = {
+          const rawSteps = Array.isArray(message.steps) ? (message.steps as TeamActivityStep[]) : [];
+          const update: TeamStreamUpdate = {
             channel_id: message.channel_id,
             thread_id: typeof message.thread_id === "string" && message.thread_id.length > 0 ? message.thread_id : null,
             bot_id: message.bot_id,
@@ -827,6 +820,8 @@ export class DaemonAgent {
             running: Boolean(message.running),
             text: typeof message.text === "string" ? message.text : "",
             tool_status: typeof message.tool_status === "string" ? message.tool_status : null,
+            steps: rawSteps,
+            started_at_ms: typeof message.started_at_ms === "number" ? message.started_at_ms : null,
           };
           for (const listener of this.teamStreamListeners) {
             listener(update);
@@ -1135,6 +1130,10 @@ export class DaemonAgent {
       limit,
       ...(threadId ? { thread_id: threadId } : {}),
     });
+  }
+
+  searchTeamMessages(query: string, limit = 25): Promise<unknown[]> {
+    return this.rpc<unknown[]>("team.message.search", { query, limit });
   }
 
   sendTeamMessage(

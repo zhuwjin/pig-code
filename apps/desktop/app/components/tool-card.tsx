@@ -15,6 +15,7 @@ import {
   toolIcon,
   toolLabel,
 } from "../conversation";
+import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { CodeView, type CodeViewLine } from "./code-view";
 import { ShimmerText } from "./shimmer-text";
@@ -213,7 +214,7 @@ function StreamingDiffBody(props: UiContext & { item: Accessor<ToolItem> }) {
   const rows = () => streamingDiffRows(props.item().tool, props.item().detail)
     .map((row, index) => ({ ...row, id: index }));
   return (
-    <View class="mt-2 max-h-60 overflow-hidden rounded-xl border border-border bg-tool-surface">
+    <View class="max-h-60 overflow-hidden rounded-xl border border-border bg-tool-surface">
       <View style={{ height: Math.max(24, Math.min(rows().length * 24 + 16, 240)) }}>
         <List
           class="h-full"
@@ -239,11 +240,12 @@ function ToolBody(props: UiContext & { item: Accessor<ToolItem> }) {
     return <StreamingDiffBody {...props} />;
   }
   return (
-    <View class="mt-2">
+    <View>
       <If when={item().edit}>
         {(edit) => (
           <View class={props.themeStore.classes("diff.root", "h-80 overflow-hidden rounded-xl border border-border bg-tool-surface")}>
             <DiffView
+              class="h-full w-full"
               patch={edit().unified_diff}
               language={edit().path}
               layout="unified"
@@ -337,22 +339,13 @@ function AgentCards(props: ToolContext & { item: Accessor<ToolItem> }) {
   if (props.item().tool === "AgentSwarm") {
     const open = () => !props.activityPreview && props.store.isExpanded(`swarm-${props.item().id}`);
     return (
-      <View class="w-full">
-        <View
-          role="button"
-          testID={`swarm-${props.item().id}`}
-          accessibilityState={{ expanded: open() }}
-          class="w-full min-w-0 flex-row items-center gap-2 py-1"
-          onPress={() => toggleExpanded(props, `swarm-${props.item().id}`)}
-        >
-          <Icon name="bot" size={16} color={token("muted-foreground")} />
-          <Text class="shrink-0 text-sm font-medium text-muted-foreground">Swarm</Text>
-          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-muted-foreground">{props.item().summary}</Text>
-          <Text class="shrink-0 text-xs text-info">{t("tools.agents_complete", { done: complete(), total: agents().length })}</Text>
-          <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
-        </View>
-        <If when={open()}>
-          <View class="gap-1 pt-1">
+      <Disclosure
+        open={open}
+        onToggle={() => toggleExpanded(props, `swarm-${props.item().id}`)}
+        testID={`swarm-${props.item().id}`}
+        rail
+        content={
+          <View class="gap-1">
             {parent()}
             <List
               viewport="parent"
@@ -373,8 +366,20 @@ function AgentCards(props: ToolContext & { item: Accessor<ToolItem> }) {
               )}
             </List>
           </View>
-        </If>
-      </View>
+        }
+      >
+        <DisclosureTrigger class="group w-full min-w-0 flex-row items-center gap-2 py-1">
+          {(hovered) => (
+            <>
+              <Icon name="bot" size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+              <Text class={hovered() ? "shrink-0 text-sm font-medium leading-5 text-foreground" : "shrink-0 text-sm font-medium leading-5 text-muted-foreground"}>Swarm</Text>
+              <Text style={{ numberOfLines: 1 }} class={hovered() ? "min-w-0 shrink text-sm leading-5 text-foreground" : "min-w-0 shrink text-sm leading-5 text-muted-foreground"}>{props.item().summary}</Text>
+              <Text class="shrink-0 text-xs text-info">{t("tools.agents_complete", { done: complete(), total: agents().length })}</Text>
+              <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+            </>
+          )}
+        </DisclosureTrigger>
+      </Disclosure>
     );
   }
   return rows();
@@ -452,24 +457,25 @@ function PlanCard(props: ToolContext & { item: Accessor<ToolItem> }) {
     }
   };
   return (
-    <View class="rounded-xl border border-border bg-tool-surface">
-      <View
-        role="button"
+    <View class="overflow-hidden rounded-xl border border-border bg-tool-surface">
+      <Disclosure
+        open={open}
+        onToggle={() => toggleExpanded(props, `plan-${item().id}`)}
         testID={`plan-${item().id}`}
-        accessibilityState={{ expanded: open() }}
-        class="flex-row items-center gap-2 px-3 py-2"
-        onPress={() => toggleExpanded(props, `plan-${item().id}`)}
+        contentClass="border-t border-border p-3"
+        content={<TextView markdown={plan()} selectable classes={{ root: "text-sm leading-6 text-foreground" }} />}
       >
-        <Icon name="lightbulb" size={16} color={token("info")} />
-        <Text class="shrink-0 text-sm text-muted-foreground">{t("tools.exit_plan")}</Text>
-        <Text class="min-w-0 text-sm" style={{ color: statusColor() }}>{statusLabel()}</Text>
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
-      </View>
-      <If when={open()}>
-        <View class="border-t border-border p-3">
-          <TextView markdown={plan()} selectable classes={{ root: "text-sm leading-6 text-foreground" }} />
-        </View>
-      </If>
+        <DisclosureTrigger class="group flex-row items-center gap-2 px-3 py-2">
+          {(hovered) => (
+            <>
+              <Icon name="lightbulb" size={16} color={token("info")} />
+              <Text class={hovered() ? "shrink-0 text-sm leading-5 text-foreground" : "shrink-0 text-sm leading-5 text-muted-foreground"}>{t("tools.exit_plan")}</Text>
+              <Text class="min-w-0 text-sm leading-5" style={{ color: statusColor() }}>{statusLabel()}</Text>
+              <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+            </>
+          )}
+        </DisclosureTrigger>
+      </Disclosure>
     </View>
   );
 }
@@ -566,111 +572,119 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
         <AgentCards {...props} />
       </If>
       <If when={(item().agents?.length ?? 0) === 0}>
-        <View class="w-full">
-          <View
-            role="button"
-            testID={`tool-${item().id}`}
-            accessibilityState={{ expanded: open() }}
-            class="w-full min-w-0 flex-row items-center gap-2 py-1"
-            onPress={() => toggleExpanded(props, item().id)}
-          >
-            <Icon name={toolIcon(item().tool)} size={16} color={token("muted-foreground")} />
-            <If when={running()}>
-              <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm">
-                {toolLabel(item().tool, true)}
-              </ShimmerText>
-            </If>
-            <If when={!running()}>
-              <Text class="shrink-0 text-sm font-medium text-muted-foreground">
-                {toolLabel(item().tool, false)}
-              </Text>
-            </If>
-            <If when={item().tool === "Read"}>
-              <ContextMenu
-                class="min-w-0 shrink"
-                popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                trigger={
-                  <Button
-                    testID="read-path"
-                    class="w-full min-w-0"
-                    onPress={() => props.store.openFile(item().summary, readFirstLine(item().output))}
-                  >
-                    <Text style={{ numberOfLines: 1 }} class="text-left text-sm text-muted-foreground hover:text-foreground hover:underline">
-                      {summary()}
+        <Disclosure
+          open={open}
+          customTrigger
+          contentClass="pt-2"
+          content={<ToolBody {...props} />}
+        >
+          <View class="w-full">
+            <DisclosureTrigger
+              role="button"
+              testID={`tool-${item().id}`}
+              accessibilityState={{ expanded: open() }}
+              class="group w-full min-w-0 flex-row items-center gap-2 py-1"
+              onPress={() => toggleExpanded(props, item().id)}
+            >
+              {(hovered) => (
+                <>
+                  <Icon name={toolIcon(item().tool)} size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+                  <If when={running()}>
+                    <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm leading-5">
+                      {toolLabel(item().tool, true)}
+                    </ShimmerText>
+                  </If>
+                  <If when={!running()}>
+                    <Text class={hovered() ? "shrink-0 text-sm font-medium leading-5 text-foreground" : "shrink-0 text-sm font-medium leading-5 text-muted-foreground"}>
+                      {toolLabel(item().tool, false)}
                     </Text>
-                  </Button>
-                }
-              >
-                <MenuItem testID="read-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(item().summary)}>
-                  <Icon name="copy" size={13} color={token("muted-foreground")} />
-                  <Text class="flex-1 text-sm text-foreground">{t("sidebar.copy_path")}</Text>
-                </MenuItem>
-                <MenuItem testID="read-open-right" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => props.store.openFile(item().summary, readFirstLine(item().output))}>
-                  <Icon name="eye" size={13} color={token("muted-foreground")} />
-                  <Text class="flex-1 text-sm text-foreground">{t("tools.open_file_right")}</Text>
-                </MenuItem>
-              </ContextMenu>
-              <If when={readLineCount(item().output) > 0}>
-                <Text class="shrink-0 text-xs text-muted-foreground">{t("tools.lines", { count: readLineCount(item().output) })}</Text>
-              </If>
-            </If>
-            <If when={item().tool !== "Read"}>
-              <If when={fileChip()}>
-                {(chip) => (
-                  <View class="min-w-0 shrink flex-row items-center gap-1">
-                    <Text class="shrink-0 text-sm text-foreground">{chip().name}</Text>
-                    <If when={chip().directory}>
-                      <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-muted-foreground">{chip().directory}</Text>
+                  </If>
+                  <If when={item().tool === "Read"}>
+                    <ContextMenu
+                      class="min-w-0 shrink"
+                      popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      trigger={
+                        <Button
+                          testID="read-path"
+                          class="w-full min-w-0"
+                          onPress={() => props.store.openFile(item().summary, readFirstLine(item().output))}
+                        >
+                          <Text style={{ numberOfLines: 1 }} class={hovered() ? "text-left text-sm text-foreground hover:underline" : "text-left text-sm text-muted-foreground hover:text-foreground hover:underline"}>
+                            {summary()}
+                          </Text>
+                        </Button>
+                      }
+                    >
+                      <MenuItem testID="read-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(item().summary)}>
+                        <Icon name="copy" size={13} color={token("muted-foreground")} />
+                        <Text class="flex-1 text-sm text-foreground">{t("sidebar.copy_path")}</Text>
+                      </MenuItem>
+                      <MenuItem testID="read-open-right" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => props.store.openFile(item().summary, readFirstLine(item().output))}>
+                        <Icon name="eye" size={13} color={token("muted-foreground")} />
+                        <Text class="flex-1 text-sm text-foreground">{t("tools.open_file_right")}</Text>
+                      </MenuItem>
+                    </ContextMenu>
+                    <If when={readLineCount(item().output) > 0}>
+                      <Text class="shrink-0 text-xs text-muted-foreground">{t("tools.lines", { count: readLineCount(item().output) })}</Text>
                     </If>
-                  </View>
-                )}
-              </If>
-              <If when={!fileChip()}>
-                <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-muted-foreground">{summary()}</Text>
-              </If>
-            </If>
-            <If when={item().edit}>
-              <Text class="shrink-0 font-mono text-xs text-success">+{item().edit!.additions}</Text>
-              <Text class="shrink-0 font-mono text-xs text-destructive">-{item().edit!.deletions}</Text>
-            </If>
-            <If when={!item().edit && running() && streamAdditions() + streamDeletions() > 0}>
-              <If when={streamAdditions() > 0}>
-                <Text class="shrink-0 font-mono text-xs text-success">+{streamAdditions()}</Text>
-              </If>
-              <If when={streamDeletions() > 0}>
-                <Text class="shrink-0 font-mono text-xs text-destructive">-{streamDeletions()}</Text>
-              </If>
-            </If>
-            <If when={item().approvalPending}>
-              <Text class="shrink-0 text-xs text-warning">{t("tools.waiting_approval")}</Text>
-            </If>
-            <If when={item().status === "error"}>
-              <View
-                testID={`tool-error-${item().id}`}
-                class="h-5 w-5 shrink-0 items-center justify-center"
-                hitSlop={4}
-                tooltip={
-                  <Tooltip delay={300} class="max-w-80 rounded-md border border-border bg-popover px-2 py-1 shadow-lg">
-                    <Text class="text-xs text-foreground">{failureReason()}</Text>
-                  </Tooltip>
-                }
-              >
-                <Icon name="x" size={13} color={token("destructive")} />
+                  </If>
+                  <If when={item().tool !== "Read"}>
+                    <If when={fileChip()}>
+                      {(chip) => (
+                        <View class="min-w-0 shrink flex-row items-center gap-1">
+                          <Text class="shrink-0 text-sm text-foreground">{chip().name}</Text>
+                          <If when={chip().directory}>
+                            <Text style={{ numberOfLines: 1 }} class={hovered() ? "min-w-0 shrink text-sm text-foreground" : "min-w-0 shrink text-sm text-muted-foreground"}>{chip().directory}</Text>
+                          </If>
+                        </View>
+                      )}
+                    </If>
+                    <If when={!fileChip()}>
+                      <Text style={{ numberOfLines: 1 }} class={hovered() ? "min-w-0 shrink text-sm leading-5 text-foreground" : "min-w-0 shrink text-sm leading-5 text-muted-foreground"}>{summary()}</Text>
+                    </If>
+                  </If>
+                  <If when={item().edit}>
+                    <Text class="shrink-0 font-mono text-xs text-success">+{item().edit!.additions}</Text>
+                    <Text class="shrink-0 font-mono text-xs text-destructive">-{item().edit!.deletions}</Text>
+                  </If>
+                  <If when={!item().edit && running() && streamAdditions() + streamDeletions() > 0}>
+                    <If when={streamAdditions() > 0}>
+                      <Text class="shrink-0 font-mono text-xs text-success">+{streamAdditions()}</Text>
+                    </If>
+                    <If when={streamDeletions() > 0}>
+                      <Text class="shrink-0 font-mono text-xs text-destructive">-{streamDeletions()}</Text>
+                    </If>
+                  </If>
+                  <If when={item().approvalPending}>
+                    <Text class="shrink-0 text-xs text-warning">{t("tools.waiting_approval")}</Text>
+                  </If>
+                  <If when={item().status === "error"}>
+                    <View
+                      testID={`tool-error-${item().id}`}
+                      class="h-5 w-5 shrink-0 items-center justify-center"
+                      hitSlop={4}
+                      tooltip={
+                        <Tooltip delay={300} class="max-w-80 rounded-md border border-border bg-popover px-2 py-1 shadow-lg">
+                          <Text class="text-xs text-foreground">{failureReason()}</Text>
+                        </Tooltip>
+                      }
+                    >
+                      <Icon name="x" size={13} color={token("destructive")} />
+                    </View>
+                  </If>
+                  <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
+                </>
+              )}
+            </DisclosureTrigger>
+            <If when={item().liveNote && running()}>
+              <View class="flex-row items-center gap-2 pl-6">
+                <Icon name="loader-circle" size={12} class="animate-spin" color={token("muted-foreground")} />
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{item().liveNote}</Text>
               </View>
             </If>
-            <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
+            <ToolImagePreviews {...props} />
           </View>
-          <If when={item().liveNote && running()}>
-            <View class="flex-row items-center gap-2 pl-6">
-              <Icon name="loader-circle" size={12} class="animate-spin" color={token("muted-foreground")} />
-              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{item().liveNote}</Text>
-            </View>
-          </If>
-          <ToolImagePreviews {...props} />
-          <If when={open()}>
-            <ToolBody {...props} />
-          </If>
-        </View>
+        </Disclosure>
       </If>
     </View>
   );

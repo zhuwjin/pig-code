@@ -1,5 +1,5 @@
-import { Accessor, Clipboard, List, Text, token, View } from "nsh";
-import { Button } from "nsh/base";
+import { Accessor, Clipboard, List, Scroll, Text, token, View } from "nsh";
+import { Button, Collapsible } from "nsh/base";
 import { t } from "../i18n";
 import type { TurnState } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
@@ -41,26 +41,31 @@ export function TurnChangesRow(props: UiContext & { turn: Accessor<TurnState> })
         <Text class="font-mono text-xs text-success">+{totals().additions}</Text>
         <Text class="font-mono text-xs text-destructive">-{totals().deletions}</Text>
       </View>
-      <If when={!open()}>
-        <View class="border-t border-border py-1">
-          <Each of={turn().changes.slice(0, 3)} key={(change) => change.path}>
-            {changeRow}
-          </Each>
-        </View>
-      </If>
-      <If when={open()}>
-        <View class="border-t border-border py-1">
-          <List
-            viewport="parent"
+      <View class="border-t border-border py-1">
+        <Each of={turn().changes.slice(0, 3)} key={(change) => change.path}>
+          {changeRow}
+        </Each>
+        <If when={turn().changes.length > 3}>
+          <Collapsible
+            open={open()}
+            reveal
             class="w-full"
-            each={turn().changes}
-            keyExtractor={(change) => change.path}
-            estimatedItemSize={28}
-          >
-            {changeRow}
-          </List>
-        </View>
-      </If>
+            content={
+              <Scroll class="w-full" style={{ maxHeight: 260 }} scrollbar bounces={false}>
+                <List
+                  viewport="parent"
+                  class="w-full"
+                  each={turn().changes.slice(3)}
+                  keyExtractor={(change) => change.path}
+                  estimatedItemSize={28}
+                >
+                  {changeRow}
+                </List>
+              </Scroll>
+            }
+          />
+        </If>
+      </View>
       <If when={turn().changes.length > 3}>
         <Button
           class="flex-row items-center justify-center gap-1 border-t border-border py-1.5 hover:bg-accent"
@@ -182,32 +187,39 @@ export function TurnActionsRow(props: UiContext & {
           <Text class="text-xs text-muted-foreground">{t("turn.finished", { duration: formatCompactDuration(turn().durationMs!) })}</Text>
         </If>
       </View>
-      <If when={hooksOpen()}>
-        <View class="rounded-xl border border-border bg-tool-surface p-3">
-          <List
-            viewport="parent"
-            class="w-full"
-            contentClass="gap-2"
-            each={turn().hooks}
-            keyExtractor={(hook) => hook.id}
-            estimatedItemSize={56}
-          >
-            {(hook) => (
-              <View class="gap-0.5">
-                <View class="flex-row items-center gap-2">
-                  <Text class="flex-1 text-xs font-medium text-foreground">{hook().label}</Text>
-                  <Text class="text-xs text-muted-foreground">{formatCompactDuration(hook().duration_ms)}</Text>
-                  <Text class={hook().state === "failed" || hook().state === "blocked" ? "text-xs text-destructive" : "text-xs text-success"}>
-                    {t(hook().state === "finished" ? "turn.hook.finished" : hook().state === "blocked" ? "turn.hook.blocked" : "turn.hook.failed")}
-                  </Text>
-                </View>
-                <Text class="text-xs text-muted-foreground">{hook().hook_event}</Text>
-                <If when={hook().reason}><Text class="text-xs text-warning">{hook().reason}</Text></If>
-              </View>
-            )}
-          </List>
-        </View>
-      </If>
+      <Collapsible
+        open={hooksOpen()}
+        reveal
+        class="w-full"
+        content={
+          <View class="pt-1">
+            <View class="rounded-xl border border-border bg-tool-surface p-3">
+              <List
+                viewport="parent"
+                class="w-full"
+                contentClass="gap-2"
+                each={turn().hooks}
+                keyExtractor={(hook) => hook.id}
+                estimatedItemSize={56}
+              >
+                {(hook) => (
+                  <View class="gap-0.5">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="flex-1 text-xs font-medium text-foreground">{hook().label}</Text>
+                      <Text class="text-xs text-muted-foreground">{formatCompactDuration(hook().duration_ms)}</Text>
+                      <Text class={hook().state === "failed" || hook().state === "blocked" ? "text-xs text-destructive" : "text-xs text-success"}>
+                        {t(hook().state === "finished" ? "turn.hook.finished" : hook().state === "blocked" ? "turn.hook.blocked" : "turn.hook.failed")}
+                      </Text>
+                    </View>
+                    <Text class="text-xs text-muted-foreground">{hook().hook_event}</Text>
+                    <If when={hook().reason}><Text class="text-xs text-warning">{hook().reason}</Text></If>
+                  </View>
+                )}
+              </List>
+            </View>
+          </View>
+        }
+      />
     </View>
   );
 }

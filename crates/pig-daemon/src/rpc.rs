@@ -812,6 +812,12 @@ pub async fn handle_rpc(
                 .await?;
             serde_json::to_value(messages).map_err(|error| error.to_string())
         }
+        "team.message.search" => {
+            let query = required_str(&params, "query")?.to_string();
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(25) as usize;
+            let hits = ctx.team.search_messages(query, limit).await?;
+            serde_json::to_value(hits).map_err(|error| error.to_string())
+        }
         "team.message.send" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();
             let thread_id = params

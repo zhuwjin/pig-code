@@ -8,7 +8,6 @@ export interface UiContext {
 }
 
 export function toggleExpanded(context: UiContext, id: string): void {
-  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   context.store.toggleExpanded(id);
 }
 
@@ -20,7 +19,6 @@ export function toggleUserExpanded(context: UiContext, id: string): void {
 }
 
 export function toggleTurnExpanded(context: UiContext, id: string): void {
-  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
   context.store.toggleTurnExpanded(id);
 }
 

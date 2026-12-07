@@ -1,6 +1,12 @@
 import { expect, open, test } from "nsh/test";
-import { buildSearchResults, nextSearchSelection, nextSearchTab } from "../app/components/search-popup";
-import type { SessionMeta, WorkspaceMeta } from "../app/protocol";
+import {
+  buildBotSearchResults,
+  buildSearchResults,
+  nextBotSearchTab,
+  nextSearchSelection,
+  nextSearchTab,
+} from "../app/components/search-popup";
+import type { BotProfile, SessionMeta, TeamChannel, TeamThread, WorkspaceMeta } from "../app/protocol";
 
 const ALPHA = "C:/work/alpha";
 const BETA = "C:/work/beta";
@@ -36,6 +42,8 @@ test("groups, sorts and deduplicates original-style search results", () => {
     session("old", "Project notes", 200),
     session("new", "Release checklist", 300, BETA),
     session("archived", "Release archived", 400, ALPHA, true),
+    { ...session("bot-dm", "Release bot notes", 500, ALPHA), bot_id: "pig-coder" },
+    { ...session("team-internal", "Release channel hidden", 600, ALPHA), bot_id: "pig-coder", channel_id: "ch-1" },
   ];
   const all = buildSearchResults({ query: "", tab: "all", cwd: ALPHA, sessions, workspaces });
   expect(all.map((result) => result.kind)).toEqual(["workspace", "workspace", "session", "session"]);
@@ -53,6 +61,7 @@ test("groups, sorts and deduplicates original-style search results", () => {
     contentHits: [
       { session_id: "old", before: "duplicate ", hit: "notes", after: "" },
       { session_id: "new", before: "release ", hit: "notes", after: " for later" },
+      { session_id: "bot-dm", before: "bot ", hit: "notes", after: " excluded" },
     ],
   });
   expect(titlesAndContent.map((result) => `${result.kind}:${result.id}`)).toEqual(["session:old", "content:new"]);
@@ -61,6 +70,110 @@ test("groups, sorts and deduplicates original-style search results", () => {
   const commands = [{ instance: "plugin", title: "Release command", commandId: "release" }];
   expect(buildSearchResults({ query: "release", tab: "all", cwd: ALPHA, sessions, workspaces, commands }).at(-1)?.kind).toBe("command");
   expect(buildSearchResults({ query: "release", tab: "sessions", cwd: ALPHA, sessions, workspaces, commands }).some((result) => result.kind === "command")).toBe(false);
+});
+
+test("bot-mode global search builds isolated Bot, channel, topic, DM, and team message results", () => {
+  expect(nextBotSearchTab("all", 1)).toBe("bots");
+  expect(nextBotSearchTab("messages", 1)).toBe("all");
+  expect(nextBotSearchTab("all", -1)).toBe("messages");
+
+  const bots: BotProfile[] = [
+    {
+      bot_id: "pig-coder",
+      name: "Pig Coder",
+      description: "Implements features",
+      system_prompt: "",
+      capabilities: { control_plane: false, mcp: true, skills: true, network: true, browser: false, subagents: true },
+      builtin: true,
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    },
+    {
+      bot_id: "pig-architect",
+      name: "Architect",
+      description: "Reviews system design",
+      system_prompt: "",
+      capabilities: { control_plane: true, mcp: true, skills: true, network: true, browser: false, subagents: true },
+      builtin: true,
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    },
+  ];
+  const channels: TeamChannel[] = [
+    {
+      channel_id: "ch-release",
+      name: "Release Room",
+      description: "Coordinate shipping",
+      member_bot_ids: ["pig-coder", "pig-architect"],
+      workspaces: [],
+      shared_memory_scope: "ch-release",
+      max_mention_hops: 2,
+      max_turns_per_trigger: 4,
+      created_at_ms: 10,
+      updated_at_ms: 20,
+    },
+  ];
+  const threadsByChannel: Record<string, TeamThread[]> = {
+    "ch-release": [
+      { thread_id: "thr-hotfix", channel_id: "ch-release", title: "Hotfix v2", created_at_ms: 15, updated_at_ms: 25 },
+    ],
+  };
+  const sessions: SessionMeta[] = [
+    session("proj-only", "Hotfix project session", 900, ALPHA),
+    { ...session("bot-main", "Architecture notes", 800, ""), bot_id: "pig-architect" },
+    { ...session("bot-hidden", "Internal channel session", 850, ""), bot_id: "pig-coder", channel_id: "ch-release" },
+  ];
+
+  const all = buildBotSearchResults({
+    query: "",
+    tab: "all",
+    bots,
+    sessions,
+    channels,
+    threadsByChannel,
+  });
+  expect(all.map((r) => r.kind)).toEqual(["bot", "bot", "channel", "bot_session"]);
+  expect(all.some((r) => r.id.includes("proj-only") || r.id.includes("bot-hidden"))).toBe(false);
+
+  const channelsTab = buildBotSearchResults({
+    query: "",
+    tab: "channels",
+    bots,
+    sessions,
+    channels,
+    threadsByChannel,
+  });
+  expect(channelsTab.map((r) => r.kind)).toEqual(["channel", "thread"]);
+
+  const messagesTab = buildBotSearchResults({
+    query: "beacon",
+    tab: "messages",
+    bots,
+    sessions,
+    channels,
+    threadsByChannel,
+    contentHits: [
+      { session_id: "proj-only", before: "ignored ", hit: "beacon", after: "" },
+      { session_id: "bot-main", before: "dm ", hit: "beacon", after: " found" },
+    ],
+    teamHits: [
+      {
+        message_id: "tmsg-1",
+        channel_id: "ch-release",
+        thread_id: "thr-hotfix",
+        sender_kind: "bot",
+        sender_id: "pig-coder",
+        sender_name: "Pig Coder",
+        before: "ship ",
+        hit: "beacon",
+        after: " now",
+        created_at_ms: 30,
+      },
+    ],
+  });
+  expect(messagesTab.map((r) => r.kind)).toEqual(["bot_content", "team_content"]);
+  expect(messagesTab[1].title).toBe("Release Room · Hotfix v2");
+  expect(messagesTab[1].threadId).toBe("thr-hotfix");
 });
 
 test("restores search filters, grouped metadata and conversation-content results", async () => {
@@ -103,4 +216,67 @@ test("restores search filters, grouped metadata and conversation-content results
   await app.waitFor("id:global-search-results >> text:MOCK_REPLY_OK");
   await app.press("id:search-session-0");
   expect(app.count("id:global-search-input")).toBe(0);
+});
+
+test("separates Project global search from Bot/Team global search end-to-end", async () => {
+  const app = await open("./App.selftest.tsx", {
+    network: "live",
+    platform: "macos",
+    locale: "zh-CN",
+    width: 1280,
+    height: 800,
+  });
+
+  // 1. Switch to Bot mode, create a Bot DM message and a Team Channel message.
+  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:bot-thread-main", { timeout: 10000 });
+  await app.type("id:composer-input", "bot_isolated_needle_99");
+  await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+
+  await app.press("id:sidebar-create-channel");
+  await app.waitFor("id:team-create-dialog", { timeout: 10000 });
+  await app.waitFor("id:team-create-member-pig-coder", { timeout: 10000 });
+  await app.type("id:team-create-name", "Search War Room");
+  await app.press("id:team-create-submit");
+  await app.waitFor("id:team-workspace", { timeout: 10000 });
+  await app.press("id:team-mention-chip-pig-coder");
+  await app.type("id:team-composer-input", "team_channel_beacon_88");
+  await app.press("id:team-composer-send");
+  await app.waitFor("id:team-msg-from-pig-coder", { timeout: 25000 });
+
+  // 2. Open Bot-mode Global Search: shows Bot scope + Bot/Channel/Message tabs (never Workspaces).
+  await app.press("id:open-search");
+  await app.waitFor("id:global-search-input", { timeout: 10000 });
+  expect(app.count("id:search-tab-bots")).toBe(1);
+  expect(app.count("id:search-tab-channels")).toBe(1);
+  expect(app.count("id:search-tab-messages")).toBe(1);
+  expect(app.count("id:search-tab-workspaces")).toBe(0);
+  expect(app.texts()).toContain("Search War Room");
+
+  // Searching team message content finds the channel message hit.
+  await app.type("id:global-search-input", "team_channel_beacon_88");
+  await app.waitFor("id:search-team_content-header", { timeout: 10000 });
+  await app.press("id:global-search-clear");
+
+  // Searching Bot DM content finds the Bot DM hit and opens that Bot conversation on press.
+  await app.type("id:global-search-input", "bot_isolated_needle_99");
+  await app.waitFor("id:search-bot_content-header", { timeout: 10000 });
+  await app.press("id:search-bot_content-0");
+  await app.waitFor("id:global-search-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:bot-thread-main", { timeout: 10000 });
+
+  // 3. Switch to Project mode: Global Search is cleanly isolated from Bot/Team content.
+  await app.press("id:sidebar-mode-project");
+  await app.press("id:open-search");
+  await app.waitFor("id:global-search-input", { timeout: 10000 });
+  expect(app.count("id:search-tab-workspaces")).toBe(1);
+  expect(app.count("id:search-tab-sessions")).toBe(1);
+  expect(app.count("id:search-tab-bots")).toBe(0);
+  expect(app.count("id:search-tab-channels")).toBe(0);
+  await app.type("id:global-search-input", "bot_isolated_needle_99");
+  await app.waitFor("text:没有匹配结果", { timeout: 5000 });
 });

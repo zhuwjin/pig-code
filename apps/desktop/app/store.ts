@@ -59,6 +59,7 @@ import {
   SandboxConfig,
   TeamChannel,
   TeamMessage,
+  TeamMessageSearchHit,
   TeamSendOutcome,
   TeamStreamUpdate,
   TeamTask,
@@ -2040,6 +2041,10 @@ export class AgentStore {
 
   async searchSessionContent(query: string): Promise<SessionContentHit[]> {
     return (await this.agent.searchSessionContent(query)) as SessionContentHit[];
+  }
+
+  async searchTeamMessages(query: string, limit = 25): Promise<TeamMessageSearchHit[]> {
+    return (await this.agent.searchTeamMessages(query, limit)) as TeamMessageSearchHit[];
   }
 
   stop(): void {

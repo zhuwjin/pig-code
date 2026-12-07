@@ -856,6 +856,21 @@ export interface TeamThread {
 
 export type TeamSenderKind = "human" | "bot" | "system";
 
+export type TeamStepKind = "reasoning" | "tool";
+export type TeamStepStatus = "running" | "done" | "error";
+
+export interface TeamActivityStep {
+  id: string;
+  kind: TeamStepKind;
+  tool?: string;
+  summary?: string;
+  detail?: string;
+  output?: string;
+  status: TeamStepStatus;
+  duration_ms?: number | null;
+  approval_pending?: boolean;
+}
+
 export interface TeamMessage {
   message_id: string;
   channel_id: string;
@@ -869,6 +884,8 @@ export interface TeamMessage {
   images?: PendingImage[];
   assignment_id?: string | null;
   hop: number;
+  steps?: TeamActivityStep[];
+  duration_ms?: number | null;
   created_at_ms: number;
 }
 
@@ -904,6 +921,21 @@ export interface TeamStreamUpdate {
   running: boolean;
   text: string;
   tool_status?: string | null;
+  steps?: TeamActivityStep[];
+  started_at_ms?: number | null;
+}
+
+export interface TeamMessageSearchHit {
+  message_id: string;
+  channel_id: string;
+  thread_id?: string | null;
+  sender_kind: TeamSenderKind;
+  sender_id: string;
+  sender_name: string;
+  before: string;
+  hit: string;
+  after: string;
+  created_at_ms: number;
 }
 
 export function eventKind(event: Payload): string {

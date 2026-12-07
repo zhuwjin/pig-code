@@ -627,12 +627,20 @@
     "plugin_command": "Plugin command",
     "close_label": "Close search",
     "clear_label": "Clear search",
-    "placeholder": "Search sessions or workspaces…",
+    "placeholder": "Search project sessions or workspaces…",
+    "placeholder_bot": "Search Bots, channels, topics, or messages…",
     "no_results": "No matching results",
+    "scope": {
+      "project": "Projects",
+      "bot": "Bot"
+    },
     "tabs": {
       "all": "All",
       "workspaces": "Workspaces",
-      "sessions": "Sessions"
+      "sessions": "Sessions",
+      "bots": "Bots",
+      "channels": "Channels",
+      "messages": "Messages"
     },
     "groups": {
       "workspaces": {
@@ -650,6 +658,30 @@
       "commands": {
         "one": "{count} command",
         "other": "{count} commands"
+      },
+      "bots": {
+        "one": "{count} Bot",
+        "other": "{count} Bots"
+      },
+      "channels": {
+        "one": "{count} channel",
+        "other": "{count} channels"
+      },
+      "threads": {
+        "one": "{count} topic",
+        "other": "{count} topics"
+      },
+      "bot_sessions": {
+        "one": "{count} Bot chat",
+        "other": "{count} Bot chats"
+      },
+      "bot_content": {
+        "one": "{count} Bot chat match",
+        "other": "{count} Bot chat matches"
+      },
+      "team_content": {
+        "one": "{count} channel message match",
+        "other": "{count} channel message matches"
       }
     },
     "hints": {
@@ -1293,6 +1325,18 @@
     },
     "stream": {
       "thinking": "Thinking…"
+    },
+    "process": {
+      "live_steps": "{count} step(s)",
+      "reasoning_label": "Reasoning",
+      "reasoning_running": "Thinking…",
+      "approval_waiting": "Waiting for approval",
+      "status_error": "Failed",
+      "detail_input": "Input",
+      "detail_output": "Output",
+      "no_output": "(No output)",
+      "expand": "Show process steps",
+      "collapse": "Hide process steps"
     },
     "composer": {
       "mention_label": "Mention:",

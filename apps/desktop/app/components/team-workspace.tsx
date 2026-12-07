@@ -39,6 +39,7 @@ import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
+import { TeamProcessFold } from "./team-process";
 
 const TASK_STATUS_ORDER: TeamTaskStatus[] = ["todo", "in_progress", "done", "blocked"];
 const MAX_TEAM_IMAGES = 8;
@@ -418,6 +419,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   effect(() => {
     messages().length;
     stream()?.text.length;
+    stream()?.steps?.length;
     pendingApprovals().length;
     pendingQuestions().length;
     requestAnimationFrame(() => {
@@ -587,6 +589,14 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
             </View>
             <View class="min-w-0 gap-1 pl-7">
               {renderQuotedHeader(msg())}
+              <If when={(msg().steps?.length ?? 0) > 0}>
+                <TeamProcessFold
+                  {...props}
+                  id={msg().message_id}
+                  steps={() => msg().steps ?? []}
+                  durationMs={() => msg().duration_ms}
+                />
+              </If>
               <TextView
                 markdown={msg().content}
                 selectable
@@ -673,7 +683,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
           <If when={isCollaborating()}>
             <View
               testID="team-live-stream"
-              class="gap-1 px-1 py-1"
+              class="gap-1.5 px-1 py-1"
             >
               <View class="flex-row items-center gap-2">
                 <BotAvatar
@@ -681,21 +691,35 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
                   size="sm"
                 />
                 <Text class="text-xs font-semibold text-foreground">{stream()!.bot_name}</Text>
-                <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
-                <If when={Boolean(stream()!.tool_status)}>
-                  <Text
-                    style={{ numberOfLines: 1 }}
-                    class="min-w-0 flex-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-                  >
-                    {stream()!.tool_status}
-                  </Text>
-                </If>
-                <If when={!stream()!.tool_status}>
-                  <Text class="text-xs text-muted-foreground">
-                    {t("team.stream.thinking")}
-                  </Text>
+                <Text class="text-[11px] text-muted-foreground">{`@${stream()!.bot_id}`}</Text>
+                <If when={(stream()!.steps?.length ?? 0) === 0}>
+                  <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                  <If when={Boolean(stream()!.tool_status)}>
+                    <Text
+                      style={{ numberOfLines: 1 }}
+                      class="min-w-0 flex-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                    >
+                      {stream()!.tool_status}
+                    </Text>
+                  </If>
+                  <If when={!stream()!.tool_status}>
+                    <Text class="text-xs text-muted-foreground">
+                      {t("team.stream.thinking")}
+                    </Text>
+                  </If>
                 </If>
               </View>
+              <If when={(stream()!.steps?.length ?? 0) > 0}>
+                <View class="min-w-0 pl-7">
+                  <TeamProcessFold
+                    {...props}
+                    id={`live-${stream()!.bot_id}`}
+                    steps={() => stream()?.steps ?? []}
+                    startedAtMs={() => stream()?.started_at_ms}
+                    live
+                  />
+                </View>
+              </If>
               <If when={stream()!.text.trim().length > 0}>
                 <View class="min-w-0 pl-7">
                   <TextView

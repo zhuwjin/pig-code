@@ -4,7 +4,7 @@ import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, TaskSummary, TurnState } from "../protocol";
 import { type UiContext } from "../ui-context";
-import { conversationRowsEqual, flattenConversationRows, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
+import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { Icon, type IconName } from "./icon";
 import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
@@ -401,7 +401,7 @@ function subagentRows(
       turnCache.set(turn.id, turn);
     }
   }
-  return flattenConversationRows(items, turns, isTurnExpanded)
+  return buildConversationRows(items, turns)
     .filter((row) => row.type !== "actions" && row.type !== "changes");
 }
 
@@ -486,7 +486,7 @@ function SubagentContent(props: UiContext & { request: Extract<RightPanelRequest
           latestVisible.set(distance > 24);
         }}
       >
-        {(row) => <MessageRow {...messageProps} row={row} active={false} navEligible={false} flat />}
+        {(row) => <MessageRow {...messageProps} row={row} active={false} navEligible={false} />}
       </List>
       <If when={latestVisible()}>
         <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
