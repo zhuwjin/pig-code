@@ -160,6 +160,11 @@ export class AgentStore {
   readonly teamSending = signal<Record<string, boolean>>({});
   readonly teamStreams = signal<Record<string, TeamStreamUpdate>>({});
   readonly teamUnread = signal<Record<string, number>>({});
+  readonly teamMemories = signal<Record<string, BotMemoryInspection>>({});
+  readonly teamHighlightMessageId = signal<string | null>(null);
+  readonly teamPanelTab = signal<"board" | "memory">("board");
+  readonly botInspectorTab = signal<"profile" | "capabilities" | "memory" | "routines">("profile");
+  readonly memoryTargetFile = signal<{ owner: string; file: string; nonce: number } | null>(null);
   readonly teamError = signal("");
   private readonly sessionChannels = signal<Record<string, string>>({});
   readonly botSyncBusy = signal(false);
@@ -589,9 +594,19 @@ export class AgentStore {
     }
   }
 
-  openBotInspector(botId: string): void {
+  openBotInspector(
+    botId: string,
+    tab?: "profile" | "capabilities" | "memory" | "routines",
+    memoryFile?: string,
+  ): void {
     this.markBotRoutinesRead(botId);
     void this.inspectBotMemory(botId);
+    if (tab) {
+      this.botInspectorTab.set(tab);
+    }
+    if (memoryFile) {
+      this.memoryTargetFile.set({ owner: `bot:${botId}`, file: memoryFile, nonce: Date.now() + Math.random() });
+    }
     this.rightPanelRequest.set({
       kind: "bot",
       key: `bot-${botId}-${Date.now()}`,
@@ -599,7 +614,20 @@ export class AgentStore {
     });
   }
 
-  openTeamPanel(channelId: string): void {
+  openTeamPanel(
+    channelId: string,
+    tab?: "board" | "memory",
+    memoryFile?: string,
+  ): void {
+    if (tab) {
+      this.teamPanelTab.set(tab);
+    }
+    if (tab === "memory") {
+      void this.inspectTeamMemory(channelId);
+    }
+    if (memoryFile) {
+      this.memoryTargetFile.set({ owner: `team:${channelId}`, file: memoryFile, nonce: Date.now() + Math.random() });
+    }
     this.rightPanelRequest.set({
       kind: "team",
       key: `team-${channelId}-${Date.now()}`,
@@ -638,6 +666,31 @@ export class AgentStore {
   async deleteBotMemory(botId: string, path: string): Promise<boolean> {
     const deleted = await this.agent.deleteBotMemory(botId, path);
     await this.inspectBotMemory(botId);
+    return deleted;
+  }
+
+  async inspectTeamMemory(channelId: string): Promise<BotMemoryInspection | null> {
+    try {
+      const result = await this.agent.inspectTeamMemory(channelId) as BotMemoryInspection;
+      if (result && Array.isArray(result.files)) {
+        this.teamMemories.update((all) => ({ ...all, [channelId]: result }));
+        return result;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveTeamMemory(channelId: string, path: string, content: string): Promise<BotMemorySaveResult> {
+    const result = await this.agent.saveTeamMemory(channelId, path, content) as BotMemorySaveResult;
+    await this.inspectTeamMemory(channelId);
+    return result;
+  }
+
+  async deleteTeamMemory(channelId: string, path: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTeamMemory(channelId, path);
+    await this.inspectTeamMemory(channelId);
     return deleted;
   }
 
@@ -1155,12 +1208,21 @@ export class AgentStore {
     }
   }
 
-  async openTeamChannel(channelId: string, threadId: string | null = null): Promise<void> {
+  clearTeamHighlightMessage(): void {
+    this.teamHighlightMessageId.set(null);
+  }
+
+  async openTeamChannel(
+    channelId: string,
+    threadId: string | null = null,
+    highlightMessageId: string | null = null,
+  ): Promise<void> {
     const previousChannelId = this.activeTeamChannelId();
     this.autoOpen = false;
     this.workMode.set("bot");
     this.activeTeamChannelId.set(channelId);
     this.activeTeamThreadId.set(threadId);
+    this.teamHighlightMessageId.set(highlightMessageId);
     this.teamError.set("");
     this.teamUnread.update((all) => {
       if (!(channelId in all)) return all;

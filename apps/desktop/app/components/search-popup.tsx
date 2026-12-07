@@ -44,6 +44,7 @@ export type SearchResult = {
   botId?: string;
   channelId?: string;
   threadId?: string | null;
+  messageId?: string;
   sessionId?: string;
 };
 
@@ -278,6 +279,7 @@ export function buildBotSearchResults(options: {
         path: "",
         channelId: hit.channel_id,
         threadId: hit.thread_id ?? null,
+        messageId: hit.message_id,
         snippet: { before: hit.before, hit: hit.hit, after: hit.after },
       };
     });
@@ -513,7 +515,7 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
     } else if (result.kind === "bot" && result.botId) {
       props.store.openBotContact(result.botId);
     } else if ((result.kind === "channel" || result.kind === "thread" || result.kind === "team_content") && result.channelId) {
-      void props.store.openTeamChannel(result.channelId, result.threadId ?? null);
+      void props.store.openTeamChannel(result.channelId, result.threadId ?? null, result.messageId ?? null);
     } else if (result.pluginInstance && result.commandId) {
       props.store.runPluginCommand(result.pluginInstance, result.commandId);
     }

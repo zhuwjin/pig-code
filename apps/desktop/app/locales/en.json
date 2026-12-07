@@ -718,6 +718,32 @@
     "background_task": "Background task",
     "ask_user": "Ask user",
     "exit_plan": "Implement plan",
+    "memory_update": "Update memory",
+    "memory_updating": "Updating memory",
+    "memory_search": "Search memory",
+    "memory_searching": "Searching memory",
+    "memory": {
+      "action": {
+        "append": "Added",
+        "replace": "Replaced",
+        "supersede": "Superseded",
+        "remove": "Removed",
+        "forget": "Forgotten"
+      },
+      "scope": {
+        "bot": "Personal Memory",
+        "shared": "Shared Memory",
+        "workspace": "Workspace Memory",
+        "all": "All Memory"
+      },
+      "until": "until {date}",
+      "open_panel": "Open Memory",
+      "redacted": "{count} secret(s) redacted",
+      "archived": "{count} archived",
+      "removed": "{count} removed",
+      "hits": "{count} match(es)",
+      "files_count": "{count} file(s)"
+    },
     "wrap_off": "Disable word wrap",
     "wrap_on": "Word wrap",
     "copy_code": "Copy code",
@@ -1293,7 +1319,16 @@
     "panel": {
       "open": "Open channel panel",
       "status_idle": "Idle",
-      "status_running": "Collaborating…"
+      "status_running": "Collaborating…",
+      "tab": {
+        "board": "Tasks",
+        "memory": "Shared Memory"
+      }
+    },
+    "handoff": {
+      "working": "{name} is working",
+      "hop": "Handoff #{hop}",
+      "queued": "Up next"
     },
     "header": {
       "default_desc": "Multi-Bot collaboration channel with shared task board and @mention handoffs.",

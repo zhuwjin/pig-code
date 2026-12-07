@@ -811,6 +811,9 @@ export class DaemonAgent {
       case "team_stream": {
         if (typeof message.channel_id === "string" && typeof message.bot_id === "string") {
           const rawSteps = Array.isArray(message.steps) ? (message.steps as TeamActivityStep[]) : [];
+          const rawQueued = Array.isArray(message.queued_bots)
+            ? message.queued_bots.filter((id): id is string => typeof id === "string" && id.length > 0)
+            : [];
           const update: TeamStreamUpdate = {
             channel_id: message.channel_id,
             thread_id: typeof message.thread_id === "string" && message.thread_id.length > 0 ? message.thread_id : null,
@@ -822,6 +825,8 @@ export class DaemonAgent {
             tool_status: typeof message.tool_status === "string" ? message.tool_status : null,
             steps: rawSteps,
             started_at_ms: typeof message.started_at_ms === "number" ? message.started_at_ms : null,
+            queued_bots: rawQueued,
+            hop: typeof message.hop === "number" ? message.hop : 0,
           };
           for (const listener of this.teamStreamListeners) {
             listener(update);
@@ -1173,6 +1178,18 @@ export class DaemonAgent {
 
   deleteTeamTask(taskId: string): Promise<boolean> {
     return this.rpc<boolean>("team.task.delete", { task_id: taskId });
+  }
+
+  inspectTeamMemory(channelId: string): Promise<unknown> {
+    return this.rpc<unknown>("team.memory.inspect", { channel_id: channelId });
+  }
+
+  saveTeamMemory(channelId: string, path: string, content: string): Promise<unknown> {
+    return this.rpc<unknown>("team.memory.save", { channel_id: channelId, path, content });
+  }
+
+  deleteTeamMemory(channelId: string, path: string): Promise<boolean> {
+    return this.rpc<boolean>("team.memory.delete", { channel_id: channelId, path });
   }
 
   listAssignments(channelId?: string | null, limit = 30): Promise<unknown[]> {

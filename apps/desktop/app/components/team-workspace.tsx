@@ -4,8 +4,9 @@ import {
   effect,
   Image,
   keymap,
+  List,
+  type ListRef,
   Scroll,
-  type ScrollRef,
   Text,
   View,
   signal,
@@ -24,6 +25,7 @@ import { formatClock } from "../conversation";
 import { t, type MessageKey } from "../i18n";
 import { composerImage, imageDataUrl } from "../media";
 import type {
+  BotMemoryFile,
   ComposerImage,
   PendingImage,
   TeamChannel,
@@ -39,10 +41,12 @@ import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
+import { Segmented } from "./segmented";
 import { TeamProcessFold } from "./team-process";
 
 const TASK_STATUS_ORDER: TeamTaskStatus[] = ["todo", "in_progress", "done", "blocked"];
 const MAX_TEAM_IMAGES = 8;
+const TEAM_FOLLOW_THRESHOLD = 24;
 
 interface TeamMentionCandidate {
   id: string;
@@ -246,7 +250,16 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   const mentionIndex = signal(0);
   const editorHeight = signal(40);
   const viewerState = signal<{ images: Array<{ src: string; label: string }>; index: number } | null>(null);
-  let messagesScroll: ScrollRef | undefined;
+  const latestVisible = signal(false);
+  const searchOpen = store.threadSearchOpen;
+  const searchQuery = signal("");
+  const activeSearchMatch = signal(0);
+  const highlightedMessageId = signal<string | null>(null);
+  let messagesList: ListRef | undefined;
+  let distanceFromEnd = 0;
+  let lastContentHeight = 0;
+  let lastViewportHeight = 0;
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
   let editorResizeFrame: number | undefined;
   let editorWidth = 0;
   let editorLineHeight = 0;
@@ -355,6 +368,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
       replyToMessageId: replyId,
       images: payloadImages,
     });
+    setTimeout(() => messagesList?.scrollToEnd({ animated: true }), 40);
   };
 
   const editor = createComposerEditor(
@@ -406,25 +420,99 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     }, { when: "always" });
   });
 
-  // Reset draft attachments and reply banner on channel or topic switch.
+  const searchMatches = () => {
+    const q = searchQuery().trim().toLowerCase();
+    if (!q) return [];
+    return messages().filter((msg) => {
+      if (msg.content.toLowerCase().includes(q)) return true;
+      if (msg.sender_name.toLowerCase().includes(q)) return true;
+      if (msg.sender_id.toLowerCase().includes(q)) return true;
+      return (msg.steps ?? []).some(
+        (step) =>
+          (step.tool ?? "").toLowerCase().includes(q)
+          || (step.summary ?? "").toLowerCase().includes(q)
+          || (step.detail ?? "").toLowerCase().includes(q)
+          || (step.output ?? "").toLowerCase().includes(q),
+      );
+    });
+  };
+
+  const scrollToMessageId = (messageId: string, animated = true) => {
+    const index = messages().findIndex((item) => item.message_id === messageId);
+    if (index >= 0) {
+      messagesList?.scrollToIndex({ index, viewPosition: 0.5, animated });
+    }
+  };
+
+  const goSearchMatch = (direction: -1 | 1) => {
+    const found = searchMatches();
+    if (!found.length) return;
+    const next = (activeSearchMatch() + direction + found.length) % found.length;
+    activeSearchMatch.set(next);
+    scrollToMessageId(found[next]!.message_id, true);
+  };
+
+  const activeSearchMessageId = () => searchMatches()[activeSearchMatch()]?.message_id ?? null;
+
+  effect(() => {
+    const found = searchMatches();
+    if (!found.length) return;
+    const clamped = Math.min(activeSearchMatch(), found.length - 1);
+    if (clamped !== activeSearchMatch()) activeSearchMatch.set(clamped);
+    const targetId = found[clamped]?.message_id;
+    if (targetId) {
+      requestAnimationFrame(() => scrollToMessageId(targetId, true));
+    }
+  });
+
+  effect(() => keymap.bind({
+    "ctrl+f": () => searchOpen.set(true),
+    "cmd+f": () => searchOpen.set(true),
+    escape: () => {
+      if (viewerState()) viewerState.set(null);
+      else if (searchOpen()) searchOpen.set(false);
+    },
+  }, { when: "always" }));
+
+  // Reset draft attachments, search, and scroll anchor on channel or topic switch.
   effect(() => {
     roomKey();
     replyTo.set(null);
     draftImages.set([]);
     draft.set("");
+    latestVisible.set(false);
+    searchQuery.set("");
+    activeSearchMatch.set(0);
     editor.setContent(buildComposerDocument("", [], []));
+    if (!store.teamHighlightMessageId()) {
+      const timer = setTimeout(() => messagesList?.scrollToEnd({ animated: false }), 40);
+      return () => clearTimeout(timer);
+    }
   });
 
-  // Scroll to bottom when messages arrive or live streaming updates.
+  // Jump to and temporarily highlight a target message opened from Global Search.
   effect(() => {
-    messages().length;
-    stream()?.text.length;
-    stream()?.steps?.length;
-    pendingApprovals().length;
-    pendingQuestions().length;
-    requestAnimationFrame(() => {
-      messagesScroll?.scrollToEnd({ animated: false });
+    const targetId = store.teamHighlightMessageId();
+    if (!targetId) return;
+    const list = messages();
+    const index = list.findIndex((item) => item.message_id === targetId);
+    if (index < 0) return;
+    highlightedMessageId.set(targetId);
+    store.clearTeamHighlightMessage();
+    const frame = requestAnimationFrame(() => {
+      messagesList?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
     });
+    if (highlightTimer) clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      if (highlightedMessageId() === targetId) {
+        highlightedMessageId.set(null);
+      }
+    }, 3500);
+    return () => cancelAnimationFrame(frame);
+  });
+
+  effect(() => () => {
+    if (highlightTimer) clearTimeout(highlightTimer);
   });
 
   const handleStop = () => {
@@ -506,8 +594,15 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     const copied = () => store.copiedItems()[copyKey()] ?? false;
     const humanSegments = () => splitHumanMentions(msg().content, members());
 
+    const isHighlighted = () =>
+      msg().message_id === activeSearchMessageId()
+      || msg().message_id === highlightedMessageId();
+
     return (
-      <View class="w-full">
+      <View
+        testID={`team-msg-row-${msg().message_id}`}
+        class={isHighlighted() ? "w-full rounded-xl bg-warning/10 py-1" : "w-full"}
+      >
         <If when={kind() === "human"}>
           <View class="group items-end gap-1 px-1">
             <View
@@ -593,6 +688,8 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
                 <TeamProcessFold
                   {...props}
                   id={msg().message_id}
+                  botId={msg().sender_id}
+                  channelId={channelId()}
                   steps={() => msg().steps ?? []}
                   durationMs={() => msg().duration_ms}
                 />
@@ -659,118 +756,281 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
           </View>
         </If>
 
-        <Scroll
-          ref={(el) => { messagesScroll = el; }}
-          testID="team-messages"
-          class="min-h-0 flex-1"
-          contentClass="mx-auto w-full gap-4 px-4 py-4"
-          contentStyle={{ maxWidth: 860 }}
-        >
-          <If when={messages().length === 0 && !isCollaborating()}>
-            <View class="items-center gap-2 py-12">
-              <Icon name="users" size={28} color={token("muted-foreground")} />
-              <Text class="text-sm font-medium text-foreground">
-                {t("team.empty.title", { name: props.channel.name })}
-              </Text>
-              <Text class="max-w-md text-center text-xs text-muted-foreground">
-                {t("team.empty.subtitle")}
-              </Text>
-            </View>
-          </If>
-          <Each of={messages()} key={(m) => m.message_id}>
-            {(m) => renderMessage(m)}
-          </Each>
-          <If when={isCollaborating()}>
+        <If when={isCollaborating()}>
+          <View class="shrink-0 px-4 pt-2">
             <View
-              testID="team-live-stream"
-              class="gap-1.5 px-1 py-1"
+              testID="team-handoff-bar"
+              class="mx-auto w-full flex-row flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-1.5"
+              style={{ maxWidth: 860 }}
             >
-              <View class="flex-row items-center gap-2">
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
+                <Icon name="loader-circle" size={13} class="animate-spin" color={token("primary")} />
                 <BotAvatar
                   bot={store.botById(stream()!.bot_id) ?? { bot_id: stream()!.bot_id, name: stream()!.bot_name }}
-                  size="sm"
+                  sizePx={18}
                 />
-                <Text class="text-xs font-semibold text-foreground">{stream()!.bot_name}</Text>
-                <Text class="text-[11px] text-muted-foreground">{`@${stream()!.bot_id}`}</Text>
-                <If when={(stream()!.steps?.length ?? 0) === 0}>
-                  <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
-                  <If when={Boolean(stream()!.tool_status)}>
-                    <Text
-                      style={{ numberOfLines: 1 }}
-                      class="min-w-0 flex-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-                    >
-                      {stream()!.tool_status}
-                    </Text>
-                  </If>
-                  <If when={!stream()!.tool_status}>
-                    <Text class="text-xs text-muted-foreground">
-                      {t("team.stream.thinking")}
-                    </Text>
-                  </If>
+                <Text class="text-xs font-medium text-foreground">
+                  {t("team.handoff.working", { name: stream()!.bot_name })}
+                </Text>
+                <If when={(stream()!.hop ?? 0) > 0}>
+                  <Text
+                    testID="team-handoff-hop"
+                    class="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                  >
+                    {t("team.handoff.hop", { hop: String(stream()!.hop) })}
+                  </Text>
+                </If>
+                <If when={(stream()!.queued_bots?.length ?? 0) > 0}>
+                  <Icon name="arrow-right" size={12} color={token("muted-foreground")} />
+                  <Text class="text-[11px] text-muted-foreground">{t("team.handoff.queued")}</Text>
+                  <Each of={stream()!.queued_bots ?? []} key={(botId) => botId}>
+                    {(botId) => {
+                      const queuedBot = () => store.botById(botId()) ?? { bot_id: botId(), name: botId() };
+                      return (
+                        <View
+                          testID={`team-handoff-queued-${botId()}`}
+                          class="flex-row items-center gap-1 rounded-full border border-border bg-background/80 px-2 py-0.5"
+                        >
+                          <BotAvatar bot={queuedBot()} sizePx={14} />
+                          <Text class="text-[11px] text-foreground">{queuedBot().name}</Text>
+                        </View>
+                      );
+                    }}
+                  </Each>
                 </If>
               </View>
-              <If when={(stream()!.steps?.length ?? 0) > 0}>
-                <View class="min-w-0 pl-7">
-                  <TeamProcessFold
-                    {...props}
-                    id={`live-${stream()!.bot_id}`}
-                    steps={() => stream()?.steps ?? []}
-                    startedAtMs={() => stream()?.started_at_ms}
-                    live
-                  />
-                </View>
-              </If>
-              <If when={stream()!.text.trim().length > 0}>
-                <View class="min-w-0 pl-7">
-                  <TextView
-                    markdown={stream()!.text}
-                    options={{ streaming: true }}
-                    selectable
-                    classes={markdownClasses(themeStore)}
-                  />
-                </View>
-              </If>
+              <Button
+                testID="team-handoff-stop"
+                accessibilityLabel={t("team.composer.stop")}
+                class="shrink-0 flex-row items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-2 py-0.5 hover:bg-destructive/20"
+                onPress={handleStop}
+              >
+                <Icon name="square" size={9} color={token("destructive")} />
+                <Text class="text-[11px] font-medium text-destructive">{t("team.composer.stop")}</Text>
+              </Button>
             </View>
-          </If>
-          <If when={pendingApprovals().length > 0 || pendingQuestions().length > 0}>
-            <View testID="team-pending-attention" class="gap-2 pt-1">
-              <Each of={pendingApprovals()} key={(entry) => `${entry.sessionId}:${entry.approval.requestId}`}>
-                {(entry) => {
-                  const botName = () => {
-                    const id = entry().botId;
-                    return id ? (store.botById(id)?.name ?? id) : undefined;
-                  };
-                  return (
-                    <ApprovalCard
-                      {...props}
-                      approval={entry().approval}
-                      sessionId={entry().sessionId}
-                      botName={botName()}
-                    />
-                  );
-                }}
-              </Each>
-              <Each of={pendingQuestions()} key={(entry) => `${entry.sessionId}:${entry.question.requestId}`}>
-                {(entry) => {
-                  const botName = () => {
-                    const id = entry().botId;
-                    return id ? (store.botById(id)?.name ?? id) : undefined;
-                  };
-                  return (
-                    <View class="rounded-xl border border-primary/35 bg-card">
-                      <QuestionCard
-                        {...props}
-                        question={entry().question}
-                        sessionId={entry().sessionId}
-                        botName={botName()}
+          </View>
+        </If>
+
+        <View class="relative min-h-0 flex-1">
+          <List
+            ref={(el) => { messagesList = el; }}
+            testID="team-messages"
+            each={messages()}
+            keyExtractor={(m) => m.message_id}
+            estimatedItemSize={96}
+            class="min-h-0 min-w-0 flex-1"
+            contentClass="gap-4 px-4 py-4"
+            alignment="bottom"
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: TEAM_FOLLOW_THRESHOLD }}
+            scrollbar
+            header={
+              <If when={messages().length === 0 && !isCollaborating()}>
+                <View class="mx-auto w-full items-center gap-2 py-12" style={{ maxWidth: 860 }}>
+                  <Icon name="users" size={28} color={token("muted-foreground")} />
+                  <Text class="text-sm font-medium text-foreground">
+                    {t("team.empty.title", { name: props.channel.name })}
+                  </Text>
+                  <Text class="max-w-md text-center text-xs text-muted-foreground">
+                    {t("team.empty.subtitle")}
+                  </Text>
+                </View>
+              </If>
+            }
+            footer={
+              <View class="mx-auto w-full gap-4" style={{ maxWidth: 860 }}>
+                <If when={isCollaborating()}>
+                  <View
+                    testID="team-live-stream"
+                    class="gap-1.5 px-1 py-1"
+                  >
+                    <View class="flex-row items-center gap-2">
+                      <BotAvatar
+                        bot={store.botById(stream()!.bot_id) ?? { bot_id: stream()!.bot_id, name: stream()!.bot_name }}
+                        size="sm"
                       />
+                      <Text class="text-xs font-semibold text-foreground">{stream()!.bot_name}</Text>
+                      <Text class="text-[11px] text-muted-foreground">{`@${stream()!.bot_id}`}</Text>
+                      <If when={(stream()!.steps?.length ?? 0) === 0}>
+                        <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                        <If when={Boolean(stream()!.tool_status)}>
+                          <Text
+                            style={{ numberOfLines: 1 }}
+                            class="min-w-0 flex-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                          >
+                            {stream()!.tool_status}
+                          </Text>
+                        </If>
+                        <If when={!stream()!.tool_status}>
+                          <Text class="text-xs text-muted-foreground">
+                            {t("team.stream.thinking")}
+                          </Text>
+                        </If>
+                      </If>
                     </View>
-                  );
+                    <If when={(stream()!.steps?.length ?? 0) > 0}>
+                      <View class="min-w-0 pl-7">
+                        <TeamProcessFold
+                          {...props}
+                          id={`live-${stream()!.bot_id}`}
+                          botId={stream()!.bot_id}
+                          channelId={channelId()}
+                          steps={() => stream()?.steps ?? []}
+                          startedAtMs={() => stream()?.started_at_ms}
+                          live
+                        />
+                      </View>
+                    </If>
+                    <If when={stream()!.text.trim().length > 0}>
+                      <View class="min-w-0 pl-7">
+                        <TextView
+                          markdown={stream()!.text}
+                          options={{ streaming: true }}
+                          selectable
+                          classes={markdownClasses(themeStore)}
+                        />
+                      </View>
+                    </If>
+                  </View>
+                </If>
+                <If when={pendingApprovals().length > 0 || pendingQuestions().length > 0}>
+                  <View testID="team-pending-attention" class="gap-2 pt-1">
+                    <Each of={pendingApprovals()} key={(entry) => `${entry.sessionId}:${entry.approval.requestId}`}>
+                      {(entry) => {
+                        const botName = () => {
+                          const id = entry().botId;
+                          return id ? (store.botById(id)?.name ?? id) : undefined;
+                        };
+                        return (
+                          <ApprovalCard
+                            {...props}
+                            approval={entry().approval}
+                            sessionId={entry().sessionId}
+                            botName={botName()}
+                          />
+                        );
+                      }}
+                    </Each>
+                    <Each of={pendingQuestions()} key={(entry) => `${entry.sessionId}:${entry.question.requestId}`}>
+                      {(entry) => {
+                        const botName = () => {
+                          const id = entry().botId;
+                          return id ? (store.botById(id)?.name ?? id) : undefined;
+                        };
+                        return (
+                          <View class="rounded-xl border border-primary/35 bg-card">
+                            <QuestionCard
+                              {...props}
+                              question={entry().question}
+                              sessionId={entry().sessionId}
+                              botName={botName()}
+                            />
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            }
+            onScroll={(event) => {
+              lastContentHeight = event.contentSize.height;
+              lastViewportHeight = event.size.height;
+              distanceFromEnd = event.contentSize.height - event.offset.y - event.size.height;
+              const scrolledUp = distanceFromEnd > TEAM_FOLLOW_THRESHOLD;
+              if (latestVisible() !== scrolledUp) latestVisible.set(scrolledUp);
+            }}
+            viewabilityConfig={{ itemVisibleThreshold: 1 }}
+            onViewableItemsChange={({ viewableItems }) => {
+              const last = messages().length - 1;
+              if (last < 0) {
+                latestVisible.set(false);
+                return;
+              }
+              const latestInView = viewableItems.some((item) => item.index === last && item.isViewable);
+              if (!latestInView) {
+                latestVisible.set(true);
+              } else if (distanceFromEnd <= TEAM_FOLLOW_THRESHOLD) {
+                latestVisible.set(false);
+              }
+            }}
+          >
+            {(m) => (
+              <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
+                {renderMessage(m)}
+              </View>
+            )}
+          </List>
+
+          <If when={latestVisible()}>
+            <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
+              <Button
+                testID="team-latest-messages"
+                class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover px-4 shadow-lg hover:bg-accent"
+                onPress={() => {
+                  if (distanceFromEnd > lastViewportHeight) {
+                    messagesList?.scrollToOffset({
+                      offset: Math.max(0, lastContentHeight - lastViewportHeight * 1.5),
+                      animated: false,
+                    });
+                  }
+                  latestVisible.set(false);
+                  setTimeout(() => messagesList?.scrollToEnd({ animated: true }), 40);
                 }}
-              </Each>
+              >
+                <Icon name="arrow-down" size={15} color={token("muted-foreground")} />
+                <Text class="text-sm font-medium text-foreground">{t("messages.latest")}</Text>
+              </Button>
             </View>
           </If>
-        </Scroll>
+
+          <If when={searchOpen()}>
+            <View
+              testID="team-search-bar"
+              class="absolute right-3 top-2 z-40 flex-row items-center gap-1 rounded-lg border border-border bg-popover p-1.5 shadow-xl"
+            >
+              <Input
+                testID="team-search-input"
+                autoFocus
+                value={searchQuery()}
+                onChange={({ value }) => {
+                  searchQuery.set(value);
+                  activeSearchMatch.set(0);
+                }}
+                onSubmit={() => goSearchMatch(1)}
+                placeholder={t("messages.search_placeholder")}
+                class="w-64 px-2 text-sm text-foreground"
+              />
+              <Text testID="team-search-count" class="text-xs text-muted-foreground">
+                {searchMatches().length ? activeSearchMatch() + 1 : 0}/{searchMatches().length}
+              </Text>
+              <Button
+                testID="team-search-prev"
+                accessibilityLabel={t("messages.prev_result")}
+                class="h-7 w-7 items-center justify-center rounded hover:bg-accent"
+                onPress={() => goSearchMatch(-1)}
+              >
+                <Icon name="chevron-up" size={13} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="team-search-next"
+                accessibilityLabel={t("messages.next_result")}
+                class="h-7 w-7 items-center justify-center rounded hover:bg-accent"
+                onPress={() => goSearchMatch(1)}
+              >
+                <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="team-search-close"
+                accessibilityLabel={t("messages.close_search")}
+                class="h-7 w-7 items-center justify-center rounded hover:bg-accent"
+                onPress={() => searchOpen.set(false)}
+              >
+                <Icon name="x" size={13} color={token("muted-foreground")} />
+              </Button>
+            </View>
+          </If>
+        </View>
 
         <View class="shrink-0 px-4 pb-3 pt-2">
           <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
@@ -968,18 +1228,169 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   );
 }
 
+function formatTeamMemoryBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function normalizeTeamMemoryFilename(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\\/g, "")
+    .replace(/\//g, "")
+    .replace(/\.\./g, "");
+  if (!cleaned) return "";
+  return cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`;
+}
+
 export function TeamChannelPanel(props: UiContext & { channelId: string }) {
   const { store } = props;
   const settingsOpen = signal(false);
   const quickWorkspacePickerOpen = signal(false);
   const taskTitle = signal("");
   const taskAssigneeIndex = signal(0);
+  const panelTab = () => store.teamPanelTab();
+
+  // Shared memory editor state
+  const selectedFile = signal("MEMORY.md");
+  const memoryDraft = signal("");
+  const memoryDirty = signal(false);
+  const memoryBusy = signal(false);
+  const memoryNotice = signal("");
+  const memoryError = signal("");
+  const creatingNote = signal(false);
+  const newNoteName = signal("");
+  let lastLoadedFileKey = "";
 
   const channel = () => store.teamChannels().find((c) => c.channel_id === props.channelId) ?? null;
   const tasks = () => store.teamTasks()[props.channelId] ?? [];
   const threadId = () => (store.activeTeamChannelId() === props.channelId ? store.activeTeamThreadId() : null);
   const stream = () => store.teamStreams()[store.teamRoomKey(props.channelId, threadId())] ?? null;
   const isCollaborating = () => store.isTeamChannelRunning(props.channelId);
+
+  effect(() => {
+    const id = props.channelId;
+    if (panelTab() === "memory") {
+      void store.inspectTeamMemory(id);
+    }
+  });
+
+  const memoryInspection = () => store.teamMemories()[props.channelId] ?? null;
+  const memoryFiles = (): BotMemoryFile[] => {
+    const files = memoryInspection()?.files ?? [];
+    return [...files].sort((a, b) => {
+      if (a.path === "MEMORY.md") return -1;
+      if (b.path === "MEMORY.md") return 1;
+      if (a.path === "archive.md") return 1;
+      if (b.path === "archive.md") return -1;
+      return a.path.localeCompare(b.path);
+    });
+  };
+
+  effect(() => {
+    const target = store.memoryTargetFile();
+    if (!target || target.owner !== `team:${props.channelId}`) return;
+    if (target.file && target.file !== "*") {
+      selectedFile.set(target.file);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+    }
+  });
+
+  effect(() => {
+    const files = memoryFiles();
+    const currentPath = selectedFile();
+    const match = files.find((f) => f.path === currentPath) ?? files[0];
+    if (!match) return;
+    if (match.path !== currentPath) selectedFile.set(match.path);
+    const key = `${props.channelId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
+    if (!memoryDirty() && key !== lastLoadedFileKey) {
+      lastLoadedFileKey = key;
+      memoryDraft.set(match.content);
+    }
+  });
+
+  const selectMemoryFile = (path: string) => {
+    selectedFile.set(path);
+    memoryDirty.set(false);
+    memoryNotice.set("");
+    memoryError.set("");
+    const match = memoryFiles().find((f) => f.path === path);
+    if (match) {
+      lastLoadedFileKey = `${props.channelId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
+      memoryDraft.set(match.content);
+    }
+  };
+
+  const saveTeamMemory = async () => {
+    const path = selectedFile();
+    if (!path) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    memoryNotice.set("");
+    try {
+      const report = await store.saveTeamMemory(props.channelId, path, memoryDraft());
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      if (report.redacted_count > 0 || report.archived_entries > 0) {
+        memoryNotice.set(
+          t("bot.inspector.memory.saved_with_guard", {
+            redacted: report.redacted_count,
+            archived: report.archived_entries,
+          }),
+        );
+      } else {
+        memoryNotice.set(t("bot.inspector.memory.saved"));
+      }
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
+
+  const createTeamMemoryNote = async () => {
+    const normalized = normalizeTeamMemoryFilename(newNoteName());
+    if (!normalized) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    try {
+      const title = normalized.replace(/\.md$/i, "");
+      await store.saveTeamMemory(props.channelId, normalized, `# ${title}\n\n`);
+      creatingNote.set(false);
+      newNoteName.set("");
+      selectedFile.set(normalized);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      memoryNotice.set(t("bot.inspector.memory.created", { path: normalized }));
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
+
+  const deleteTeamMemoryFile = async () => {
+    const path = selectedFile();
+    if (!path) return;
+    memoryBusy.set(true);
+    memoryError.set("");
+    try {
+      await store.deleteTeamMemory(props.channelId, path);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+      if (path !== "MEMORY.md") selectedFile.set("MEMORY.md");
+      memoryNotice.set(
+        path === "MEMORY.md"
+          ? t("bot.inspector.memory.cleared")
+          : t("bot.inspector.memory.deleted", { path }),
+      );
+    } catch (error) {
+      memoryError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      memoryBusy.set(false);
+    }
+  };
 
   const members = () => {
     const ch = channel();
@@ -1117,100 +1528,237 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
               <Text class="text-[11px] text-muted-foreground">{t("team.workspace.bind")}</Text>
             </Button>
           </View>
-        </View>
 
-        <View class="shrink-0 flex-row items-center justify-between border-b border-border/70 px-3 py-2">
-          <View class="flex-row items-center gap-1.5">
-            <Icon name="list-checks" size={13} color={token("primary")} />
-            <Text class="text-xs font-semibold text-foreground">{t("team.board.title")}</Text>
-          </View>
-          <Text class="text-[11px] text-muted-foreground">{String(tasks().length)}</Text>
-        </View>
-
-        <View class="shrink-0 gap-1.5 border-b border-border/70 p-2.5">
-          <Input
-            testID="team-task-title-input"
-            value={taskTitle()}
-            placeholder={t("team.task.placeholder")}
-            onChange={({ value }) => taskTitle.set(value)}
-            onSubmit={handleAddTask}
-            class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+          <Segmented
+            testID="team-panel-tabs"
+            class="w-full"
+            tabClass="flex-1"
+            value={panelTab()}
+            onChange={(next) => {
+              store.teamPanelTab.set(next);
+              if (next === "memory") void store.inspectTeamMemory(props.channelId);
+            }}
+            options={[
+              { value: "board", label: t("team.panel.tab.board") },
+              { value: "memory", label: t("team.panel.tab.memory") },
+            ]}
           />
-          <View class="flex-row items-center justify-between gap-1.5">
-            <Button
-              testID="team-task-assignee-btn"
-              class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-border/70 bg-background px-2 py-1 hover:bg-muted"
-              onPress={() => taskAssigneeIndex.update((n) => n + 1)}
-            >
-              <Icon name="bot" size={11} color={token("muted-foreground")} />
-              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
-                {currentAssignee()
-                  ? `@${currentAssignee()}`
-                  : t("team.task.unassigned")}
-              </Text>
-            </Button>
-            <Button
-              testID="team-task-add-btn"
-              disabled={taskTitle().trim().length === 0}
-              class="shrink-0 flex-row items-center gap-1 rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
-              onPress={handleAddTask}
-            >
-              <Icon name="plus" size={11} color={token("primary-foreground")} />
-              <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
-            </Button>
-          </View>
         </View>
 
-        <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-2.5">
-          <If when={tasks().length === 0}>
-            <Text class="py-6 text-center text-xs text-muted-foreground">
-              {t("team.board.empty")}
-            </Text>
-          </If>
-          <Each of={tasks()} key={(task) => task.task_id}>
-            {(task) => (
-              <View
-                testID={`team-task-${task().task_id}`}
-                class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
+        <If when={panelTab() === "board"}>
+          <View class="shrink-0 flex-row items-center justify-between border-b border-border/70 px-3 py-2">
+            <View class="flex-row items-center gap-1.5">
+              <Icon name="list-checks" size={13} color={token("primary")} />
+              <Text class="text-xs font-semibold text-foreground">{t("team.board.title")}</Text>
+            </View>
+            <Text class="text-[11px] text-muted-foreground">{String(tasks().length)}</Text>
+          </View>
+
+          <View class="shrink-0 gap-1.5 border-b border-border/70 p-2.5">
+            <Input
+              testID="team-task-title-input"
+              value={taskTitle()}
+              placeholder={t("team.task.placeholder")}
+              onChange={({ value }) => taskTitle.set(value)}
+              onSubmit={handleAddTask}
+              class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+            />
+            <View class="flex-row items-center justify-between gap-1.5">
+              <Button
+                testID="team-task-assignee-btn"
+                class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) border border-border/70 bg-background px-2 py-1 hover:bg-muted"
+                onPress={() => taskAssigneeIndex.update((n) => n + 1)}
               >
-                <View class="flex-row items-start justify-between gap-1.5">
-                  <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
-                    {task().title}
-                  </Text>
-                  <Button
-                    testID={`team-task-delete-${task().task_id}`}
-                    accessibilityLabel={t("team.task.delete")}
-                    class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                    onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
-                  >
-                    <Icon name="trash" size={11} color={token("muted-foreground")} />
-                  </Button>
-                </View>
-                <View class="flex-row flex-wrap items-center gap-1.5">
-                  <Button
-                    testID={`team-task-status-${task().task_id}`}
-                    class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
-                    onPress={() => cycleStatus(task())}
-                  >
-                    <Text class="text-[10px] font-medium">
-                      {t(taskStatusLabelKey(task().status))}
+                <Icon name="bot" size={11} color={token("muted-foreground")} />
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
+                  {currentAssignee()
+                    ? `@${currentAssignee()}`
+                    : t("team.task.unassigned")}
+                </Text>
+              </Button>
+              <Button
+                testID="team-task-add-btn"
+                disabled={taskTitle().trim().length === 0}
+                class="shrink-0 flex-row items-center gap-1 rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
+                onPress={handleAddTask}
+              >
+                <Icon name="plus" size={11} color={token("primary-foreground")} />
+                <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
+              </Button>
+            </View>
+          </View>
+
+          <Scroll class="min-h-0 flex-1" contentClass="gap-2 p-2.5">
+            <If when={tasks().length === 0}>
+              <Text class="py-6 text-center text-xs text-muted-foreground">
+                {t("team.board.empty")}
+              </Text>
+            </If>
+            <Each of={tasks()} key={(task) => task.task_id}>
+              {(task) => (
+                <View
+                  testID={`team-task-${task().task_id}`}
+                  class="gap-1.5 rounded-lg border border-border/80 bg-card p-2.5"
+                >
+                  <View class="flex-row items-start justify-between gap-1.5">
+                    <Text class="min-w-0 flex-1 text-xs font-medium text-foreground">
+                      {task().title}
                     </Text>
-                  </Button>
-                  <If when={Boolean(task().assignee_bot_id)}>
-                    <Text class="text-[10px] text-muted-foreground">
-                      {`@${task().assignee_bot_id}`}
+                    <Button
+                      testID={`team-task-delete-${task().task_id}`}
+                      accessibilityLabel={t("team.task.delete")}
+                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                      onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
+                    >
+                      <Icon name="trash" size={11} color={token("muted-foreground")} />
+                    </Button>
+                  </View>
+                  <View class="flex-row flex-wrap items-center gap-1.5">
+                    <Button
+                      testID={`team-task-status-${task().task_id}`}
+                      class={`rounded-full border px-2 py-0.5 ${taskStatusClass(task().status)}`}
+                      onPress={() => cycleStatus(task())}
+                    >
+                      <Text class="text-[10px] font-medium">
+                        {t(taskStatusLabelKey(task().status))}
+                      </Text>
+                    </Button>
+                    <If when={Boolean(task().assignee_bot_id)}>
+                      <Text class="text-[10px] text-muted-foreground">
+                        {`@${task().assignee_bot_id}`}
+                      </Text>
+                    </If>
+                  </View>
+                  <If when={Boolean(task().result_summary)}>
+                    <Text class="text-[11px] text-muted-foreground">
+                      {task().result_summary}
                     </Text>
                   </If>
                 </View>
-                <If when={Boolean(task().result_summary)}>
-                  <Text class="text-[11px] text-muted-foreground">
-                    {task().result_summary}
+              )}
+            </Each>
+          </Scroll>
+        </If>
+
+        <If when={panelTab() === "memory"}>
+          <View testID="team-memory-panel" class="min-h-0 flex-1 gap-2 p-3">
+            <If when={memoryInspection() !== null}>
+              <View testID="team-memory-budget" class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
+                <Text class="text-[11px] text-muted-foreground">
+                  {t("bot.inspector.memory.budget", {
+                    lines: memoryInspection()!.budget.lines,
+                    maxLines: memoryInspection()!.budget.max_lines,
+                    size: formatTeamMemoryBytes(memoryInspection()!.budget.bytes),
+                    maxSize: formatTeamMemoryBytes(memoryInspection()!.budget.max_bytes),
+                  })}
+                </Text>
+                <If when={memoryInspection()!.budget.over_budget}>
+                  <Text class="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                    {t("bot.inspector.memory.over_budget")}
                   </Text>
                 </If>
               </View>
-            )}
-          </Each>
-        </Scroll>
+            </If>
+            <View class="flex-row items-center gap-1">
+              <Scroll horizontal class="min-w-0 flex-1" contentClass="flex-row items-center gap-1">
+                <Each of={memoryFiles()} key={(file) => file.path}>
+                  {(file) => {
+                    const active = () => selectedFile() === file().path;
+                    return (
+                      <Button
+                        testID={`team-memory-file-${file().path}`}
+                        selected={active()}
+                        class={`shrink-0 rounded-(--radius) border px-2 py-1 ${active() ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50"}`}
+                        onPress={() => selectMemoryFile(file().path)}
+                      >
+                        <Text class={`font-mono text-xs ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                          {file().path}
+                        </Text>
+                      </Button>
+                    );
+                  }}
+                </Each>
+              </Scroll>
+              <Button
+                testID="team-memory-new"
+                accessibilityLabel={t("bot.inspector.memory.new_note")}
+                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+                onPress={() => creatingNote.update((v) => !v)}
+              >
+                <Icon name="plus" size={12} color={token("foreground")} />
+              </Button>
+              <Button
+                testID="team-memory-refresh"
+                accessibilityLabel={t("bot.inspector.memory.refresh")}
+                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+                onPress={() => {
+                  memoryDirty.set(false);
+                  lastLoadedFileKey = "";
+                  void store.inspectTeamMemory(props.channelId);
+                }}
+              >
+                <Icon name="refresh-cw" size={12} color={token("muted-foreground")} />
+              </Button>
+            </View>
+            <If when={creatingNote()}>
+              <View class="flex-row items-center gap-1.5">
+                <Input
+                  testID="team-memory-new-name"
+                  autoFocus
+                  value={newNoteName()}
+                  placeholder={t("bot.inspector.memory.new_placeholder")}
+                  onChange={({ value }) => newNoteName.set(value)}
+                  onSubmit={() => void createTeamMemoryNote()}
+                  class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+                />
+                <Button
+                  testID="team-memory-new-confirm"
+                  class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90"
+                  onPress={() => void createTeamMemoryNote()}
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">{t("common.confirm")}</Text>
+                </Button>
+              </View>
+            </If>
+            <Input
+              testID="team-memory-editor"
+              multiline
+              value={memoryDraft()}
+              onChange={({ value }) => {
+                memoryDraft.set(value);
+                memoryDirty.set(true);
+                if (memoryNotice()) memoryNotice.set("");
+              }}
+              class="min-h-40 flex-1 rounded-(--radius) border border-border bg-background p-2.5 font-mono text-xs text-foreground"
+            />
+            <If when={memoryError().length > 0}>
+              <Text testID="team-memory-error" class="text-xs text-destructive">{memoryError()}</Text>
+            </If>
+            <If when={memoryNotice().length > 0}>
+              <Text testID="team-memory-notice" class="text-xs text-muted-foreground">{memoryNotice()}</Text>
+            </If>
+            <View class="flex-row items-center justify-between gap-2">
+              <Button
+                testID="team-memory-save"
+                disabled={memoryBusy()}
+                class="rounded-(--radius) bg-primary px-3 py-1.5 hover:opacity-90 disabled:opacity-40"
+                onPress={() => void saveTeamMemory()}
+              >
+                <Text class="text-xs font-medium text-primary-foreground">{t("settings.bots.save")}</Text>
+              </Button>
+              <Button
+                testID="team-memory-delete"
+                disabled={memoryBusy()}
+                class="rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-destructive/10 disabled:opacity-40"
+                onPress={() => void deleteTeamMemoryFile()}
+              >
+                <Text class="text-xs text-destructive">
+                  {t(selectedFile() === "MEMORY.md" ? "bot.inspector.memory.clear" : "settings.bots.delete")}
+                </Text>
+              </Button>
+            </View>
+          </View>
+        </If>
 
         <TeamSettingsDialog
           {...props}

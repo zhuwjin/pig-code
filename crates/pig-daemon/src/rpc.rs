@@ -887,6 +887,28 @@ pub async fn handle_rpc(
             let deleted = ctx.team.delete_task(task_id).await?;
             Ok(Value::Bool(deleted))
         }
+        "team.memory.inspect" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let inspection = ctx.team.inspect_memory(channel_id).await?;
+            serde_json::to_value(inspection).map_err(|error| error.to_string())
+        }
+        "team.memory.save" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let content = required_str(&params, "content")?.to_string();
+            let report = ctx.team.save_memory(channel_id, path, content).await?;
+            Ok(serde_json::json!({
+                "redacted_count": report.redacted_count,
+                "archived_entries": report.archived_entries,
+                "budget": report.budget,
+            }))
+        }
+        "team.memory.delete" => {
+            let channel_id = required_str(&params, "channel_id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let deleted = ctx.team.delete_memory(channel_id, path).await?;
+            Ok(Value::Bool(deleted))
+        }
         "assignment.list" => {
             let channel_id = params
                 .get("channel_id")

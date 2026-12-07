@@ -596,11 +596,22 @@ pub fn today() -> String {
 pub fn inspect_bot_memory(data_dir: &Path, bot_id: &str, today: &str) -> BotMemoryInspection {
     ensure_bot_initialized(data_dir, bot_id);
     let root = bot_memory_dir(data_dir, bot_id);
+    inspect_memory_dir(&root, bot_id, today)
+}
+
+/// Inspect a shared/team memory directory (files + `MEMORY.md` budget telemetry).
+pub fn inspect_shared_memory(data_dir: &Path, scope: &str, today: &str) -> BotMemoryInspection {
+    ensure_shared_initialized(data_dir, scope);
+    let root = shared_memory_dir(data_dir, scope);
+    inspect_memory_dir(&root, scope, today)
+}
+
+fn inspect_memory_dir(root: &Path, owner_id: &str, today: &str) -> BotMemoryInspection {
     let index_content = read_index(&root.join("MEMORY.md"));
     let (_, budget) = compute_memory_budget(&index_content, today);
-    let files = collect_bot_memory_files(data_dir, bot_id);
+    let files = collect_memory_files_in_dir(root);
     BotMemoryInspection {
-        bot_id: bot_id.to_string(),
+        bot_id: owner_id.to_string(),
         budget,
         files,
     }
@@ -616,16 +627,40 @@ pub fn save_bot_memory_file(
     content: &str,
     today: &str,
 ) -> Result<MemoryMaintenanceReport, String> {
+    ensure_bot_initialized(data_dir, bot_id);
+    let root = bot_memory_dir(data_dir, bot_id);
+    save_memory_file_in_dir(&root, filename, content, today)
+}
+
+/// Save (create or overwrite) one markdown file in a shared/team memory
+/// directory with mandatory secret redaction, atomic write, and `MEMORY.md`
+/// budget maintenance.
+pub fn save_shared_memory_file(
+    data_dir: &Path,
+    scope: &str,
+    filename: &str,
+    content: &str,
+    today: &str,
+) -> Result<MemoryMaintenanceReport, String> {
+    ensure_shared_initialized(data_dir, scope);
+    let root = shared_memory_dir(data_dir, scope);
+    save_memory_file_in_dir(&root, filename, content, today)
+}
+
+fn save_memory_file_in_dir(
+    root: &Path,
+    filename: &str,
+    content: &str,
+    today: &str,
+) -> Result<MemoryMaintenanceReport, String> {
     if !is_safe_memory_filename(filename) {
         return Err(format!("invalid memory filename `{filename}`"));
     }
-    ensure_bot_initialized(data_dir, bot_id);
-    let root = bot_memory_dir(data_dir, bot_id);
     let (sanitized, redacted_count) = redact_memory_secrets(content);
     let target = root.join(filename);
     write_memory_file_atomic(&target, &sanitized)?;
     if filename.eq_ignore_ascii_case("MEMORY.md") {
-        let mut report = archive_overflow_and_expired(&root, today)?;
+        let mut report = archive_overflow_and_expired(root, today)?;
         report.redacted_count += redacted_count;
         Ok(report)
     } else {
@@ -646,16 +681,35 @@ pub fn delete_bot_memory_file(
     bot_id: &str,
     filename: &str,
 ) -> Result<bool, String> {
+    let root = bot_memory_dir(data_dir, bot_id);
+    delete_memory_file_in_dir(&root, filename, &format!("# Bot Memory ({bot_id})\n"))
+}
+
+/// Delete a topic markdown file from a shared/team memory directory.
+/// `MEMORY.md` cannot be deleted (it is cleared to its heading instead).
+pub fn delete_shared_memory_file(
+    data_dir: &Path,
+    scope: &str,
+    filename: &str,
+) -> Result<bool, String> {
+    let root = shared_memory_dir(data_dir, scope);
+    delete_memory_file_in_dir(&root, filename, &format!("# Shared Memory ({scope})\n"))
+}
+
+fn delete_memory_file_in_dir(
+    root: &Path,
+    filename: &str,
+    reset_heading: &str,
+) -> Result<bool, String> {
     if !is_safe_memory_filename(filename) {
         return Err(format!("invalid memory filename `{filename}`"));
     }
-    let root = bot_memory_dir(data_dir, bot_id);
     let target = root.join(filename);
     if !target.exists() {
         return Ok(false);
     }
     if filename.eq_ignore_ascii_case("MEMORY.md") {
-        write_memory_file_atomic(&target, &format!("# Bot Memory ({bot_id})\n"))?;
+        write_memory_file_atomic(&target, reset_heading)?;
         return Ok(true);
     }
     std::fs::remove_file(&target).map_err(|error| error.to_string())?;
@@ -929,7 +983,11 @@ pub(crate) fn shared_memory_section_raw(scope: &str, root: &Path, index: &str) -
 /// synchronization. Secrets are defensively redacted before leaving the host.
 pub fn collect_bot_memory_files(data_dir: &Path, bot_id: &str) -> Vec<BotMemoryFile> {
     let root = bot_memory_dir(data_dir, bot_id);
-    let Ok(entries) = std::fs::read_dir(&root) else {
+    collect_memory_files_in_dir(&root)
+}
+
+fn collect_memory_files_in_dir(root: &Path) -> Vec<BotMemoryFile> {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut files = Vec::new();

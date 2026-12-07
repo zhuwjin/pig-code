@@ -344,6 +344,8 @@ export function toolIcon(tool: string): IconName {
     case "Browser": return "globe";
     case "Worktree": return "git-branch";
     case "AskUserQuestion": return "message-circle-question-mark";
+    case "MemoryUpdate": return "book-marked";
+    case "MemorySearch": return "book-search";
     case "Agent":
     case "AgentSwarm": return "bot";
     default: return "settings";
@@ -369,6 +371,8 @@ export function toolLabel(tool: string, running: boolean): string {
     case "TaskStop": return t("tools.background_task");
     case "AskUserQuestion": return t("tools.ask_user");
     case "ExitPlanMode": return t("tools.exit_plan");
+    case "MemoryUpdate": return running ? t("tools.memory_updating") : t("tools.memory_update");
+    case "MemorySearch": return running ? t("tools.memory_searching") : t("tools.memory_search");
     default: return tool;
   }
 }
@@ -422,6 +426,164 @@ export function parseSearchOutput(tool: string, output: string): { rows: SearchR
     rows.push({ path: line });
   }
   return rows.length ? { rows, notes } : null;
+}
+
+export type MemoryUpdateInfo = {
+  scope?: "bot" | "workspace" | "shared";
+  action?: string;
+  file?: string;
+  touchedFiles: string[];
+  text?: string;
+  oldText?: string;
+  until?: string;
+  removedCount: number;
+  redactedCount: number;
+  archivedEntries: number;
+  budget?: {
+    lines: number;
+    max_lines: number;
+    bytes: number;
+    max_bytes: number;
+    over_budget?: boolean;
+  };
+};
+
+export function parseMemoryUpdate(detail: string, output: string): MemoryUpdateInfo | null {
+  let req: Record<string, unknown> | null = null;
+  let res: Record<string, unknown> | null = null;
+  try {
+    if (detail.trim()) req = JSON.parse(detail) as Record<string, unknown>;
+  } catch {
+    req = null;
+  }
+  try {
+    if (output.trim()) res = JSON.parse(output) as Record<string, unknown>;
+  } catch {
+    res = null;
+  }
+  if (!req && !res) return null;
+  const rawScope = (res?.scope ?? req?.scope) as string | undefined;
+  const scope = rawScope === "bot" || rawScope === "workspace" || rawScope === "shared"
+    ? rawScope
+    : undefined;
+  const action = typeof res?.action === "string"
+    ? res.action
+    : typeof req?.action === "string"
+      ? req.action
+      : undefined;
+  const file = typeof res?.file === "string"
+    ? res.file
+    : typeof req?.topic === "string" && req.topic.trim()
+      ? (req.topic.trim().endsWith(".md") ? req.topic.trim() : `${req.topic.trim()}.md`)
+      : "MEMORY.md";
+  const touchedFiles = Array.isArray(res?.touched_files)
+    ? res.touched_files.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const budgetRaw = res?.budget as Record<string, unknown> | undefined;
+  const budget = budgetRaw && typeof budgetRaw.lines === "number" && typeof budgetRaw.max_lines === "number"
+    ? {
+        lines: budgetRaw.lines,
+        max_lines: budgetRaw.max_lines,
+        bytes: typeof budgetRaw.bytes === "number" ? budgetRaw.bytes : 0,
+        max_bytes: typeof budgetRaw.max_bytes === "number" ? budgetRaw.max_bytes : 0,
+        over_budget: Boolean(budgetRaw.over_budget),
+      }
+    : undefined;
+  return {
+    scope,
+    action,
+    file,
+    touchedFiles,
+    text: typeof req?.text === "string" ? req.text : undefined,
+    oldText: typeof req?.old_text === "string" ? req.old_text : undefined,
+    until: typeof req?.until === "string" ? req.until : undefined,
+    removedCount: typeof res?.removed_count === "number" ? res.removed_count : 0,
+    redactedCount: typeof res?.redacted_count === "number" ? res.redacted_count : 0,
+    archivedEntries: typeof res?.archived_entries === "number" ? res.archived_entries : 0,
+    budget,
+  };
+}
+
+export type MemorySearchInfo = {
+  scope?: "all" | "bot" | "workspace" | "shared";
+  query?: string;
+  file?: string;
+  hitCount: number;
+  fileCount: number;
+  snippets: Array<{ scope?: string; file: string; preview: string }>;
+};
+
+export function parseMemorySearch(detail: string, output: string): MemorySearchInfo | null {
+  let req: Record<string, unknown> | null = null;
+  let res: Record<string, unknown> | null = null;
+  try {
+    if (detail.trim()) req = JSON.parse(detail) as Record<string, unknown>;
+  } catch {
+    req = null;
+  }
+  try {
+    if (output.trim()) res = JSON.parse(output) as Record<string, unknown>;
+  } catch {
+    res = null;
+  }
+  if (!req && !res) return null;
+  const rawScope = req?.scope;
+  const scope = rawScope === "all" || rawScope === "bot" || rawScope === "workspace" || rawScope === "shared"
+    ? rawScope
+    : undefined;
+  const snippets: Array<{ scope?: string; file: string; preview: string }> = [];
+  let hitCount = 0;
+  let fileCount = 0;
+  if (Array.isArray(res?.hits)) {
+    hitCount = res.hits.length;
+    for (const entry of res.hits as Array<Record<string, unknown>>) {
+      if (typeof entry?.file === "string") {
+        snippets.push({
+          scope: typeof entry.scope === "string" ? entry.scope : undefined,
+          file: entry.file,
+          preview: typeof entry.snippet === "string"
+            ? entry.snippet
+            : typeof entry.passage === "string"
+              ? entry.passage
+              : "",
+        });
+      }
+    }
+  } else if (Array.isArray(res?.files)) {
+    fileCount = res.files.length;
+    for (const entry of res.files as Array<Record<string, unknown>>) {
+      if (typeof entry?.file === "string") {
+        snippets.push({
+          scope: typeof entry.scope === "string" ? entry.scope : undefined,
+          file: entry.file,
+          preview: typeof entry.content === "string" ? entry.content.slice(0, 240) : "",
+        });
+      }
+    }
+  } else if (Array.isArray(res?.scopes)) {
+    for (const sc of res.scopes as Array<Record<string, unknown>>) {
+      const scopeName = typeof sc?.scope === "string" ? sc.scope : undefined;
+      const files = Array.isArray(sc?.files) ? (sc.files as Array<Record<string, unknown>>) : [];
+      fileCount += files.length;
+      for (const entry of files) {
+        if (typeof entry?.file === "string") {
+          snippets.push({
+            scope: scopeName,
+            file: entry.file,
+            preview: typeof entry.preview === "string" ? entry.preview : "",
+          });
+        }
+      }
+    }
+  }
+  return {
+    scope,
+    query: typeof req?.query === "string" ? req.query : undefined,
+    file: typeof req?.file === "string" ? req.file : undefined,
+    hitCount,
+    fileCount,
+    snippets,
+  };
 }
 
 export function pathParts(path: string): { directory: string; name: string } {

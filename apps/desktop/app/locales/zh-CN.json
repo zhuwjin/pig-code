@@ -718,6 +718,32 @@
     "background_task": "后台任务",
     "ask_user": "询问用户",
     "exit_plan": "实施计划",
+    "memory_update": "更新记忆",
+    "memory_updating": "正在更新记忆",
+    "memory_search": "检索记忆",
+    "memory_searching": "正在检索记忆",
+    "memory": {
+      "action": {
+        "append": "新增",
+        "replace": "替换",
+        "supersede": "更新覆盖",
+        "remove": "移除",
+        "forget": "遗忘"
+      },
+      "scope": {
+        "bot": "个人记忆",
+        "shared": "共享记忆",
+        "workspace": "工作区记忆",
+        "all": "全部记忆"
+      },
+      "until": "有效期至 {date}",
+      "open_panel": "查看记忆",
+      "redacted": "已脱敏 {count} 处敏感信息",
+      "archived": "已归档 {count} 条",
+      "removed": "已移除 {count} 条",
+      "hits": "{count} 条匹配",
+      "files_count": "{count} 个记忆文件"
+    },
     "wrap_off": "关闭自动换行",
     "wrap_on": "自动换行",
     "copy_code": "复制代码",
@@ -1293,7 +1319,16 @@
     "panel": {
       "open": "展开频道面板",
       "status_idle": "空闲",
-      "status_running": "协作中…"
+      "status_running": "协作中…",
+      "tab": {
+        "board": "任务板",
+        "memory": "共享记忆"
+      }
+    },
+    "handoff": {
+      "working": "{name} 正在处理",
+      "hop": "接力 #{hop}",
+      "queued": "排队接力"
     },
     "header": {
       "default_desc": "多 Bot 协作频道，支持 @mention 接力派发与共享任务板。",

@@ -923,6 +923,8 @@ export interface TeamStreamUpdate {
   tool_status?: string | null;
   steps?: TeamActivityStep[];
   started_at_ms?: number | null;
+  queued_bots?: string[];
+  hop?: number;
 }
 
 export interface TeamMessageSearchHit {

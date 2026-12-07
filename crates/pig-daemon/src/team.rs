@@ -493,6 +493,81 @@ impl TeamManager {
         Ok(deleted)
     }
 
+    pub async fn inspect_memory(
+        &self,
+        channel_id: String,
+    ) -> Result<pig_protocol::BotMemoryInspection, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            let channel = store
+                .get_team_channel(&channel_id)
+                .ok_or_else(|| format!("team channel `{channel_id}` not found"))?;
+            let today = pig_core::memory::today();
+            Ok(pig_core::memory::inspect_shared_memory(
+                &data_dir,
+                &channel.shared_memory_scope,
+                &today,
+            ))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn save_memory(
+        &self,
+        channel_id: String,
+        path: String,
+        content: String,
+    ) -> Result<pig_core::memory::MemoryMaintenanceReport, String> {
+        let data_dir = self.data_dir.clone();
+        let cid = channel_id.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            let channel = store
+                .get_team_channel(&cid)
+                .ok_or_else(|| format!("team channel `{cid}` not found"))?;
+            let today = pig_core::memory::today();
+            pig_core::memory::save_shared_memory_file(
+                &data_dir,
+                &channel.shared_memory_scope,
+                &path,
+                &content,
+                &today,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        self.notify_updated(Some(channel_id));
+        Ok(report)
+    }
+
+    pub async fn delete_memory(
+        &self,
+        channel_id: String,
+        path: String,
+    ) -> Result<bool, String> {
+        let data_dir = self.data_dir.clone();
+        let cid = channel_id.clone();
+        let deleted = tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            let channel = store
+                .get_team_channel(&cid)
+                .ok_or_else(|| format!("team channel `{cid}` not found"))?;
+            pig_core::memory::delete_shared_memory_file(
+                &data_dir,
+                &channel.shared_memory_scope,
+                &path,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if deleted {
+            self.notify_updated(Some(channel_id));
+        }
+        Ok(deleted)
+    }
+
     pub async fn list_assignments(
         &self,
         channel_id: Option<String>,
@@ -587,6 +662,8 @@ impl TeamManager {
             tool_status: None,
             steps: Vec::new(),
             started_at_ms: None,
+            queued_bots: Vec::new(),
+            hop: 0,
         });
         self.notify_updated(Some(channel_id));
         Ok(true)
@@ -962,6 +1039,7 @@ impl TeamManager {
                 Vec::new()
             };
 
+            let queued_bots: Vec<String> = queue.iter().map(|(id, _, _)| id.clone()).collect();
             let turn_result = self
                 .run_member_turn(
                     &channel,
@@ -969,6 +1047,7 @@ impl TeamManager {
                     &members,
                     &bot,
                     hop,
+                    queued_bots,
                     parent_assignment_id,
                     images_for_turn,
                     cancel,
@@ -988,6 +1067,8 @@ impl TeamManager {
                 tool_status: None,
                 steps: Vec::new(),
                 started_at_ms: None,
+                queued_bots: Vec::new(),
+                hop,
             });
 
             let turn_output = match turn_result {
@@ -1314,6 +1395,7 @@ impl TeamManager {
         members: &[BotProfile],
         bot: &BotProfile,
         hop: u32,
+        queued_bots: Vec<String>,
         parent_assignment_id: Option<String>,
         images: Vec<PendingImage>,
         cancel: &Arc<AtomicBool>,
@@ -1422,18 +1504,23 @@ impl TeamManager {
         let stream_thread_id = thread_id.map(str::to_string);
         let turn_started = Instant::now();
         let turn_started_ms = now_ms();
-        self.emit_stream(TeamStreamUpdate {
+        let make_stream = |text: String,
+                           tool_status: Option<String>,
+                           steps: Vec<TeamActivityStep>| TeamStreamUpdate {
             channel_id: channel.channel_id.clone(),
             thread_id: stream_thread_id.clone(),
             bot_id: bot.bot_id.clone(),
             bot_name: bot.name.clone(),
             session_id: Some(session_id.clone()),
             running: true,
-            text: String::new(),
-            tool_status: None,
-            steps: Vec::new(),
+            text,
+            tool_status,
+            steps,
             started_at_ms: Some(turn_started_ms),
-        });
+            queued_bots: queued_bots.clone(),
+            hop,
+        };
+        self.emit_stream(make_stream(String::new(), None, Vec::new()));
 
         let mut rx = self.events.subscribe();
         self.agent_ops
@@ -1531,18 +1618,11 @@ impl TeamManager {
                             }
                             if is_new || last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
                                 last_stream_emit = Instant::now();
-                                self.emit_stream(TeamStreamUpdate {
-                                    channel_id: channel.channel_id.clone(),
-                                    thread_id: stream_thread_id.clone(),
-                                    bot_id: bot.bot_id.clone(),
-                                    bot_name: bot.name.clone(),
-                                    session_id: Some(session_id.clone()),
-                                    running: true,
-                                    text: live_text.clone(),
-                                    tool_status: current_tool.clone(),
-                                    steps: steps.clone(),
-                                    started_at_ms: Some(turn_started_ms),
-                                });
+                                self.emit_stream(make_stream(
+                                    live_text.clone(),
+                                    current_tool.clone(),
+                                    steps.clone(),
+                                ));
                             }
                         }
                         Event::TextDelta { session_id: sid, delta, .. } if sid == session_id => {
@@ -1550,18 +1630,11 @@ impl TeamManager {
                             live_text.push_str(&delta);
                             if last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
                                 last_stream_emit = Instant::now();
-                                self.emit_stream(TeamStreamUpdate {
-                                    channel_id: channel.channel_id.clone(),
-                                    thread_id: stream_thread_id.clone(),
-                                    bot_id: bot.bot_id.clone(),
-                                    bot_name: bot.name.clone(),
-                                    session_id: Some(session_id.clone()),
-                                    running: true,
-                                    text: live_text.clone(),
-                                    tool_status: current_tool.clone(),
-                                    steps: steps.clone(),
-                                    started_at_ms: Some(turn_started_ms),
-                                });
+                                self.emit_stream(make_stream(
+                                    live_text.clone(),
+                                    current_tool.clone(),
+                                    steps.clone(),
+                                ));
                             }
                         }
                         Event::ToolCallBegin { session_id: sid, item_id, tool, input_summary, detail } if sid == session_id => {
@@ -1589,18 +1662,11 @@ impl TeamManager {
                             }
                             current_tool = active_tool_status(&steps);
                             last_stream_emit = Instant::now();
-                            self.emit_stream(TeamStreamUpdate {
-                                channel_id: channel.channel_id.clone(),
-                                thread_id: stream_thread_id.clone(),
-                                bot_id: bot.bot_id.clone(),
-                                bot_name: bot.name.clone(),
-                                session_id: Some(session_id.clone()),
-                                running: true,
-                                text: live_text.clone(),
-                                tool_status: current_tool.clone(),
-                                steps: steps.clone(),
-                                started_at_ms: Some(turn_started_ms),
-                            });
+                            self.emit_stream(make_stream(
+                                live_text.clone(),
+                                current_tool.clone(),
+                                steps.clone(),
+                            ));
                             if is_external_side_effect(&tool, &detail) {
                                 let dir = self.data_dir.clone();
                                 let aid = assignment_id.clone();
@@ -1617,18 +1683,11 @@ impl TeamManager {
                                 append_capped(&mut step.output, &delta, MAX_TOOL_OUTPUT_CHARS);
                                 if last_stream_emit.elapsed() >= Duration::from_millis(STREAM_THROTTLE_MS) {
                                     last_stream_emit = Instant::now();
-                                    self.emit_stream(TeamStreamUpdate {
-                                        channel_id: channel.channel_id.clone(),
-                                        thread_id: stream_thread_id.clone(),
-                                        bot_id: bot.bot_id.clone(),
-                                        bot_name: bot.name.clone(),
-                                        session_id: Some(session_id.clone()),
-                                        running: true,
-                                        text: live_text.clone(),
-                                        tool_status: current_tool.clone(),
-                                        steps: steps.clone(),
-                                        started_at_ms: Some(turn_started_ms),
-                                    });
+                                    self.emit_stream(make_stream(
+                                        live_text.clone(),
+                                        current_tool.clone(),
+                                        steps.clone(),
+                                    ));
                                 }
                             }
                         }
@@ -1647,18 +1706,11 @@ impl TeamManager {
                             }
                             current_tool = active_tool_status(&steps);
                             last_stream_emit = Instant::now();
-                            self.emit_stream(TeamStreamUpdate {
-                                channel_id: channel.channel_id.clone(),
-                                thread_id: stream_thread_id.clone(),
-                                bot_id: bot.bot_id.clone(),
-                                bot_name: bot.name.clone(),
-                                session_id: Some(session_id.clone()),
-                                running: true,
-                                text: live_text.clone(),
-                                tool_status: current_tool.clone(),
-                                steps: steps.clone(),
-                                started_at_ms: Some(turn_started_ms),
-                            });
+                            self.emit_stream(make_stream(
+                                live_text.clone(),
+                                current_tool.clone(),
+                                steps.clone(),
+                            ));
                             if is_error {
                                 if let Err(reason) = stall_guard.record_tool_error("tool", &output) {
                                     let _ = self.agent_ops.send(Op::Interrupt { session_id: session_id.clone() }).await;
@@ -1681,18 +1733,11 @@ impl TeamManager {
                             }
                             current_tool = active_tool_status(&steps).or_else(|| Some(format!("Waiting for approval: {tool}")));
                             last_stream_emit = Instant::now();
-                            self.emit_stream(TeamStreamUpdate {
-                                channel_id: channel.channel_id.clone(),
-                                thread_id: stream_thread_id.clone(),
-                                bot_id: bot.bot_id.clone(),
-                                bot_name: bot.name.clone(),
-                                session_id: Some(session_id.clone()),
-                                running: true,
-                                text: live_text.clone(),
-                                tool_status: current_tool.clone(),
-                                steps: steps.clone(),
-                                started_at_ms: Some(turn_started_ms),
-                            });
+                            self.emit_stream(make_stream(
+                                live_text.clone(),
+                                current_tool.clone(),
+                                steps.clone(),
+                            ));
                             let dir = self.data_dir.clone();
                             let aid = assignment_id.clone();
                             let detail = format!("Waiting for human approval on tool `{tool}`");
@@ -1710,18 +1755,11 @@ impl TeamManager {
                                 }
                                 current_tool = active_tool_status(&steps);
                                 last_stream_emit = Instant::now();
-                                self.emit_stream(TeamStreamUpdate {
-                                    channel_id: channel.channel_id.clone(),
-                                    thread_id: stream_thread_id.clone(),
-                                    bot_id: bot.bot_id.clone(),
-                                    bot_name: bot.name.clone(),
-                                    session_id: Some(session_id.clone()),
-                                    running: true,
-                                    text: live_text.clone(),
-                                    tool_status: current_tool.clone(),
-                                    steps: steps.clone(),
-                                    started_at_ms: Some(turn_started_ms),
-                                });
+                                self.emit_stream(make_stream(
+                                    live_text.clone(),
+                                    current_tool.clone(),
+                                    steps.clone(),
+                                ));
                                 let dir = self.data_dir.clone();
                                 let aid = assignment_id.clone();
                                 let _ = tokio::task::spawn_blocking(move || {

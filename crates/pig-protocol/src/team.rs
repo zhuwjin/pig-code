@@ -310,6 +310,10 @@ pub struct TeamStreamUpdate {
     pub steps: Vec<TeamActivityStep>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_bots: Vec<String>,
+    #[serde(default)]
+    pub hop: u32,
 }
 
 /// One full-text search hit inside a Team Channel transcript.

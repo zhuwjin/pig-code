@@ -45,7 +45,7 @@ function normalizeMemoryFilename(raw: string): string {
 
 export function BotInspectorContent(props: UiContext & { botId: string }) {
   const { store } = props;
-  const tab = signal<"profile" | "capabilities" | "memory" | "routines">("profile");
+  const tab = () => store.botInspectorTab();
   const bot = () => store.botById(props.botId);
 
   // Profile form state
@@ -105,6 +105,16 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
       return a.path.localeCompare(b.path);
     });
   };
+
+  effect(() => {
+    const target = store.memoryTargetFile();
+    if (!target || target.owner !== `bot:${props.botId}`) return;
+    if (target.file && target.file !== "*") {
+      selectedFile.set(target.file);
+      memoryDirty.set(false);
+      lastLoadedFileKey = "";
+    }
+  });
 
   effect(() => {
     const files = memoryFiles();
@@ -327,7 +337,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
             tabClass="flex-1"
             value={tab()}
             onChange={(next) => {
-              tab.set(next);
+              store.botInspectorTab.set(next);
               if (next === "memory") void store.inspectBotMemory(props.botId);
             }}
             options={[

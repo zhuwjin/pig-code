@@ -14,6 +14,7 @@ import { toggleExpanded, type UiContext } from "../ui-context";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ReasoningView } from "./reasoning-view";
+import { MemoryToolBody } from "./tool-card";
 
 const TEAM_PROCESS_MAX_HEIGHT = 380;
 
@@ -111,6 +112,8 @@ function StepDetailBox(props: UiContext & {
 
 function TeamStepRow(props: UiContext & {
   scopeId: string;
+  botId?: string;
+  channelId?: string;
   step: () => TeamActivityStep;
 }) {
   const step = () => props.step();
@@ -119,12 +122,13 @@ function TeamStepRow(props: UiContext & {
   const isRunning = () => step().status === "running";
   const isError = () => step().status === "error";
   const isReasoning = () => step().kind === "reasoning";
+  const isMemoryTool = () => !isReasoning() && (step().tool === "MemoryUpdate" || step().tool === "MemorySearch");
   const detailText = () => (step().detail ?? "").trim();
   const summaryText = () => (step().summary ?? "").trim();
   const outputText = () => (step().output ?? "").trim();
   const hasExpandableDetail = () => {
     if (isReasoning()) return detailText().length > 0;
-    return detailText().length > 0 || outputText().length > 0;
+    return detailText().length > 0 || outputText().length > 0 || isMemoryTool();
   };
   const reasoningHeading = () => {
     if (isRunning()) return t("team.process.reasoning_running");
@@ -152,7 +156,19 @@ function TeamStepRow(props: UiContext & {
               />
             </View>
           </If>
-          <If when={!isReasoning()}>
+          <If when={!isReasoning() && isMemoryTool()}>
+            <MemoryToolBody
+              {...props}
+              id={`team-${props.scopeId}-${step().id}`}
+              tool={step().tool ?? "MemoryUpdate"}
+              detail={detailText}
+              output={outputText}
+              error={isError()}
+              botId={props.botId}
+              channelId={props.channelId}
+            />
+          </If>
+          <If when={!isReasoning() && !isMemoryTool()}>
             <If when={showInputBox()}>
               <StepDetailBox
                 {...props}
@@ -283,6 +299,8 @@ function TeamStepRow(props: UiContext & {
 
 export interface TeamProcessFoldProps extends UiContext {
   id: string;
+  botId?: string;
+  channelId?: string;
   steps: () => TeamActivityStep[];
   durationMs?: () => number | null | undefined;
   startedAtMs?: () => number | null | undefined;
@@ -352,6 +370,8 @@ export function TeamProcessFold(props: TeamProcessFoldProps) {
                 <TeamStepRow
                   {...props}
                   scopeId={props.id}
+                  botId={props.botId}
+                  channelId={props.channelId}
                   step={step}
                 />
               )}

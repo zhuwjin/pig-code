@@ -1,0 +1,75 @@
+import { expect, open, test } from "nsh/test";
+
+test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline memory cards", async () => {
+  const app = await open("./App.team-ux.fixture.tsx", {
+    platform: "windows",
+    locale: "zh-CN",
+    width: 1180,
+    height: 760,
+    colorScheme: "dark",
+  });
+
+  // 1. Live Handoff Queue Bar displays active Bot, hop badge, queued Bot chip, and Stop button.
+  await app.waitFor("id:team-handoff-bar", { timeout: 10000 });
+  expect(app.shows("id:team-handoff-hop")).toBe(true);
+  expect(app.shows("id:team-handoff-queued-pig-reviewer")).toBe(true);
+  const handoffTexts = app.texts();
+  expect(handoffTexts.some((t) => t.includes("Architect 正在处理"))).toBe(true);
+  expect(handoffTexts.some((t) => t.includes("接力 #1"))).toBe(true);
+  expect(handoffTexts.some((t) => t.includes("排队接力"))).toBe(true);
+  expect(handoffTexts.some((t) => t.includes("Reviewer"))).toBe(true);
+
+  // Clicking Stop in the handoff bar clears the live collaboration banner.
+  await app.press("id:team-handoff-stop");
+  await app.waitFor("id:team-handoff-bar", { state: "gone", timeout: 5000 });
+
+  // 2. Single-chat MemoryUpdate ToolRow shows formatted summary and structured card with Open Memory action.
+  await app.waitFor("id:tool-tool-mem-1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("更新记忆"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("prefs.md · 新增"))).toBe(true);
+  await app.press("id:tool-tool-mem-1");
+  await app.waitFor("id:memory-card-tool-mem-1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("个人记忆"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("User prefers concise Chinese responses"))).toBe(true);
+  expect(app.shows("id:memory-open-panel-tool-mem-1")).toBe(true);
+
+  // 3. In-channel Ctrl+F search finds matching Team messages and navigates between matches.
+  await app.keyboard.press("mod+f");
+  await app.waitFor("id:team-search-bar", { timeout: 5000 });
+  await app.type("id:team-search-input", "deployment");
+  await app.waitFor("text:1/2", { timeout: 5000 });
+  await app.press("id:team-search-next");
+  await app.waitFor("text:2/2", { timeout: 5000 });
+  await app.press("id:team-search-close");
+  await app.waitFor("id:team-search-bar", { state: "gone", timeout: 5000 });
+
+  // 4. Expanding Team Channel Bot process step with MemoryUpdate (scope: shared) renders card & jumps to Shared Memory tab!
+  await app.press("id:team-process-toggle-tmsg-2");
+  await app.waitFor("id:team-step-tmsg-2-mem-step-1", { timeout: 5000 });
+  await app.press("id:team-step-tmsg-2-mem-step-1");
+  await app.waitFor("id:memory-card-team-tmsg-2-mem-step-1", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("共享记忆"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("已脱敏 1 处敏感信息"))).toBe(true);
+
+  // Clicking "查看记忆" inside the shared MemoryUpdate step opens TeamChannelPanel's Shared Memory tab on decisions.md!
+  await app.press("id:memory-open-panel-team-tmsg-2-mem-step-1");
+  await app.waitFor("id:team-memory-panel", { timeout: 5000 });
+  expect(app.shows("id:team-memory-budget")).toBe(true);
+  expect(app.shows("id:team-memory-file-MEMORY.md")).toBe(true);
+  expect(app.shows("id:team-memory-file-decisions.md")).toBe(true);
+
+  // 5. Editing & saving shared memory triggers automatic secret redaction notice.
+  await app.type("id:team-memory-editor", "# decisions\n- Token sk-secret-token\n", { clear: true });
+  await app.press("id:team-memory-save");
+  await app.waitFor("id:team-memory-notice", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("脱敏"))).toBe(true);
+
+  // 6. Creating a new topic note and deleting it updates the file list cleanly.
+  await app.press("id:team-memory-new");
+  await app.waitFor("id:team-memory-new-name", { timeout: 5000 });
+  await app.type("id:team-memory-new-name", "runbook");
+  await app.press("id:team-memory-new-confirm");
+  await app.waitFor("id:team-memory-file-runbook.md", { timeout: 5000 });
+  await app.press("id:team-memory-delete");
+  await app.waitFor("id:team-memory-file-runbook.md", { state: "gone", timeout: 5000 });
+});

@@ -5,6 +5,8 @@ import type { AgentCard, ToolItem } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
 import {
   isExecTool,
+  parseMemorySearch,
+  parseMemoryUpdate,
   parseReadOutput,
   parseSearchOutput,
   partialJsonField,
@@ -234,6 +236,227 @@ function StreamingDiffBody(props: UiContext & { item: Accessor<ToolItem> }) {
   );
 }
 
+function formatMemoryBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function memoryActionLabel(action?: string): string {
+  switch (action) {
+    case "append": return t("tools.memory.action.append");
+    case "replace": return t("tools.memory.action.replace");
+    case "supersede": return t("tools.memory.action.supersede");
+    case "remove": return t("tools.memory.action.remove");
+    case "forget": return t("tools.memory.action.forget");
+    default: return action || t("tools.memory_update");
+  }
+}
+
+function memoryScopeLabel(scope?: string): string {
+  switch (scope) {
+    case "bot": return t("tools.memory.scope.bot");
+    case "shared": return t("tools.memory.scope.shared");
+    case "workspace": return t("tools.memory.scope.workspace");
+    default: return t("tools.memory.scope.all");
+  }
+}
+
+export function MemoryToolBody(props: UiContext & {
+  id: string;
+  tool: string;
+  detail: () => string;
+  output: () => string;
+  error?: boolean;
+  botId?: string | null;
+  channelId?: string | null;
+}) {
+  const isUpdate = () => props.tool === "MemoryUpdate";
+  const updateInfo = () => (isUpdate() ? parseMemoryUpdate(props.detail(), props.output()) : null);
+  const searchInfo = () => (!isUpdate() ? parseMemorySearch(props.detail(), props.output()) : null);
+
+  const resolvedBotId = () => {
+    if (props.botId) return props.botId;
+    const currentSid = props.store.current();
+    const sessionBot = currentSid
+      ? props.store.sessions().find((s) => s.id === currentSid)?.bot_id
+      : null;
+    return sessionBot ?? props.store.heroBotId();
+  };
+
+  const canOpenPanel = () => {
+    const scope = isUpdate() ? updateInfo()?.scope : searchInfo()?.scope;
+    if (scope === "shared") return Boolean(props.channelId ?? props.store.activeTeamChannelId());
+    if (scope === "bot" || scope === "all" || !scope) return Boolean(resolvedBotId());
+    return false;
+  };
+
+  const openMemoryPanel = () => {
+    const scope = isUpdate() ? updateInfo()?.scope : searchInfo()?.scope;
+    const targetFile = isUpdate() ? updateInfo()?.file : searchInfo()?.file;
+    if (scope === "shared") {
+      const cid = props.channelId ?? props.store.activeTeamChannelId();
+      if (cid) props.store.openTeamPanel(cid, "memory", targetFile);
+      return;
+    }
+    const bid = resolvedBotId();
+    if (bid) props.store.openBotInspector(bid, "memory", targetFile);
+  };
+
+  return (
+    <View testID={`memory-card-${props.id}`} class="gap-2 rounded-xl border border-border bg-tool-surface p-3">
+      <If when={updateInfo()}>
+        {(info) => (
+          <>
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
+                <If when={Boolean(info().scope)}>
+                  <Text class="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                    {memoryScopeLabel(info().scope)}
+                  </Text>
+                </If>
+                <Text class="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                  {memoryActionLabel(info().action)}
+                </Text>
+                <If when={Boolean(info().file)}>
+                  <Text class="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    {info().file}
+                  </Text>
+                </If>
+                <If when={Boolean(info().until)}>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("tools.memory.until", { date: info().until! })}
+                  </Text>
+                </If>
+              </View>
+              <If when={canOpenPanel()}>
+                <Button
+                  testID={`memory-open-panel-${props.id}`}
+                  class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-accent"
+                  onPress={openMemoryPanel}
+                >
+                  <Icon name="book-open" size={11} color={token("primary")} />
+                  <Text class="text-[11px] font-medium text-foreground">{t("tools.memory.open_panel")}</Text>
+                </Button>
+              </If>
+            </View>
+            <If when={Boolean(info().oldText)}>
+              <View class="rounded-lg border border-destructive/25 bg-destructive/5 px-2.5 py-1.5">
+                <Text style={{ userSelect: "text" }} class="font-mono text-xs leading-5 text-destructive">
+                  {`- ${info().oldText}`}
+                </Text>
+              </View>
+            </If>
+            <If when={Boolean(info().text)}>
+              <View class="rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5">
+                <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-foreground">
+                  {info().text}
+                </Text>
+              </View>
+            </If>
+            <View class="flex-row flex-wrap items-center gap-2">
+              <If when={info().redactedCount > 0}>
+                <Text class="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                  {t("tools.memory.redacted", { count: info().redactedCount })}
+                </Text>
+              </If>
+              <If when={info().archivedEntries > 0}>
+                <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {t("tools.memory.archived", { count: info().archivedEntries })}
+                </Text>
+              </If>
+              <If when={info().removedCount > 0}>
+                <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {t("tools.memory.removed", { count: info().removedCount })}
+                </Text>
+              </If>
+              <If when={Boolean(info().budget)}>
+                <Text class="text-[11px] text-muted-foreground">
+                  {t("bot.inspector.memory.budget", {
+                    lines: info().budget!.lines,
+                    maxLines: info().budget!.max_lines,
+                    size: formatMemoryBytes(info().budget!.bytes),
+                    maxSize: formatMemoryBytes(info().budget!.max_bytes),
+                  })}
+                </Text>
+              </If>
+            </View>
+          </>
+        )}
+      </If>
+      <If when={searchInfo()}>
+        {(info) => (
+          <>
+            <View class="flex-row flex-wrap items-center justify-between gap-2">
+              <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-1.5">
+                <Text class="rounded bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                  {memoryScopeLabel(info().scope)}
+                </Text>
+                <If when={Boolean(info().query)}>
+                  <Text class="font-mono text-xs text-foreground">{info().query}</Text>
+                </If>
+                <If when={Boolean(info().file)}>
+                  <Text class="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                    {info().file}
+                  </Text>
+                </If>
+                <If when={info().hitCount > 0}>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("tools.memory.hits", { count: info().hitCount })}
+                  </Text>
+                </If>
+                <If when={info().hitCount === 0 && info().fileCount > 0}>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t("tools.memory.files_count", { count: info().fileCount })}
+                  </Text>
+                </If>
+              </View>
+              <If when={canOpenPanel()}>
+                <Button
+                  testID={`memory-open-panel-${props.id}`}
+                  class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-accent"
+                  onPress={openMemoryPanel}
+                >
+                  <Icon name="book-open" size={11} color={token("primary")} />
+                  <Text class="text-[11px] font-medium text-foreground">{t("tools.memory.open_panel")}</Text>
+                </Button>
+              </If>
+            </View>
+            <If when={info().snippets.length > 0}>
+              <View class="gap-1.5">
+                <Each of={info().snippets.slice(0, 6)} key={(s, i) => `${s.scope ?? ""}:${s.file}:${i}`}>
+                  {(snippet) => (
+                    <View class="gap-0.5 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5">
+                      <View class="flex-row items-center gap-1.5">
+                        <Text class="font-mono text-[11px] font-medium text-foreground">{snippet().file}</Text>
+                        <If when={Boolean(snippet().scope)}>
+                          <Text class="text-[10px] text-muted-foreground">{memoryScopeLabel(snippet().scope)}</Text>
+                        </If>
+                      </View>
+                      <If when={snippet().preview.trim().length > 0}>
+                        <Text style={{ numberOfLines: 2, userSelect: "text" }} class="text-xs text-muted-foreground">
+                          {snippet().preview}
+                        </Text>
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </>
+        )}
+      </If>
+      <If when={(isUpdate() && updateInfo() === null) || (!isUpdate() && searchInfo() === null)}>
+        <Text
+          style={{ userSelect: "text" }}
+          class={props.error ? "font-mono text-xs text-destructive" : "font-mono text-xs text-muted-foreground"}
+        >
+          {props.output() || props.detail() || t("tools.no_output")}
+        </Text>
+      </If>
+    </View>
+  );
+}
+
 function ToolBody(props: UiContext & { item: Accessor<ToolItem> }) {
   const item = () => props.item();
   if ((item().status === "input" || item().status === "running") && (item().tool === "Write" || item().tool === "Edit")) {
@@ -274,11 +497,22 @@ function ToolBody(props: UiContext & { item: Accessor<ToolItem> }) {
       <If when={!item().edit && (item().tool === "Glob" || item().tool === "Grep") && item().status === "done"}>
         <SearchBody {...props} />
       </If>
+      <If when={!item().edit && (item().tool === "MemoryUpdate" || item().tool === "MemorySearch") && item().status !== "input"}>
+        <MemoryToolBody
+          {...props}
+          id={item().id}
+          tool={item().tool}
+          detail={() => item().detail}
+          output={() => item().output}
+          error={item().status === "error"}
+        />
+      </If>
       <If when={
         !item().edit &&
         !(item().tool === "Read" && (item().status === "done" || item().status === "error")) &&
         !(isExecTool(item().tool) && item().status !== "input") &&
-        !((item().tool === "Glob" || item().tool === "Grep") && item().status === "done")
+        !((item().tool === "Glob" || item().tool === "Grep") && item().status === "done") &&
+        !((item().tool === "MemoryUpdate" || item().tool === "MemorySearch") && item().status !== "input")
       }>
         <GenericBody {...props} />
       </If>
@@ -539,6 +773,19 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
     return parse(item().summary) ?? fromDetail;
   };
   const summary = () => {
+    if (item().tool === "MemoryUpdate") {
+      const parsed = parseMemoryUpdate(item().detail, item().output);
+      if (parsed) {
+        const parts = [parsed.file, memoryActionLabel(parsed.action)].filter(Boolean);
+        return parts.join(" · ");
+      }
+    }
+    if (item().tool === "MemorySearch") {
+      const parsed = parseMemorySearch(item().detail, item().output);
+      if (parsed) {
+        return parsed.query || parsed.file || memoryScopeLabel(parsed.scope);
+      }
+    }
     if (item().tool === "TaskWait") {
       if (item().status === "input") return "…";
       const ids = taskWaitIds();

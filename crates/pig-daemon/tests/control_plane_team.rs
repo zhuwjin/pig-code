@@ -1344,6 +1344,65 @@ max_output_tokens = 4096
     .expect("parse empty search hits");
     assert!(empty_hits.is_empty());
 
+    // Verify team.memory.inspect / save (with secret redaction) / delete RPCs.
+    let initial_mem: pig_protocol::BotMemoryInspection = serde_json::from_value(
+        call_rpc(&client, "team.memory.inspect", json!({ "channel_id": "ch-trace" }))
+            .await
+            .expect("team.memory.inspect"),
+    )
+    .expect("parse initial team memory");
+    assert!(initial_mem.files.iter().any(|f| f.path == "MEMORY.md"));
+
+    let save_res = call_rpc(
+        &client,
+        "team.memory.save",
+        json!({
+            "channel_id": "ch-trace",
+            "path": "decisions.md",
+            "content": "# Team Decisions\n- Use virtual lists\n- Token: sk-1234567890abcdefghijklmnop123456\n"
+        }),
+    )
+    .await
+    .expect("team.memory.save");
+    assert!(
+        save_res["redacted_count"].as_u64().unwrap_or(0) >= 1,
+        "expected secret redaction in team.memory.save, got: {save_res}"
+    );
+
+    let after_save: pig_protocol::BotMemoryInspection = serde_json::from_value(
+        call_rpc(&client, "team.memory.inspect", json!({ "channel_id": "ch-trace" }))
+            .await
+            .expect("team.memory.inspect after save"),
+    )
+    .expect("parse saved team memory");
+    let note = after_save
+        .files
+        .iter()
+        .find(|f| f.path == "decisions.md")
+        .expect("decisions.md should exist");
+    assert!(note.content.contains("Use virtual lists"));
+    assert!(!note.content.contains("sk-1234567890abcdefghijklmnop123456"));
+
+    let deleted: bool = serde_json::from_value(
+        call_rpc(
+            &client,
+            "team.memory.delete",
+            json!({ "channel_id": "ch-trace", "path": "decisions.md" }),
+        )
+        .await
+        .expect("team.memory.delete"),
+    )
+    .expect("parse delete bool");
+    assert!(deleted);
+
+    let after_delete: pig_protocol::BotMemoryInspection = serde_json::from_value(
+        call_rpc(&client, "team.memory.inspect", json!({ "channel_id": "ch-trace" }))
+            .await
+            .expect("team.memory.inspect after delete"),
+    )
+    .expect("parse team memory after delete");
+    assert!(!after_delete.files.iter().any(|f| f.path == "decisions.md"));
+
     drop(client);
     daemon_task.abort();
     let _ = std::fs::remove_dir_all(&root);
