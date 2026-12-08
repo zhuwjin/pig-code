@@ -54,7 +54,7 @@ pub async fn handle_rpc(
             "selftest": ctx.selftest,
         })),
         "system.sandbox_status" => {
-            let status = pig_core::task::platform_sandbox_status();
+            let status = pig_core::job::platform_sandbox_status();
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
         "system.process_sample" => {
@@ -660,6 +660,14 @@ pub async fn handle_rpc(
             let runs = ctx.routines.runs(routine_id, limit).await?;
             serde_json::to_value(runs).map_err(|error| error.to_string())
         }
+        "routine.runs_recent" => {
+            let limit = params
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50) as usize;
+            let runs = ctx.routines.recent_runs(limit).await?;
+            serde_json::to_value(runs).map_err(|error| error.to_string())
+        }
         "routine.trigger_webhook" => {
             let routine_id = required_str(&params, "routine_id")?.to_string();
             let token = required_str(&params, "token")?.to_string();
@@ -877,44 +885,44 @@ pub async fn handle_rpc(
             let stopped = ctx.team.stop_channel_thread(channel_id, thread_id).await?;
             Ok(Value::Bool(stopped))
         }
-        "team.task.list" => {
+        "task.list" => {
             let channel_id = required_str(&params, "channel_id")?.to_string();
             let tasks = ctx.team.list_tasks(channel_id).await?;
             serde_json::to_value(tasks).map_err(|error| error.to_string())
         }
-        "team.task.list_all" => {
+        "task.list_all" => {
             let tasks = ctx.team.list_all_tasks().await?;
             serde_json::to_value(tasks).map_err(|error| error.to_string())
         }
-        "team.task.upsert" => {
+        "task.upsert" => {
             let status_note = params
                 .get("status_note")
                 .and_then(Value::as_str)
                 .map(str::to_string);
             let value = params.get("task").cloned().unwrap_or(params);
-            let task: pig_protocol::TeamTask = serde_json::from_value(value)
+            let task: pig_protocol::Task = serde_json::from_value(value)
                 .map_err(|error| format!("invalid team task payload: {error}"))?;
             let saved = ctx.team.upsert_task_with_note(task, status_note).await?;
             serde_json::to_value(saved).map_err(|error| error.to_string())
         }
-        "team.task.delete" => {
+        "task.delete" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let deleted = ctx.team.delete_task(task_id).await?;
             Ok(Value::Bool(deleted))
         }
-        "team.task.comments.list" => {
+        "task.comments.list" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let comments = ctx.team.list_task_comments(task_id).await?;
             serde_json::to_value(comments).map_err(|error| error.to_string())
         }
-        "team.task.comments.add" => {
+        "task.comments.add" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let content = params
                 .get("content")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let attachments: Vec<pig_protocol::TeamTaskAttachment> = params
+            let attachments: Vec<pig_protocol::TaskAttachment> = params
                 .get("attachments")
                 .cloned()
                 .map(serde_json::from_value)
@@ -940,12 +948,12 @@ pub async fn handle_rpc(
                 .await?;
             serde_json::to_value(comment).map_err(|error| error.to_string())
         }
-        "team.task.comments.delete" => {
+        "task.comments.delete" => {
             let comment_id = required_str(&params, "comment_id")?.to_string();
             let deleted = ctx.team.delete_task_comment(comment_id).await?;
             Ok(Value::Bool(deleted))
         }
-        "team.task.attachment.upload" => {
+        "task.attachment.upload" => {
             let name = required_str(&params, "name")?.to_string();
             let mime = params
                 .get("mime")
@@ -959,12 +967,12 @@ pub async fn handle_rpc(
                 .await?;
             serde_json::to_value(attachment).map_err(|error| error.to_string())
         }
-        "team.task.attachment.import_path" => {
+        "task.attachment.import_path" => {
             let path = required_str(&params, "path")?.to_string();
             let attachment = ctx.team.import_task_attachment_path(path).await?;
             serde_json::to_value(attachment).map_err(|error| error.to_string())
         }
-        "team.task.attachment.data_url" => {
+        "task.attachment.data_url" => {
             let path = required_str(&params, "path")?.to_string();
             let mime = params
                 .get("mime")
@@ -973,7 +981,7 @@ pub async fn handle_rpc(
             let url = ctx.team.read_task_attachment_data_url(path, mime).await?;
             Ok(Value::String(url))
         }
-        "team.task.prepare_worktree" => {
+        "task.prepare_worktree" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let repo_path = params
                 .get("repo_path")
@@ -995,12 +1003,12 @@ pub async fn handle_rpc(
                 .prepare_task_worktree(task_id, repo_path, base_ref, session_id, bot_id)
                 .await
         }
-        "team.task.worktree_status" => {
+        "task.worktree_status" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let status = ctx.team.get_task_worktree_status(task_id).await?;
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
-        "team.task.review_accept" => {
+        "task.review_accept" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let action = params
                 .get("action")
@@ -1255,7 +1263,7 @@ fn read_remote_file_preview(
 ) -> Result<Value, String> {
     let env = remote_devices.resolve_environment(device_id)?;
     let full = match env.capabilities().path_style {
-        pig_core::task::PathStyle::Posix => {
+        pig_core::job::PathStyle::Posix => {
             if path.starts_with('/') {
                 PathBuf::from(path)
             } else {
@@ -1269,7 +1277,7 @@ fn read_remote_file_preview(
                 }
             }
         }
-        pig_core::task::PathStyle::Windows => {
+        pig_core::job::PathStyle::Windows => {
             let p = PathBuf::from(path);
             if p.is_absolute() { p } else { cwd.join(p) }
         }
@@ -1314,11 +1322,11 @@ fn list_remote_directory(
         .canonicalize(&target)
         .unwrap_or_else(|_| target.clone());
     let resolved_str = match env.capabilities().path_style {
-        pig_core::task::PathStyle::Posix => {
+        pig_core::job::PathStyle::Posix => {
             let s = resolved.to_string_lossy().replace('\\', "/");
             if s.is_empty() { "/".to_string() } else { s }
         }
-        pig_core::task::PathStyle::Windows => resolved.display().to_string(),
+        pig_core::job::PathStyle::Windows => resolved.display().to_string(),
     };
     let dir_entries = env
         .fs
@@ -1330,7 +1338,7 @@ fn list_remote_directory(
             continue;
         }
         let entry_path = match env.capabilities().path_style {
-            pig_core::task::PathStyle::Posix => {
+            pig_core::job::PathStyle::Posix => {
                 let raw = entry.path.to_string_lossy().replace('\\', "/");
                 if raw.starts_with('/') {
                     raw
@@ -1339,7 +1347,7 @@ fn list_remote_directory(
                     format!("{base}/{}", entry.name)
                 }
             }
-            pig_core::task::PathStyle::Windows => entry.path.display().to_string(),
+            pig_core::job::PathStyle::Windows => entry.path.display().to_string(),
         };
         entries.push(DirectoryEntry {
             name: entry.name,
@@ -1354,7 +1362,7 @@ fn list_remote_directory(
             .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
     });
     let parent = match env.capabilities().path_style {
-        pig_core::task::PathStyle::Posix => {
+        pig_core::job::PathStyle::Posix => {
             if resolved_str == "/" {
                 None
             } else {
@@ -1366,13 +1374,13 @@ fn list_remote_directory(
                 }
             }
         }
-        pig_core::task::PathStyle::Windows => resolved
+        pig_core::job::PathStyle::Windows => resolved
             .parent()
             .map(|parent| parent.display().to_string()),
     };
     let mut roots = match env.capabilities().path_style {
-        pig_core::task::PathStyle::Posix => vec!["/".to_string()],
-        pig_core::task::PathStyle::Windows => filesystem_roots(),
+        pig_core::job::PathStyle::Posix => vec!["/".to_string()],
+        pig_core::job::PathStyle::Windows => filesystem_roots(),
     };
     if let Some(h) = home.filter(|h| !h.is_empty() && !roots.contains(h)) {
         roots.push(h);

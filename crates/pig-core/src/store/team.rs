@@ -1,6 +1,6 @@
 use pig_protocol::{
     Assignment, AssignmentEvent, AssignmentStatus, TeamChannel, TeamMessage, TeamMessageSearchHit,
-    TeamSenderKind, TeamTask, TeamThread,
+    TeamSenderKind, Task, TeamThread,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 
@@ -47,25 +47,25 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS idx_team_messages_channel
             ON team_messages(channel_id, created_at_ms ASC);
 
-        CREATE TABLE IF NOT EXISTS team_tasks (
+        CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
             channel_id TEXT NOT NULL,
             status TEXT NOT NULL,
             updated_at_ms INTEGER NOT NULL,
             payload_json TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_team_tasks_channel
-            ON team_tasks(channel_id, updated_at_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_tasks_channel
+            ON tasks(channel_id, updated_at_ms DESC);
 
-        CREATE TABLE IF NOT EXISTS team_task_comments (
+        CREATE TABLE IF NOT EXISTS task_comments (
             comment_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
             channel_id TEXT NOT NULL,
             created_at_ms INTEGER NOT NULL,
             payload_json TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_team_task_comments_task
-            ON team_task_comments(task_id, created_at_ms ASC);
+        CREATE INDEX IF NOT EXISTS idx_task_comments_task
+            ON task_comments(task_id, created_at_ms ASC);
 
         CREATE TABLE IF NOT EXISTS team_member_sessions (
             channel_id TEXT NOT NULL,
@@ -126,19 +126,19 @@ fn assignment_status_str(status: AssignmentStatus) -> &'static str {
     }
 }
 
-fn task_status_str(status: pig_protocol::TeamTaskStatus) -> &'static str {
+fn task_status_str(status: pig_protocol::TaskStatus) -> &'static str {
     match status {
-        pig_protocol::TeamTaskStatus::Todo => "todo",
-        pig_protocol::TeamTaskStatus::InProgress => "in_progress",
-        pig_protocol::TeamTaskStatus::InReview => "in_review",
-        pig_protocol::TeamTaskStatus::Blocked => "blocked",
-        pig_protocol::TeamTaskStatus::Done => "done",
-        pig_protocol::TeamTaskStatus::Cancelled => "cancelled",
+        pig_protocol::TaskStatus::Todo => "todo",
+        pig_protocol::TaskStatus::InProgress => "in_progress",
+        pig_protocol::TaskStatus::InReview => "in_review",
+        pig_protocol::TaskStatus::Blocked => "blocked",
+        pig_protocol::TaskStatus::Done => "done",
+        pig_protocol::TaskStatus::Cancelled => "cancelled",
     }
 }
 
 /// Return prerequisite tasks that have not yet reached `in_review` or `done`.
-pub fn team_task_unsatisfied_deps(task: &TeamTask, all_tasks: &[TeamTask]) -> Vec<TeamTask> {
+pub fn task_unsatisfied_deps(task: &Task, all_tasks: &[Task]) -> Vec<Task> {
     task.depends_on
         .iter()
         .filter_map(|dep_id| all_tasks.iter().find(|t| t.task_id == *dep_id))
@@ -150,14 +150,14 @@ pub fn team_task_unsatisfied_deps(task: &TeamTask, all_tasks: &[TeamTask]) -> Ve
 /// Return every `Todo` task in `after` that depends on `changed_task_id`, had at
 /// least one unsatisfied prerequisite in `before`, and now has all prerequisites
 /// satisfied (`in_review` or `done`).
-pub fn newly_unlocked_team_tasks(
-    before: &[TeamTask],
-    after: &[TeamTask],
+pub fn newly_unlocked_tasks(
+    before: &[Task],
+    after: &[Task],
     changed_task_id: &str,
-) -> Vec<TeamTask> {
+) -> Vec<Task> {
     let mut unlocked = Vec::new();
     for task in after {
-        if task.status != pig_protocol::TeamTaskStatus::Todo {
+        if task.status != pig_protocol::TaskStatus::Todo {
             continue;
         }
         if !task.depends_on.iter().any(|id| id == changed_task_id) {
@@ -166,8 +166,8 @@ pub fn newly_unlocked_team_tasks(
         let was_blocked = before
             .iter()
             .find(|prev| prev.task_id == task.task_id)
-            .is_some_and(|prev| !team_task_unsatisfied_deps(prev, before).is_empty());
-        if was_blocked && team_task_unsatisfied_deps(task, after).is_empty() {
+            .is_some_and(|prev| !task_unsatisfied_deps(prev, before).is_empty());
+        if was_blocked && task_unsatisfied_deps(task, after).is_empty() {
             unlocked.push(task.clone());
         }
     }
@@ -175,7 +175,7 @@ pub fn newly_unlocked_team_tasks(
     unlocked
 }
 
-fn has_dependency_cycle(tasks: &[TeamTask], candidate: &TeamTask) -> bool {
+fn has_dependency_cycle(tasks: &[Task], candidate: &Task) -> bool {
     use std::collections::{HashMap, HashSet};
     let mut deps_by_id: HashMap<&str, &[String]> = tasks
         .iter()
@@ -548,7 +548,7 @@ impl Store {
             params![channel_id],
         );
         let _ = self.conn.execute(
-            "DELETE FROM team_tasks WHERE channel_id = ?1",
+            "DELETE FROM tasks WHERE channel_id = ?1",
             params![channel_id],
         );
         let _ = self.conn.execute(
@@ -727,22 +727,22 @@ impl Store {
             .collect()
     }
 
-    pub fn get_team_task(&self, task_id: &str) -> Option<TeamTask> {
+    pub fn get_task(&self, task_id: &str) -> Option<Task> {
         self.conn
             .query_row(
-                "SELECT payload_json FROM team_tasks WHERE task_id = ?1",
+                "SELECT payload_json FROM tasks WHERE task_id = ?1",
                 params![task_id],
                 |row| row.get::<_, String>(0),
             )
             .optional()
             .ok()
             .flatten()
-            .and_then(|raw| serde_json::from_str::<TeamTask>(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<Task>(&raw).ok())
     }
 
-    pub fn list_team_tasks(&self, channel_id: &str) -> Vec<TeamTask> {
+    pub fn list_tasks(&self, channel_id: &str) -> Vec<Task> {
         let mut stmt = match self.conn.prepare(
-            "SELECT payload_json FROM team_tasks WHERE channel_id = ?1 ORDER BY updated_at_ms DESC, task_id ASC",
+            "SELECT payload_json FROM tasks WHERE channel_id = ?1 ORDER BY updated_at_ms DESC, task_id ASC",
         ) {
             Ok(stmt) => stmt,
             Err(_) => return Vec::new(),
@@ -751,13 +751,13 @@ impl Store {
             return Vec::new();
         };
         rows.filter_map(Result::ok)
-            .filter_map(|raw| serde_json::from_str::<TeamTask>(&raw).ok())
+            .filter_map(|raw| serde_json::from_str::<Task>(&raw).ok())
             .collect()
     }
 
-    pub fn list_all_team_tasks(&self) -> Vec<TeamTask> {
+    pub fn list_all_tasks(&self) -> Vec<Task> {
         let mut stmt = match self.conn.prepare(
-            "SELECT payload_json FROM team_tasks ORDER BY updated_at_ms DESC, task_id ASC",
+            "SELECT payload_json FROM tasks ORDER BY updated_at_ms DESC, task_id ASC",
         ) {
             Ok(stmt) => stmt,
             Err(_) => return Vec::new(),
@@ -766,16 +766,16 @@ impl Store {
             return Vec::new();
         };
         rows.filter_map(Result::ok)
-            .filter_map(|raw| serde_json::from_str::<TeamTask>(&raw).ok())
+            .filter_map(|raw| serde_json::from_str::<Task>(&raw).ok())
             .collect()
     }
 
-    pub fn resolve_team_task(&self, channel_id: &str, reference: &str) -> Option<TeamTask> {
+    pub fn resolve_task(&self, channel_id: &str, reference: &str) -> Option<Task> {
         let trimmed = reference.trim();
         if trimmed.is_empty() {
             return None;
         }
-        let tasks = self.list_team_tasks(channel_id);
+        let tasks = self.list_tasks(channel_id);
         if let Some(found) = tasks.iter().find(|t| t.task_id == trimmed) {
             return Some(found.clone());
         }
@@ -789,14 +789,14 @@ impl Store {
         None
     }
 
-    pub fn upsert_team_task(&self, task: &TeamTask) -> Result<TeamTask, String> {
+    pub fn upsert_task(&self, task: &Task) -> Result<Task, String> {
         if task.task_id.trim().is_empty() {
             return Err("task_id cannot be empty".to_string());
         }
         if task.title.trim().is_empty() {
             return Err("task title cannot be empty".to_string());
         }
-        let existing_tasks = self.list_team_tasks(&task.channel_id);
+        let existing_tasks = self.list_tasks(&task.channel_id);
         let mut normalized = task.clone();
         if let Some(prev) = existing_tasks.iter().find(|t| t.task_id == normalized.task_id) {
             if normalized.number == 0 && prev.number > 0 {
@@ -838,7 +838,7 @@ impl Store {
         self.conn
             .execute(
                 r#"
-                INSERT INTO team_tasks (task_id, channel_id, status, updated_at_ms, payload_json)
+                INSERT INTO tasks (task_id, channel_id, status, updated_at_ms, payload_json)
                 VALUES (?1, ?2, ?3, ?4, ?5)
                 ON CONFLICT(task_id) DO UPDATE SET
                     status = excluded.status,
@@ -857,21 +857,21 @@ impl Store {
         Ok(normalized)
     }
 
-    pub fn delete_team_task(&self, task_id: &str) -> Result<bool, String> {
+    pub fn delete_task(&self, task_id: &str) -> Result<bool, String> {
         let _ = self.conn.execute(
-            "DELETE FROM team_task_comments WHERE task_id = ?1",
+            "DELETE FROM task_comments WHERE task_id = ?1",
             params![task_id],
         );
         let changed = self
             .conn
-            .execute("DELETE FROM team_tasks WHERE task_id = ?1", params![task_id])
+            .execute("DELETE FROM tasks WHERE task_id = ?1", params![task_id])
             .map_err(|error| format!("delete team task failed: {error}"))?;
         Ok(changed > 0)
     }
 
-    pub fn list_team_task_comments(&self, task_id: &str) -> Vec<pig_protocol::TeamTaskComment> {
+    pub fn list_task_comments(&self, task_id: &str) -> Vec<pig_protocol::TaskComment> {
         let mut stmt = match self.conn.prepare(
-            "SELECT payload_json FROM team_task_comments WHERE task_id = ?1 ORDER BY created_at_ms ASC, comment_id ASC",
+            "SELECT payload_json FROM task_comments WHERE task_id = ?1 ORDER BY created_at_ms ASC, comment_id ASC",
         ) {
             Ok(stmt) => stmt,
             Err(_) => return Vec::new(),
@@ -880,20 +880,20 @@ impl Store {
             return Vec::new();
         };
         rows.filter_map(Result::ok)
-            .filter_map(|raw| serde_json::from_str::<pig_protocol::TeamTaskComment>(&raw).ok())
+            .filter_map(|raw| serde_json::from_str::<pig_protocol::TaskComment>(&raw).ok())
             .collect()
     }
 
-    pub fn add_team_task_comment(
+    pub fn add_task_comment(
         &self,
-        comment: &pig_protocol::TeamTaskComment,
-    ) -> Result<pig_protocol::TeamTaskComment, String> {
+        comment: &pig_protocol::TaskComment,
+    ) -> Result<pig_protocol::TaskComment, String> {
         let payload_json =
             serde_json::to_string(comment).map_err(|error| error.to_string())?;
         self.conn
             .execute(
                 r#"
-                INSERT INTO team_task_comments (comment_id, task_id, channel_id, created_at_ms, payload_json)
+                INSERT INTO task_comments (comment_id, task_id, channel_id, created_at_ms, payload_json)
                 VALUES (?1, ?2, ?3, ?4, ?5)
                 "#,
                 params![
@@ -909,11 +909,11 @@ impl Store {
         Ok(comment.clone())
     }
 
-    pub fn delete_team_task_comment(&self, comment_id: &str) -> Result<Option<String>, String> {
+    pub fn delete_task_comment(&self, comment_id: &str) -> Result<Option<String>, String> {
         let task_id: Option<String> = self
             .conn
             .query_row(
-                "SELECT task_id FROM team_task_comments WHERE comment_id = ?1",
+                "SELECT task_id FROM task_comments WHERE comment_id = ?1",
                 params![comment_id],
                 |row| row.get(0),
             )
@@ -924,7 +924,7 @@ impl Store {
         };
         self.conn
             .execute(
-                "DELETE FROM team_task_comments WHERE comment_id = ?1",
+                "DELETE FROM task_comments WHERE comment_id = ?1",
                 params![comment_id],
             )
             .map_err(|error| format!("delete team task comment failed: {error}"))?;
@@ -936,19 +936,19 @@ impl Store {
         let count: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM team_task_comments WHERE task_id = ?1",
+                "SELECT COUNT(*) FROM task_comments WHERE task_id = ?1",
                 params![task_id],
                 |row| row.get(0),
             )
             .unwrap_or(0);
-        if let Some(mut task) = self.get_team_task(task_id) {
+        if let Some(mut task) = self.get_task(task_id) {
             task.comment_count = count.max(0) as u32;
             if let Some(ts) = updated_at_ms {
                 task.updated_at_ms = task.updated_at_ms.max(ts);
             }
             if let Ok(payload_json) = serde_json::to_string(&task) {
                 let _ = self.conn.execute(
-                    "UPDATE team_tasks SET updated_at_ms = ?2, payload_json = ?3 WHERE task_id = ?1",
+                    "UPDATE tasks SET updated_at_ms = ?2, payload_json = ?3 WHERE task_id = ?1",
                     params![task_id, task.updated_at_ms as i64, payload_json],
                 );
             }

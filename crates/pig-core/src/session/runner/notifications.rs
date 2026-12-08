@@ -9,7 +9,7 @@ pub(super) fn sync_notification_mailbox(
     entry: &SessionEntry,
     store: &std::sync::Arc<std::sync::Mutex<crate::store::Store>>,
     session_id: &str,
-) -> Result<Vec<pig_protocol::TaskNotification>, CoreError> {
+) -> Result<Vec<pig_protocol::JobNotification>, CoreError> {
     let mut notifications = store
         .lock()
         .expect("store lock")
@@ -21,7 +21,7 @@ pub(super) fn sync_notification_mailbox(
         .expect("notification receipt lock");
     notifications.retain(|notification| {
         !receipts.contains_key(&notification.id)
-            && !crate::task::task_wait_is_pending(&entry.state, &notification.task_id)
+            && !crate::job::job_wait_is_pending(&entry.state, &notification.task_id)
     });
     drop(receipts);
     *entry.notifications.lock().expect("notification lock") = notifications
@@ -65,11 +65,11 @@ impl Manager {
     pub(super) fn task_changed(
         &mut self,
         event_tx: async_channel::Sender<Event>,
-        change: crate::task::TaskChange,
+        change: crate::job::JobChange,
         turns: &mut FuturesUnordered<TurnFuture>,
     ) {
         match change {
-            crate::task::TaskChange::Snapshot { session_id, task } => {
+            crate::job::JobChange::Snapshot { session_id, task } => {
                 if self.deleted_sessions.contains(&session_id) {
                     return;
                 }
@@ -92,7 +92,7 @@ impl Manager {
                 }
                 self.emit_task_list(&event_tx, &session_id);
             }
-            crate::task::TaskChange::Terminal {
+            crate::job::JobChange::Terminal {
                 session_id,
                 owner_agent_id,
                 task,
@@ -106,7 +106,7 @@ impl Manager {
                 if let Some(owner) = owner_agent_id {
                     let entry = self.sessions.get(&session_id);
                     let wait_delivered = entry.is_some_and(|entry| {
-                        crate::task::task_wait_pending(&entry.state, &owner, &task.summary.id)
+                        crate::job::job_wait_pending(&entry.state, &owner, &task.summary.id)
                     });
                     let owner_running =
                         entry.is_some_and(|entry| entry.state.agents.is_active(&owner));
@@ -114,7 +114,7 @@ impl Manager {
                         detached && !suppressed && !wait_delivered && owner_running;
                     if direct_notification {
                         if let Some(entry) = self.sessions.get(&session_id) {
-                            let text = crate::task::notification::render_notification_batch(
+                            let text = crate::job::notification::render_notification_batch(
                                 std::slice::from_ref(&notification),
                             );
                             let steer =
@@ -196,7 +196,7 @@ impl Manager {
         let tasks = entry.state.task_snapshot();
         emit(
             event_tx,
-            Event::TaskListChanged {
+            Event::JobListChanged {
                 session_id: session_id.to_string(),
                 tasks,
             },
@@ -228,7 +228,7 @@ impl Manager {
         };
         emit(
             event_tx,
-            Event::TaskNotificationQueueChanged {
+            Event::JobNotificationQueueChanged {
                 session_id: session_id.to_string(),
                 notifications,
             },
@@ -278,7 +278,7 @@ pub(super) fn start_notification_turn(
     };
     emit(
         event_tx,
-        Event::TaskNotificationQueueChanged {
+        Event::JobNotificationQueueChanged {
             session_id: session_id.to_string(),
             notifications: notifications.clone(),
         },
@@ -339,14 +339,14 @@ pub(super) fn start_notification_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pig_protocol::{NotificationSeverity, TaskKind, TaskStatus};
+    use pig_protocol::{NotificationSeverity, JobKind, JobStatus};
 
-    fn terminal_task() -> (crate::store::BackgroundTask, pig_protocol::TaskNotification) {
-        let summary = pig_protocol::TaskSummary {
+    fn terminal_task() -> (crate::store::BackgroundJob, pig_protocol::JobNotification) {
+        let summary = pig_protocol::JobSummary {
             id: "b1".into(),
-            kind: TaskKind::Shell,
+            kind: JobKind::Shell,
             command: "done".into(),
-            status: TaskStatus::Completed,
+            status: JobStatus::Completed,
             exit_code: Some(0),
             reason: None,
             started_at_ms: 1,
@@ -355,7 +355,7 @@ mod tests {
             agent_id: None,
             spill_path: None,
         };
-        let task = crate::store::BackgroundTask {
+        let task = crate::store::BackgroundJob {
             summary: summary.clone(),
             detached: true,
             record_path: None,
@@ -365,11 +365,11 @@ mod tests {
             run: None,
             terminal_notification_suppressed: false,
         };
-        let notification = pig_protocol::TaskNotification {
+        let notification = pig_protocol::JobNotification {
             id: "task:s1:b1:completed".into(),
             task_id: "b1".into(),
-            kind: TaskKind::Shell,
-            status: TaskStatus::Completed,
+            kind: JobKind::Shell,
+            status: JobStatus::Completed,
             exit_code: Some(0),
             severity: NotificationSeverity::Info,
             description: "done".into(),
@@ -414,7 +414,7 @@ mod tests {
         let (task, notification) = terminal_task();
         manager.task_changed(
             event_tx.clone(),
-            crate::task::TaskChange::Terminal {
+            crate::job::JobChange::Terminal {
                 session_id: "s1".into(),
                 owner_agent_id: Some("agent-1".into()),
                 task: Box::new(task),
@@ -424,7 +424,7 @@ mod tests {
         );
         let store = manager.store.lock().expect("store lock");
         assert_eq!(
-            store.background_tasks("s1").expect("task rows").len(),
+            store.background_jobs("s1").expect("task rows").len(),
             1,
             "the panel still sees the child's completed task"
         );
@@ -455,12 +455,12 @@ mod tests {
         );
         rusqlite::Connection::open(dir.join("store.sqlite"))
             .expect("open store")
-            .execute("DROP TABLE task_notifications", [])
+            .execute("DROP TABLE job_notifications", [])
             .expect("break the outbox");
         let (task, notification) = terminal_task();
         manager.task_changed(
             event_tx.clone(),
-            crate::task::TaskChange::Terminal {
+            crate::job::JobChange::Terminal {
                 session_id: "s1".into(),
                 owner_agent_id: None,
                 task: Box::new(task),
@@ -474,7 +474,7 @@ mod tests {
                 .store
                 .lock()
                 .expect("store lock")
-                .background_tasks("s1")
+                .background_jobs("s1")
                 .expect("task rows")
                 .is_empty(),
             "the terminal fact and its outbox entry roll back together"
@@ -488,7 +488,7 @@ mod tests {
                 .store
                 .lock()
                 .expect("store lock")
-                .background_tasks("s1")
+                .background_jobs("s1")
                 .expect("task rows")
                 .len(),
             1

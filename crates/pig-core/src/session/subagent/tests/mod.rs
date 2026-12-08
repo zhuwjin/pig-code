@@ -83,7 +83,7 @@ pub(super) fn make_child_session(
     description: &str,
     plugin_tools: crate::plugins::PluginToolset,
 ) -> Session {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let delivery_receipts = state.delivery_receipts.clone();
     let store_dir = std::env::temp_dir().join(crate::agent::runtime::new_runtime_id(&format!(
         "pig-managed-store-{agent_id}"
@@ -205,7 +205,7 @@ fn test_pending() -> PendingApprovals {
 }
 
 fn test_lifecycle(
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     pending: &PendingApprovals,
     child: &mut Session,
     task_id: Option<String>,
@@ -505,7 +505,7 @@ fn summary_requests(log: &pig_provider::mock::RequestLog) -> Vec<String> {
         .collect()
 }
 
-fn child_task_statuses(session: &Session) -> Vec<(String, pig_protocol::TaskStatus)> {
+fn child_task_statuses(session: &Session) -> Vec<(String, pig_protocol::JobStatus)> {
     session
         .state
         .tasks
@@ -524,7 +524,7 @@ async fn wait_for_background_child(session: &Session) {
             && tasks.iter().all(|task| {
                 !matches!(
                     task.1,
-                    pig_protocol::TaskStatus::Queued | pig_protocol::TaskStatus::Running
+                    pig_protocol::JobStatus::Queued | pig_protocol::JobStatus::Running
                 )
             });
         if settled {
@@ -537,7 +537,7 @@ async fn wait_for_background_child(session: &Session) {
 
 #[test]
 fn child_local_state_has_its_own_todo_handle() {
-    let parent = crate::task::SessionToolState::for_test();
+    let parent = crate::job::SessionToolState::for_test();
     parent
         .todos
         .lock()
@@ -586,7 +586,7 @@ async fn child_todo_write_stays_out_of_root_state_and_events() {
     ));
     std::fs::create_dir_all(&root).expect("temp workspace");
     let store = Arc::new(Mutex::new(crate::store::Store::open(&root).expect("store")));
-    let parent = crate::task::SessionToolState::for_test();
+    let parent = crate::job::SessionToolState::for_test();
     let child_state = Session::child_local_state(&parent, "agent-test");
     let tool = crate::tool::all()
         .into_iter()
@@ -677,7 +677,7 @@ async fn child_gate_refuses_new_scope_widening() {
     ));
     std::fs::create_dir_all(&root).expect("temp workspace");
     let store = Arc::new(Mutex::new(crate::store::Store::open(&root).expect("store")));
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let tool = crate::tool::all()
         .into_iter()
         .find(|tool| tool.name() == "ExecCommand")

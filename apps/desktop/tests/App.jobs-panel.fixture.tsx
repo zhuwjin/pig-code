@@ -2,13 +2,13 @@ import { mount, View } from "nsh";
 import { ComposerAux } from "../app/components/composer-aux";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
-import type { TaskSummary } from "../app/protocol";
+import type { JobSummary } from "../app/protocol";
 
 const store = new AgentStore(true);
 const themeStore = new ThemeStore();
 const now = Date.now();
 
-function task(id: string, kind: TaskSummary["kind"], command: string, status: TaskSummary["status"]): TaskSummary {
+function task(id: string, kind: JobSummary["kind"], command: string, status: JobSummary["status"]): JobSummary {
   return {
     id,
     kind,
@@ -21,7 +21,7 @@ function task(id: string, kind: TaskSummary["kind"], command: string, status: Ta
 }
 
 store.current.set("tasks");
-store.tasks.set({
+store.jobs.set({
   tasks: [
     task("running", "shell", "Start-Sleep -Seconds 120", "running"),
     task("queued", "shell", "npm test", "queued"),

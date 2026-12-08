@@ -8,11 +8,8 @@ use time::{Duration, OffsetDateTime};
 /// and no user-facing update or escalation is needed.
 pub const ROUTINE_NO_UPDATE_SENTINEL: &str = "[ROUTINE_NO_UPDATE]";
 
-/// Structured tool name for reporting a quiet / no-update routine run.
-pub const ROUTINE_NO_UPDATE_TOOL: &str = "RoutineNoUpdate";
-
-/// Structured tool name for reporting an explicit routine execution failure.
-pub const ROUTINE_REPORT_FAILURE_TOOL: &str = "RoutineReportFailure";
+/// Structured tool name for reporting a quiet or failed routine outcome.
+pub const ROUTINE_FINISH_TOOL: &str = "RoutineFinish";
 
 /// Minimum repeating interval (in seconds) allowed when saving an interval routine.
 pub const MIN_INTERVAL_SECS: u64 = 10;
@@ -426,16 +423,17 @@ pub fn build_routine_prompt_with_context(
     if routine.quiet_when_no_update {
         prompt.push_str(&format!(
             "\n\nRoutine completion contract:\n\
-             - If everything is normal and nothing requires user attention, call `{ROUTINE_NO_UPDATE_TOOL}` \
-               (with an optional brief `reason`) so this run stays silent (or reply with exactly `{ROUTINE_NO_UPDATE_SENTINEL}` as fallback).\n\
+             - If everything is normal and nothing requires user attention, call `{ROUTINE_FINISH_TOOL}` \
+               with `outcome=\"quiet\"` (and an optional brief `reason`) so this run stays silent \
+               (or reply with exactly `{ROUTINE_NO_UPDATE_SENTINEL}` as fallback).\n\
              - If a required check, tool, or dependency fails and prevents completing this routine, \
-               call `{ROUTINE_REPORT_FAILURE_TOOL}` with `reason` so the failure is recorded accurately."
+               call `{ROUTINE_FINISH_TOOL}` with `outcome=\"failed\"` and `reason` so the failure is recorded accurately."
         ));
     } else {
         prompt.push_str(&format!(
             "\n\nRoutine completion contract:\n\
              - If a required check, tool, or dependency fails and prevents completing this routine, \
-               call `{ROUTINE_REPORT_FAILURE_TOOL}` with `reason` so the failure is recorded accurately."
+               call `{ROUTINE_FINISH_TOOL}` with `outcome=\"failed\"` and `reason` so the failure is recorded accurately."
         ));
     }
     prompt
@@ -590,7 +588,6 @@ mod tests {
         assert!(prompt.contains("Reported 1 flaky test"));
         assert!(prompt.contains("<<< BEGIN UNTRUSTED EXTERNAL PAYLOAD >>>"));
         assert!(prompt.contains("&lt;/untrusted-webhook-payload&gt;"));
-        assert!(prompt.contains(ROUTINE_NO_UPDATE_TOOL));
-        assert!(prompt.contains(ROUTINE_REPORT_FAILURE_TOOL));
+        assert!(prompt.contains(ROUTINE_FINISH_TOOL));
     }
 }

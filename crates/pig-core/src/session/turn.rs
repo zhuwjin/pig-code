@@ -1390,7 +1390,7 @@ impl Session {
             // AgentSwarm: batch parallel subagents. By default it blocks in the
             // foreground until all finish; with run_in_background it dispatches
             // each to the background and returns receipts immediately
-            // (terminal facts reach the parent through TaskNotificationBatch).
+            // (terminal facts reach the parent through JobNotificationBatch).
             // Intercepted at the same point as Agent — the plan rejection
             // message comes from inside run_swarm; each subagent's writes still
             // pass the approval gate.
@@ -1800,8 +1800,8 @@ impl Session {
                         .extend(delivered_notification_ids.iter().map(|id| {
                             (
                                 id.clone(),
-                                crate::task::notification::DeliveryReceipt {
-                                    channel: pig_protocol::DeliveryChannel::TaskWait,
+                                crate::job::notification::DeliveryReceipt {
+                                    channel: pig_protocol::DeliveryChannel::JobWait,
                                     confirmed: false,
                                 },
                             )
@@ -2274,7 +2274,7 @@ fn parallel_safe(
     permissions: pig_protocol::PermissionSettings,
     media: tool::MediaCapabilities,
     permission_rules: &crate::permissions::PermissionRules,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     cwd: &std::path::Path,
     hooks: &crate::hooks::HookSet,
 ) -> bool {
@@ -2304,7 +2304,7 @@ pub(super) fn parallel_mask(
     permissions: pig_protocol::PermissionSettings,
     media: tool::MediaCapabilities,
     permission_rules: &crate::permissions::PermissionRules,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     cwd: &std::path::Path,
     hooks: &crate::hooks::HookSet,
 ) -> Vec<bool> {
@@ -2367,7 +2367,7 @@ mod tests {
         let outside_str = outside.display().to_string().replace("\\", "/");
         let (task_notify, _t) = async_channel::bounded(1024);
         let state =
-            crate::task::SessionToolState::new("mask-out".to_string(), task_notify, vec![], vec![]);
+            crate::job::SessionToolState::new("mask-out".to_string(), task_notify, vec![], vec![]);
         let tools = tool::all();
         let rules = crate::permissions::PermissionRules::default();
         let empty_hooks = crate::hooks::HookSet::empty();
@@ -2438,7 +2438,7 @@ mod tests {
         let hooks = crate::hooks::HookSet::load(&ws, Some(&config));
         let tools = tool::all();
         let rules = crate::permissions::PermissionRules::default();
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let calls = vec![
             ToolCall {
                 id: "1".into(),
@@ -2495,7 +2495,7 @@ mod tests {
             })
             .collect();
         let (task_notify, _t_rx) = async_channel::bounded(1024);
-        let state = crate::task::SessionToolState::new(
+        let state = crate::job::SessionToolState::new(
             "mask-test".to_string(),
             task_notify,
             vec![],
@@ -2546,7 +2546,7 @@ mod tests {
             ExecMode::Full,
         ] {
             let mask = mask_of(
-                &["Read", "Grep", "Glob", "FetchURL", "TaskList", "TaskOutput"],
+                &["Read", "Grep", "Glob", "FetchURL", "JobList", "JobOutput"],
                 mode,
                 false,
             );
@@ -2562,7 +2562,7 @@ mod tests {
                 "Edit",
                 "ExecCommand",
                 "TodoList",
-                "TaskStop",
+                "JobStop",
                 "Agent",
                 "AskUserQuestion",
                 "EnterPlanMode",
@@ -2832,7 +2832,7 @@ mod tests {
     fn path_aware_scheduler_groups_disjoint_writes_and_splits_overlaps() {
         let dir = pointer_test_dir("path-waves");
         let tools = tool::all();
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let rules = crate::permissions::PermissionRules::default();
         let hooks = crate::hooks::HookSet::empty();
         let perms = ExecMode::Auto.permissions();
@@ -3330,7 +3330,7 @@ mod tests {
         );
         let mut tools = tool::all();
         tools.extend(mcp.tools());
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let rules = crate::permissions::PermissionRules::default();
         let hooks = crate::hooks::HookSet::empty();
         let perms = ExecMode::Auto.permissions();

@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
-use pig_protocol::TaskNotification;
+use pig_protocol::JobNotification;
 
 #[derive(Clone, Debug)]
 pub(crate) struct AgentSteer {
     pub id: String,
     pub text: String,
-    pub notification: Option<TaskNotification>,
+    pub notification: Option<JobNotification>,
 }
 
 impl AgentSteer {
@@ -18,7 +18,7 @@ impl AgentSteer {
         }
     }
 
-    pub(crate) fn notification(notification: TaskNotification, text: String) -> Self {
+    pub(crate) fn notification(notification: JobNotification, text: String) -> Self {
         Self {
             id: next_steer_id(),
             text,
@@ -29,7 +29,7 @@ impl AgentSteer {
     pub(crate) fn restored(
         id: String,
         text: String,
-        notification: Option<TaskNotification>,
+        notification: Option<JobNotification>,
     ) -> Self {
         Self {
             id,
@@ -54,11 +54,11 @@ mod tests {
 
     #[test]
     fn releasing_notifications_keeps_plain_steers_pending() {
-        let notification = pig_protocol::TaskNotification {
+        let notification = pig_protocol::JobNotification {
             id: "task:s1:b1:completed".into(),
             task_id: "b1".into(),
-            kind: pig_protocol::TaskKind::Subagent,
-            status: pig_protocol::TaskStatus::Completed,
+            kind: pig_protocol::JobKind::Subagent,
+            status: pig_protocol::JobStatus::Completed,
             exit_code: Some(0),
             severity: pig_protocol::NotificationSeverity::Info,
             description: "done".into(),

@@ -338,7 +338,7 @@ impl Tool for PluginToolExecutor {
 fn budget_output(
     text: String,
     budget: usize,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     tool: &str,
 ) -> String {
     if text.len() <= budget {
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(tool.schema()["function"]["name"], "DemoRead");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let mut tracker = crate::tool::ChangeTracker::default();
         let cwd = temp.0.clone();
         let execution = tokio::spawn(async move {
@@ -957,7 +957,7 @@ mod tests {
         let tool = toolset.tools().into_iter().next().expect("plugin tool");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let cwd = temp.0.clone();
         let task_state = state.clone();
         let task = tokio::spawn(async move {
@@ -999,7 +999,7 @@ mod tests {
         let tool = toolset.tools().into_iter().next().expect("plugin tool");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let mut tracker = crate::tool::ChangeTracker::default();
         let error = match tool
             .execute(
@@ -1061,7 +1061,7 @@ mod tests {
         let tool = toolset.tools().into_iter().next().expect("plugin tool");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let data_dir = state.data_dir().expect("test data dir").to_path_buf();
         let cwd = temp.0.clone();
         let task_state = state.clone();
@@ -1112,7 +1112,7 @@ mod tests {
 
     #[test]
     fn output_preview_and_its_marker_stay_within_the_declared_budget() {
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         for budget in [1024, 1031, 2048] {
             let output = budget_output("界".repeat(2000), budget, &state, "ContractTool");
             assert!(output.len() <= budget, "{} > {budget}", output.len());
@@ -1170,7 +1170,7 @@ mod tests {
         let tool = toolset.tools().into_iter().next().expect("plugin tool");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let cwd = temp.0.clone();
         let task_state = state.clone();
         let task = tokio::spawn(async move {
@@ -1225,7 +1225,7 @@ mod tests {
         let tool = toolset.tools().into_iter().next().expect("plugin tool");
         let (events_tx, events_rx) = async_channel::unbounded();
         toolset.dispatcher().set_event_sender(events_tx);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let cwd = temp.0.clone();
         let task_state = state.clone();
         let task = tokio::spawn(async move {

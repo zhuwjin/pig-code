@@ -13,7 +13,7 @@ use pig_protocol::{
     ApprovalDecision, Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, BotProfile,
     ControlPlaneLimits, DaemonMessage, Event, ExecMode, MessageDelivery, Op, PendingImage,
     TeamActivityStep, TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome,
-    TeamSenderKind, TeamStepKind, TeamStepStatus, TeamStreamUpdate, TeamTask, TeamThread,
+    TeamSenderKind, TeamStepKind, TeamStepStatus, TeamStreamUpdate, Task, TeamThread,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -234,7 +234,7 @@ impl TeamManager {
             Event::ToolCallBegin { item_id, tool, .. }
                 if matches!(
                     tool.as_str(),
-                    "TeamTaskCreate" | "TeamTaskUpdate" | "TeamTaskComment"
+                    "TaskCreate" | "TaskUpdate" | "TaskComment"
                 ) =>
             {
                 self.task_tool_items
@@ -512,35 +512,35 @@ impl TeamManager {
         .map_err(|error| error.to_string())?
     }
 
-    pub async fn list_tasks(&self, channel_id: String) -> Result<Vec<TeamTask>, String> {
+    pub async fn list_tasks(&self, channel_id: String) -> Result<Vec<Task>, String> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            Ok(store.list_team_tasks(&channel_id))
+            Ok(store.list_tasks(&channel_id))
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
-    pub async fn list_all_tasks(&self) -> Result<Vec<TeamTask>, String> {
+    pub async fn list_all_tasks(&self) -> Result<Vec<Task>, String> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            Ok(store.list_all_team_tasks())
+            Ok(store.list_all_tasks())
         })
         .await
         .map_err(|error| error.to_string())?
     }
 
-    pub async fn upsert_task(&self, task: TeamTask) -> Result<TeamTask, String> {
+    pub async fn upsert_task(&self, task: Task) -> Result<Task, String> {
         self.upsert_task_with_note(task, None).await
     }
 
     pub async fn upsert_task_with_note(
         &self,
-        mut task: TeamTask,
+        mut task: Task,
         status_note: Option<String>,
-    ) -> Result<TeamTask, String> {
+    ) -> Result<Task, String> {
         let now = now_ms();
         if task.task_id.trim().is_empty() {
             task.task_id = format!("task_{}", uuid::Uuid::new_v4().simple());
@@ -556,26 +556,26 @@ impl TeamManager {
             .map(str::to_string);
         let data_dir = self.data_dir.clone();
         let (saved, unlocked) = tokio::task::spawn_blocking(
-            move || -> Result<(TeamTask, Vec<TeamTask>), String> {
+            move || -> Result<(Task, Vec<Task>), String> {
                 let store = Store::open(&data_dir)?;
-                let previous = store.get_team_task(&task.task_id);
-                let before = store.list_team_tasks(&task.channel_id);
-                let mut saved = store.upsert_team_task(&task)?;
+                let previous = store.get_task(&task.task_id);
+                let before = store.list_tasks(&task.channel_id);
+                let mut saved = store.upsert_task(&task)?;
 
                 let mut added_system_entry = false;
                 if let Some(prev) = previous {
                     // Eta-style safe worktree release on Done: remove directory ONLY if clean,
                     // always retaining the Git branch (never auto-merging).
-                    if prev.status != pig_protocol::TeamTaskStatus::Done
-                        && saved.status == pig_protocol::TeamTaskStatus::Done
+                    if prev.status != pig_protocol::TaskStatus::Done
+                        && saved.status == pig_protocol::TaskStatus::Done
                         && let Some(wt_id) = saved.worktree_id.clone()
                         && let Some(wt) = store.get_worktree(&wt_id)
                         && pig_core::worktree::cleanup_clean_worktree(&wt).unwrap_or(false)
                     {
                         let _ = store.delete_worktree(&wt_id);
                         saved.worktree_id = None;
-                        let _ = store.upsert_team_task(&saved);
-                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                        let _ = store.upsert_task(&saved);
+                        let _ = store.add_task_comment(&pig_protocol::TaskComment {
                             comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                             task_id: saved.task_id.clone(),
                             channel_id: saved.channel_id.clone(),
@@ -598,7 +598,7 @@ impl TeamManager {
                             Some(note) => format!("Status changed: {from_slug} -> {to_slug} — {note}"),
                             None => format!("Status changed: {from_slug} -> {to_slug}"),
                         };
-                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                        let _ = store.add_task_comment(&pig_protocol::TaskComment {
                             comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                             task_id: saved.task_id.clone(),
                             channel_id: saved.channel_id.clone(),
@@ -612,7 +612,7 @@ impl TeamManager {
                         added_system_entry = true;
                     } else if let Some(note) = clean_note.as_deref() {
                         let cur_slug = team_task_status_label(saved.status);
-                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                        let _ = store.add_task_comment(&pig_protocol::TaskComment {
                             comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                             task_id: saved.task_id.clone(),
                             channel_id: saved.channel_id.clone(),
@@ -631,7 +631,7 @@ impl TeamManager {
                             Some(bot_id) if !bot_id.trim().is_empty() => format!("@{bot_id}"),
                             _ => "default".to_string(),
                         };
-                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                        let _ = store.add_task_comment(&pig_protocol::TaskComment {
                             comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                             task_id: saved.task_id.clone(),
                             channel_id: saved.channel_id.clone(),
@@ -647,13 +647,13 @@ impl TeamManager {
                 }
 
                 if added_system_entry
-                    && let Some(refreshed) = store.get_team_task(&saved.task_id)
+                    && let Some(refreshed) = store.get_task(&saved.task_id)
                 {
                     saved = refreshed;
                 }
-                let after = store.list_team_tasks(&saved.channel_id);
+                let after = store.list_tasks(&saved.channel_id);
                 let unlocked =
-                    pig_core::store::newly_unlocked_team_tasks(&before, &after, &saved.task_id);
+                    pig_core::store::newly_unlocked_tasks(&before, &after, &saved.task_id);
                 Ok((saved, unlocked))
             },
         )
@@ -673,14 +673,14 @@ impl TeamManager {
         let data_dir = self.data_dir.clone();
         let deleted = tokio::task::spawn_blocking(move || -> Result<bool, String> {
             let store = Store::open(&data_dir)?;
-            if let Some(existing) = store.get_team_task(&task_id)
+            if let Some(existing) = store.get_task(&task_id)
                 && let Some(wt_id) = existing.worktree_id.as_deref()
                 && let Some(wt) = store.get_worktree(wt_id)
                 && pig_core::worktree::cleanup_clean_worktree(&wt).unwrap_or(false)
             {
                 let _ = store.delete_worktree(wt_id);
             }
-            store.delete_team_task(&task_id)
+            store.delete_task(&task_id)
         })
         .await
         .map_err(|error| error.to_string())??;
@@ -707,7 +707,7 @@ impl TeamManager {
         let (saved_task, status, cwd, derived_base, reused) = tokio::task::spawn_blocking(
             move || -> Result<
                 (
-                    TeamTask,
+                    Task,
                     pig_protocol::WorktreeStatus,
                     String,
                     Option<String>,
@@ -717,7 +717,7 @@ impl TeamManager {
             > {
                 let store = Store::open(&data_dir)?;
                 let mut task = store
-                    .get_team_task(&task_id)
+                    .get_task(&task_id)
                     .ok_or_else(|| format!("task `{task_id}` not found"))?;
 
                 let resolved_repo = repo_path
@@ -772,8 +772,8 @@ impl TeamManager {
                     // Derive from a prerequisite task's unmerged worktree branch if available.
                     let mut candidate: Option<String> = None;
                     for dep_id in &task.depends_on {
-                        if let Some(dep_task) = store.get_team_task(dep_id)
-                            && dep_task.status != pig_protocol::TeamTaskStatus::Done
+                        if let Some(dep_task) = store.get_task(dep_id)
+                            && dep_task.status != pig_protocol::TaskStatus::Done
                             && let Some(dep_wt_id) = dep_task.worktree_id.as_deref()
                             && let Some(dep_wt) = store.get_worktree(dep_wt_id)
                         {
@@ -798,13 +798,13 @@ impl TeamManager {
                 store.insert_worktree(&prepared.worktree)?;
                 let status = pig_core::worktree::inspect_worktree(&prepared.worktree);
 
-                task.execution_mode = pig_protocol::TeamTaskExecutionMode::Worktree;
+                task.execution_mode = pig_protocol::TaskExecutionMode::Worktree;
                 task.worktree_id = Some(prepared.worktree.id.clone());
                 if task.workspace_cwd.is_none() {
                     task.workspace_cwd = Some(resolved_repo.to_string_lossy().to_string());
                 }
                 task.updated_at_ms = now_ms();
-                let saved = store.upsert_team_task(&task)?;
+                let saved = store.upsert_task(&task)?;
 
                 Ok((
                     saved,
@@ -837,7 +837,7 @@ impl TeamManager {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || -> Result<Option<pig_protocol::WorktreeStatus>, String> {
             let store = Store::open(&data_dir)?;
-            let Some(task) = store.get_team_task(&task_id) else {
+            let Some(task) = store.get_task(&task_id) else {
                 return Ok(None);
             };
             let Some(wt_id) = task.worktree_id.as_deref() else {
@@ -866,8 +866,8 @@ impl TeamManager {
             tokio::task::spawn_blocking(
                 move || -> Result<
                     (
-                        TeamTask,
-                        Vec<TeamTask>,
+                        Task,
+                        Vec<Task>,
                         Option<pig_protocol::WorktreeMergeResult>,
                         bool,
                         bool,
@@ -877,9 +877,9 @@ impl TeamManager {
                 > {
                     let store = Store::open(&data_dir)?;
                     let mut task = store
-                        .get_team_task(&task_id)
+                        .get_task(&task_id)
                         .ok_or_else(|| format!("task `{task_id}` not found"))?;
-                    let before = store.list_team_tasks(&task.channel_id);
+                    let before = store.list_tasks(&task.channel_id);
 
                     let mut merge_result: Option<pig_protocol::WorktreeMergeResult> = None;
                     let mut worktree_removed = false;
@@ -961,15 +961,15 @@ impl TeamManager {
                     }
 
                     let now = now_ms();
-                    task.status = pig_protocol::TeamTaskStatus::Done;
+                    task.status = pig_protocol::TaskStatus::Done;
                     task.updated_at_ms = now;
-                    let saved = store.upsert_team_task(&task)?;
-                    let after = store.list_team_tasks(&saved.channel_id);
+                    let saved = store.upsert_task(&task)?;
+                    let after = store.list_tasks(&saved.channel_id);
                     let unlocked =
-                        pig_core::store::newly_unlocked_team_tasks(&before, &after, &saved.task_id);
+                        pig_core::store::newly_unlocked_tasks(&before, &after, &saved.task_id);
 
                     if !system_note.is_empty() {
-                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                        let _ = store.add_task_comment(&pig_protocol::TaskComment {
                             comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                             task_id: saved.task_id.clone(),
                             channel_id: saved.channel_id.clone(),
@@ -1015,11 +1015,11 @@ impl TeamManager {
     pub async fn list_task_comments(
         &self,
         task_id: String,
-    ) -> Result<Vec<pig_protocol::TeamTaskComment>, String> {
+    ) -> Result<Vec<pig_protocol::TaskComment>, String> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            Ok(store.list_team_task_comments(&task_id))
+            Ok(store.list_task_comments(&task_id))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -1029,10 +1029,10 @@ impl TeamManager {
         &self,
         task_id: String,
         content: String,
-        attachments: Vec<pig_protocol::TeamTaskAttachment>,
+        attachments: Vec<pig_protocol::TaskAttachment>,
         notify_channel: bool,
         author_kind: TeamSenderKind,
-    ) -> Result<pig_protocol::TeamTaskComment, String> {
+    ) -> Result<pig_protocol::TaskComment, String> {
         let trimmed = content.trim().to_string();
         if trimmed.is_empty() && attachments.is_empty() {
             return Err("comment content or attachments cannot be empty".to_string());
@@ -1048,12 +1048,12 @@ impl TeamManager {
             TeamSenderKind::Human => ("user".to_string(), "User".to_string()),
         };
         let (task, saved) = tokio::task::spawn_blocking(
-            move || -> Result<(TeamTask, pig_protocol::TeamTaskComment), String> {
+            move || -> Result<(Task, pig_protocol::TaskComment), String> {
                 let store = Store::open(&data_dir)?;
                 let task = store
-                    .get_team_task(&tid)
+                    .get_task(&tid)
                     .ok_or_else(|| format!("team task `{tid}` not found"))?;
-                let comment = pig_protocol::TeamTaskComment {
+                let comment = pig_protocol::TaskComment {
                     comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
                     task_id: task.task_id.clone(),
                     channel_id: task.channel_id.clone(),
@@ -1064,7 +1064,7 @@ impl TeamManager {
                     attachments: att_copy,
                     created_at_ms: now,
                 };
-                let saved = store.add_team_task_comment(&comment)?;
+                let saved = store.add_task_comment(&comment)?;
                 Ok((task, saved))
             },
         )
@@ -1123,7 +1123,7 @@ impl TeamManager {
         let data_dir = self.data_dir.clone();
         let deleted = tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
-            store.delete_team_task_comment(&comment_id)
+            store.delete_task_comment(&comment_id)
         })
         .await
         .map_err(|error| error.to_string())??;
@@ -1140,7 +1140,7 @@ impl TeamManager {
         name: String,
         mime: String,
         data_base64: String,
-    ) -> Result<pig_protocol::TeamTaskAttachment, String> {
+    ) -> Result<pig_protocol::TaskAttachment, String> {
         const MAX_ATTACHMENT_BYTES: usize = 32 * 1024 * 1024;
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
@@ -1163,7 +1163,7 @@ impl TeamManager {
     pub async fn import_task_attachment_path(
         &self,
         source_path: String,
-    ) -> Result<pig_protocol::TeamTaskAttachment, String> {
+    ) -> Result<pig_protocol::TaskAttachment, String> {
         const MAX_ATTACHMENT_BYTES: u64 = 32 * 1024 * 1024;
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
@@ -1896,14 +1896,14 @@ impl TeamManager {
                         if !task_updates.is_empty() {
                             for upd in task_updates {
                                 if let Some(mut task) =
-                                    store.resolve_team_task(&cid_copy, &upd.task_id)
+                                    store.resolve_task(&cid_copy, &upd.task_id)
                                 {
                                     task.status = upd.status;
                                     if let Some(summary) = upd.summary {
                                         task.result_summary = Some(summary);
                                     }
                                     task.updated_at_ms = now_ms();
-                                    let _ = store.upsert_team_task(&task);
+                                    let _ = store.upsert_task(&task);
                                 }
                             }
                         }
@@ -2162,7 +2162,7 @@ impl TeamManager {
                 };
                 let all_recent = store.list_team_messages_in_thread(&cid, tid.as_deref(), 30);
                 let latest = all_recent.last().map(|m| m.created_at_ms).unwrap_or(0);
-                let tasks = store.list_team_tasks(&cid);
+                let tasks = store.list_tasks(&cid);
                 if last_seen_ms == 0 {
                     let window: Vec<TeamMessage> = all_recent
                         .into_iter()
@@ -2460,11 +2460,11 @@ impl TeamManager {
                                 && !stopped
                                 && matches!(
                                     finished_tool.as_str(),
-                                    "TeamTaskCreate" | "TeamTaskUpdate" | "TeamTaskComment"
+                                    "TaskCreate" | "TaskUpdate" | "TaskComment"
                                 )
                             {
                                 self.notify_updated(Some(channel.channel_id.clone()));
-                                if finished_tool == "TeamTaskUpdate" {
+                                if finished_tool == "TaskUpdate" {
                                     if let Some(notice) =
                                         parse_unlocked_notice_from_tool_output(&output)
                                     {
@@ -2649,7 +2649,7 @@ fn build_channel_member_prompt(
     bot: &BotProfile,
     hop: u32,
     messages: &[TeamMessage],
-    tasks: &[TeamTask],
+    tasks: &[Task],
     shared_memory_path: &std::path::Path,
     is_delta: bool,
 ) -> String {
@@ -2685,7 +2685,7 @@ fn build_channel_member_prompt(
          - IMPORTANT about `@mentions`: writing `@bot_id` or `@Name` immediately wakes that teammate for another turn. When you merely reference a colleague in prose (e.g. 'as Architect noted'), write their plain name WITHOUT `@`.\n\
          - Only write `@bot_id` when you are explicitly handing off an immediate, actionable next step to them right now (never mention yourself).\n\
          - If you are blocked waiting for information or a decision from the user (e.g. missing repo path or confirmation), ask the user directly and DO NOT `@mention` any colleague.\n\
-         - Shared Task Board tools: prefer calling `TeamTaskList`, `TeamTaskCreate`, `TeamTaskUpdate`, and `TeamTaskComment` to inspect, create, assign, link prerequisites (`depends_on`), post comments, and update channel tasks by `#number` or `task_id`.\n\
+         - Shared Task Board tools: prefer calling `TaskList`, `TaskCreate`, `TaskUpdate`, and `TaskComment` to inspect, create, assign, link prerequisites (`depends_on`), post comments, and update channel tasks by `#number` or `task_id`.\n\
          - When an implementation task is finished and ready for user/lead verification, mark it `in_review` with a concise `result_summary` (use `done` once verified).\n\
          - Fallback (if tools are unavailable): standalone line `[TASK_UPDATE: id=<#N or task_id> status=<todo|in_progress|in_review|blocked|done|cancelled> summary=<brief result>]`.\n",
         channel.name,
@@ -2757,18 +2757,18 @@ fn build_channel_member_prompt(
     out
 }
 
-fn team_task_status_label(status: pig_protocol::TeamTaskStatus) -> &'static str {
+fn team_task_status_label(status: pig_protocol::TaskStatus) -> &'static str {
     match status {
-        pig_protocol::TeamTaskStatus::Todo => "todo",
-        pig_protocol::TeamTaskStatus::InProgress => "in_progress",
-        pig_protocol::TeamTaskStatus::InReview => "in_review",
-        pig_protocol::TeamTaskStatus::Blocked => "blocked",
-        pig_protocol::TeamTaskStatus::Done => "done",
-        pig_protocol::TeamTaskStatus::Cancelled => "cancelled",
+        pig_protocol::TaskStatus::Todo => "todo",
+        pig_protocol::TaskStatus::InProgress => "in_progress",
+        pig_protocol::TaskStatus::InReview => "in_review",
+        pig_protocol::TaskStatus::Blocked => "blocked",
+        pig_protocol::TaskStatus::Done => "done",
+        pig_protocol::TaskStatus::Cancelled => "cancelled",
     }
 }
 
-fn format_unlocked_tasks_notice(source: &TeamTask, unlocked: &[TeamTask]) -> String {
+fn format_unlocked_tasks_notice(source: &Task, unlocked: &[Task]) -> String {
     let source_ref = if source.number > 0 {
         format!("#{}", source.number)
     } else {
@@ -2851,7 +2851,7 @@ fn write_task_attachment_bytes(
     name: &str,
     mime: &str,
     bytes: &[u8],
-) -> Result<pig_protocol::TeamTaskAttachment, String> {
+) -> Result<pig_protocol::TaskAttachment, String> {
     let clean_name = sanitize_attachment_filename(name);
     let attachment_id = format!("tatt_{}", uuid::Uuid::new_v4().simple());
     let dir = data_dir.join("task-attachments");
@@ -2862,7 +2862,7 @@ fn write_task_attachment_bytes(
         .map_err(|error| format!("failed to write attachment: {error}"))?;
     let resolved_mime = infer_attachment_mime(&clean_name, mime);
     let kind = classify_attachment_kind(&resolved_mime, &clean_name);
-    Ok(pig_protocol::TeamTaskAttachment {
+    Ok(pig_protocol::TaskAttachment {
         attachment_id,
         name: clean_name,
         mime: resolved_mime,

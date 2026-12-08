@@ -132,8 +132,8 @@ impl RemoteDeviceRecord {
     }
 }
 
-impl pig_core::task::EnvironmentResolver for RemoteDeviceManager {
-    fn resolve(&self, remote_device_id: &str) -> Result<pig_core::task::ExecutionEnvironment, String> {
+impl pig_core::job::EnvironmentResolver for RemoteDeviceManager {
+    fn resolve(&self, remote_device_id: &str) -> Result<pig_core::job::ExecutionEnvironment, String> {
         self.resolve_environment(remote_device_id)
     }
 }
@@ -236,7 +236,7 @@ pub struct ReleaseAssetSpec {
 
 struct CachedRemoteEnv {
     client: pig_exec_server::ExecServerClient,
-    env: pig_core::task::ExecutionEnvironment,
+    env: pig_core::job::ExecutionEnvironment,
     home_dir: Option<String>,
 }
 
@@ -278,18 +278,18 @@ impl RemoteDeviceManager {
     pub fn resolve_environment(
         &self,
         id: &str,
-    ) -> Result<pig_core::task::ExecutionEnvironment, String> {
+    ) -> Result<pig_core::job::ExecutionEnvironment, String> {
         let device = self
             .get(id)
             .ok_or_else(|| format!("remote device `{id}` not found"))?;
         if self.selftest {
             let label = format!("selftest:{}", device.name);
-            let caps = pig_core::task::EnvCapabilities::local_host();
-            return Ok(pig_core::task::ExecutionEnvironment::custom_with_capabilities(
-                pig_core::task::EnvironmentKind::ExecServer { label },
+            let caps = pig_core::job::EnvCapabilities::local_host();
+            return Ok(pig_core::job::ExecutionEnvironment::custom_with_capabilities(
+                pig_core::job::EnvironmentKind::ExecServer { label },
                 caps,
-                Arc::new(pig_core::task::LocalFileSystem),
-                Arc::new(pig_core::task::LocalProcessService),
+                Arc::new(pig_core::job::LocalFileSystem),
+                Arc::new(pig_core::job::LocalProcessService),
             ));
         }
 

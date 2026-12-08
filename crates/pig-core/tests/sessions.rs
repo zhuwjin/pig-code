@@ -967,9 +967,9 @@ async fn session_model_mode_persist_and_inherit() {
         })
         .await
         .unwrap();
-    // A has no turn records so the replay emits no TurnComplete; use TaskListChanged (always emitted on the reopen path) as the endpoint
+    // A has no turn records so the replay emits no TurnComplete; use JobListChanged (always emitted on the reopen path) as the endpoint
     let replay = recv_until(&events2, Duration::from_secs(10), |e| {
-        matches!(e, Event::TaskListChanged { .. })
+        matches!(e, Event::JobListChanged { .. })
     })
     .await;
     let Some(Event::SessionConfigured {
@@ -1046,7 +1046,7 @@ async fn switch_preserves_mode_without_turn() {
         .await
         .unwrap();
     let ev_b = recv_until(&events, Duration::from_secs(5), |e| {
-        matches!(e, Event::TaskListChanged { .. })
+        matches!(e, Event::JobListChanged { .. })
     })
     .await;
     let Some(Event::SessionConfigured {
@@ -1094,7 +1094,7 @@ async fn switch_preserves_mode_without_turn() {
         .await
         .unwrap();
     let ev_a = recv_until(&events, Duration::from_secs(5), |e| {
-        matches!(e, Event::TaskListChanged { .. })
+        matches!(e, Event::JobListChanged { .. })
     })
     .await;
     let Some(Event::SessionConfigured {
@@ -1134,7 +1134,7 @@ async fn switch_preserves_mode_without_turn() {
         .await
         .unwrap();
     let ev_b2 = recv_until(&events, Duration::from_secs(5), |e| {
-        matches!(e, Event::TaskListChanged { .. })
+        matches!(e, Event::JobListChanged { .. })
     })
     .await;
     let Some(Event::SessionConfigured {
@@ -2192,7 +2192,7 @@ async fn pending_deletion_survives_restart_and_retries_failed_artifacts() {
         matches!(
             event,
             Event::Error { error, .. }
-                if matches!(error.semantic_error(), CoreError::TaskStore { detail } if detail.contains("Failed to remove"))
+                if matches!(error.semantic_error(), CoreError::JobStore { detail } if detail.contains("Failed to remove"))
         )
     })
     .await;
@@ -2273,7 +2273,7 @@ async fn pending_deletion_retries_a_failed_store_commit() {
         matches!(
             event,
             Event::Error { error, .. }
-                if matches!(error.semantic_error(), CoreError::TaskStore { detail } if detail.contains("injected session commit failure"))
+                if matches!(error.semantic_error(), CoreError::JobStore { detail } if detail.contains("injected session commit failure"))
         )
     })
     .await;
@@ -2359,7 +2359,7 @@ async fn deletion_request_failure_does_not_stop_a_live_session() {
         matches!(
             event,
             Event::Error { error, .. }
-                if matches!(error.semantic_error(), CoreError::TaskStore { detail } if detail.contains("injected deletion request failure"))
+                if matches!(error.semantic_error(), CoreError::JobStore { detail } if detail.contains("injected deletion request failure"))
         )
     })
     .await;

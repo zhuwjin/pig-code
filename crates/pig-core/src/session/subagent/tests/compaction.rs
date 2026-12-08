@@ -263,7 +263,7 @@ async fn background_resume_compacts_a_long_child() {
     assert!(
         tasks.iter().all(|(_, status)| !matches!(
             status,
-            pig_protocol::TaskStatus::Queued | pig_protocol::TaskStatus::Running
+            pig_protocol::JobStatus::Queued | pig_protocol::JobStatus::Running
         )),
         "{tasks:?}"
     );

@@ -261,7 +261,7 @@ impl Session {
             .as_ref()
             .map_or(0, |schemas| estimate_schemas_tokens(schemas));
         let changed_note = changed_files_note(&self.tracker.tracked_paths());
-        let active_reminder = crate::task::notification::active_task_reminder(&self.state.tasks);
+        let active_reminder = crate::job::notification::active_job_reminder(&self.state.tasks);
         let recovery_footer = self.rollout.as_ref().and_then(|rollout| {
             let path = rollout.path();
             let windows = rollout_compaction_windows(path)?;

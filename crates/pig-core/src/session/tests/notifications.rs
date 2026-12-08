@@ -1,11 +1,11 @@
 use super::*;
 
-fn notification(task_id: &str) -> pig_protocol::TaskNotification {
-    let status = pig_protocol::TaskStatus::Completed;
-    pig_protocol::TaskNotification {
-        id: crate::task::notification::notification_id("s1", task_id, status),
+fn notification(task_id: &str) -> pig_protocol::JobNotification {
+    let status = pig_protocol::JobStatus::Completed;
+    pig_protocol::JobNotification {
+        id: crate::job::notification::notification_id("s1", task_id, status),
         task_id: task_id.into(),
-        kind: pig_protocol::TaskKind::Shell,
+        kind: pig_protocol::JobKind::Shell,
         status,
         exit_code: Some(0),
         severity: pig_protocol::NotificationSeverity::Info,
@@ -25,7 +25,7 @@ fn mailbox(id: &str) -> Arc<Mutex<VecDeque<String>>> {
     Arc::new(Mutex::new(VecDeque::from([id.to_string()])))
 }
 
-fn schedule(fixture: &TrustFixture, note: &pig_protocol::TaskNotification) {
+fn schedule(fixture: &TrustFixture, note: &pig_protocol::JobNotification) {
     fixture
         .store()
         .lock()
@@ -56,10 +56,10 @@ fn append_record(fixture: &TrustFixture, record: RolloutRecord) {
     rollout.sync().expect("sync receipt");
 }
 
-fn batch(note: &pig_protocol::TaskNotification) -> RolloutRecord {
-    RolloutRecord::TaskNotificationBatch {
+fn batch(note: &pig_protocol::JobNotification) -> RolloutRecord {
+    RolloutRecord::JobNotificationBatch {
         notifications: vec![note.clone()],
-        model_text: crate::task::notification::render_notification_batch(std::slice::from_ref(
+        model_text: crate::job::notification::render_notification_batch(std::slice::from_ref(
             note,
         )),
         sent_at_ms: 42,
@@ -73,7 +73,7 @@ fn root_task_wait_defers_automatic_delivery_until_the_wait_finishes() {
     let mut session = fixture.create(None);
     schedule(&fixture, &note);
     let (tx, _rx) = async_channel::unbounded();
-    let wait = crate::task::TaskWaitInterest::register(
+    let wait = crate::job::JobWaitInterest::register(
         &session.state,
         "s1",
         &std::collections::HashSet::from(["b1".to_string()]),
@@ -134,7 +134,7 @@ fn automatic_delivery_syncs_once_and_survives_reopen() {
     assert_eq!(
         records
             .iter()
-            .filter(|record| matches!(record, RolloutRecord::TaskNotificationBatch { .. }))
+            .filter(|record| matches!(record, RolloutRecord::JobNotificationBatch { .. }))
             .count(),
         1
     );
@@ -172,7 +172,7 @@ fn task_wait_receipt_repairs_missing_sqlite_confirmation() {
     drop(session);
     let call = pig_provider::ToolCall {
         id: "call-wait".into(),
-        name: "TaskWait".into(),
+        name: "JobWait".into(),
         arguments: "{\"task_ids\":[\"b1\"]}".into(),
     };
     append_record(
@@ -191,10 +191,10 @@ fn task_wait_receipt_repairs_missing_sqlite_confirmation() {
         &fixture,
         RolloutRecord::ToolCall {
             execution_id: "execution-test".into(),
-            tool: "TaskWait".into(),
+            tool: "JobWait".into(),
             summary: "wait".into(),
             arguments: "{\"task_ids\":[\"b1\"]}".into(),
-            output: crate::task::notification::render_notification(&note),
+            output: crate::job::notification::render_notification(&note),
             is_error: false,
             stopped: false,
             edit: None,
@@ -212,7 +212,7 @@ fn task_wait_receipt_repairs_missing_sqlite_confirmation() {
         delivery(&fixture, &note.id),
         (
             pig_protocol::DeliveryState::Delivered,
-            Some(pig_protocol::DeliveryChannel::TaskWait)
+            Some(pig_protocol::DeliveryChannel::JobWait)
         )
     );
     assert!(
@@ -275,7 +275,7 @@ fn a_failed_rollout_boundary_does_not_acknowledge_delivery() {
     let db = rusqlite::Connection::open(fixture.data_dir.join("store.sqlite")).expect("store");
     let last_error: Option<String> = db
         .query_row(
-            "SELECT last_error FROM task_notifications WHERE notification_id = ?1",
+            "SELECT last_error FROM job_notifications WHERE notification_id = ?1",
             rusqlite::params![note.id],
             |row| row.get(0),
         )
@@ -301,12 +301,12 @@ fn interrupted_tasks_become_lost_once_and_keep_their_ids() {
         .expect("store lock")
         .upsert_background_task(
             "s1",
-            &crate::store::BackgroundTask {
-                summary: pig_protocol::TaskSummary {
+            &crate::store::BackgroundJob {
+                summary: pig_protocol::JobSummary {
                     id: "b9".into(),
-                    kind: pig_protocol::TaskKind::Shell,
+                    kind: pig_protocol::JobKind::Shell,
                     command: "cargo test".into(),
-                    status: pig_protocol::TaskStatus::Running,
+                    status: pig_protocol::JobStatus::Running,
                     exit_code: None,
                     reason: None,
                     started_at_ms: 1,
@@ -335,14 +335,14 @@ fn interrupted_tasks_become_lost_once_and_keep_their_ids() {
         .pending_notifications("s1")
         .expect("pending");
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].status, pig_protocol::TaskStatus::Lost);
+    assert_eq!(pending[0].status, pig_protocol::JobStatus::Lost);
     assert!(pending[0].body.contains("Do not assume"));
     assert_eq!(
-        crate::task::snapshot(&loaded.state.tasks)[0].status,
-        pig_protocol::TaskStatus::Lost
+        crate::job::snapshot(&loaded.state.tasks)[0].status,
+        pig_protocol::JobStatus::Lost
     );
     assert_eq!(
-        crate::task::snapshot(&loaded.state.tasks)[0].output_tail,
+        crate::job::snapshot(&loaded.state.tasks)[0].output_tail,
         "partial"
     );
     drop(loaded);
@@ -359,7 +359,7 @@ fn interrupted_tasks_become_lost_once_and_keep_their_ids() {
         1,
         "reopening must not create a second Lost notification"
     );
-    let new_id = crate::task::register_agent_task(
+    let new_id = crate::job::register_agent_job(
         &loaded.state,
         "new run".into(),
         tokio_util::sync::CancellationToken::new(),
@@ -378,12 +378,12 @@ fn terminal_fact_without_outbox_is_recovered_once() {
         .expect("store lock")
         .upsert_background_task(
             "s1",
-            &crate::store::BackgroundTask {
-                summary: pig_protocol::TaskSummary {
+            &crate::store::BackgroundJob {
+                summary: pig_protocol::JobSummary {
                     id: "b4".into(),
-                    kind: pig_protocol::TaskKind::Shell,
+                    kind: pig_protocol::JobKind::Shell,
                     command: "cargo test".into(),
-                    status: pig_protocol::TaskStatus::Completed,
+                    status: pig_protocol::JobStatus::Completed,
                     exit_code: Some(0),
                     reason: None,
                     started_at_ms: 1,
@@ -412,16 +412,16 @@ fn terminal_fact_without_outbox_is_recovered_once() {
         .pending_notifications("s1")
         .expect("pending");
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].status, pig_protocol::TaskStatus::Completed);
+    assert_eq!(pending[0].status, pig_protocol::JobStatus::Completed);
     assert_eq!(pending[0].turns, Some(4));
     assert_eq!(pending[0].model.as_deref(), Some("mock"));
     assert!(matches!(
         pending[0].output,
-        Some(pig_protocol::TaskNotificationOutput::Preview { ref text, .. }) if text == "partial"
+        Some(pig_protocol::JobNotificationOutput::Preview { ref text, .. }) if text == "partial"
     ));
     assert_eq!(
-        crate::task::snapshot(&loaded.state.tasks)[0].status,
-        pig_protocol::TaskStatus::Completed
+        crate::job::snapshot(&loaded.state.tasks)[0].status,
+        pig_protocol::JobStatus::Completed
     );
     drop(loaded);
 
@@ -497,7 +497,7 @@ async fn compaction_preserves_delivery_and_reminds_about_active_tasks() {
         session.drain_ready_notifications(&mailbox(&note.id), &tx),
         1
     );
-    let active_id = crate::task::register_agent_task(
+    let active_id = crate::job::register_agent_job(
         &session.state,
         "still running".into(),
         tokio_util::sync::CancellationToken::new(),

@@ -65,7 +65,7 @@ impl ChangeTracker {
 
 /// Read a file's raw bytes through an `ExecutorFileSystem` (None = file does not exist).
 fn read_original_bytes_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     path: &Path,
 ) -> Result<Option<Vec<u8>>, String> {
     match fs.read_all(path) {
@@ -134,13 +134,13 @@ impl ChangeTracker {
     /// is never re-read afterwards; the turn scope records the pre-write state
     /// only for its first writer.
     pub fn snapshot(&mut self, path: &Path) -> Result<(), String> {
-        self.snapshot_with_fs(&crate::task::LocalFileSystem, path)
+        self.snapshot_with_fs(&crate::job::LocalFileSystem, path)
     }
 
     /// Snapshot raw bytes before modification through an [`ExecutorFileSystem`].
     pub fn snapshot_with_fs(
         &mut self,
-        fs: &dyn crate::task::ExecutorFileSystem,
+        fs: &dyn crate::job::ExecutorFileSystem,
         path: &Path,
     ) -> Result<(), String> {
         let path_buf = path.to_path_buf();
@@ -196,13 +196,13 @@ impl ChangeTracker {
 
     /// Produce the "original → current" unified diff and added/removed line counts (both sides decoded to the LF view first).
     pub fn diff(&mut self, cwd: &Path, path: &Path) -> Result<FileChange, String> {
-        self.diff_with_fs(&crate::task::LocalFileSystem, cwd, path)
+        self.diff_with_fs(&crate::job::LocalFileSystem, cwd, path)
     }
 
     /// Produce the "original → current" unified diff through an [`ExecutorFileSystem`].
     pub fn diff_with_fs(
         &mut self,
-        fs: &dyn crate::task::ExecutorFileSystem,
+        fs: &dyn crate::job::ExecutorFileSystem,
         cwd: &Path,
         path: &Path,
     ) -> Result<FileChange, String> {
@@ -251,12 +251,12 @@ impl ChangeTracker {
     /// Compute and clear "this turn's changes": per file, the net diff of "before the first write of this turn → current disk" (LF view).
     /// A zero net delta (reverted to the original within the turn) produces nothing; deleted files produce nothing for now.
     pub fn take_turn_changes(&mut self, cwd: &Path) -> Vec<FileChange> {
-        self.take_turn_changes_with_fs(&crate::task::LocalFileSystem, cwd)
+        self.take_turn_changes_with_fs(&crate::job::LocalFileSystem, cwd)
     }
 
     pub fn take_turn_changes_with_fs(
         &mut self,
-        fs: &dyn crate::task::ExecutorFileSystem,
+        fs: &dyn crate::job::ExecutorFileSystem,
         cwd: &Path,
     ) -> Vec<FileChange> {
         let Some(turn_scope) = &self.turn_originals else {
@@ -285,12 +285,12 @@ impl ChangeTracker {
 
     /// Revert: write the original bytes back verbatim (byte-exact for GBK/UTF-16/CRLF); newly created files are deleted.
     pub fn revert(&mut self, path: &Path) -> Result<(), CoreError> {
-        self.revert_with_fs(&crate::task::LocalFileSystem, path)
+        self.revert_with_fs(&crate::job::LocalFileSystem, path)
     }
 
     pub fn revert_with_fs(
         &mut self,
-        fs: &dyn crate::task::ExecutorFileSystem,
+        fs: &dyn crate::job::ExecutorFileSystem,
         path: &Path,
     ) -> Result<(), CoreError> {
         let Some(original) = lock(&self.originals).remove(path) else {

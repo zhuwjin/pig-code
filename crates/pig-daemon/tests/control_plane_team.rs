@@ -7,7 +7,7 @@ use pig_daemon::{DaemonClient, DaemonConfig, DaemonMessage, serve_with_ready};
 use pig_protocol::{
     Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, ControlPlaneLimits, Event,
     ExecMode, Op, TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome, TeamSenderKind,
-    TeamStepKind, TeamStepStatus, TeamStreamUpdate, TeamTask, TeamTaskStatus, TeamWorkspaceBinding,
+    TeamStepKind, TeamStepStatus, TeamStreamUpdate, Task, TaskStatus, TeamWorkspaceBinding,
 };
 use pig_provider::mock;
 use serde_json::{Value, json};
@@ -219,14 +219,14 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
 
     // Seed a shared task on the board so the Bot can update it via [TASK_UPDATE: ...].
     manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "t1".to_string(),
             channel_id: "ch-release".to_string(),
             number: 0,
             title: "Ship checklist".to_string(),
             description: "Complete release checklist items".to_string(),
             assignee_bot_id: Some("pig-coder".to_string()),
-            status: TeamTaskStatus::Todo,
+            status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
             depends_on: Vec::new(),
@@ -368,14 +368,14 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
     );
 
     // Verify Shared Task Board captured [TASK_UPDATE: id=t1 status=done ...] and auto-numbered #1.
-    let tasks: Vec<TeamTask> = manager
+    let tasks: Vec<Task> = manager
         .list_tasks("ch-release".to_string())
         .await
         .expect("list tasks");
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].task_id, "t1");
     assert_eq!(tasks[0].number, 1);
-    assert_eq!(tasks[0].status, TeamTaskStatus::Done);
+    assert_eq!(tasks[0].status, TaskStatus::Done);
     assert_eq!(tasks[0].title, "Ship checklist");
     assert_eq!(
         tasks[0].result_summary.as_deref(),
@@ -384,14 +384,14 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
 
     // Verify monotonic numbering (#2, #3), cycle rejection, and System unlock notice when #2 reaches InReview.
     let task2 = manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "t2".to_string(),
             channel_id: "ch-release".to_string(),
             number: 0,
             title: "Run staging smoke".to_string(),
             description: String::new(),
             assignee_bot_id: Some("pig-coder".to_string()),
-            status: TeamTaskStatus::InProgress,
+            status: TaskStatus::InProgress,
             result_summary: None,
             assignment_id: None,
             depends_on: vec!["t1".to_string()],
@@ -413,14 +413,14 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
     assert_eq!(task2.number, 2);
 
     let task3 = manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "t3".to_string(),
             channel_id: "ch-release".to_string(),
             number: 0,
             title: "Tag production release".to_string(),
             description: String::new(),
             assignee_bot_id: Some("pig-architect".to_string()),
-            status: TeamTaskStatus::Todo,
+            status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
             depends_on: vec!["t2".to_string()],
@@ -451,10 +451,10 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
 
     // Moving t2 to InReview satisfies t3's dependency and posts a System unlock notice.
     let mut review_t2 = task2.clone();
-    review_t2.status = TeamTaskStatus::InReview;
+    review_t2.status = TaskStatus::InReview;
     review_t2.result_summary = Some("Staging green".to_string());
     let saved_t2 = manager.upsert_task(review_t2).await.expect("review t2");
-    assert_eq!(saved_t2.status, TeamTaskStatus::InReview);
+    assert_eq!(saved_t2.status, TaskStatus::InReview);
 
     let messages_after_unlock = manager
         .list_messages("ch-release".to_string(), 60)
@@ -520,14 +520,14 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
 
     // Verify standalone / project-mode task (channel_id = "", workspace_cwd = Some, active_session_id = Some).
     let project_task = manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "proj-t1".to_string(),
             channel_id: String::new(),
             number: 0,
             title: "Refactor auth middleware".to_string(),
             description: "Standalone project task".to_string(),
             assignee_bot_id: None,
-            status: TeamTaskStatus::Todo,
+            status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
             depends_on: Vec::new(),
@@ -761,10 +761,10 @@ max_output_tokens = 8192
     .expect("parse channels");
     assert_eq!(channels.len(), 1);
 
-    let task: TeamTask = serde_json::from_value(
+    let task: Task = serde_json::from_value(
         call_rpc(
             &client,
-            "team.task.upsert",
+            "task.upsert",
             json!({
                 "task": {
                     "task_id": "task-1",
@@ -777,10 +777,10 @@ max_output_tokens = 8192
             }),
         )
         .await
-        .expect("team.task.upsert"),
+        .expect("task.upsert"),
     )
     .expect("parse task");
-    assert_eq!(task.status, TeamTaskStatus::Todo);
+    assert_eq!(task.status, TaskStatus::Todo);
 
     let send_out: TeamSendOutcome = serde_json::from_value(
         call_rpc(
@@ -841,11 +841,11 @@ max_output_tokens = 8192
 
     let _ = call_rpc(
         &client,
-        "team.task.delete",
+        "task.delete",
         json!({ "task_id": "task-1" }),
     )
     .await
-    .expect("team.task.delete");
+    .expect("task.delete");
 
     let _ = call_rpc(
         &client,
@@ -1648,20 +1648,20 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
 
     // 1. Create standalone worktree task #1 and prepare its isolated worktree.
     let t1 = manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "wt-t1".to_string(),
             channel_id: String::new(),
             number: 0,
             title: "Add feature A".to_string(),
             description: "Implement feature A in isolated worktree".to_string(),
             assignee_bot_id: None,
-            status: TeamTaskStatus::Todo,
+            status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
             depends_on: Vec::new(),
             parent_task_id: None,
             thread_id: None,
-            execution_mode: pig_protocol::TeamTaskExecutionMode::Worktree,
+            execution_mode: pig_protocol::TaskExecutionMode::Worktree,
             base_branch: None,
             worktree_id: None,
             workspace_cwd: Some(repo_dir.to_string_lossy().to_string()),
@@ -1696,8 +1696,8 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
     assert!(status1.diff_files.iter().any(|f| f.path == "feature_a.txt"));
 
     // Move #1 to in_review with an optional status note (not yet merged into main).
-    let mut t1_review = serde_json::from_value::<TeamTask>(prep1["task"].clone()).expect("t1 task");
-    t1_review.status = TeamTaskStatus::InReview;
+    let mut t1_review = serde_json::from_value::<Task>(prep1["task"].clone()).expect("t1 task");
+    t1_review.status = TaskStatus::InReview;
     manager
         .upsert_task_with_note(t1_review, Some("Self-tested locally".to_string()))
         .await
@@ -1715,20 +1715,20 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
 
     // 2. Create task #2 depending on #1; prepare_task_worktree must derive base branch = pig/task-1.
     let t2 = manager
-        .upsert_task(TeamTask {
+        .upsert_task(Task {
             task_id: "wt-t2".to_string(),
             channel_id: String::new(),
             number: 0,
             title: "Build feature B on A".to_string(),
             description: String::new(),
             assignee_bot_id: None,
-            status: TeamTaskStatus::Todo,
+            status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
             depends_on: vec!["wt-t1".to_string()],
             parent_task_id: None,
             thread_id: None,
-            execution_mode: pig_protocol::TeamTaskExecutionMode::Worktree,
+            execution_mode: pig_protocol::TaskExecutionMode::Worktree,
             base_branch: None,
             worktree_id: None,
             workspace_cwd: Some(repo_dir.to_string_lossy().to_string()),

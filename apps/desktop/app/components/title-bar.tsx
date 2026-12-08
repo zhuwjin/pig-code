@@ -144,7 +144,8 @@ export function TitleBar(props: UiContext & {
 }) {
   const { store, themeStore } = props;
   const tasksOpen = () => store.tasksWorkspaceOpen();
-  const activeChannel = () => (tasksOpen() ? null : store.activeTeamChannel());
+  const routinesOpen = () => store.routinesWorkspaceOpen();
+  const activeChannel = () => (tasksOpen() || routinesOpen() ? null : store.activeTeamChannel());
   const teamThreads = () => {
     const ch = activeChannel();
     return ch ? (store.teamThreads()[ch.channel_id] ?? []) : [];
@@ -154,7 +155,7 @@ export function TitleBar(props: UiContext & {
     if (!ch) return [];
     return ch.member_bot_ids.map((id) => store.botById(id) ?? { bot_id: id, name: id });
   };
-  const activeBot = () => (tasksOpen() || activeChannel() ? null : store.activeBot());
+  const activeBot = () => (tasksOpen() || routinesOpen() || activeChannel() ? null : store.activeBot());
   const botThreads = () => {
     const bot = activeBot();
     return bot ? store.botThreads(bot.bot_id) : [];
@@ -373,7 +374,15 @@ export function TitleBar(props: UiContext & {
             </Text>
           </View>
         </If>
-        <If when={!tasksOpen() && activeChannel() === null && activeBot() === null}>
+        <If when={!tasksOpen() && routinesOpen()}>
+          <View testID="title-routines-workspace" class="min-w-0 flex-1 flex-row items-center gap-2">
+            <Icon size={14} color={token("primary")} name="clock" />
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-medium text-foreground">
+              {t("routines.workspace.title")}
+            </Text>
+          </View>
+        </If>
+        <If when={!tasksOpen() && !routinesOpen() && activeChannel() === null && activeBot() === null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
             <If when={store.activeRemoteDevice() !== null}>
               <View

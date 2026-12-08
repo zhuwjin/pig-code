@@ -40,10 +40,10 @@ fn settle_unclaimed(child: &Session, task_id: &str) {
         .find(|entry| entry.id == task_id)
         && matches!(
             entry.status,
-            pig_protocol::TaskStatus::Running | pig_protocol::TaskStatus::Queued
+            pig_protocol::JobStatus::Running | pig_protocol::JobStatus::Queued
         )
     {
-        entry.status = pig_protocol::TaskStatus::Failed;
+        entry.status = pig_protocol::JobStatus::Failed;
         entry.exit_code = Some(-1);
         entry.reason = Some("Subagent writer was unavailable".to_string());
         entry.ended_at = Some(crate::rollout::now_secs());
@@ -56,7 +56,7 @@ fn settle_unclaimed(child: &Session, task_id: &str) {
             crate::session::AgentRunStatus::Failed,
         );
     }
-    crate::task::release_agent_mailbox(&child.state, &child.agent.id);
+    crate::job::release_agent_mailbox(&child.state, &child.agent.id);
 }
 
 fn spawn_with_writer(

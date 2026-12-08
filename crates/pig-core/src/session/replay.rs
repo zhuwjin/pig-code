@@ -74,7 +74,7 @@ impl Session {
                         }
                     }
                 }
-                RolloutRecord::TaskNotificationBatch {
+                RolloutRecord::JobNotificationBatch {
                     notifications,
                     model_text,
                     sent_at_ms,
@@ -84,7 +84,7 @@ impl Session {
                     let model_text = model_text.clone();
                     let sent_at_ms = *sent_at_ms;
                     self.emit(
-                        |session_id| Event::TaskNotificationBatch {
+                        |session_id| Event::JobNotificationBatch {
                             session_id,
                             notifications,
                             model_text,

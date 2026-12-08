@@ -175,7 +175,7 @@ pub(super) fn truncate_output(text: String) -> String {
         return text;
     }
     let head: String = text.chars().take(HEAD_CHARS).collect();
-    let tail = crate::task::tail_chars(&text, TAIL_CHARS);
+    let tail = crate::job::tail_chars(&text, TAIL_CHARS);
     let omitted = total - head.chars().count() - tail.chars().count();
     format!("{head}\n\n[... {omitted} characters omitted ...]\n\n{tail}")
 }

@@ -2,8 +2,8 @@ mod common;
 
 #[path = "agent_flow.rs"]
 mod agent_flow;
-#[path = "background_tasks.rs"]
-mod background_tasks;
+#[path = "background_jobs.rs"]
+mod background_jobs;
 #[path = "duplicate_tool_ids.rs"]
 mod duplicate_tool_ids;
 #[path = "ipc.rs"]

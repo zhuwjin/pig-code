@@ -1904,7 +1904,7 @@ async fn terminal_notification_does_not_unpause_a_paused_queue() {
         event_trace.push(format!("{event:?}"));
         match &event {
             Event::QueueChanged { items, .. } => user_items = items.clone(),
-            Event::TaskNotificationQueueChanged { notifications, .. } => {
+            Event::JobNotificationQueueChanged { notifications, .. } => {
                 pending_notifications = notifications.clone();
             }
             Event::QueueDrainChanged {
@@ -1955,7 +1955,7 @@ async fn terminal_notification_does_not_unpause_a_paused_queue() {
             Event::UserMessage { text, .. } if text.contains("WAKE_BACKLOG") => {
                 backlog_ran = true;
             }
-            Event::TaskNotificationBatch { notifications, .. } => {
+            Event::JobNotificationBatch { notifications, .. } => {
                 assert!(backlog_ran, "the user message must be admitted first");
                 assert_eq!(notifications.len(), 1);
                 notified = true;

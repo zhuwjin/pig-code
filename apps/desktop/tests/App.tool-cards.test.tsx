@@ -59,7 +59,7 @@ test("copies and opens a Read path through the context menu", async () => {
   await app.waitFor("id:right-tab-file:README.mock.md");
 });
 
-test("shows a TaskWait as the task it waits for", async () => {
+test("shows a JobWait as the task it waits for", async () => {
   const app = await openCards();
   expect(app.texts()).toContain("等待");
   expect(app.texts()).toContain("b1");
@@ -80,7 +80,7 @@ test("upserts subagent conversation snapshots and updates by stable item id", ()
   const call: ChatItem = {
     kind: "tool",
     id: "t1-0",
-    tool: "TaskWait",
+    tool: "JobWait",
     summary: "wait for b1",
     detail: '{"task_ids":["b1"]}',
     output: "",

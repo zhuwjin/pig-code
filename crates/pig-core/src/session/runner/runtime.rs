@@ -63,9 +63,9 @@ fn with_plugin_providers(
 /// The workspace's own layer is not part of this: it is per workspace and lives
 /// on the session state, applied on top at launch time.
 pub(super) fn install_sandbox_settings(config: &AppConfig) {
-    crate::task::init_sandbox_network(matches!(
+    crate::job::init_sandbox_network(matches!(
         config.windows.sandbox_network,
         pig_protocol::WindowsSandboxNetworkChoice::Block
     ));
-    crate::task::init_sandbox_settings(crate::task::SandboxSettings::from_config(config));
+    crate::job::init_sandbox_settings(crate::job::SandboxSettings::from_config(config));
 }

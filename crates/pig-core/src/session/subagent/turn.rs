@@ -184,7 +184,7 @@ impl Session {
                 });
             }
             ProgressSink::Background { task_id } => {
-                crate::task::note_output(&self.state.tasks, task_id, &format!("{note}\n"));
+                crate::job::note_output(&self.state.tasks, task_id, &format!("{note}\n"));
             }
         }
     }
@@ -1350,7 +1350,7 @@ impl Session {
                     tracing::warn!(agent_id = %self.agent.id, %error, "mailbox consumption was not persisted");
                 }
                 if let Some(notification) = steer.notification {
-                    crate::task::mark_agent_notification_delivered(
+                    crate::job::mark_agent_notification_delivered(
                         &self.state,
                         &notification.task_id,
                         Some(&notification.id),
@@ -1540,7 +1540,7 @@ struct ChildBatchContext {
     run_id: Option<String>,
     config: ResolvedModel,
     permissions: pig_protocol::PermissionSettings,
-    state: crate::task::SessionToolState,
+    state: crate::job::SessionToolState,
     reviewer: Arc<dyn ApprovalReviewer>,
     permission_rules: Arc<Mutex<crate::permissions::PermissionRules>>,
     always_allowed: Arc<Mutex<HashSet<(String, String)>>>,

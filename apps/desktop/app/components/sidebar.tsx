@@ -732,9 +732,39 @@ export function Sidebar(props: UiContext & {
               >
                 {t("sidebar.tasks")}
               </Text>
-              <If when={store.openTeamTaskCount() > 0}>
+              <If when={store.openTaskCount() > 0}>
                 <Text class="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  {String(store.openTeamTaskCount())}
+                  {String(store.openTaskCount())}
+                </Text>
+              </If>
+            </View>
+          </Button>
+          <Button
+            testID="sidebar-nav-routines"
+            selected={store.routinesWorkspaceOpen()}
+            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent"
+            onPress={() => void store.openRoutinesWorkspace()}
+          >
+            <View class="flex-row items-center gap-2">
+              <Icon
+                name="clock"
+                color={store.routinesWorkspaceOpen() ? token("primary") : undefined}
+              />
+              <Text
+                class={`flex-1 text-left text-sm ${
+                  store.routinesWorkspaceOpen() ? "font-semibold text-foreground" : "text-sidebar-foreground"
+                }`}
+              >
+                {t("sidebar.routines")}
+              </Text>
+              <If when={store.totalUnreadRoutineCount() > 0}>
+                <Text class="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary">
+                  {String(store.totalUnreadRoutineCount())}
+                </Text>
+              </If>
+              <If when={store.totalUnreadRoutineCount() === 0 && store.enabledRoutineCount() > 0}>
+                <Text class="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {String(store.enabledRoutineCount())}
                 </Text>
               </If>
             </View>

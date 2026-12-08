@@ -11,7 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
-use pig_protocol::{BotProfile, ControlPlaneLimits, TeamTaskStatus};
+use pig_protocol::{BotProfile, ControlPlaneLimits, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::tool::{Tool, ToolContext, ToolEffect};
@@ -1082,7 +1082,7 @@ impl StallGuard {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedTaskUpdate {
     pub task_id: String,
-    pub status: TeamTaskStatus,
+    pub status: TaskStatus,
     pub summary: Option<String>,
 }
 
@@ -1100,7 +1100,7 @@ pub fn parse_task_updates(text: &str) -> Vec<ParsedTaskUpdate> {
         };
         let rest = rest.trim();
         let mut task_id = String::new();
-        let mut status: Option<TeamTaskStatus> = None;
+        let mut status: Option<TaskStatus> = None;
         let mut summary: Option<String> = None;
         if let Some((head, tail)) = rest.split_once("summary=") {
             summary = Some(tail.trim().to_string()).filter(|s| !s.is_empty());
@@ -1145,14 +1145,14 @@ pub fn strip_task_updates(text: &str) -> String {
     kept.join("\n").trim().to_string()
 }
 
-fn parse_task_status(raw: &str) -> Option<TeamTaskStatus> {
+fn parse_task_status(raw: &str) -> Option<TaskStatus> {
     match raw.to_ascii_lowercase().as_str() {
-        "todo" => Some(TeamTaskStatus::Todo),
-        "in_progress" | "in-progress" => Some(TeamTaskStatus::InProgress),
-        "in_review" | "in-review" | "review" => Some(TeamTaskStatus::InReview),
-        "blocked" => Some(TeamTaskStatus::Blocked),
-        "done" | "completed" => Some(TeamTaskStatus::Done),
-        "cancelled" | "canceled" => Some(TeamTaskStatus::Cancelled),
+        "todo" => Some(TaskStatus::Todo),
+        "in_progress" | "in-progress" => Some(TaskStatus::InProgress),
+        "in_review" | "in-review" | "review" => Some(TaskStatus::InReview),
+        "blocked" => Some(TaskStatus::Blocked),
+        "done" | "completed" => Some(TaskStatus::Done),
+        "cancelled" | "canceled" => Some(TaskStatus::Cancelled),
         _ => None,
     }
 }
@@ -1233,7 +1233,7 @@ mod tests {
         );
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].task_id, "t-1");
-        assert_eq!(parsed[0].status, TeamTaskStatus::Done);
+        assert_eq!(parsed[0].status, TaskStatus::Done);
         assert_eq!(parsed[0].summary.as_deref(), Some("All 22 tests passed"));
         assert_eq!(
             strip_task_updates(

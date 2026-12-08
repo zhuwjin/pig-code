@@ -4,7 +4,7 @@ import {
   formatCompactDuration,
   formatDuration,
   isExecTool,
-  isTeamTaskTool,
+  isTaskTool,
   lastNonEmptyLine,
   toolIcon,
   toolLabel,
@@ -124,13 +124,13 @@ function TeamStepRow(props: UiContext & {
   const isError = () => step().status === "error";
   const isReasoning = () => step().kind === "reasoning";
   const isMemoryTool = () => !isReasoning() && (step().tool === "MemoryUpdate" || step().tool === "MemorySearch");
-  const isTaskTool = () => !isReasoning() && isTeamTaskTool(step().tool ?? "");
+  const isTaskStep = () => !isReasoning() && isTaskTool(step().tool ?? "");
   const detailText = () => (step().detail ?? "").trim();
   const summaryText = () => (step().summary ?? "").trim();
   const outputText = () => (step().output ?? "").trim();
   const hasExpandableDetail = () => {
     if (isReasoning()) return detailText().length > 0;
-    return detailText().length > 0 || outputText().length > 0 || isMemoryTool() || isTaskTool();
+    return detailText().length > 0 || outputText().length > 0 || isMemoryTool() || isTaskStep();
   };
   const reasoningHeading = () => {
     if (isRunning()) return t("team.process.reasoning_running");
@@ -170,18 +170,18 @@ function TeamStepRow(props: UiContext & {
               channelId={props.channelId}
             />
           </If>
-          <If when={!isReasoning() && isTaskTool()}>
+          <If when={!isReasoning() && isTaskStep()}>
             <TeamTaskToolBody
               {...props}
               id={`team-${props.scopeId}-${step().id}`}
-              tool={step().tool ?? "TeamTaskUpdate"}
+              tool={step().tool ?? "TaskUpdate"}
               detail={detailText}
               output={outputText}
               error={isError()}
               channelId={props.channelId}
             />
           </If>
-          <If when={!isReasoning() && !isMemoryTool() && !isTaskTool()}>
+          <If when={!isReasoning() && !isMemoryTool() && !isTaskStep()}>
             <If when={showInputBox()}>
               <StepDetailBox
                 {...props}

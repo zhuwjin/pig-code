@@ -2,7 +2,7 @@ use super::*;
 use pig_provider::ChatMsg;
 
 use super::AgentWriterGuard;
-use crate::task::SessionToolState;
+use crate::job::SessionToolState;
 
 mod compact;
 mod conversation;
@@ -315,7 +315,7 @@ pub(crate) fn claim_resume_writer(
 ) -> Result<AgentWriterGuard, String> {
     if let Some(task_id) = state.running_agent_task(agent_id) {
         return Err(format!(
-            "This subagent is still running (task_id {task_id}); stop it with TaskStop before \
+            "This subagent is still running (task_id {task_id}); stop it with JobStop before \
              resuming"
         ));
     }
@@ -324,7 +324,7 @@ pub(crate) fn claim_resume_writer(
             if let Some(task_id) = state.running_agent_task(agent_id) {
                 drop(guard);
                 return Err(format!(
-                    "This subagent is still running (task_id {task_id}); stop it with TaskStop \
+                    "This subagent is still running (task_id {task_id}); stop it with JobStop \
                      before resuming"
                 ));
             }

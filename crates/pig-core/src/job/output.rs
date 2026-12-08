@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pig_protocol::TaskStatus;
+use pig_protocol::JobStatus;
 
 /// Total accumulated output cap per task (stdout+stderr combined): exceeding it
 /// force-stops the task — guards against "output-spewing commands" filling the
@@ -35,7 +35,7 @@ pub(crate) fn current_output_stream() -> Option<OutputDeltaSink> {
     TOOL_OUTPUT_STREAM.try_with(Arc::clone).ok()
 }
 
-use super::registry::{TaskRegistry, append_output};
+use super::registry::{JobRegistry, append_output};
 
 /// Accumulated task output metering (shared by the two stdout/stderr readers): crossing the total cap triggers a force stop only once.
 #[derive(Default)]
@@ -62,14 +62,14 @@ impl OutputMeter {
 /// writes Exited only when still Running, so it will not overwrite), append the
 /// notice to output (the rolling window keeps the tail, so the notice ends up
 /// last), and kill the process tree.
-fn cap_kill(registry: &TaskRegistry, task_id: &str) {
+fn cap_kill(registry: &JobRegistry, task_id: &str) {
     let (pid, process) = {
         let mut tasks = registry.lock().expect("task registry lock");
         let Some(entry) = tasks.iter_mut().find(|t| t.id == task_id) else {
             return;
         };
-        if matches!(entry.status, TaskStatus::Running) {
-            entry.status = TaskStatus::Killed;
+        if matches!(entry.status, JobStatus::Running) {
+            entry.status = JobStatus::Killed;
             entry.reason =
                 Some("Output exceeded the 16MiB limit; the task was force-stopped".to_string());
             entry.ended_at = None;
@@ -127,7 +127,7 @@ pub(super) fn emit_live_chunk(
 /// force-stops the task and stops reading.
 pub(super) async fn read_into<R: tokio::io::AsyncRead + Unpin>(
     mut reader: R,
-    registry: TaskRegistry,
+    registry: JobRegistry,
     task_id: String,
     sink: Option<Arc<Mutex<String>>>,
     meter: Arc<OutputMeter>,

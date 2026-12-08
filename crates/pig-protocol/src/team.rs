@@ -245,7 +245,7 @@ pub struct TeamMessage {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TeamTaskStatus {
+pub enum TaskStatus {
     #[default]
     Todo,
     InProgress,
@@ -255,7 +255,7 @@ pub enum TeamTaskStatus {
     Cancelled,
 }
 
-impl TeamTaskStatus {
+impl TaskStatus {
     /// True once a prerequisite task is ready for downstream dependent tasks to start.
     pub fn is_dependency_satisfied(self) -> bool {
         matches!(self, Self::InReview | Self::Done)
@@ -264,7 +264,7 @@ impl TeamTaskStatus {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TeamTaskExecutionMode {
+pub enum TaskExecutionMode {
     #[default]
     Local,
     Worktree,
@@ -280,7 +280,7 @@ pub enum TeamTaskAttachmentKind {
 
 /// Media or file attachment linked to a Team Task description or comment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TeamTaskAttachment {
+pub struct TaskAttachment {
     pub attachment_id: String,
     pub name: String,
     pub mime: String,
@@ -295,7 +295,7 @@ pub struct TeamTaskAttachment {
 
 /// Issue-style comment posted on a Team Task by a human, Bot, or system event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TeamTaskComment {
+pub struct TaskComment {
     pub comment_id: String,
     pub task_id: String,
     pub channel_id: String,
@@ -305,14 +305,14 @@ pub struct TeamTaskComment {
     #[serde(default)]
     pub content: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<TeamTaskAttachment>,
+    pub attachments: Vec<TaskAttachment>,
     #[serde(default)]
     pub created_at_ms: u64,
 }
 
 /// Shared Task Board item visible to the human and all Bots in a Team Channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TeamTask {
+pub struct Task {
     pub task_id: String,
     pub channel_id: String,
     /// Monotonic per-channel human reference number (`#1`, `#2`, ...), assigned on creation.
@@ -324,7 +324,7 @@ pub struct TeamTask {
     #[serde(default)]
     pub assignee_bot_id: Option<String>,
     #[serde(default)]
-    pub status: TeamTaskStatus,
+    pub status: TaskStatus,
     #[serde(default)]
     pub result_summary: Option<String>,
     #[serde(default)]
@@ -340,7 +340,7 @@ pub struct TeamTask {
     pub thread_id: Option<String>,
     /// Execution mode: directly in the workspace directory (`local`) or in a task-scoped git worktree (`worktree`).
     #[serde(default)]
-    pub execution_mode: TeamTaskExecutionMode,
+    pub execution_mode: TaskExecutionMode,
     /// Optional git base branch/commit/ref used when creating a task worktree (derived from deps or HEAD if omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
@@ -355,7 +355,7 @@ pub struct TeamTask {
     pub active_session_id: Option<String>,
     /// Media/file attachments linked directly to the task description.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<TeamTaskAttachment>,
+    pub attachments: Vec<TaskAttachment>,
     /// Display name of the task creator (human or Bot).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_name: Option<String>,

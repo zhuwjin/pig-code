@@ -111,8 +111,8 @@ impl Tool for WriteFile {
             // it only for an ordinary target. Reading it here (encoding probe,
             // change diff, revert baseline) would put content the user never
             // shared into the diff, the UI and the persisted store.
-            let credential_write = crate::task::credential_grant(ctx.state, &full)
-                == crate::task::CredentialGrant::File;
+            let credential_write = crate::job::credential_grant(ctx.state, &full)
+                == crate::job::CredentialGrant::File;
             if !credential_write
                 && let Some(message) = super::paths::read_through_rejection(&ctx, &full)
             {

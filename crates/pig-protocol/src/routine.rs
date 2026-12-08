@@ -78,7 +78,7 @@ pub struct Routine {
     /// Optional per-routine reasoning effort override.
     #[serde(default)]
     pub reasoning_level: Option<String>,
-    /// When true, a routine that calls `RoutineNoUpdate` (or replies with `[ROUTINE_NO_UPDATE]`)
+    /// When true, a routine that calls `RoutineFinish(outcome="quiet")` (or replies with `[ROUTINE_NO_UPDATE]`)
     /// completes silently without producing unread badges or polluting main chat / team channels.
     #[serde(default = "default_quiet")]
     pub quiet_when_no_update: bool,

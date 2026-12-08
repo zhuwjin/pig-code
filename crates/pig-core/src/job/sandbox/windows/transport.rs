@@ -16,8 +16,8 @@ use std::ffi::OsString;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::task::sandbox::SandboxEntry;
-use crate::task::sandbox::SandboxKind;
+use crate::job::sandbox::SandboxEntry;
+use crate::job::sandbox::SandboxKind;
 
 /// Transport variable namespace. ASCII-only by construction; the helper
 /// rejects payloads that arrive through anything else.
@@ -68,7 +68,7 @@ pub(crate) struct LaunchRequest {
     /// exceptions). The parent normalizes configuration against the workspace;
     /// the helper only compiles and walks. Both backends enforce the same set.
     #[serde(default)]
-    pub(crate) deny_groups: Vec<crate::task::sandbox::deny_rules::DenyRuleGroup>,
+    pub(crate) deny_groups: Vec<crate::job::sandbox::deny_rules::DenyRuleGroup>,
     /// `[sandbox] credential_dirs`: `None` keeps the built-in list, `Some([])`
     /// turns the profile credential-directory protection off.
     #[serde(default)]

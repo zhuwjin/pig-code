@@ -32,8 +32,8 @@ import type {
   PendingImage,
   TeamChannel,
   TeamMessage,
-  TeamTask,
-  TeamTaskStatus,
+  Task,
+  TaskStatus,
   TeamWorkspaceBinding,
 } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
@@ -47,9 +47,9 @@ import { QuestionCard } from "./question-card";
 import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
 import { TeamProcessFold } from "./team-process";
-import { TeamTaskDialog } from "./team-task-dialog";
+import { TaskDialog } from "./task-dialog";
 
-const TASK_STATUS_ORDER: TeamTaskStatus[] = ["todo", "in_progress", "in_review", "done", "blocked"];
+const TASK_STATUS_ORDER: TaskStatus[] = ["todo", "in_progress", "in_review", "done", "blocked"];
 type TaskFilter = "all" | "todo" | "in_progress" | "in_review" | "blocked" | "done";
 const TASK_FILTERS: TaskFilter[] = ["all", "todo", "in_progress", "in_review", "blocked", "done"];
 const MAX_TEAM_IMAGES = 8;
@@ -87,29 +87,29 @@ interface TeamMentionCandidate {
   bot?: { bot_id: string; name: string; avatar?: string | null };
 }
 
-function nextTaskStatus(current: TeamTaskStatus): TeamTaskStatus {
+function nextTaskStatus(current: TaskStatus): TaskStatus {
   const idx = TASK_STATUS_ORDER.indexOf(current);
   return TASK_STATUS_ORDER[(idx + 1) % TASK_STATUS_ORDER.length] ?? "todo";
 }
 
-function taskStatusLabelKey(status: TeamTaskStatus): MessageKey {
+function taskStatusLabelKey(status: TaskStatus): MessageKey {
   switch (status) {
     case "todo":
-      return "team.task.status.todo";
+      return "task.status.todo";
     case "in_progress":
-      return "team.task.status.in_progress";
+      return "task.status.in_progress";
     case "in_review":
-      return "team.task.status.in_review";
+      return "task.status.in_review";
     case "blocked":
-      return "team.task.status.blocked";
+      return "task.status.blocked";
     case "done":
-      return "team.task.status.done";
+      return "task.status.done";
     case "cancelled":
-      return "team.task.status.cancelled";
+      return "task.status.cancelled";
   }
 }
 
-function taskStatusClass(status: TeamTaskStatus): string {
+function taskStatusClass(status: TaskStatus): string {
   switch (status) {
     case "done":
       return "border-success/35 bg-success/10 text-success";
@@ -124,11 +124,11 @@ function taskStatusClass(status: TeamTaskStatus): string {
   }
 }
 
-function taskRefLabel(task: TeamTask): string {
+function taskRefLabel(task: Task): string {
   return task.number && task.number > 0 ? `#${task.number}` : `[task:${task.task_id}]`;
 }
 
-function isTaskDependencySatisfied(status: TeamTaskStatus): boolean {
+function isTaskDependencySatisfied(status: TaskStatus): boolean {
   return status === "in_review" || status === "done";
 }
 
@@ -1314,7 +1314,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
   let lastLoadedFileKey = "";
 
   const channel = () => store.teamChannels().find((c) => c.channel_id === props.channelId) ?? null;
-  const tasks = () => store.teamTasks()[props.channelId] ?? [];
+  const tasks = () => store.tasks()[props.channelId] ?? [];
   const assignments = () => store.teamAssignments()[props.channelId] ?? [];
   const filteredTasks = () => {
     const filter = taskFilter();
@@ -1488,7 +1488,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     const title = taskTitle().trim();
     if (!title) return;
     const now = Date.now();
-    const task: TeamTask = {
+    const task: Task = {
       task_id: `task-${now.toString(36)}`,
       channel_id: props.channelId,
       title,
@@ -1501,18 +1501,18 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
       updated_at_ms: now,
     };
     taskTitle.set("");
-    void store.upsertTeamTask(task);
+    void store.upsertTask(task);
   };
 
-  const cycleStatus = (task: TeamTask) => {
-    void store.upsertTeamTask({
+  const cycleStatus = (task: Task) => {
+    void store.upsertTask({
       ...task,
       status: nextTaskStatus(task.status),
       updated_at_ms: Date.now(),
     });
   };
 
-  const startEditTask = (task: TeamTask) => {
+  const startEditTask = (task: Task) => {
     reviewTaskId.set(null);
     editingTaskId.set(task.task_id);
     editTitle.set(task.title);
@@ -1544,11 +1544,11 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     editAssignee.set(idx < 0 || idx + 1 >= list.length ? null : (list[idx + 1] ?? null));
   };
 
-  const saveEditTask = (task: TeamTask) => {
+  const saveEditTask = (task: Task) => {
     const title = editTitle().trim();
     if (!title) return;
     editingTaskId.set(null);
-    void store.upsertTeamTask({
+    void store.upsertTask({
       ...task,
       title,
       description: editDescription().trim(),
@@ -1558,7 +1558,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     });
   };
 
-  const unsatisfiedDepLabels = (task: TeamTask): string[] => {
+  const unsatisfiedDepLabels = (task: Task): string[] => {
     const deps = task.depends_on ?? [];
     if (deps.length === 0) return [];
     const all = tasks();
@@ -1572,31 +1572,31 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     return pending;
   };
 
-  const approveTask = (task: TeamTask) => {
+  const approveTask = (task: Task) => {
     if (reviewTaskId() === task.task_id) {
       reviewTaskId.set(null);
       reviewFeedback.set("");
     }
-    void store.upsertTeamTask({
+    void store.upsertTask({
       ...task,
       status: "done",
       updated_at_ms: Date.now(),
     });
   };
 
-  const submitReviewChanges = (task: TeamTask) => {
+  const submitReviewChanges = (task: Task) => {
     const feedback = reviewFeedback().trim();
     if (!feedback) return;
     reviewTaskId.set(null);
     reviewFeedback.set("");
     const targetBotId = task.assignee_bot_id || effectiveLeadId();
     const prefix = targetBotId ? `@${targetBotId} ` : "";
-    const message = `${prefix}${t("team.task.review_prompt", {
+    const message = `${prefix}${t("task.review_prompt", {
       ref: taskRefLabel(task),
       title: task.title,
       feedback,
     })}`;
-    void store.upsertTeamTask({
+    void store.upsertTask({
       ...task,
       status: "in_progress",
       updated_at_ms: Date.now(),
@@ -1604,16 +1604,16 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     void store.sendTeamMessage(props.channelId, message, { threadId: threadId() });
   };
 
-  const dispatchTask = (task: TeamTask) => {
+  const dispatchTask = (task: Task) => {
     const targetBotId = task.assignee_bot_id || effectiveLeadId();
     const prefix = targetBotId ? `@${targetBotId} ` : "";
     const detail = task.description.trim() ? `\n${task.description.trim()}` : "";
-    const message = `${prefix}${t("team.task.dispatch_prompt", {
+    const message = `${prefix}${t("task.dispatch_prompt", {
       ref: taskRefLabel(task),
       title: task.title,
     })}${detail}`;
     if (task.status === "todo" || task.status === "blocked") {
-      void store.upsertTeamTask({
+      void store.upsertTask({
         ...task,
         status: "in_progress",
         updated_at_ms: Date.now(),
@@ -1886,7 +1886,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
             <View class="flex-row items-center gap-1">
               <Button
                 testID="team-task-open-dialog-btn"
-                accessibilityLabel={t("team.task.dialog.create_title")}
+                accessibilityLabel={t("task.dialog.create_title")}
                 class="flex-row items-center gap-1 rounded-(--radius) border border-border/80 bg-background px-2 py-0.5 hover:bg-muted"
                 onPress={() => taskCreateDialogOpen.set(true)}
               >
@@ -1908,7 +1908,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
             <Input
               testID="team-task-title-input"
               value={taskTitle()}
-              placeholder={t("team.task.placeholder")}
+              placeholder={t("task.placeholder")}
               onChange={({ value }) => taskTitle.set(value)}
               onSubmit={handleAddTask}
               class="w-full rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
@@ -1923,7 +1923,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
                   {currentAssignee()
                     ? `@${currentAssignee()}`
-                    : t("team.task.unassigned")}
+                    : t("task.unassigned")}
                 </Text>
               </Button>
               <Button
@@ -1933,7 +1933,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                 onPress={handleAddTask}
               >
                 <Icon name="plus" size={11} color={token("primary-foreground")} />
-                <Text class="text-[11px] font-medium text-primary-foreground">{t("team.task.add")}</Text>
+                <Text class="text-[11px] font-medium text-primary-foreground">{t("task.add")}</Text>
               </Button>
             </View>
             <If when={tasks().length > 0}>
@@ -1943,8 +1943,8 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                     const active = () => taskFilter() === filter();
                     const count = () => taskCountForFilter(filter());
                     const label = () => filter() === "all"
-                      ? t("team.task.filter.all")
-                      : t(taskStatusLabelKey(filter() as TeamTaskStatus));
+                      ? t("task.filter.all")
+                      : t(taskStatusLabelKey(filter() as TaskStatus));
                     return (
                       <Button
                         testID={`team-task-filter-${filter()}`}
@@ -2009,17 +2009,17 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           <If when={canDispatch()}>
                             <Button
                               testID={`team-task-dispatch-${task().task_id}`}
-                              accessibilityLabel={t("team.task.dispatch")}
+                              accessibilityLabel={t("task.dispatch")}
                               class="h-5 flex-row items-center gap-0.5 rounded px-1.5 hover:bg-primary/15"
                               onPress={() => dispatchTask(task())}
                             >
                               <Icon name="play" size={10} color={token("primary")} />
-                              <Text class="text-[10px] font-medium text-primary">{t("team.task.dispatch")}</Text>
+                              <Text class="text-[10px] font-medium text-primary">{t("task.dispatch")}</Text>
                             </Button>
                           </If>
                           <Button
                             testID={`team-task-edit-${task().task_id}`}
-                            accessibilityLabel={t("team.task.edit")}
+                            accessibilityLabel={t("task.edit")}
                             class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
                             onPress={() => startEditTask(task())}
                           >
@@ -2027,9 +2027,9 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           </Button>
                           <Button
                             testID={`team-task-delete-${task().task_id}`}
-                            accessibilityLabel={t("team.task.delete")}
+                            accessibilityLabel={t("task.delete")}
                             class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                            onPress={() => void store.deleteTeamTask(props.channelId, task().task_id)}
+                            onPress={() => void store.deleteTask(props.channelId, task().task_id)}
                           >
                             <Icon name="trash" size={11} color={token("muted-foreground")} />
                           </Button>
@@ -2078,7 +2078,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           >
                             <Icon name="clock" size={9} color={token("warning")} />
                             <Text class="text-[10px] font-medium text-warning">
-                              {t("team.task.waiting_on", { deps: pendingDeps().join(", ") })}
+                              {t("task.waiting_on", { deps: pendingDeps().join(", ") })}
                             </Text>
                           </View>
                         </If>
@@ -2089,7 +2089,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           >
                             <Icon name="check" size={9} color={token("success")} />
                             <Text class="text-[10px] font-medium text-success">
-                              {t("team.task.ready")}
+                              {t("task.ready")}
                             </Text>
                           </View>
                         </If>
@@ -2108,7 +2108,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                               onPress={() => approveTask(task())}
                             >
                               <Icon name="check" size={10} color={token("success")} />
-                              <Text class="text-[10px] font-medium text-success">{t("team.task.approve")}</Text>
+                              <Text class="text-[10px] font-medium text-success">{t("task.approve")}</Text>
                             </Button>
                             <Button
                               testID={`team-task-reject-${task().task_id}`}
@@ -2124,7 +2124,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                               }}
                             >
                               <Icon name="reply" size={10} color={token("muted-foreground")} />
-                              <Text class="text-[10px] font-medium text-foreground">{t("team.task.request_changes")}</Text>
+                              <Text class="text-[10px] font-medium text-foreground">{t("task.request_changes")}</Text>
                             </Button>
                           </View>
                           <If when={isReviewing()}>
@@ -2133,7 +2133,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                                 testID={`team-task-review-input-${task().task_id}`}
                                 autoFocus
                                 value={reviewFeedback()}
-                                placeholder={t("team.task.review_placeholder")}
+                                placeholder={t("task.review_placeholder")}
                                 onChange={({ value }) => reviewFeedback.set(value)}
                                 onSubmit={() => submitReviewChanges(task())}
                                 class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
@@ -2145,7 +2145,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                                 onPress={() => submitReviewChanges(task())}
                               >
                                 <Text class="text-[10px] font-medium text-primary-foreground">
-                                  {t("team.task.review_send")}
+                                  {t("task.review_send")}
                                 </Text>
                               </Button>
                             </View>
@@ -2160,7 +2160,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           testID={`team-task-edit-title-${task().task_id}`}
                           autoFocus
                           value={editTitle()}
-                          placeholder={t("team.task.placeholder")}
+                          placeholder={t("task.placeholder")}
                           onChange={({ value }) => editTitle.set(value)}
                           onSubmit={() => saveEditTask(task())}
                           class="w-full rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
@@ -2169,14 +2169,14 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           testID={`team-task-edit-desc-${task().task_id}`}
                           multiline
                           value={editDescription()}
-                          placeholder={t("team.task.description_placeholder")}
+                          placeholder={t("task.description_placeholder")}
                           onChange={({ value }) => editDescription.set(value)}
                           class="min-h-14 w-full rounded-(--radius) border border-border bg-background px-2 py-1 text-xs text-foreground"
                         />
                         <If when={depCandidates().length > 0}>
                           <View class="gap-1">
                             <Text class="text-[10px] font-medium text-muted-foreground">
-                              {t("team.task.depends_on")}
+                              {t("task.depends_on")}
                             </Text>
                             <View class="flex-row flex-wrap items-center gap-1">
                               <Each of={depCandidates()} key={(dep) => dep.task_id}>
@@ -2220,7 +2220,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                           >
                             <Icon name="bot" size={11} color={token("muted-foreground")} />
                             <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-[11px] text-muted-foreground">
-                              {editAssignee() ? `@${editAssignee()}` : t("team.task.unassigned")}
+                              {editAssignee() ? `@${editAssignee()}` : t("task.unassigned")}
                             </Text>
                           </Button>
                           <Button
@@ -2423,7 +2423,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
           onClose={() => settingsOpen.set(false)}
         />
 
-        <TeamTaskDialog
+        <TaskDialog
           {...props}
           open={taskCreateDialogOpen()}
           defaultChannelId={props.channelId}

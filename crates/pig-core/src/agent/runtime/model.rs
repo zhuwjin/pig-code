@@ -218,7 +218,7 @@ impl MailboxDeliveryState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RuntimeMailboxPayload {
     pub text: String,
-    pub notification: Option<pig_protocol::TaskNotification>,
+    pub notification: Option<pig_protocol::JobNotification>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -28,7 +28,7 @@ impl SessionFrozen {
         global: bool,
         shared_memory_scope: Option<&str>,
         channel_workspaces: &[pig_protocol::TeamWorkspaceBinding],
-        env: &crate::task::ExecutionEnvironment,
+        env: &crate::job::ExecutionEnvironment,
     ) -> Self {
         let app_config = runtime.map(|runtime| runtime.config());
         let trust = runtime
@@ -132,14 +132,14 @@ struct SessionParts {
     pending_questions: PendingQuestions,
     store: Arc<Mutex<Store>>,
     data_dir: PathBuf,
-    task_notify: async_channel::Sender<crate::task::TaskChange>,
+    task_notify: async_channel::Sender<crate::job::JobChange>,
     runtime: Option<Arc<crate::config::RuntimeConfig>>,
     session_start_source: &'static str,
     bot: Option<pig_protocol::BotProfile>,
     global: bool,
     channel_id: Option<String>,
     shared_memory_scope: Option<String>,
-    env: crate::task::ExecutionEnvironment,
+    env: crate::job::ExecutionEnvironment,
 }
 
 fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
@@ -157,7 +157,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         profiles_summary,
         today,
     } = frozen;
-    let state = crate::task::SessionToolState::new(
+    let state = crate::job::SessionToolState::new(
         parts.id.clone(),
         parts.task_notify,
         vec![parts.data_dir.join("sessions")],
@@ -309,7 +309,7 @@ impl Session {
         store: Arc<Mutex<Store>>,
         sessions_dir: &Path,
         data_dir: PathBuf,
-        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        task_notify: async_channel::Sender<crate::job::JobChange>,
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
     ) -> Result<Self, CoreError> {
@@ -323,7 +323,7 @@ impl Session {
             task_notify,
             plugins,
             runtime,
-            crate::task::ExecutionEnvironment::local(),
+            crate::job::ExecutionEnvironment::local(),
         )
     }
 
@@ -335,10 +335,10 @@ impl Session {
         store: Arc<Mutex<Store>>,
         sessions_dir: &Path,
         data_dir: PathBuf,
-        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        task_notify: async_channel::Sender<crate::job::JobChange>,
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
-        env: crate::task::ExecutionEnvironment,
+        env: crate::job::ExecutionEnvironment,
     ) -> Result<Self, CoreError> {
         let rollout = Rollout::create(sessions_dir, &meta)?;
         let bot = meta
@@ -407,7 +407,7 @@ impl Session {
         pending_questions: PendingQuestions,
         store: Arc<Mutex<Store>>,
         data_dir: PathBuf,
-        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        task_notify: async_channel::Sender<crate::job::JobChange>,
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
     ) -> Result<(Self, Vec<RolloutRecord>), CoreError> {
@@ -421,7 +421,7 @@ impl Session {
             task_notify,
             plugins,
             runtime,
-            crate::task::ExecutionEnvironment::local(),
+            crate::job::ExecutionEnvironment::local(),
         )
     }
 
@@ -433,10 +433,10 @@ impl Session {
         pending_questions: PendingQuestions,
         store: Arc<Mutex<Store>>,
         data_dir: PathBuf,
-        task_notify: async_channel::Sender<crate::task::TaskChange>,
+        task_notify: async_channel::Sender<crate::job::JobChange>,
         plugins: &crate::plugins::SharedPluginRegistry,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
-        env: crate::task::ExecutionEnvironment,
+        env: crate::job::ExecutionEnvironment,
     ) -> Result<(Self, Vec<RolloutRecord>), CoreError> {
         let mut records = Rollout::load(&sessions_dir.join(format!("{id}.jsonl")))?;
         let Some(RolloutRecord::Meta { cwd, .. }) = records.first() else {
@@ -618,7 +618,7 @@ impl Session {
             store.recover_interrupted_tasks(id)?;
             store.recover_terminal_notifications(id)?;
             store.reconcile_delivered(&receipt_list)?;
-            store.background_tasks(id)?
+            store.background_jobs(id)?
         };
         let mut session = assemble_session(
             SessionParts {
@@ -704,7 +704,7 @@ impl Session {
         &mut self,
         new_cwd: Option<PathBuf>,
         runtime: Option<Arc<crate::config::RuntimeConfig>>,
-        env: crate::task::ExecutionEnvironment,
+        env: crate::job::ExecutionEnvironment,
     ) {
         let global = new_cwd.is_none();
         let effective_cwd = new_cwd.unwrap_or_default();

@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 async function openPanel() {
-  const app = await open("./App.tasks-panel.fixture.tsx", {
+  const app = await open("./App.jobs-panel.fixture.tsx", {
     platform: "windows",
     locale: "zh-CN",
     width: 520,

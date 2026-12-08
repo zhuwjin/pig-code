@@ -132,6 +132,29 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
   await app.press("text:立即试运行");
   await app.waitFor("成功 · manual", { timeout: 20000 });
   expect(app.texts().some((text) => text.includes("MOCK_REPLY_OK"))).toBe(true);
+
+  // 3. Global Routines Center from sidebar: unified view across Project & Bot scopes + Webhook copy + Run Timeline.
+  await app.press("id:sidebar-nav-routines");
+  await app.waitFor("id:routines-workspace", { timeout: 10000 });
+  await app.waitFor("id:title-routines-workspace", { timeout: 10000 });
+  await app.waitFor("Nightly Workspace Check", { timeout: 10000 });
+  await app.waitFor("Morning Digest", { timeout: 10000 });
+
+  // Create a Webhook routine directly from Global Routines Center and check copy-trigger button.
+  await app.press("id:routines-center-create");
+  await app.waitFor("id:routine-editor", { timeout: 10000 });
+  await app.type("id:routine-name-input", "CI Webhook Trigger");
+  await app.type("id:routine-prompt-input", "Inspect incoming CI webhook event.");
+  await app.press("id:routine-schedule-kind-webhook");
+  await app.press("id:routine-save");
+  await app.waitFor("id:routine-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("CI Webhook Trigger", { timeout: 10000 });
+  await app.waitFor("复制触发命令", { timeout: 10000 });
+
+  // Switch to Global Run Timeline tab and verify the earlier Morning Digest execution appears.
+  await app.press("id:routines-center-tabs-runs");
+  await app.waitFor("Morning Digest", { timeout: 10000 });
+  expect(app.texts().some((text) => text.includes("MOCK_REPLY_OK"))).toBe(true);
 });
 
 test("creates a multi-bot team channel, tracks shared tasks, and runs @mention collaboration", async () => {

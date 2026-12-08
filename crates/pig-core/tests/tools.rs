@@ -2,7 +2,7 @@
 
 mod common;
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_provider::ToolCall;
 
@@ -783,8 +783,8 @@ async fn background_bash_task_lifecycle() {
                 .map(|task| (task.status, task.reason.clone(), task.output.clone()))
         };
         match snapshot {
-            Some((pig_protocol::TaskStatus::Completed, _, _)) => break,
-            Some((pig_protocol::TaskStatus::Running | pig_protocol::TaskStatus::Queued, _, _)) => {}
+            Some((pig_protocol::JobStatus::Completed, _, _)) => break,
+            Some((pig_protocol::JobStatus::Running | pig_protocol::JobStatus::Queued, _, _)) => {}
             Some((status, reason, output)) => {
                 panic!("background task did not complete: {status:?}; {reason:?}; {output}")
             }
@@ -799,7 +799,7 @@ async fn background_bash_task_lifecycle() {
 
     // TaskOutput contains the output
     let (out, is_error, _, _, _) = tool::execute(
-        &call("TaskOutput", serde_json::json!({"task_id": task1})),
+        &call("JobOutput", serde_json::json!({"task_id": task1})),
         ToolContext {
             cwd: &dir,
             tracker: &mut tracker,
@@ -834,7 +834,7 @@ async fn background_bash_task_lifecycle() {
     assert!(!is_error, "{out}");
     let task2 = task_id_of(&out);
     let (out, is_error, _, _, _) = tool::execute(
-        &call("TaskStop", serde_json::json!({"task_id": task2})),
+        &call("JobStop", serde_json::json!({"task_id": task2})),
         ToolContext {
             cwd: &dir,
             tracker: &mut tracker,
@@ -851,7 +851,7 @@ async fn background_bash_task_lifecycle() {
         let tasks = state.tasks.lock().expect("tasks lock");
         let entry = tasks.iter().find(|t| t.id == task2).expect("task2 exists");
         assert!(
-            matches!(entry.status, pig_protocol::TaskStatus::Killed),
+            matches!(entry.status, pig_protocol::JobStatus::Killed),
             "expected Killed: {:?}",
             entry.status
         );
@@ -859,7 +859,7 @@ async fn background_bash_task_lifecycle() {
     }
     // Repeated stop → "task already ended" error
     let (_, is_error, _, _, _) = tool::execute(
-        &call("TaskStop", serde_json::json!({"task_id": task2})),
+        &call("JobStop", serde_json::json!({"task_id": task2})),
         ToolContext {
             cwd: &dir,
             tracker: &mut tracker,
@@ -875,7 +875,7 @@ async fn background_bash_task_lifecycle() {
 
     // TaskList rendering contains both task_ids
     let (out, is_error, _, _, _) = tool::execute(
-        &call("TaskList", serde_json::json!({})),
+        &call("JobList", serde_json::json!({})),
         ToolContext {
             cwd: &dir,
             tracker: &mut tracker,

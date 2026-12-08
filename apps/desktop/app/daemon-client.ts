@@ -180,6 +180,7 @@ function relayWsUrl(relayUrl: string, path: string): string {
 type EventListener = (rawEventsJson: string) => void;
 type PluginListener = (rawPayload: string) => void;
 type RoutineRunFinishedListener = (routine: unknown, run: unknown) => void;
+type RoutinesUpdatedListener = () => void;
 type TeamUpdatedListener = (channelId: string | null) => void;
 type TeamStreamListener = (update: TeamStreamUpdate) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
@@ -279,15 +280,15 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
     },
   });
   events.push({
-    TaskListChanged: {
+    JobListChanged: {
       session_id: sessionId,
       tasks: snapshot.tasks ?? [],
     },
   });
   events.push({
-    TaskNotificationQueueChanged: {
+    JobNotificationQueueChanged: {
       session_id: sessionId,
-      notifications: snapshot.task_notifications ?? [],
+      notifications: snapshot.job_notifications ?? [],
     },
   });
   if (snapshot.context_usage) {
@@ -374,6 +375,7 @@ export class DaemonAgent {
   private readonly eventListeners = new Set<EventListener>();
   private readonly pluginListeners = new Set<PluginListener>();
   private readonly routineRunFinishedListeners = new Set<RoutineRunFinishedListener>();
+  private readonly routinesUpdatedListeners = new Set<RoutinesUpdatedListener>();
   private readonly teamUpdatedListeners = new Set<TeamUpdatedListener>();
   private readonly teamStreamListeners = new Set<TeamStreamListener>();
   private readonly terminalOutputListeners = new Set<TerminalOutputListener>();
@@ -393,6 +395,11 @@ export class DaemonAgent {
 
   get currentTarget(): DaemonTarget {
     return this.target;
+  }
+
+  get daemonHttpOrigin(): string | null {
+    if (!this.localEndpoint?.address) return null;
+    return `http://${this.localEndpoint.address}`;
   }
 
   async switchTarget(next: DaemonTarget): Promise<void> {
@@ -438,6 +445,11 @@ export class DaemonAgent {
   onRoutineRunFinished(listener: RoutineRunFinishedListener): () => void {
     this.routineRunFinishedListeners.add(listener);
     return () => this.routineRunFinishedListeners.delete(listener);
+  }
+
+  onRoutinesUpdated(listener: RoutinesUpdatedListener): () => void {
+    this.routinesUpdatedListeners.add(listener);
+    return () => this.routinesUpdatedListeners.delete(listener);
   }
 
   onTeamUpdated(listener: TeamUpdatedListener): () => void {
@@ -801,6 +813,12 @@ export class DaemonAgent {
         }
         break;
       }
+      case "routines_updated": {
+        for (const listener of this.routinesUpdatedListeners) {
+          listener();
+        }
+        break;
+      }
       case "team_updated": {
         const channelId = typeof message.channel_id === "string" ? message.channel_id : null;
         for (const listener of this.teamUpdatedListeners) {
@@ -1103,6 +1121,10 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("routine.runs", { routine_id: routineId, limit });
   }
 
+  listRecentRoutineRuns(limit = 50): Promise<unknown[]> {
+    return this.rpc<unknown[]>("routine.runs_recent", { limit });
+  }
+
   listTeamChannels(): Promise<unknown[]> {
     return this.rpc<unknown[]>("team.channel.list");
   }
@@ -1173,37 +1195,37 @@ export class DaemonAgent {
     });
   }
 
-  listTeamTasks(channelId: string): Promise<unknown[]> {
-    return this.rpc<unknown[]>("team.task.list", { channel_id: channelId });
+  listTasks(channelId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("task.list", { channel_id: channelId });
   }
 
-  listAllTeamTasks(): Promise<unknown[]> {
-    return this.rpc<unknown[]>("team.task.list_all", {});
+  listAllTasks(): Promise<unknown[]> {
+    return this.rpc<unknown[]>("task.list_all", {});
   }
 
-  upsertTeamTask(task: Record<string, unknown>, statusNote?: string): Promise<unknown> {
-    return this.rpc<unknown>("team.task.upsert", {
+  upsertTask(task: Record<string, unknown>, statusNote?: string): Promise<unknown> {
+    return this.rpc<unknown>("task.upsert", {
       task,
       ...(statusNote?.trim() ? { status_note: statusNote.trim() } : {}),
     });
   }
 
-  deleteTeamTask(taskId: string): Promise<boolean> {
-    return this.rpc<boolean>("team.task.delete", { task_id: taskId });
+  deleteTask(taskId: string): Promise<boolean> {
+    return this.rpc<boolean>("task.delete", { task_id: taskId });
   }
 
-  listTeamTaskComments(taskId: string): Promise<unknown[]> {
-    return this.rpc<unknown[]>("team.task.comments.list", { task_id: taskId });
+  listTaskComments(taskId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("task.comments.list", { task_id: taskId });
   }
 
-  addTeamTaskComment(
+  addTaskComment(
     taskId: string,
     content: string,
     attachments: unknown[] = [],
     notifyChannel = false,
     authorKind?: "human" | "bot" | "system",
   ): Promise<unknown> {
-    return this.rpc<unknown>("team.task.comments.add", {
+    return this.rpc<unknown>("task.comments.add", {
       task_id: taskId,
       content,
       attachments,
@@ -1212,49 +1234,49 @@ export class DaemonAgent {
     });
   }
 
-  deleteTeamTaskComment(commentId: string): Promise<boolean> {
-    return this.rpc<boolean>("team.task.comments.delete", { comment_id: commentId });
+  deleteTaskComment(commentId: string): Promise<boolean> {
+    return this.rpc<boolean>("task.comments.delete", { comment_id: commentId });
   }
 
-  uploadTeamTaskAttachment(name: string, mime: string, dataBase64: string): Promise<unknown> {
-    return this.rpc<unknown>("team.task.attachment.upload", {
+  uploadTaskAttachment(name: string, mime: string, dataBase64: string): Promise<unknown> {
+    return this.rpc<unknown>("task.attachment.upload", {
       name,
       mime,
       data_base64: dataBase64,
     });
   }
 
-  importTeamTaskAttachmentPath(path: string): Promise<unknown> {
-    return this.rpc<unknown>("team.task.attachment.import_path", { path });
+  importTaskAttachmentPath(path: string): Promise<unknown> {
+    return this.rpc<unknown>("task.attachment.import_path", { path });
   }
 
   teamTaskAttachmentDataUrl(path: string, mime?: string): Promise<string> {
-    return this.rpc<string>("team.task.attachment.data_url", {
+    return this.rpc<string>("task.attachment.data_url", {
       path,
       ...(mime ? { mime } : {}),
     });
   }
 
-  prepareTeamTaskWorktree(params: {
+  prepareTaskWorktree(params: {
     task_id: string;
     repo_path?: string;
     base_ref?: string;
     session_id?: string;
     bot_id?: string;
   }): Promise<unknown> {
-    return this.rpc<unknown>("team.task.prepare_worktree", params);
+    return this.rpc<unknown>("task.prepare_worktree", params);
   }
 
-  getTeamTaskWorktreeStatus(taskId: string): Promise<unknown> {
-    return this.rpc<unknown>("team.task.worktree_status", { task_id: taskId });
+  getTaskWorktreeStatus(taskId: string): Promise<unknown> {
+    return this.rpc<unknown>("task.worktree_status", { task_id: taskId });
   }
 
-  acceptTeamTaskReview(params: {
+  acceptTaskReview(params: {
     task_id: string;
     action: "merge_and_cleanup" | "keep_branch" | "done_only";
     commit_message?: string;
   }): Promise<unknown> {
-    return this.rpc<unknown>("team.task.review_accept", params);
+    return this.rpc<unknown>("task.review_accept", params);
   }
 
   inspectTeamMemory(channelId: string): Promise<unknown> {

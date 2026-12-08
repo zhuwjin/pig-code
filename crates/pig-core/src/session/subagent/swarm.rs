@@ -141,7 +141,7 @@ impl Session {
             // Registered in the Queued state; visible and stoppable in TaskList/panel
             let child_cancel = CancellationToken::new();
             let command = format!("Subagent {profile}: {description}");
-            let task_id = crate::task::register_agent_run_queued(
+            let task_id = crate::job::register_agent_run_queued(
                 &self.state,
                 command,
                 child_cancel.clone(),
@@ -302,8 +302,8 @@ impl Session {
         let mut receipt: Vec<crate::agent::SwarmReceiptChild> = Vec::new();
         // The receipt's running/queued is estimated from free slots at
         // assembly time (a transient value; the real queue state is the
-        // TaskStatus::Queued in TaskList/panel, moved to Running by
-        // mark_agent_task_started once a slot lands)
+        // JobStatus::Queued in TaskList/panel, moved to Running by
+        // mark_agent_job_started once a slot lands)
         let slots_available = self.state.scheduler.available();
         for prep in preps {
             let prep = match prep {
@@ -328,7 +328,7 @@ impl Session {
             // Registered in the Queued state; visible and stoppable in TaskList/panel
             let child_cancel = CancellationToken::new();
             let command = format!("Subagent {profile}: {description}");
-            let task_id = crate::task::register_agent_run_queued(
+            let task_id = crate::job::register_agent_run_queued(
                 &self.state,
                 command,
                 child_cancel.clone(),

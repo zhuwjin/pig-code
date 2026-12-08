@@ -132,7 +132,7 @@ pub struct Session {
     /// whichever root turn is active when the request arrives.
     turn_timing: SharedTurnTiming,
     tracker: ChangeTracker,
-    state: crate::task::SessionToolState,
+    state: crate::job::SessionToolState,
     /// Memory of "always allowed in this session": (tool name, subject) —
     /// ExecCommand = command first word, Write/Edit = path. Ordinary approvals only:
     /// a sandbox widening and a high-risk command are never remembered here.
@@ -165,7 +165,7 @@ pub struct Session {
     rollout_failure: Option<CoreError>,
     /// The sticky failure was already reported to the UI.
     rollout_failure_reported: bool,
-    delivery_receipts: Arc<Mutex<HashMap<String, crate::task::notification::DeliveryReceipt>>>,
+    delivery_receipts: Arc<Mutex<HashMap<String, crate::job::notification::DeliveryReceipt>>>,
     notification_delivery_failure: Option<CoreError>,
     notification_reconcile_required: bool,
     store: Arc<Mutex<Store>>,

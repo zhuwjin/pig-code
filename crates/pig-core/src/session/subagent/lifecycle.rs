@@ -25,7 +25,7 @@ pub(crate) struct ManagedOutcome {
 /// released, approvals are dropped, a Running registry entry becomes a
 /// failure, and the panel indicator is cleared.
 pub struct AgentRunSupervisor {
-    pub(super) state: crate::task::SessionToolState,
+    pub(super) state: crate::job::SessionToolState,
     pub(super) pending: PendingApprovals,
     pub(super) session_id: String,
     pub(super) tx: async_channel::Sender<Event>,
@@ -43,7 +43,7 @@ pub struct AgentRunSupervisor {
 impl AgentRunSupervisor {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        state: &crate::task::SessionToolState,
+        state: &crate::job::SessionToolState,
         pending: &PendingApprovals,
         session_id: &str,
         tx: async_channel::Sender<Event>,
@@ -144,15 +144,15 @@ impl AgentRunSupervisor {
         if let Some(entry) = tasks.iter_mut().find(|entry| &entry.id == task_id)
             && matches!(
                 entry.status,
-                pig_protocol::TaskStatus::Running | pig_protocol::TaskStatus::Queued
+                pig_protocol::JobStatus::Running | pig_protocol::JobStatus::Queued
             )
         {
             entry.status = if result.is_cancelled() {
-                pig_protocol::TaskStatus::Killed
+                pig_protocol::JobStatus::Killed
             } else if result.is_error() || !result.is_completed() {
-                pig_protocol::TaskStatus::Failed
+                pig_protocol::JobStatus::Failed
             } else {
-                pig_protocol::TaskStatus::Completed
+                pig_protocol::JobStatus::Completed
             };
             entry.exit_code = if result.is_cancelled() {
                 None
@@ -173,7 +173,7 @@ impl AgentRunSupervisor {
 
     fn note_output(&self, result: &SubagentResult) {
         if let Some(task_id) = &self.task_id {
-            crate::task::note_output(
+            crate::job::note_output(
                 &self.state.tasks,
                 task_id,
                 &format!("[{}]\n{}\n", result.status_line(), result.text()),
@@ -219,7 +219,7 @@ impl AgentRunSupervisor {
                 result.turns,
             );
         }
-        crate::task::release_agent_mailbox(&self.state, &self.agent_id);
+        crate::job::release_agent_mailbox(&self.state, &self.agent_id);
         self.emit_finished();
         self.task_changed();
         self.settled = true;
@@ -273,7 +273,7 @@ impl AgentRunSupervisor {
         }
         let queued = self.task_id.is_some() && self.state.scheduler.available() == 0;
         if queued && let Some(task_id) = &self.task_id {
-            crate::task::note_output(
+            crate::job::note_output(
                 &self.state.tasks,
                 task_id,
                 "Queued: the session-tree subagent concurrency limit is reached; waiting for a free slot…\n",
@@ -285,7 +285,7 @@ impl AgentRunSupervisor {
             return ManagedOutcome { result, queued };
         };
         if let Some(task_id) = &self.task_id {
-            crate::task::mark_agent_task_started(&self.state, task_id);
+            crate::job::mark_agent_job_started(&self.state, task_id);
         }
         let result = {
             let execution = std::panic::AssertUnwindSafe(run).catch_unwind();
@@ -328,7 +328,7 @@ impl Drop for AgentRunSupervisor {
                 result.turns,
             );
         }
-        crate::task::release_agent_mailbox(&self.state, &self.agent_id);
+        crate::job::release_agent_mailbox(&self.state, &self.agent_id);
         self.emit_finished();
         self.task_changed();
     }
@@ -346,7 +346,7 @@ impl Session {
 
 pub(crate) struct LocalAgentExecutionHandle {
     identity: crate::agent::AgentExecutionIdentity,
-    state: crate::task::SessionToolState,
+    state: crate::job::SessionToolState,
     cancel: CancellationToken,
     events: async_channel::Receiver<Event>,
     drive: Option<BoxFuture<'static, ManagedOutcome>>,

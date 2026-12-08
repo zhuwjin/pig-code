@@ -1155,7 +1155,7 @@ async fn subagent_background_full_link() {
         .unwrap();
 
     let mut running_output: Option<String> = None;
-    let mut notification: Option<pig_protocol::TaskNotification> = None;
+    let mut notification: Option<pig_protocol::JobNotification> = None;
     let mut completes = 0usize;
     let mut saw_agent_task = false;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1178,10 +1178,10 @@ async fn subagent_background_full_link() {
                 assert!(!is_error, "background delegation should not fail: {output}");
                 running_output = Some(output.clone());
             }
-            Event::TaskNotificationBatch { notifications, .. } => {
+            Event::JobNotificationBatch { notifications, .. } => {
                 notification = notifications.first().cloned();
             }
-            Event::TaskListChanged { tasks, .. } => {
+            Event::JobListChanged { tasks, .. } => {
                 saw_agent_task |= tasks.iter().any(|t| t.command.contains("Subagent"));
             }
             Event::TurnComplete { .. } => completes += 1,
@@ -1199,8 +1199,8 @@ async fn subagent_background_full_link() {
     let agent_id = parse_agent_id(&running).to_string();
 
     let notification = notification.expect("should have a structured completion notification");
-    assert_eq!(notification.kind, pig_protocol::TaskKind::Subagent);
-    assert_eq!(notification.status, pig_protocol::TaskStatus::Completed);
+    assert_eq!(notification.kind, pig_protocol::JobKind::Subagent);
+    assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
     assert_eq!(notification.agent_id.as_deref(), Some(agent_id.as_str()));
     assert_eq!(notification.turns, Some(2));
     assert!(notification.duration_ms.is_some());
@@ -1225,7 +1225,7 @@ async fn subagent_background_full_link() {
     );
     let result_path =
         agent_log_path(&data_dir, &sid, &agent_id).with_file_name(format!("{agent_id}.result.md"));
-    let Some(pig_protocol::TaskNotificationOutput::File { path, bytes }) = &notification.output
+    let Some(pig_protocol::JobNotificationOutput::File { path, bytes }) = &notification.output
     else {
         panic!("the notification should point to the result file")
     };
@@ -1816,16 +1816,16 @@ async fn subagent_background_taskstop_notifies_killed() {
         collected.push(event);
     }
     let killed = collected.iter().any(|e| {
-        matches!(e, Event::TaskListChanged { tasks, .. } if tasks
+        matches!(e, Event::JobListChanged { tasks, .. } if tasks
             .iter()
-            .any(|t| t.command.contains("Subagent") && t.status == pig_protocol::TaskStatus::Killed))
+            .any(|t| t.command.contains("Subagent") && t.status == pig_protocol::JobStatus::Killed))
     });
     assert!(killed, "registry should have a Killed subagent task");
     assert!(
         collected.iter().any(|event| matches!(
             event,
-            Event::TaskNotificationBatch { notifications, .. }
-                if notifications.iter().any(|notification| notification.status == pig_protocol::TaskStatus::Killed)
+            Event::JobNotificationBatch { notifications, .. }
+                if notifications.iter().any(|notification| notification.status == pig_protocol::JobStatus::Killed)
         )),
         "TaskStop must deliver the Killed terminal notification: {collected:#?}"
     );
@@ -1937,7 +1937,7 @@ async fn subagent_background_approval_gate() {
         .unwrap();
 
     let mut saw_approval = false;
-    let mut notification: Option<pig_protocol::TaskNotification> = None;
+    let mut notification: Option<pig_protocol::JobNotification> = None;
     let mut bg_output: Option<String> = None;
     let mut completes = 0usize;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1969,7 +1969,7 @@ async fn subagent_background_approval_gate() {
                     .await
                     .unwrap();
             }
-            Event::TaskNotificationBatch { notifications, .. } => {
+            Event::JobNotificationBatch { notifications, .. } => {
                 notification = notifications.first().cloned();
             }
             Event::ToolCallEnd {
@@ -2001,7 +2001,7 @@ async fn subagent_background_approval_gate() {
     );
     assert!(matches!(
         notification.output,
-        Some(pig_protocol::TaskNotificationOutput::File { .. })
+        Some(pig_protocol::JobNotificationOutput::File { .. })
     ));
     let bg_output = bg_output.expect("should have background Agent ToolCallEnd");
     let agent_id = parse_agent_id(&bg_output);
@@ -2059,7 +2059,7 @@ async fn swarm_background_receipt_and_cards_replayed() {
             continue;
         };
         match &event {
-            Event::TaskNotificationBatch { notifications, .. } => {
+            Event::JobNotificationBatch { notifications, .. } => {
                 terminal_count += notifications.len();
             }
             Event::ToolCallEnd {
@@ -2086,7 +2086,7 @@ async fn swarm_background_receipt_and_cards_replayed() {
     assert_eq!(output.matches("task_id: ").count(), 2, "{output}");
     assert!(output.contains("status: running"), "{output}");
     assert!(
-        output.contains("terminal notification") && output.contains("TaskWait"),
+        output.contains("terminal notification") && output.contains("JobWait"),
         "receipt should explain the notification semantics: {output}"
     );
     // Live: two background cards attach to the same tool card (same item_id), agent_ids distinct
@@ -2237,7 +2237,7 @@ async fn subagent_background_card_replayed() {
         else {
             continue;
         };
-        if let Event::TaskNotificationBatch { notifications, .. } = &event
+        if let Event::JobNotificationBatch { notifications, .. } = &event
             && !notifications.is_empty()
         {
             break;
@@ -2454,7 +2454,7 @@ async fn nested_subagent_executes_and_restores_direct_lineage() {
     let connection = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     connection
         .execute(
-            "DELETE FROM background_tasks WHERE session_id = ?1",
+            "DELETE FROM background_jobs WHERE session_id = ?1",
             rusqlite::params![sid],
         )
         .expect("force orphan catalog recovery");
@@ -2585,11 +2585,11 @@ async fn collect_notifications_after_initial_turn(
     agent: &pig_core::AgentHandle,
     initial: &[Event],
     expected: usize,
-) -> Vec<pig_protocol::TaskNotification> {
+) -> Vec<pig_protocol::JobNotification> {
     let mut notifications: Vec<_> = initial
         .iter()
         .filter_map(|event| match event {
-            Event::TaskNotificationBatch { notifications, .. } => Some(notifications.clone()),
+            Event::JobNotificationBatch { notifications, .. } => Some(notifications.clone()),
             _ => None,
         })
         .flatten()
@@ -2609,7 +2609,7 @@ async fn collect_notifications_after_initial_turn(
             continue;
         };
         match event {
-            Event::TaskNotificationBatch {
+            Event::JobNotificationBatch {
                 notifications: batch,
                 ..
             } => {
@@ -2691,8 +2691,8 @@ async fn nested_background_agent_continues_child_and_falls_back_to_root() {
         notification.agent_id.as_deref(),
         Some(grandchild_id.as_str())
     );
-    assert_eq!(notification.status, pig_protocol::TaskStatus::Completed);
-    let Some(pig_protocol::TaskNotificationOutput::File { path, .. }) = &notification.output else {
+    assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
+    let Some(pig_protocol::JobNotificationOutput::File { path, .. }) = &notification.output else {
         panic!("grandchild notification should point to its result")
     };
     assert!(
@@ -2714,7 +2714,7 @@ async fn nested_background_agent_continues_child_and_falls_back_to_root() {
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let (parent, run, state): (String, String, String) = db
         .query_row(
-            "SELECT parent_agent_id, run_id, state FROM background_tasks
+            "SELECT parent_agent_id, run_id, state FROM background_jobs
              WHERE session_id = ?1 AND agent_id = ?2",
             rusqlite::params![sid, grandchild_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -2778,8 +2778,8 @@ async fn nested_background_swarm_settles_each_grandchild_independently() {
         .collect();
     assert_eq!(notified, expected.keys().cloned().collect());
     for notification in &notifications {
-        assert_eq!(notification.status, pig_protocol::TaskStatus::Completed);
-        let Some(pig_protocol::TaskNotificationOutput::File { path, .. }) = &notification.output
+        assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
+        let Some(pig_protocol::JobNotificationOutput::File { path, .. }) = &notification.output
         else {
             panic!("each grandchild needs its own result file")
         };
@@ -2793,7 +2793,7 @@ async fn nested_background_swarm_settles_each_grandchild_independently() {
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let mut statement = db
         .prepare(
-            "SELECT agent_id, parent_agent_id, run_id, state FROM background_tasks
+            "SELECT agent_id, parent_agent_id, run_id, state FROM background_jobs
              WHERE session_id = ?1 AND agent_id IS NOT NULL",
         )
         .expect("task query");
@@ -2842,7 +2842,7 @@ async fn nested_background_wait_delivers_to_direct_parent_without_root_duplicate
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event, Event::TaskNotificationBatch { .. }))
+            .any(|event| matches!(event, Event::JobNotificationBatch { .. }))
     );
     let (output, is_error) = agent_end(&events).expect("root Agent result");
     assert!(!is_error, "nested TaskWait scenario failed: {output}");
@@ -2855,7 +2855,7 @@ async fn nested_background_wait_delivers_to_direct_parent_without_root_duplicate
         .find_map(|line| line.strip_prefix("task_id: "))
         .expect("nested task id")
         .to_string();
-    let waited = nested_tool_record(&data_dir, &sid, &child_id, "TaskWait");
+    let waited = nested_tool_record(&data_dir, &sid, &child_id, "JobWait");
     assert!(
         waited["output"]
             .as_str()
@@ -2870,12 +2870,12 @@ async fn nested_background_wait_delivers_to_direct_parent_without_root_duplicate
         else {
             continue;
         };
-        assert!(!matches!(event, Event::TaskNotificationBatch { .. }));
+        assert!(!matches!(event, Event::JobNotificationBatch { .. }));
     }
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let pending: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM task_notifications WHERE session_id = ?1 AND delivery_state = 'scheduled'",
+            "SELECT COUNT(*) FROM job_notifications WHERE session_id = ?1 AND delivery_state = 'scheduled'",
             rusqlite::params![sid],
             |row| row.get(0),
         )
@@ -3022,7 +3022,7 @@ async fn deleting_a_session_cleans_up_a_running_nested_background_agent() {
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let remaining: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM background_tasks WHERE session_id = ?1",
+            "SELECT COUNT(*) FROM background_jobs WHERE session_id = ?1",
             rusqlite::params![sid],
             |row| row.get(0),
         )
@@ -3038,7 +3038,7 @@ async fn deleting_a_session_cleans_up_a_running_nested_background_agent() {
         };
         assert!(!matches!(
             event,
-            Event::TaskNotificationBatch { session_id, .. } if session_id == sid
+            Event::JobNotificationBatch { session_id, .. } if session_id == sid
         ));
     }
     agent.shutdown();
@@ -3065,7 +3065,7 @@ async fn nested_background_stop_then_resume_releases_writer_and_preserves_run_li
     assert!(!is_error, "nested TaskStop scenario failed: {output}");
     let notifications = collect_notifications_after_initial_turn(&agent, &first, 1).await;
     assert_eq!(notifications.len(), 1);
-    assert_eq!(notifications[0].status, pig_protocol::TaskStatus::Killed);
+    assert_eq!(notifications[0].status, pig_protocol::JobStatus::Killed);
     let grandchild_id = notifications[0]
         .agent_id
         .clone()
@@ -3091,7 +3091,7 @@ async fn nested_background_stop_then_resume_releases_writer_and_preserves_run_li
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let mut statement = db
         .prepare(
-            "SELECT parent_agent_id, run_id, state FROM background_tasks
+            "SELECT parent_agent_id, run_id, state FROM background_jobs
              WHERE session_id = ?1 AND agent_id = ?2 ORDER BY task_id",
         )
         .expect("task query");
@@ -3144,7 +3144,7 @@ async fn running_nested_parent_consumes_automatic_notification_without_waking_ro
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event, Event::TaskNotificationBatch { .. })),
+            .any(|event| matches!(event, Event::JobNotificationBatch { .. })),
         "a nested terminal notification must not wake the root: {events:#?}"
     );
     let child_id = parse_agent_id(output).to_string();
@@ -3168,7 +3168,7 @@ async fn running_nested_parent_consumes_automatic_notification_without_waking_ro
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let suppressed: bool = db
         .query_row(
-            "SELECT terminal_notification_suppressed FROM background_tasks
+            "SELECT terminal_notification_suppressed FROM background_jobs
              WHERE session_id = ?1 AND task_id = ?2",
             rusqlite::params![sid, task_id],
             |row| row.get(0),
@@ -3185,7 +3185,7 @@ async fn running_nested_parent_consumes_automatic_notification_without_waking_ro
         else {
             continue;
         };
-        assert!(!matches!(event, Event::TaskNotificationBatch { .. }));
+        assert!(!matches!(event, Event::JobNotificationBatch { .. }));
     }
     agent.shutdown();
 }

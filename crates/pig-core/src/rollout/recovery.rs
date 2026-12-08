@@ -116,7 +116,7 @@ pub(crate) fn tool_execution_recoveries(
             }
             RolloutRecord::User { .. }
             | RolloutRecord::MailboxMessage { .. }
-            | RolloutRecord::TaskNotificationBatch { .. }
+            | RolloutRecord::JobNotificationBatch { .. }
             | RolloutRecord::Compact { .. }
             | RolloutRecord::HookContext { .. }
             | RolloutRecord::Recall

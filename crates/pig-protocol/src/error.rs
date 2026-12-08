@@ -189,7 +189,7 @@ pub enum CoreError {
     HookBlocked {
         detail: String,
     },
-    TaskStore {
+    JobStore {
         detail: String,
     },
     PluginManifest {

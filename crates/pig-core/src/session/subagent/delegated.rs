@@ -81,7 +81,7 @@ impl Session {
         let profile_name = prep.policy.profile.name.clone();
         let bg_cancel = CancellationToken::new();
         let command = format!("Subagent {profile_name}: {description}");
-        let task_id = crate::task::register_agent_run_queued(
+        let task_id = crate::job::register_agent_run_queued(
             &self.state,
             command,
             bg_cancel.clone(),

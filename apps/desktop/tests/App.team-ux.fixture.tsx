@@ -11,7 +11,7 @@ import type {
   TeamChannel,
   TeamMessage,
   TeamStreamUpdate,
-  TeamTask,
+  Task,
   ToolItem,
 } from "../app/protocol";
 
@@ -136,7 +136,7 @@ const messages: TeamMessage[] = [
       {
         id: "task-step-1",
         kind: "tool",
-        tool: "TeamTaskUpdate",
+        tool: "TaskUpdate",
         summary: "#3 → in_review",
         detail: JSON.stringify({
           task: "#3",
@@ -215,7 +215,7 @@ const sharedMem: BotMemoryInspection = {
   ],
 };
 
-const initialTasks: TeamTask[] = [
+const initialTasks: Task[] = [
   {
     task_id: "task-1",
     channel_id: channel.channel_id,
@@ -388,11 +388,11 @@ store.deleteTeamMemory = async (cid: string, path: string) => {
   await store.inspectTeamMemory(cid);
   return true;
 };
-store.upsertTeamTask = async (task: TeamTask) => {
+store.upsertTask = async (task: Task) => {
   const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
   if (idx >= 0) tasksState[idx] = task;
   else tasksState.push(task);
-  store.teamTasks.update((all) => ({ ...all, [task.channel_id]: [...tasksState] }));
+  store.tasks.update((all) => ({ ...all, [task.channel_id]: [...tasksState] }));
   return task;
 };
 store.sendTeamMessage = async (cid: string, content: string) => {
@@ -434,7 +434,7 @@ store.teamChannels.set([channel]);
 store.activeTeamChannelId.set(channel.channel_id);
 store.activeTeamThreadId.set(null);
 store.teamMessages.set({ [store.teamRoomKey(channel.channel_id, null)]: messages });
-store.teamTasks.set({ [channel.channel_id]: initialTasks });
+store.tasks.set({ [channel.channel_id]: initialTasks });
 store.teamAssignments.set({ [channel.channel_id]: initialAssignments });
 store.teamStreams.set({ [store.teamRoomKey(channel.channel_id, null)]: liveStream });
 store.teamMemories.set({ [channel.channel_id]: sharedMem });

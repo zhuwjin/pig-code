@@ -163,13 +163,13 @@ async fn workspaces_add_list_remove() {
     // and sessions bound to a remote_device_id resolve through the registered EnvironmentResolver.
     let resolved_ids = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     struct StubResolver(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
-    impl pig_core::task::EnvironmentResolver for StubResolver {
+    impl pig_core::job::EnvironmentResolver for StubResolver {
         fn resolve(
             &self,
             remote_device_id: &str,
-        ) -> Result<pig_core::task::ExecutionEnvironment, String> {
+        ) -> Result<pig_core::job::ExecutionEnvironment, String> {
             self.0.lock().unwrap().push(remote_device_id.to_string());
-            Ok(pig_core::task::ExecutionEnvironment::local())
+            Ok(pig_core::job::ExecutionEnvironment::local())
         }
     }
     agent

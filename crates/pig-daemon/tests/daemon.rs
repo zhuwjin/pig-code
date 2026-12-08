@@ -130,6 +130,7 @@ impl Harness {
             | DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
             | DaemonMessage::RoutineRunFinished { .. }
+            | DaemonMessage::RoutinesUpdated
             | DaemonMessage::TeamUpdated { .. }
             | DaemonMessage::TeamStream(_)
             | DaemonMessage::TerminalOutput { .. }
@@ -237,7 +238,7 @@ fn configured_id(event: &Event) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn multi_client_attach_resolution_and_background_survival() {
-    if !pig_core::task::platform_sandbox_status().supported {
+    if !pig_core::job::platform_sandbox_status().supported {
         eprintln!("skipping daemon background test: native sandbox unavailable");
         return;
     }

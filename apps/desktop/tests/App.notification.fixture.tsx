@@ -2,13 +2,13 @@ import { mount, Text, View } from "nsh";
 import { MessageList } from "../app/components/messages";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
-import type { ChatItem, TaskNotification, TaskSummary } from "../app/protocol";
+import type { ChatItem, JobNotification, JobSummary } from "../app/protocol";
 
 const store = new AgentStore(true);
 const themeStore = new ThemeStore();
 const session = "notification";
 
-const notifications: TaskNotification[] = [
+const notifications: JobNotification[] = [
   {
     id: "note-shell",
     task_id: "task-shell",
@@ -53,7 +53,7 @@ const notifications: TaskNotification[] = [
   },
 ];
 
-const tasks: TaskSummary[] = [
+const tasks: JobSummary[] = [
   { id: "task-shell", kind: "shell", command: notifications[0].description, status: "completed", started_at_ms: 0, ended_at_ms: 129_000, output_tail: "" },
   { id: "task-failed", kind: "shell", command: notifications[2].description, status: "failed", started_at_ms: 0, ended_at_ms: 8000, output_tail: "" },
 ];
@@ -65,7 +65,7 @@ const items: ChatItem[] = [
 
 store.current.set(session);
 store.items.set({ [session]: items });
-store.tasks.set({ [session]: tasks });
+store.jobs.set({ [session]: tasks });
 
 mount(() => (
   <View class="h-[620px] w-[900px] gap-2 bg-background p-4">

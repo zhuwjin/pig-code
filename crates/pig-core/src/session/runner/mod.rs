@@ -42,7 +42,7 @@ pub(super) struct Manager {
     config: Option<AppConfig>,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     control_plane: crate::control_plane::ControlPlaneHandle,
-    environment_resolver: crate::task::EnvironmentResolverHandle,
+    environment_resolver: crate::job::EnvironmentResolverHandle,
     pending: PendingApprovals,
     pending_questions: PendingQuestions,
     store: std::sync::Arc<std::sync::Mutex<Store>>,
@@ -54,16 +54,16 @@ pub(super) struct Manager {
     deletion_rx: tokio::sync::mpsc::Receiver<DeletionProgress>,
     pending_terminal: Vec<(
         String,
-        crate::store::BackgroundTask,
-        pig_protocol::TaskNotification,
+        crate::store::BackgroundJob,
+        pig_protocol::JobNotification,
     )>,
     pending_replays: Vec<String>,
     id_counter: u64,
-    task_notify_tx: async_channel::Sender<crate::task::TaskChange>,
+    task_notify_tx: async_channel::Sender<crate::job::JobChange>,
     /// Plugin turns waited on by `PluginSessionAction::Wait`.
     plugin_waiters: Vec<PluginTurnWaiter>,
     op_rx: async_channel::Receiver<Op>,
-    task_notify_rx: async_channel::Receiver<crate::task::TaskChange>,
+    task_notify_rx: async_channel::Receiver<crate::job::JobChange>,
 }
 
 pub(super) fn emit(event_tx: &async_channel::Sender<Event>, event: Event) {
@@ -98,7 +98,7 @@ impl Manager {
         data_dir: PathBuf,
         credentials: std::sync::Arc<crate::credentials::CredentialManager>,
         control_plane: crate::control_plane::ControlPlaneHandle,
-        environment_resolver: crate::task::EnvironmentResolverHandle,
+        environment_resolver: crate::job::EnvironmentResolverHandle,
     ) -> Self {
         let config_path = config_path.unwrap_or_else(config::default_path);
         // First launch: write the sensitive-file deny groups into the user's own
@@ -143,7 +143,7 @@ impl Manager {
             );
         }
         let (task_notify_tx, task_notify_rx) =
-            async_channel::bounded::<crate::task::TaskChange>(1024);
+            async_channel::bounded::<crate::job::JobChange>(1024);
         let (deletion_tx, deletion_rx) = tokio::sync::mpsc::channel(256);
         Self {
             config_path,
@@ -709,7 +709,7 @@ pub async fn agent_loop(
     data_dir: PathBuf,
     credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     control_plane: crate::control_plane::ControlPlaneHandle,
-    environment_resolver: crate::task::EnvironmentResolverHandle,
+    environment_resolver: crate::job::EnvironmentResolverHandle,
 ) {
     let mut manager = Manager::new(
         &event_tx,
@@ -767,7 +767,7 @@ pub async fn agent_loop(
         #[allow(clippy::large_enum_variant)] // one event at a time; a turn owns a full Session
         enum Incoming {
             Op(Op),
-            TaskNotify(crate::task::TaskChange),
+            TaskNotify(crate::job::JobChange),
             Turn(String, Session, TurnOutcome),
             DeletionIdle(DeletionProgress),
             RetryTerminal,

@@ -18,7 +18,7 @@ pub(crate) struct GateCtx<'a> {
     /// result carrying an unsupported media kind is degraded to text.
     pub media: tool::MediaCapabilities,
     pub tracker: &'a mut ChangeTracker,
-    pub state: &'a crate::task::SessionToolState,
+    pub state: &'a crate::job::SessionToolState,
     /// Only the root session owns the persisted todo snapshot and emits root
     /// TodoListChanged events. Child gates point `state` at a child-local
     /// clone (its own TodoHandle) and set this false.

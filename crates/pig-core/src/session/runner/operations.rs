@@ -1,7 +1,7 @@
 use super::*;
 
 use super::entry::{SessionEntry, model_label, resolve_entry};
-use super::queue::{queue_snapshot, steer_snapshot, stop_session_tasks_until_idle};
+use super::queue::{queue_snapshot, steer_snapshot, stop_session_jobs_until_idle};
 use super::runtime::layered_runtime;
 
 use crate::session::{estimate, meta_to_selection, restore_pending, restored_queue_seq};
@@ -280,7 +280,7 @@ impl Manager {
                 );
                 emit(
                     &event_tx,
-                    Event::TaskListChanged {
+                    Event::JobListChanged {
                         session_id: id.clone(),
                         tasks: vec![],
                     },
@@ -417,7 +417,7 @@ impl Manager {
                     );
                     emit(
                         &event_tx,
-                        Event::TaskListChanged {
+                        Event::JobListChanged {
                             session_id: session_id.clone(),
                             tasks,
                         },
@@ -429,7 +429,7 @@ impl Manager {
                     ) {
                         Ok(notifications) => emit(
                             &event_tx,
-                            Event::TaskNotificationQueueChanged {
+                            Event::JobNotificationQueueChanged {
                                 session_id: session_id.clone(),
                                 notifications,
                             },
@@ -639,7 +639,7 @@ impl Manager {
                 );
                 emit(
                     &event_tx,
-                    Event::TaskListChanged {
+                    Event::JobListChanged {
                         session_id: session_id.clone(),
                         tasks: sessions
                             .get(&session_id)
@@ -727,7 +727,7 @@ impl Manager {
                     let has_notifications = !notifications.is_empty();
                     emit(
                         &event_tx,
-                        Event::TaskNotificationQueueChanged {
+                        Event::JobNotificationQueueChanged {
                             session_id: session_id.clone(),
                             notifications,
                         },
@@ -1165,7 +1165,7 @@ impl Manager {
             let task_events = deletion_events.clone();
             let task_id = id.clone();
             tokio::spawn(async move {
-                stop_session_tasks_until_idle(entry, task_events).await;
+                stop_session_jobs_until_idle(entry, task_events).await;
                 let _ = task_tx
                     .send(super::DeletionProgress::TasksIdle(task_id))
                     .await;
@@ -1179,7 +1179,7 @@ impl Manager {
                         &deletion_events,
                         Event::Error {
                             session_id: Some(id.clone()),
-                            error: CoreError::TaskStore {
+                            error: CoreError::JobStore {
                                 detail: "Timed out waiting for Agent executions to stop; deletion remains pending and no data was removed".to_string(),
                             },
                             fatal: false,
@@ -1218,7 +1218,7 @@ impl Manager {
                 &event_tx,
                 Event::Error {
                     session_id: Some(session_id),
-                    error: CoreError::TaskStore { detail },
+                    error: CoreError::JobStore { detail },
                     fatal: false,
                 },
             );

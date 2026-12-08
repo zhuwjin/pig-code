@@ -380,7 +380,7 @@ mod tests {
 
     async fn read_media(dir: &std::path::Path, path: &str) -> Result<ToolEffect, String> {
         let mut tracker = ChangeTracker::default();
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         ReadMediaFile
             .execute(
                 serde_json::json!({ "path": path }),

@@ -46,7 +46,7 @@ fn test_dir(name: &str) -> PathBuf {
 
 #[allow(dead_code)]
 pub fn native_sandbox_usable() -> bool {
-    pig_core::task::platform_sandbox_status().supported
+    pig_core::job::platform_sandbox_status().supported
 }
 
 #[allow(dead_code)]

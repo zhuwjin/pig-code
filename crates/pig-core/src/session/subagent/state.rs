@@ -109,9 +109,9 @@ impl Session {
     /// shared with the session, but the todo list is a fresh per-child handle.
     /// Waiting in a child is a query, not delivery into the root model's history.
     pub(super) fn child_local_state(
-        state: &crate::task::SessionToolState,
+        state: &crate::job::SessionToolState,
         agent_id: &str,
-    ) -> crate::task::SessionToolState {
+    ) -> crate::job::SessionToolState {
         let mut state = state.clone();
         state.todos = Default::default();
         state.task_store = None;

@@ -255,7 +255,7 @@ impl Session {
             let description = prep.description.clone();
             let bg_cancel = CancellationToken::new();
             let command = format!("Subagent {profile}: {description}");
-            let task_id = crate::task::register_agent_run_queued(
+            let task_id = crate::job::register_agent_run_queued(
                 &self.state,
                 command,
                 bg_cancel.clone(),
@@ -277,7 +277,7 @@ impl Session {
                 String::new()
             };
             let running_note = format!(
-                "agent_id: {agent_id}\ntask_id: {task_id}\nstatus: running\nThe subagent is running in the background; its terminal notification is delivered automatically.\nUse TaskWait to wait, TaskOutput for progress, TaskStop to stop it, and Agent(resume=\"{agent_id}\", prompt=\"...\") to resume it.{queue_hint}"
+                "agent_id: {agent_id}\ntask_id: {task_id}\nstatus: running\nThe subagent is running in the background; its terminal notification is delivered automatically.\nUse JobWait to wait, JobOutput for progress, JobStop to stop it, and Agent(resume=\"{agent_id}\", prompt=\"...\") to resume it.{queue_hint}"
             );
             spawn_detached_child(child, task_id, bg_cancel, tx.clone(), None);
             return SubagentOutcome::Finished {
@@ -293,7 +293,7 @@ impl Session {
         // session originals and this turn's summary, so its writes contribute
         // to the parent's TurnChanges exactly once. ----
         let child_cancel = cancel.child_token();
-        let task_id = crate::task::register_agent_run_queued(
+        let task_id = crate::job::register_agent_run_queued(
             &self.state,
             format!(
                 "Subagent {}: {}",

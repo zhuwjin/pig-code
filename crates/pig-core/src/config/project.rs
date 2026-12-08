@@ -193,7 +193,7 @@ fn keep_project_scope(
         return;
     }
     let permission = SandboxFsPermission::Scoped(denied);
-    if let Err(error) = crate::task::validate_project_filesystem_entry(&key, &permission, workspace)
+    if let Err(error) = crate::job::validate_project_filesystem_entry(&key, &permission, workspace)
     {
         tracing::warn!("ignoring the project `[sandbox.filesystem]` scope under `{key}`: {error}");
         return;
@@ -216,7 +216,7 @@ fn keep_project_deny(
         return;
     }
     let permission = SandboxFsPermission::Access(SandboxFsAccess::Deny);
-    if let Err(error) = crate::task::validate_project_filesystem_entry(key, &permission, workspace)
+    if let Err(error) = crate::job::validate_project_filesystem_entry(key, &permission, workspace)
     {
         tracing::warn!(
             "ignoring the project deny rule `{key}`: it cannot be enforced as a denial ({error})"

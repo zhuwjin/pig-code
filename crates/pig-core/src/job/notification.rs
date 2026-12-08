@@ -1,9 +1,9 @@
 use pig_protocol::{
-    DeliveryChannel, NotificationSeverity, TaskKind, TaskNotification, TaskNotificationOutput,
-    TaskStatus,
+    DeliveryChannel, NotificationSeverity, JobKind, JobNotification, JobNotificationOutput,
+    JobStatus,
 };
 
-use crate::store::BackgroundTask;
+use crate::store::BackgroundJob;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeliveryReceipt {
@@ -11,30 +11,30 @@ pub struct DeliveryReceipt {
     pub confirmed: bool,
 }
 
-use super::registry::TaskEntry;
+use super::registry::JobEntry;
 
 #[derive(Clone, Debug)]
-pub enum TaskChange {
+pub enum JobChange {
     Snapshot {
         session_id: String,
-        task: Option<BackgroundTask>,
+        task: Option<BackgroundJob>,
     },
     Terminal {
         session_id: String,
         owner_agent_id: Option<String>,
-        task: Box<BackgroundTask>,
-        notification: TaskNotification,
+        task: Box<BackgroundJob>,
+        notification: JobNotification,
     },
 }
 
-pub(crate) fn publish_change(sender: &async_channel::Sender<TaskChange>, change: TaskChange) {
+pub(crate) fn publish_change(sender: &async_channel::Sender<JobChange>, change: JobChange) {
     let (session_id, task_id, terminal) = match &change {
-        TaskChange::Snapshot { session_id, task } => (
+        JobChange::Snapshot { session_id, task } => (
             session_id.clone(),
             task.as_ref().map(|task| task.summary.id.clone()),
             false,
         ),
-        TaskChange::Terminal {
+        JobChange::Terminal {
             session_id, task, ..
         } => (session_id.clone(), Some(task.summary.id.clone()), true),
     };
@@ -49,15 +49,15 @@ pub(crate) fn publish_change(sender: &async_channel::Sender<TaskChange>, change:
     }
 }
 
-pub fn snapshot_change(session_id: &str, entry: &TaskEntry) -> TaskChange {
-    TaskChange::Snapshot {
+pub fn snapshot_change(session_id: &str, entry: &JobEntry) -> JobChange {
+    JobChange::Snapshot {
         session_id: session_id.to_string(),
         task: Some(entry.background()),
     }
 }
 
-pub fn terminal_change(session_id: &str, entry: &TaskEntry) -> TaskChange {
-    TaskChange::Terminal {
+pub fn terminal_change(session_id: &str, entry: &JobEntry) -> JobChange {
+    JobChange::Terminal {
         session_id: session_id.to_string(),
         owner_agent_id: entry.owner_agent_id.clone(),
         task: Box::new(entry.background()),
@@ -65,7 +65,7 @@ pub fn terminal_change(session_id: &str, entry: &TaskEntry) -> TaskChange {
     }
 }
 
-pub fn terminal_notification(session_id: &str, entry: &TaskEntry) -> TaskNotification {
+pub fn terminal_notification(session_id: &str, entry: &JobEntry) -> JobNotification {
     let ended_at = entry.ended_at.unwrap_or(entry.started_at);
     let duration_ms = ended_at
         .saturating_sub(entry.started_at)
@@ -77,19 +77,19 @@ pub fn terminal_notification(session_id: &str, entry: &TaskEntry) -> TaskNotific
     let output = output_path.and_then(|path| {
         std::fs::metadata(&path)
             .ok()
-            .map(|metadata| TaskNotificationOutput::File {
+            .map(|metadata| JobNotificationOutput::File {
                 path,
                 bytes: metadata.len(),
             })
     });
     let output = output.or_else(|| {
-        (!entry.output.is_empty()).then(|| TaskNotificationOutput::Preview {
+        (!entry.output.is_empty()).then(|| JobNotificationOutput::Preview {
             text: super::registry::tail_chars(&entry.output, 16_000),
             total_bytes: entry.output.len() as u64,
             truncated: entry.output.len() > 16_000,
         })
     });
-    TaskNotification {
+    JobNotification {
         id: notification_id(session_id, &entry.id, entry.status),
         task_id: entry.id.clone(),
         kind: entry.kind,
@@ -114,7 +114,7 @@ pub fn terminal_notification(session_id: &str, entry: &TaskEntry) -> TaskNotific
     }
 }
 
-pub fn background_notification(session_id: &str, task: &BackgroundTask) -> TaskNotification {
+pub fn background_notification(session_id: &str, task: &BackgroundJob) -> JobNotification {
     let summary = &task.summary;
     let duration_ms = summary
         .ended_at_ms
@@ -128,19 +128,19 @@ pub fn background_notification(session_id: &str, task: &BackgroundTask) -> TaskN
         .and_then(|path| {
             std::fs::metadata(&path)
                 .ok()
-                .map(|metadata| TaskNotificationOutput::File {
+                .map(|metadata| JobNotificationOutput::File {
                     path,
                     bytes: metadata.len(),
                 })
         })
         .or_else(|| {
-            (!summary.output_tail.is_empty()).then(|| TaskNotificationOutput::Preview {
+            (!summary.output_tail.is_empty()).then(|| JobNotificationOutput::Preview {
                 text: summary.output_tail.clone(),
                 total_bytes: summary.output_tail.len() as u64,
                 truncated: true,
             })
         });
-    TaskNotification {
+    JobNotification {
         id: notification_id(session_id, &summary.id, summary.status),
         task_id: summary.id.clone(),
         kind: summary.kind,
@@ -153,7 +153,7 @@ pub fn background_notification(session_id: &str, task: &BackgroundTask) -> TaskN
             &summary.command,
             summary.status,
             duration_ms,
-            if summary.status == TaskStatus::Lost {
+            if summary.status == JobStatus::Lost {
                 Some(
                     "The previous process ended before a terminal state was observed. Do not assume the task completed; inspect its output and rerun or resume it as appropriate.",
                 )
@@ -173,22 +173,22 @@ pub fn background_notification(session_id: &str, task: &BackgroundTask) -> TaskN
 
 pub fn lost_notification(
     session_id: &str,
-    task: &BackgroundTask,
+    task: &BackgroundJob,
     ended_at_ms: u64,
-) -> TaskNotification {
+) -> JobNotification {
     let mut task = task.clone();
-    task.summary.status = TaskStatus::Lost;
+    task.summary.status = JobStatus::Lost;
     task.summary.exit_code = None;
     task.summary.ended_at_ms = Some(ended_at_ms);
     task.summary.reason = Some("The previous process ended before a terminal state was observed. Do not assume the task completed; inspect its output and rerun or resume it as appropriate.".to_string());
     background_notification(session_id, &task)
 }
 
-pub fn notification_id(session_id: &str, task_id: &str, status: TaskStatus) -> String {
+pub fn notification_id(session_id: &str, task_id: &str, status: JobStatus) -> String {
     format!("task:{session_id}:{task_id}:{}", status.as_str())
 }
 
-pub fn notification_title(kind: TaskKind, status: TaskStatus) -> String {
+pub fn notification_title(kind: JobKind, status: JobStatus) -> String {
     format!(
         "Background {} {}",
         kind.as_str(),
@@ -196,8 +196,8 @@ pub fn notification_title(kind: TaskKind, status: TaskStatus) -> String {
     )
 }
 
-pub fn notification_severity(status: TaskStatus) -> NotificationSeverity {
-    if status == TaskStatus::Completed {
+pub fn notification_severity(status: JobStatus) -> NotificationSeverity {
+    if status == JobStatus::Completed {
         NotificationSeverity::Info
     } else {
         NotificationSeverity::Warning
@@ -206,21 +206,21 @@ pub fn notification_severity(status: TaskStatus) -> NotificationSeverity {
 
 pub fn notification_body(
     description: &str,
-    status: TaskStatus,
+    status: JobStatus,
     duration_ms: u64,
     reason: Option<&str>,
     agent_id: Option<&str>,
 ) -> String {
     let outcome = match (status, reason) {
-        (TaskStatus::TimedOut, _) => format!("{description} timed out."),
-        (TaskStatus::Killed, Some(reason)) => {
+        (JobStatus::TimedOut, _) => format!("{description} timed out."),
+        (JobStatus::Killed, Some(reason)) => {
             format!("{description} was stopped. Reason: {reason}")
         }
         (_, Some(reason)) => format!("{description} {}. Reason: {reason}", status.as_str()),
         (_, None) => format!("{description} {}.", status.as_str()),
     };
     let mut body = format!("Wall time: {}\n{outcome}", human_duration(duration_ms));
-    if status != TaskStatus::Completed
+    if status != JobStatus::Completed
         && let Some(agent_id) = agent_id
     {
         body.push_str(&format!(
@@ -238,18 +238,18 @@ pub fn human_duration(ms: u64) -> String {
     }
 }
 
-pub fn active_task_reminder(registry: &super::registry::TaskRegistry) -> Option<String> {
+pub fn active_job_reminder(registry: &super::registry::JobRegistry) -> Option<String> {
     let tasks = registry.lock().expect("task registry lock");
     let mut lines = vec![
         "<background-tasks>".to_string(),
-        "These tasks are still active after compaction. Use TaskOutput to inspect them or TaskWait to wait for a terminal result; do not assume they completed.".to_string(),
+        "These jobs are still active after compaction. Use JobOutput to inspect them or JobWait to wait for a terminal result; do not assume they completed.".to_string(),
     ];
     let mut count = 0usize;
     for entry in tasks.iter().filter(|entry| {
-        !entry.foreground && matches!(entry.status, TaskStatus::Queued | TaskStatus::Running)
+        !entry.foreground && matches!(entry.status, JobStatus::Queued | JobStatus::Running)
     }) {
         if count == 16 {
-            lines.push("Additional active tasks are available through TaskList.".to_string());
+            lines.push("Additional active jobs are available through JobList.".to_string());
             break;
         }
         let description = entry.command.chars().take(500).collect::<String>();
@@ -268,9 +268,9 @@ pub fn active_task_reminder(registry: &super::registry::TaskRegistry) -> Option<
     })
 }
 
-pub fn render_notification(notification: &TaskNotification) -> String {
+pub fn render_notification(notification: &JobNotification) -> String {
     let mut lines = vec![format!(
-        "<notification id=\"{}\" category=\"task\" type=\"task.{}\" source_kind=\"background_task\" source_id=\"{}\"{}>",
+        "<notification id=\"{}\" category=\"task\" type=\"task.{}\" source_kind=\"background_job\" source_id=\"{}\"{}>",
         escape_xml(&notification.id),
         notification.status.as_str(),
         escape_xml(&notification.task_id),
@@ -295,7 +295,7 @@ pub fn render_notification(notification: &TaskNotification) -> String {
     lines.push(notification.body.clone());
     if let Some(output) = &notification.output {
         match output {
-            TaskNotificationOutput::File { path, bytes } => {
+            JobNotificationOutput::File { path, bytes } => {
                 let path = path.display().to_string();
                 lines.push(format!(
                     "<output-file path=\"{}\" bytes=\"{bytes}\">",
@@ -307,7 +307,7 @@ pub fn render_notification(notification: &TaskNotification) -> String {
                 ));
                 lines.push("</output-file>".to_string());
             }
-            TaskNotificationOutput::Preview {
+            JobNotificationOutput::Preview {
                 text,
                 total_bytes,
                 truncated,
@@ -330,7 +330,7 @@ pub fn render_notification(notification: &TaskNotification) -> String {
     lines.join("\n")
 }
 
-pub fn render_notification_batch(notifications: &[TaskNotification]) -> String {
+pub fn render_notification_batch(notifications: &[JobNotification]) -> String {
     notifications
         .iter()
         .map(render_notification)
@@ -350,23 +350,23 @@ fn escape_xml(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn notification() -> TaskNotification {
-        TaskNotification {
-            id: notification_id("s1", "b1", TaskStatus::Completed),
+    fn notification() -> JobNotification {
+        JobNotification {
+            id: notification_id("s1", "b1", JobStatus::Completed),
             task_id: "b1".into(),
-            kind: TaskKind::Shell,
-            status: TaskStatus::Completed,
+            kind: JobKind::Shell,
+            status: JobStatus::Completed,
             exit_code: Some(0),
             severity: NotificationSeverity::Info,
             description: "cargo test".into(),
-            title: notification_title(TaskKind::Shell, TaskStatus::Completed),
+            title: notification_title(JobKind::Shell, JobStatus::Completed),
             body: "cargo test completed.".into(),
             duration_ms: Some(1_250),
             turns: None,
             model: None,
             agent_id: None,
             record_path: None,
-            output: Some(TaskNotificationOutput::Preview {
+            output: Some(JobNotificationOutput::Preview {
                 text: "ok <xml> & more".into(),
                 total_bytes: 15,
                 truncated: false,

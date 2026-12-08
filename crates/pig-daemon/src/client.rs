@@ -221,6 +221,7 @@ fn record_cursor(cursor: &Mutex<Option<EventCursor>>, message: &DaemonMessage) {
         DaemonMessage::RpcResult { .. }
         | DaemonMessage::PluginEvent { .. }
         | DaemonMessage::RoutineRunFinished { .. }
+        | DaemonMessage::RoutinesUpdated
         | DaemonMessage::TeamUpdated { .. }
         | DaemonMessage::TeamStream(_)
         | DaemonMessage::TerminalOutput { .. }

@@ -1,8 +1,8 @@
 use super::*;
-use pig_protocol::TaskStatus;
+use pig_protocol::JobStatus;
 use std::path::{Path, PathBuf};
 
-fn notification_steer(notification: pig_protocol::TaskNotification) -> crate::agent::AgentSteer {
+fn notification_steer(notification: pig_protocol::JobNotification) -> crate::agent::AgentSteer {
     let text = super::notification::render_notification_batch(std::slice::from_ref(&notification));
     crate::agent::AgentSteer::notification(notification, text)
 }
@@ -11,7 +11,7 @@ fn notification_steer(notification: pig_protocol::TaskNotification) -> crate::ag
 #[test]
 fn queued_registration_marks_pending() {
     let state = SessionToolState::for_test();
-    let task_id = register_agent_task_queued(
+    let task_id = register_agent_job_queued(
         &state,
         "subagent explore: investigate the issue".to_string(),
         tokio_util::sync::CancellationToken::new(),
@@ -23,20 +23,20 @@ fn queued_registration_marks_pending() {
             .iter()
             .find(|t| t.id == task_id)
             .expect("entry exists");
-        assert_eq!(entry.status, TaskStatus::Queued);
+        assert_eq!(entry.status, JobStatus::Queued);
         assert_eq!(entry.command, "subagent explore: investigate the issue");
     }
-    mark_agent_task_started(&state, &task_id);
+    mark_agent_job_started(&state, &task_id);
     {
         let tasks = state.tasks.lock().expect("task registry lock");
         let entry = tasks
             .iter()
             .find(|t| t.id == task_id)
             .expect("entry exists");
-        assert_eq!(entry.status, TaskStatus::Running);
+        assert_eq!(entry.status, JobStatus::Running);
         assert_eq!(entry.command, "subagent explore: investigate the issue");
     }
-    mark_agent_task_started(&state, "b999");
+    mark_agent_job_started(&state, "b999");
 }
 
 #[test]
@@ -58,14 +58,14 @@ fn nested_notification_is_handed_off_only_when_the_parent_did_not_consume_it() {
         },
         true,
     );
-    mark_agent_task_started(&state, &task_id);
+    mark_agent_job_started(&state, &task_id);
     let notification = {
         let mut tasks = state.tasks.lock().expect("task registry lock");
         let entry = tasks
             .iter_mut()
             .find(|entry| entry.id == task_id)
             .expect("nested task");
-        entry.status = TaskStatus::Completed;
+        entry.status = JobStatus::Completed;
         entry.ended_at = Some(crate::rollout::now_secs());
         super::notification::terminal_notification(&state.session_id, entry)
     };
@@ -87,7 +87,7 @@ fn nested_notification_is_handed_off_only_when_the_parent_did_not_consume_it() {
             .is_ok()
     );
     release_agent_mailbox(&state, "parent");
-    let Some(super::notification::TaskChange::Terminal {
+    let Some(super::notification::JobChange::Terminal {
         owner_agent_id,
         task,
         ..
@@ -130,11 +130,11 @@ fn task_snapshot_carries_the_session_data_dir_spill_path() {
     let path = state.spill_path("b1").expect("data dir attached");
     {
         let mut tasks = state.tasks.lock().expect("task registry lock");
-        tasks.push(TaskEntry {
+        tasks.push(JobEntry {
             id: "b1".to_string(),
-            kind: pig_protocol::TaskKind::Shell,
+            kind: pig_protocol::JobKind::Shell,
             command: "make".to_string(),
-            status: TaskStatus::Running,
+            status: JobStatus::Running,
             exit_code: None,
             reason: None,
             started_at: 1,
@@ -192,15 +192,15 @@ async fn spawn_failure_produces_a_structured_failed_terminal() {
         .iter()
         .find(|entry| entry.id == task_id)
         .expect("task");
-    assert_eq!(entry.status, TaskStatus::Failed);
+    assert_eq!(entry.status, JobStatus::Failed);
     assert_eq!(entry.exit_code, Some(-1));
     assert!(entry.ended_at.is_some());
     assert!(entry.reason.is_some());
     let notification = super::notification::terminal_notification(&state.session_id, entry);
-    assert_eq!(notification.status, TaskStatus::Failed);
+    assert_eq!(notification.status, JobStatus::Failed);
     assert!(matches!(
         notification.output,
-        Some(pig_protocol::TaskNotificationOutput::Preview { ref text, .. })
+        Some(pig_protocol::JobNotificationOutput::Preview { ref text, .. })
             if text.contains("Failed to start")
     ));
 }
@@ -269,7 +269,7 @@ fn agent_writer_claim_is_exclusive_and_panic_safe() {
 #[test]
 fn running_agent_task_is_reported() {
     let state = SessionToolState::for_test();
-    let task_id = register_agent_task(
+    let task_id = register_agent_job(
         &state,
         "subagent explore: test".to_string(),
         tokio_util::sync::CancellationToken::new(),
@@ -282,7 +282,7 @@ fn running_agent_task_is_reported() {
             .iter_mut()
             .find(|task| task.id == task_id)
             .expect("entry")
-            .status = TaskStatus::Killed;
+            .status = JobStatus::Killed;
     }
     assert!(state.running_agent_task("a3-3").is_none());
 }
@@ -402,7 +402,7 @@ fn nul_redirect_rewrite() {
 async fn full_notification_queue_waits_without_holding_the_registry_lock() {
     let (task_tx, task_rx) = async_channel::bounded(1);
     let state = SessionToolState::new("s-backpressure".into(), task_tx.clone(), vec![], vec![]);
-    let task_id = register_agent_task_queued(
+    let task_id = register_agent_job_queued(
         &state,
         "subagent explore: backpressure".into(),
         tokio_util::sync::CancellationToken::new(),
@@ -410,7 +410,7 @@ async fn full_notification_queue_waits_without_holding_the_registry_lock() {
     );
     while task_rx.try_recv().is_ok() {}
     task_tx
-        .send(super::notification::TaskChange::Snapshot {
+        .send(super::notification::JobChange::Snapshot {
             session_id: "s-backpressure".into(),
             task: None,
         })
@@ -432,7 +432,7 @@ async fn full_notification_queue_waits_without_holding_the_registry_lock() {
         .expect("pending change");
     assert!(matches!(
         delivered,
-        super::notification::TaskChange::Snapshot { task: Some(task), .. }
+        super::notification::JobChange::Snapshot { task: Some(task), .. }
             if task.summary.id == task_id
     ));
     sender.await.expect("sender task");

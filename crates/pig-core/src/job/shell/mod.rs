@@ -645,10 +645,10 @@ pub(crate) fn prepare_model_command(
     command: &str,
     shell: &ModelShell,
     sandbox_override: sandbox::SandboxOverride,
-    profile: crate::task::SandboxProfile,
-    additional: &crate::task::AdditionalPermissions,
+    profile: crate::job::SandboxProfile,
+    additional: &crate::job::AdditionalPermissions,
 ) -> std::io::Result<sandbox::SandboxCommand> {
-    if profile == crate::task::SandboxProfile::Unrestricted && sandbox::network_blocked_for(state) {
+    if profile == crate::job::SandboxProfile::Unrestricted && sandbox::network_blocked_for(state) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "Full mode runs without a sandbox and cannot enforce the configured network block; \
@@ -681,8 +681,8 @@ pub(crate) fn spawn_shell_with_profile(
     command: &str,
     shell: &ModelShell,
     sandbox_override: sandbox::SandboxOverride,
-    profile: crate::task::SandboxProfile,
-    additional: &crate::task::AdditionalPermissions,
+    profile: crate::job::SandboxProfile,
+    additional: &crate::job::AdditionalPermissions,
 ) -> std::io::Result<super::process::ManagedChild> {
     let command = prepare_model_command(
         state,

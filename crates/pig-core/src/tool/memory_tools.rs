@@ -333,7 +333,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::task::SessionToolState;
+    use crate::job::SessionToolState;
     use crate::tool::{ChangeTracker, ToolContext};
 
     #[tokio::test]

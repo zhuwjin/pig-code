@@ -2,7 +2,7 @@
 //! encode/decode, encoding/line-ending preservation in Read/Write/Edit,
 //! sensitive-file and symlink guards, byte-level ChangeTracker snapshots.
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_provider::ToolCall;
 use pig_utils::text::{self, FileEncoding, LineEnding};

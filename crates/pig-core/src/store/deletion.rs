@@ -4,7 +4,7 @@ use rusqlite::params;
 use super::Store;
 
 fn deletion_error(action: &str, session_id: &str, error: rusqlite::Error) -> CoreError {
-    CoreError::TaskStore {
+    CoreError::JobStore {
         detail: format!("Failed to {action} for session {session_id}: {error}"),
     }
 }
@@ -27,17 +27,17 @@ impl Store {
             .prepare(
                 "SELECT session_id FROM session_deletions ORDER BY requested_at_ms, session_id",
             )
-            .map_err(|error| CoreError::TaskStore {
+            .map_err(|error| CoreError::JobStore {
                 detail: format!("Failed to read pending session deletions: {error}"),
             })?;
         let rows =
             statement
                 .query_map([], |row| row.get(0))
-                .map_err(|error| CoreError::TaskStore {
+                .map_err(|error| CoreError::JobStore {
                     detail: format!("Failed to read pending session deletions: {error}"),
                 })?;
         rows.collect::<Result<Vec<String>, _>>()
-            .map_err(|error| CoreError::TaskStore {
+            .map_err(|error| CoreError::JobStore {
                 detail: format!("Failed to decode pending session deletions: {error}"),
             })
     }

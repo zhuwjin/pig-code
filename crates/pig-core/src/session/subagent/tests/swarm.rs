@@ -45,7 +45,7 @@ async fn foreground_swarm_above_slot_cap_completes_and_releases_children() {
     assert_eq!(tasks.len(), 10);
     for task in tasks.iter() {
         assert!(
-            matches!(task.status, pig_protocol::TaskStatus::Completed),
+            matches!(task.status, pig_protocol::JobStatus::Completed),
             "{} settled as {:?}",
             task.id,
             task.status
@@ -99,7 +99,7 @@ async fn foreground_swarm_cancel_settles_every_child() {
     assert_eq!(tasks.len(), 10);
     for task in tasks.iter() {
         assert!(
-            matches!(task.status, pig_protocol::TaskStatus::Killed),
+            matches!(task.status, pig_protocol::JobStatus::Killed),
             "{} settled as {:?}",
             task.id,
             task.status
@@ -366,7 +366,7 @@ async fn background_child_then_parent_write_preserves_original() {
             .lock()
             .expect("task registry lock")
             .iter()
-            .any(|task| matches!(task.status, pig_protocol::TaskStatus::Running));
+            .any(|task| matches!(task.status, pig_protocol::JobStatus::Running));
         if !running {
             break;
         }

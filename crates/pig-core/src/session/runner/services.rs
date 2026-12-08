@@ -29,7 +29,7 @@ impl Manager {
             let result = tokio::task::spawn_blocking(move || {
                 let env = resolver
                     .resolve(remote_device_id.as_deref())
-                    .unwrap_or_else(|_| crate::task::ExecutionEnvironment::local());
+                    .unwrap_or_else(|_| crate::job::ExecutionEnvironment::local());
                 crate::git::git_info_with_env(&env, &cwd2)
             })
             .await;
@@ -250,8 +250,8 @@ impl Manager {
                         t.agent_id.as_deref() == Some(agent_id.as_str())
                             && matches!(
                                 t.status,
-                                pig_protocol::TaskStatus::Queued
-                                    | pig_protocol::TaskStatus::Running
+                                pig_protocol::JobStatus::Queued
+                                    | pig_protocol::JobStatus::Running
                             )
                     })
         });
@@ -562,9 +562,9 @@ impl Manager {
                 let env = if let Some(id) = effective_remote.as_deref() {
                     resolver
                         .resolve(Some(id))
-                        .unwrap_or_else(|_| crate::task::ExecutionEnvironment::local())
+                        .unwrap_or_else(|_| crate::job::ExecutionEnvironment::local())
                 } else {
-                    session_env.unwrap_or_else(crate::task::ExecutionEnvironment::local)
+                    session_env.unwrap_or_else(crate::job::ExecutionEnvironment::local)
                 };
                 tool::search_files_with_env(&env, &cwd, &query_for_search, 20)
             })

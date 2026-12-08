@@ -232,7 +232,7 @@ async fn child_skill_tool_honors_workspace_trust() {
 /// Execute the child's Skill tool for the project skill "demo" under the
 /// drive's constructed tool set.
 async fn run_child_skill(drive: &Session) -> (String, bool) {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let mut tracker = ChangeTracker::default();
     let call = ToolCall {
         id: "call-skill".into(),
@@ -246,7 +246,7 @@ async fn run_child_skill(drive: &Session) -> (String, bool) {
         state: &state,
         fs_grant: None,
         sandbox_override: Default::default(),
-        sandbox_profile: crate::task::sandbox_profile_for(PermissionSettings::default(), false),
+        sandbox_profile: crate::job::sandbox_profile_for(PermissionSettings::default(), false),
         additional_permissions: Default::default(),
     };
     let (output, is_error, ..) = crate::tool::execute_with_extra(&call, ctx, &extra).await;
@@ -335,10 +335,10 @@ async fn child_dynamic_tools_use_the_child_model_and_agent_identity() {
 
 #[tokio::test]
 async fn managed_driver_catches_panic_and_settles_registry() {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let drive = test_child_session("a1-1");
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: panic".into(),
         CancellationToken::new(),
@@ -382,7 +382,7 @@ async fn managed_driver_catches_panic_and_settles_registry() {
         .expect("entry")
         .status;
     assert!(
-        !matches!(status, pig_protocol::TaskStatus::Running),
+        !matches!(status, pig_protocol::JobStatus::Running),
         "a panicking driver must not leave a Running task: {status:?}"
     );
     assert!(!state.agent_writer_active(&drive.agent.id));
@@ -396,10 +396,10 @@ async fn managed_driver_catches_panic_and_settles_registry() {
 #[tokio::test]
 async fn uncooperative_local_run_is_dropped_after_stop_grace() {
     struct ObserveExecutionDrop {
-        state: crate::task::SessionToolState,
+        state: crate::job::SessionToolState,
         task_id: String,
         dropped: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        status_at_drop: std::sync::Arc<std::sync::Mutex<Option<pig_protocol::TaskStatus>>>,
+        status_at_drop: std::sync::Arc<std::sync::Mutex<Option<pig_protocol::JobStatus>>>,
     }
     impl Drop for ObserveExecutionDrop {
         fn drop(&mut self) {
@@ -420,10 +420,10 @@ async fn uncooperative_local_run_is_dropped_after_stop_grace() {
         }
     }
 
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let drive = test_child_session("a-stuck");
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: stuck".into(),
         CancellationToken::new(),
@@ -472,7 +472,7 @@ async fn uncooperative_local_run_is_dropped_after_stop_grace() {
         *status_at_drop
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        Some(pig_protocol::TaskStatus::Running),
+        Some(pig_protocol::JobStatus::Running),
         "execution resources must drop before settlement and release"
     );
     assert!(!state.agent_writer_active(&drive.agent.id));
@@ -484,7 +484,7 @@ async fn uncooperative_local_run_is_dropped_after_stop_grace() {
         .find(|entry| entry.id == task_id)
         .expect("entry")
         .status;
-    assert_eq!(status, pig_protocol::TaskStatus::Killed);
+    assert_eq!(status, pig_protocol::JobStatus::Killed);
 }
 
 /// A panic outside the run future (here: while waiting for a slot) still
@@ -493,7 +493,7 @@ async fn uncooperative_local_run_is_dropped_after_stop_grace() {
 #[tokio::test]
 async fn background_driver_panic_before_run_notifies_once() {
     let (task_tx, task_rx) = async_channel::bounded(1024);
-    let state = crate::task::SessionToolState::new(
+    let state = crate::job::SessionToolState::new(
         "s-test".into(),
         task_tx,
         vec![std::env::temp_dir()],
@@ -501,7 +501,7 @@ async fn background_driver_panic_before_run_notifies_once() {
     );
     let pending = test_pending();
     let drive = test_child_session("a2-3");
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: panic before run".into(),
         CancellationToken::new(),
@@ -547,16 +547,16 @@ async fn background_driver_panic_before_run_notifies_once() {
         .find(|entry| entry.id == task_id)
         .expect("entry")
         .status;
-    assert!(!matches!(status, pig_protocol::TaskStatus::Running));
+    assert!(!matches!(status, pig_protocol::JobStatus::Running));
     let changes = std::iter::from_fn(|| task_rx.try_recv().ok()).collect::<Vec<_>>();
     let notification = changes
         .iter()
         .find_map(|change| match change {
-            crate::task::TaskChange::Terminal { notification, .. } => Some(notification),
+            crate::job::JobChange::Terminal { notification, .. } => Some(notification),
             _ => None,
         })
         .expect("one failure notification");
-    assert_eq!(notification.status, pig_protocol::TaskStatus::Failed);
+    assert_eq!(notification.status, pig_protocol::JobStatus::Failed);
     assert!(
         notification.body.contains("terminated unexpectedly"),
         "{}",
@@ -565,7 +565,7 @@ async fn background_driver_panic_before_run_notifies_once() {
     assert_eq!(
         changes
             .iter()
-            .filter(|change| matches!(change, crate::task::TaskChange::Terminal { .. }))
+            .filter(|change| matches!(change, crate::job::JobChange::Terminal { .. }))
             .count(),
         1,
         "a panic must not produce duplicate notifications"
@@ -575,10 +575,10 @@ async fn background_driver_panic_before_run_notifies_once() {
 
 #[tokio::test]
 async fn queued_cancellation_settles_as_killed_not_running() {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let mut drive = test_child_session("a2-2");
-    let task_id = crate::task::register_agent_task_queued(
+    let task_id = crate::job::register_agent_job_queued(
         &state,
         "subagent explore: queued".into(),
         CancellationToken::new(),
@@ -603,7 +603,7 @@ async fn queued_cancellation_settles_as_killed_not_running() {
         (entry.status, entry.ended_at)
     };
     assert!(
-        matches!(status, pig_protocol::TaskStatus::Killed),
+        matches!(status, pig_protocol::JobStatus::Killed),
         "queued cancellation must settle Killed, not Running: {status:?}"
     );
     assert!(ended_at.is_some());
@@ -618,7 +618,7 @@ async fn swarm_beyond_slot_count_cancellation_settles_every_child() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let limit = crate::agent::MAX_CONCURRENT_AGENT_RUNS;
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let semaphore: &'static Arc<tokio::sync::Semaphore> =
         Box::leak(Box::new(Arc::new(tokio::sync::Semaphore::new(limit))));
@@ -627,7 +627,7 @@ async fn swarm_beyond_slot_count_cancellation_settles_every_child() {
     let mut handles = Vec::new();
     for index in 0..(limit + 2) {
         let mut drive = test_child_session(&format!("a{index}-1"));
-        let task_id = crate::task::register_agent_task(
+        let task_id = crate::job::register_agent_job(
             &state,
             format!("subagent explore: child {index}"),
             CancellationToken::new(),
@@ -682,7 +682,7 @@ async fn swarm_beyond_slot_count_cancellation_settles_every_child() {
             .expect("entry")
             .status;
         assert!(
-            !matches!(status, pig_protocol::TaskStatus::Running),
+            !matches!(status, pig_protocol::JobStatus::Running),
             "cancelled child {task_id} is still Running"
         );
     }
@@ -692,10 +692,10 @@ async fn swarm_beyond_slot_count_cancellation_settles_every_child() {
 
 #[tokio::test]
 async fn child_termination_drops_only_its_approvals() {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let mut drive = test_child_session("a3-3");
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: approvals".into(),
         CancellationToken::new(),
@@ -807,10 +807,10 @@ fn failure_receipts_keep_agent_id_and_resume_guidance() {
 
 #[test]
 fn max_turn_background_notification_is_failed_with_resume_guidance() {
-    let state = crate::task::SessionToolState::for_test();
+    let state = crate::job::SessionToolState::for_test();
     let pending = test_pending();
     let mut drive = test_child_session("a8-8");
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: max turns".into(),
         CancellationToken::new(),
@@ -830,8 +830,8 @@ fn max_turn_background_notification_is_failed_with_resume_guidance() {
         .iter()
         .find(|entry| entry.id == task_id)
         .expect("entry");
-    let notification = crate::task::notification::terminal_notification("test", entry);
-    assert_eq!(notification.status, pig_protocol::TaskStatus::Failed);
+    let notification = crate::job::notification::terminal_notification("test", entry);
+    assert_eq!(notification.status, pig_protocol::JobStatus::Failed);
     assert!(notification.turns == Some(20));
     assert!(
         notification.body.contains("Agent(resume=\"a8-8\""),
@@ -1100,7 +1100,7 @@ async fn catalog_preserves_root_and_child_run_identities_across_resume() {
     .expect("fresh child");
     let agent_id = prep.agent_id.clone();
     let first_run_id = prep.run_id.clone();
-    let task_id = crate::task::register_agent_run_queued(
+    let task_id = crate::job::register_agent_run_queued(
         &session.state,
         format!("Subagent explore: {}", prep.description),
         CancellationToken::new(),
@@ -1179,7 +1179,7 @@ async fn catalog_preserves_root_and_child_run_identities_across_resume() {
     assert_eq!(resume.agent_id, agent_id);
     assert_ne!(resume.run_id, first_run_id);
     let second_run_id = resume.run_id.clone();
-    let task_id = crate::task::register_agent_run_queued(
+    let task_id = crate::job::register_agent_run_queued(
         &session.state,
         "Subagent explore: catalog child resumed".into(),
         CancellationToken::new(),

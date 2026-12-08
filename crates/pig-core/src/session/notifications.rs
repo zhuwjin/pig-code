@@ -49,16 +49,16 @@ impl Session {
                 .expect("notification receipt lock")
                 .contains_key(&notification.id)
                 && ids.contains(&notification.id)
-                && !crate::task::task_wait_is_pending(&self.state, &notification.task_id)
+                && !crate::job::job_wait_is_pending(&self.state, &notification.task_id)
         });
         if notifications.is_empty() {
             self.refresh_notification_queue(mailbox, tx);
             return 0;
         }
         let count = notifications.len();
-        let model_text = crate::task::notification::render_notification_batch(&notifications);
+        let model_text = crate::job::notification::render_notification_batch(&notifications);
         let sent_at_ms = crate::model_io::now_ms();
-        self.record(&RolloutRecord::TaskNotificationBatch {
+        self.record(&RolloutRecord::JobNotificationBatch {
             notifications: notifications.clone(),
             model_text: model_text.clone(),
             sent_at_ms,
@@ -76,14 +76,14 @@ impl Session {
             .extend(notifications.iter().map(|notification| {
                 (
                     notification.id.clone(),
-                    crate::task::notification::DeliveryReceipt {
+                    crate::job::notification::DeliveryReceipt {
                         channel: DeliveryChannel::Automatic,
                         confirmed: false,
                     },
                 )
             }));
         self.emit(
-            |session_id| Event::TaskNotificationBatch {
+            |session_id| Event::JobNotificationBatch {
                 session_id,
                 notifications,
                 model_text,
@@ -121,7 +121,7 @@ impl Session {
         current.extend(receipts.into_iter().map(|(id, channel)| {
             (
                 id,
-                crate::task::notification::DeliveryReceipt {
+                crate::job::notification::DeliveryReceipt {
                     channel,
                     confirmed: true,
                 },
@@ -188,7 +188,7 @@ impl Session {
             .map(|notification| notification.id.clone())
             .collect();
         self.emit(
-            |session_id| Event::TaskNotificationQueueChanged {
+            |session_id| Event::JobNotificationQueueChanged {
                 session_id,
                 notifications,
             },

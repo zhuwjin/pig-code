@@ -10,7 +10,7 @@ import {
 } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { t } from "../i18n";
-import type { TeamTaskAttachment } from "../protocol";
+import type { TaskAttachment } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
@@ -23,13 +23,13 @@ import {
   pasteImageTaskAttachment,
   pickAndUploadTaskAttachments,
   TaskAttachmentGallery,
-} from "./team-task-dialog";
+} from "./task-dialog";
 
 export type MarkdownEditorMode = "write" | "preview" | "split";
 
 const ATTACHMENT_URI_PREFIX = "pig-att://";
 
-export function attachmentMarkdownRef(att: TeamTaskAttachment): string {
+export function attachmentMarkdownRef(att: TaskAttachment): string {
   const safeAlt = att.name.replace(/[\[\]]/g, "");
   return `![${safeAlt}](${ATTACHMENT_URI_PREFIX}${att.attachment_id})`;
 }
@@ -54,7 +54,7 @@ function taskMarkdownClasses(themeStore: UiContext["themeStore"]) {
 
 export function TaskMarkdownBody(props: UiContext & {
   markdown: () => string;
-  attachments: () => TeamTaskAttachment[];
+  attachments: () => TaskAttachment[];
   emptyText?: string;
   testIDPrefix?: string;
 }) {
@@ -66,7 +66,7 @@ export function TaskMarkdownBody(props: UiContext & {
     viewerState.set({ images: [{ src, label }], index: 0 });
   };
 
-  const unreferencedAttachments = (): TeamTaskAttachment[] => {
+  const unreferencedAttachments = (): TaskAttachment[] => {
     const md = props.markdown();
     return props.attachments().filter(
       (att) => !md.includes(`${ATTACHMENT_URI_PREFIX}${att.attachment_id}`),
@@ -238,8 +238,8 @@ export function TaskMarkdownEditor(props: UiContext & {
   testID: string;
   value: () => string;
   onChange: (next: string) => void;
-  attachments: () => TeamTaskAttachment[];
-  onAttachmentsChange: (updater: (prev: TeamTaskAttachment[]) => TeamTaskAttachment[]) => void;
+  attachments: () => TaskAttachment[];
+  onAttachmentsChange: (updater: (prev: TaskAttachment[]) => TaskAttachment[]) => void;
   onError?: (msg: string) => void;
   placeholder: string;
   minHeight?: number;
@@ -266,7 +266,7 @@ export function TaskMarkdownEditor(props: UiContext & {
     selection.set({ start: caret, end: caret });
   };
 
-  const appendUploadedAttachments = (added: TeamTaskAttachment[]) => {
+  const appendUploadedAttachments = (added: TaskAttachment[]) => {
     if (added.length === 0) return;
     props.onAttachmentsChange((prev) => [...prev, ...added]);
     const refs = added.map((att) => attachmentMarkdownRef(att)).join("\n");
@@ -307,7 +307,7 @@ export function TaskMarkdownEditor(props: UiContext & {
             onPress={() => mode.set("write")}
           >
             <Text class={`text-xs ${mode() === "write" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
-              {t("team.task.editor.write")}
+              {t("task.editor.write")}
             </Text>
           </Button>
           <Button
@@ -321,7 +321,7 @@ export function TaskMarkdownEditor(props: UiContext & {
             onPress={() => mode.set("preview")}
           >
             <Text class={`text-xs ${mode() === "preview" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
-              {t("team.task.editor.preview")}
+              {t("task.editor.preview")}
             </Text>
           </Button>
           <Button
@@ -335,7 +335,7 @@ export function TaskMarkdownEditor(props: UiContext & {
             onPress={() => mode.set("split")}
           >
             <Text class={`text-xs ${mode() === "split" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
-              {t("team.task.editor.split")}
+              {t("task.editor.split")}
             </Text>
           </Button>
         </View>
@@ -343,35 +343,35 @@ export function TaskMarkdownEditor(props: UiContext & {
         <If when={mode() !== "preview"}>
           <View class="flex-row items-center gap-0.5">
             <Button
-              accessibilityLabel={t("team.task.editor.heading")}
+              accessibilityLabel={t("task.editor.heading")}
               class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
               onPress={() => insertAtCursor("### ")}
             >
               <Text class="font-mono text-[11px] font-semibold text-muted-foreground">H</Text>
             </Button>
             <Button
-              accessibilityLabel={t("team.task.editor.bold")}
+              accessibilityLabel={t("task.editor.bold")}
               class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
               onPress={() => insertAtCursor("**", "**")}
             >
               <Text class="font-mono text-[11px] font-bold text-muted-foreground">B</Text>
             </Button>
             <Button
-              accessibilityLabel={t("team.task.editor.code")}
+              accessibilityLabel={t("task.editor.code")}
               class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
               onPress={() => insertAtCursor("`", "`")}
             >
               <Icon name="code" size={12} color={token("muted-foreground")} />
             </Button>
             <Button
-              accessibilityLabel={t("team.task.editor.list")}
+              accessibilityLabel={t("task.editor.list")}
               class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
               onPress={() => insertAtCursor("- ")}
             >
               <Icon name="list" size={12} color={token("muted-foreground")} />
             </Button>
             <Button
-              accessibilityLabel={t("team.task.editor.checklist")}
+              accessibilityLabel={t("task.editor.checklist")}
               class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
               onPress={() => insertAtCursor("- [ ] ")}
             >
@@ -414,7 +414,7 @@ export function TaskMarkdownEditor(props: UiContext & {
               {...props}
               markdown={props.value}
               attachments={props.attachments}
-              emptyText={t("team.task.editor.preview_empty")}
+              emptyText={t("task.editor.preview_empty")}
               testIDPrefix={`${props.testID}-preview-att`}
             />
           </Scroll>
@@ -432,7 +432,7 @@ export function TaskMarkdownEditor(props: UiContext & {
             }}
           >
             <Icon name="paperclip" size={11} color={token("muted-foreground")} />
-            <Text class="text-[11px] text-muted-foreground">{t("team.task.editor.attach_hint")}</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("task.editor.attach_hint")}</Text>
           </Button>
           <Button
             testID={`${props.testID}-paste-image`}
@@ -446,13 +446,13 @@ export function TaskMarkdownEditor(props: UiContext & {
             }}
           >
             <Icon name="image" size={11} color={token("muted-foreground")} />
-            <Text class="text-[11px] text-foreground">{t("team.task.attachment.paste_image")}</Text>
+            <Text class="text-[11px] text-foreground">{t("task.attachment.paste_image")}</Text>
           </Button>
           {props.extraFooterLeft as any}
         </View>
         <If when={props.attachments().length > 0}>
           <Text class="text-[10px] text-muted-foreground">
-            {t("team.task.editor.attachments_count", { count: props.attachments().length })}
+            {t("task.editor.attachments_count", { count: props.attachments().length })}
           </Text>
         </If>
       </View>

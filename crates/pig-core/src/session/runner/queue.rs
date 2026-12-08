@@ -285,7 +285,7 @@ pub(super) async fn stop_session_tasks(entry: &SessionEntry) -> Result<(), Strin
     let mut stops = FuturesUnordered::new();
     for id in running {
         stops.push(async move {
-            crate::task::stop_task_with_agents(
+            crate::job::stop_job_with_agents(
                 &entry.state.tasks,
                 &id,
                 &entry.state.task_notify,
@@ -308,7 +308,7 @@ pub(super) async fn stop_session_tasks(entry: &SessionEntry) -> Result<(), Strin
     }
 }
 
-pub(super) async fn stop_session_tasks_until_idle(
+pub(super) async fn stop_session_jobs_until_idle(
     entry: SessionEntry,
     event_tx: async_channel::Sender<Event>,
 ) {
@@ -320,7 +320,7 @@ pub(super) async fn stop_session_tasks_until_idle(
                     &event_tx,
                     Event::Error {
                         session_id: Some(entry.state.session_id.clone()),
-                        error: CoreError::TaskStore {
+                        error: CoreError::JobStore {
                             detail: format!(
                                 "Shell task cleanup is incomplete; deletion remains pending and will retry: {detail}"
                             ),
@@ -1052,7 +1052,7 @@ impl Manager {
 mod tests {
     use super::*;
 
-    fn entry_for(state: &crate::task::SessionToolState) -> SessionEntry {
+    fn entry_for(state: &crate::job::SessionToolState) -> SessionEntry {
         SessionEntry {
             session: None,
             plugin_dispatcher: crate::plugins::PluginToolset::new(
@@ -1088,9 +1088,9 @@ mod tests {
 
     #[tokio::test]
     async fn deleting_a_session_stops_queued_subagents() {
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let cancel = CancellationToken::new();
-        let task_id = crate::task::register_agent_task_queued(
+        let task_id = crate::job::register_agent_job_queued(
             &state,
             "queued child".into(),
             cancel.clone(),
@@ -1103,7 +1103,7 @@ mod tests {
             .iter()
             .find(|task| task.id == task_id)
             .expect("queued task");
-        assert_eq!(task.status, pig_protocol::TaskStatus::Killed);
+        assert_eq!(task.status, pig_protocol::JobStatus::Killed);
         assert!(cancel.is_cancelled());
     }
 
@@ -1115,7 +1115,7 @@ mod tests {
             crate::model_io::now_ms()
         ));
         std::fs::create_dir_all(&root).expect("test workspace");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let entry = entry_for(&state);
         let command = if cfg!(windows) {
             "Start-Sleep -Seconds 30"
@@ -1124,13 +1124,13 @@ mod tests {
         };
         let task_id = state.env.process.spawn_background(
             state.clone(),
-            crate::task::ProcessBackgroundRequest {
+            crate::job::ProcessBackgroundRequest {
                 workspace: root.clone(),
                 workdir: root.clone(),
                 command: command.to_string(),
-                shell: crate::task::default_model_shell(),
+                shell: crate::job::default_model_shell(),
                 sandbox_override: Default::default(),
-                sandbox_profile: crate::task::SandboxProfile::Unrestricted,
+                sandbox_profile: crate::job::SandboxProfile::Unrestricted,
                 additional_permissions: Default::default(),
             },
         );
@@ -1148,7 +1148,7 @@ mod tests {
             .expect("shell task");
         assert_eq!(
             task.status,
-            pig_protocol::TaskStatus::Killed,
+            pig_protocol::JobStatus::Killed,
             "unexpected shell outcome; reason: {:?}; output: {}",
             task.reason,
             task.output

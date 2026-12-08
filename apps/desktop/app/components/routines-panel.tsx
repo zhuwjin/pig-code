@@ -1,4 +1,4 @@
-import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Clipboard, Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
 import type { Routine, RoutineChannel, RoutineRun, RoutineRunStatus, RoutineSchedule } from "../protocol";
@@ -7,6 +7,7 @@ import { Icon } from "./icon";
 import { Segmented } from "./segmented";
 
 type ScheduleKind = RoutineSchedule["kind"];
+type TargetScopeKind = "project" | "bot" | "team";
 
 const REASONING_LEVELS: Array<{ value: string | null; labelKey: MessageKey }> = [
   { value: null, labelKey: "bot.inspector.default_option" },
@@ -15,7 +16,7 @@ const REASONING_LEVELS: Array<{ value: string | null; labelKey: MessageKey }> = 
   { value: "high", labelKey: "composer.reasoning.high" },
 ];
 
-function scheduleSummary(schedule: RoutineSchedule): string {
+export function scheduleSummary(schedule: RoutineSchedule): string {
   switch (schedule.kind) {
     case "cron":
       return `cron: ${schedule.expression}`;
@@ -32,7 +33,7 @@ function scheduleSummary(schedule: RoutineSchedule): string {
   }
 }
 
-function statusLabelKey(status: RoutineRunStatus): MessageKey {
+export function routineStatusLabelKey(status: RoutineRunStatus): MessageKey {
   switch (status) {
     case "running": return "routines.status.running";
     case "succeeded": return "routines.status.succeeded";
@@ -44,7 +45,7 @@ function statusLabelKey(status: RoutineRunStatus): MessageKey {
   }
 }
 
-function statusColor(status: RoutineRunStatus): string {
+export function routineStatusColor(status: RoutineRunStatus): string {
   switch (status) {
     case "succeeded": return token("success");
     case "quiet":
@@ -58,43 +59,118 @@ function statusColor(status: RoutineRunStatus): string {
   }
 }
 
-function formatDurationMs(run: RoutineRun): string {
+export function formatRoutineDurationMs(run: RoutineRun): string {
   if (!run.ended_at_ms || run.ended_at_ms < run.started_at_ms) return "…";
   const ms = run.ended_at_ms - run.started_at_ms;
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function RoutinesPanel(props: UiContext & {
-  botId?: string | null;
-  cwd?: string | null;
-  teamChannelId?: string | null;
-  teamThreadId?: string | null;
-  projectOnly?: boolean;
-}) {
-  const { store } = props;
-  const scope = () => ({
-    botId: props.teamChannelId ? null : (props.botId ?? null),
-    cwd: props.teamChannelId || props.botId ? null : (props.cwd ?? store.cwd()),
-    teamChannelId: props.teamChannelId ?? null,
-    projectOnly: Boolean(props.projectOnly),
-  });
-  const routines = () => store.routinesForScope(scope());
-  const teamChannel = () =>
-    props.teamChannelId
-      ? (store.teamChannels().find((c) => c.channel_id === props.teamChannelId) ?? null)
-      : null;
-  const channelMemberBots = () => {
-    const ch = teamChannel();
-    if (!ch) return [];
-    const allBots = store.bots();
-    return ch.member_bot_ids
-      .map((id) => allBots.find((b) => b.bot_id === id))
-      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+export function formatNextRunLabel(routine: Routine): string | null {
+  if (!routine.enabled) return t("routines.next_run.paused");
+  if (routine.schedule.kind === "webhook") return null;
+  const next = routine.next_run_at_ms;
+  if (!next) return null;
+  const deltaMs = next - Date.now();
+  if (deltaMs <= 60_000) return t("routines.next_run.soon");
+  const mins = Math.round(deltaMs / 60_000);
+  if (mins < 60) return t("routines.next_run.in_minutes", { count: mins });
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return t("routines.next_run.in_hours", { count: hours });
+  const days = Math.round(hours / 24);
+  return t("routines.next_run.in_days", { count: days });
+}
+
+export function buildWebhookCurlCommand(origin: string, routine: Routine): string {
+  const tokenVal = routine.schedule.kind === "webhook" ? routine.schedule.secret_token : "";
+  const url = `${origin}/webhooks/routines/${routine.routine_id}`;
+  return `curl -X POST "${url}" -H "Authorization: Bearer ${tokenVal}" -H "Content-Type: application/json" -d '{"event":"manual_trigger"}'`;
+}
+
+export function buildWebhookPowerShellCommand(origin: string, routine: Routine): string {
+  const tokenVal = routine.schedule.kind === "webhook" ? routine.schedule.secret_token : "";
+  const url = `${origin}/webhooks/routines/${routine.routine_id}`;
+  return `Invoke-RestMethod -Method Post -Uri "${url}" -Headers @{ Authorization = "Bearer ${tokenVal}" } -ContentType "application/json" -Body '{"event":"manual_trigger"}'`;
+}
+
+export function WebhookCopyMenu(props: UiContext & { routine: Routine }) {
+  const open = signal(false);
+  const copied = signal(false);
+  let clearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const copyCommand = (kind: "curl" | "ps") => {
+    const origin = props.store.daemonHttpOrigin() ?? "http://127.0.0.1:0";
+    const cmd = kind === "curl"
+      ? buildWebhookCurlCommand(origin, props.routine)
+      : buildWebhookPowerShellCommand(origin, props.routine);
+    Clipboard.writeText(cmd);
+    open.set(false);
+    copied.set(true);
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => copied.set(false), 1800);
   };
 
-  const editing = signal(false);
-  const editingId = signal<string | null>(null);
+  return (
+    <Menu
+      open={open()}
+      onOpenChange={({ open: next }) => open.set(next)}
+      placement="bottom"
+      align="start"
+      popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+      trigger={
+        <View
+          role="button"
+          testID={`routine-copy-webhook-${props.routine.routine_id}`}
+          class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-accent"
+        >
+          <Icon
+            name={copied() ? "check" : "copy"}
+            size={11}
+            color={copied() ? token("success") : token("foreground")}
+          />
+          <Text class="text-[11px] text-foreground">
+            {t(copied() ? "routines.webhook.copied" : "routines.webhook.copy")}
+          </Text>
+        </View>
+      }
+    >
+      <MenuItem
+        testID={`routine-copy-curl-${props.routine.routine_id}`}
+        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+        onSelect={() => copyCommand("curl")}
+      >
+        <Icon name="terminal" size={12} color={token("muted-foreground")} />
+        <Text class="text-xs text-foreground">{t("routines.webhook.copy_curl")}</Text>
+      </MenuItem>
+      <MenuItem
+        testID={`routine-copy-ps-${props.routine.routine_id}`}
+        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+        onSelect={() => copyCommand("ps")}
+      >
+        <Icon name="terminal" size={12} color={token("muted-foreground")} />
+        <Text class="text-xs text-foreground">{t("routines.webhook.copy_ps")}</Text>
+      </MenuItem>
+    </Menu>
+  );
+}
+
+export function RoutineEditorDialog(props: UiContext & {
+  open: boolean;
+  editingRoutine: Routine | null;
+  fixedScope?: {
+    botId?: string | null;
+    cwd?: string | null;
+    teamChannelId?: string | null;
+    teamThreadId?: string | null;
+    projectOnly?: boolean;
+  };
+  onClose: () => void;
+}) {
+  const { store } = props;
+  const allowScopeSelection = () => !props.fixedScope;
+
+  const targetScopeKind = signal<TargetScopeKind>("project");
+  const targetWorkspaceCwd = signal("");
   const name = signal("");
   const prompt = signal("");
   const scheduleKind = signal<ScheduleKind>("cron");
@@ -113,13 +189,84 @@ export function RoutinesPanel(props: UiContext & {
   const quiet = signal(true);
   const formError = signal("");
   const saving = signal(false);
-  const expandedRuns = signal<Record<string, boolean>>({});
-  const runError = signal("");
+  let hydratedSessionKey = "";
 
   effect(() => {
-    const current = scope();
-    void store.loadRoutines(current);
+    if (!props.open) {
+      hydratedSessionKey = "";
+      return;
+    }
+    const routine = props.editingRoutine;
+    const fixed = props.fixedScope;
+    const sessionKey = routine
+      ? `edit:${routine.routine_id}:${routine.updated_at_ms}`
+      : `create:${fixed?.teamChannelId ?? ""}:${fixed?.botId ?? ""}:${fixed?.cwd ?? ""}`;
+    if (sessionKey === hydratedSessionKey) return;
+    hydratedSessionKey = sessionKey;
+    formError.set("");
+    if (routine) {
+      name.set(routine.name);
+      prompt.set(routine.prompt);
+      scheduleKind.set(routine.schedule.kind);
+      switch (routine.schedule.kind) {
+        case "cron":
+          scheduleValue.set(routine.schedule.expression);
+          break;
+        case "interval":
+          scheduleValue.set(String(Math.max(1, Math.round(routine.schedule.every_secs / 60))));
+          break;
+        case "once":
+          scheduleValue.set(String(Math.max(1, Math.round((routine.schedule.run_at_ms - Date.now()) / 60_000))));
+          break;
+        case "webhook":
+          scheduleValue.set(routine.schedule.secret_token);
+          break;
+      }
+      channel.set(routine.channel);
+      precheckCommand.set(routine.precheck_command ?? "");
+      providerId.set(routine.provider_id ?? null);
+      modelId.set(routine.model_id ?? null);
+      reasoningLevel.set(routine.reasoning_level ?? null);
+      selectedTeamChannelId.set(routine.team_channel_id ?? fixed?.teamChannelId ?? null);
+      selectedBotId.set(routine.bot_id ?? null);
+      targetWorkspaceCwd.set(routine.cwd ?? fixed?.cwd ?? store.cwd() ?? "");
+      if (routine.team_channel_id) targetScopeKind.set("team");
+      else if (routine.bot_id) targetScopeKind.set("bot");
+      else targetScopeKind.set("project");
+      quiet.set(routine.quiet_when_no_update);
+    } else {
+      name.set("");
+      prompt.set("");
+      scheduleKind.set("cron");
+      scheduleValue.set("0 9 * * *");
+      channel.set("alongside");
+      precheckCommand.set("");
+      providerId.set(null);
+      modelId.set(null);
+      reasoningLevel.set(null);
+      selectedTeamChannelId.set(fixed?.teamChannelId ?? null);
+      selectedBotId.set(fixed?.teamChannelId ? null : (fixed?.botId ?? null));
+      targetWorkspaceCwd.set(fixed?.cwd ?? store.cwd() ?? "");
+      if (fixed?.teamChannelId) targetScopeKind.set("team");
+      else if (fixed?.botId) targetScopeKind.set("bot");
+      else targetScopeKind.set("project");
+      quiet.set(true);
+    }
   });
+
+  const activeTeamChannel = () => {
+    const cid = props.fixedScope?.teamChannelId ?? selectedTeamChannelId();
+    return cid ? (store.teamChannels().find((c) => c.channel_id === cid) ?? null) : null;
+  };
+
+  const channelMemberBots = () => {
+    const ch = activeTeamChannel();
+    if (!ch) return [];
+    const allBots = store.bots();
+    return ch.member_bot_ids
+      .map((id) => allBots.find((b) => b.bot_id === id))
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+  };
 
   const modelOptions = () => {
     const providers = store.config()?.providers ?? [];
@@ -158,58 +305,13 @@ export function RoutinesPanel(props: UiContext & {
 
   const selectedRunnerBotLabel = () => {
     const bid = selectedBotId();
-    if (!bid) return t("routines.field.team_bot_default");
+    if (!bid) {
+      return targetScopeKind() === "team" || Boolean(props.fixedScope?.teamChannelId)
+        ? t("routines.field.team_bot_default")
+        : t("routines.field.select_bot");
+    }
     const found = store.bots().find((b) => b.bot_id === bid);
     return found ? found.name : bid;
-  };
-
-  const startCreate = () => {
-    editing.set(true);
-    editingId.set(null);
-    name.set("");
-    prompt.set("");
-    scheduleKind.set("cron");
-    scheduleValue.set("0 9 * * *");
-    channel.set("alongside");
-    precheckCommand.set("");
-    providerId.set(null);
-    modelId.set(null);
-    reasoningLevel.set(null);
-    selectedTeamChannelId.set(props.teamChannelId ?? null);
-    selectedBotId.set(props.teamChannelId ? null : (props.botId ?? null));
-    quiet.set(true);
-    formError.set("");
-  };
-
-  const startEdit = (routine: Routine) => {
-    editing.set(true);
-    editingId.set(routine.routine_id);
-    name.set(routine.name);
-    prompt.set(routine.prompt);
-    scheduleKind.set(routine.schedule.kind);
-    switch (routine.schedule.kind) {
-      case "cron":
-        scheduleValue.set(routine.schedule.expression);
-        break;
-      case "interval":
-        scheduleValue.set(String(Math.max(1, Math.round(routine.schedule.every_secs / 60))));
-        break;
-      case "once":
-        scheduleValue.set(String(Math.max(1, Math.round((routine.schedule.run_at_ms - Date.now()) / 60_000))));
-        break;
-      case "webhook":
-        scheduleValue.set(routine.schedule.secret_token);
-        break;
-    }
-    channel.set(routine.channel);
-    precheckCommand.set(routine.precheck_command ?? "");
-    providerId.set(routine.provider_id ?? null);
-    modelId.set(routine.model_id ?? null);
-    reasoningLevel.set(routine.reasoning_level ?? null);
-    selectedTeamChannelId.set(routine.team_channel_id ?? props.teamChannelId ?? null);
-    selectedBotId.set(routine.bot_id ?? null);
-    quiet.set(routine.quiet_when_no_update);
-    formError.set("");
   };
 
   const selectScheduleKind = (next: ScheduleKind) => {
@@ -242,6 +344,15 @@ export function RoutinesPanel(props: UiContext & {
     }
   };
 
+  const scheduleInputHint = () => {
+    switch (scheduleKind()) {
+      case "cron": return t("routines.schedule.hint_cron");
+      case "interval": return t("routines.schedule.hint_interval");
+      case "once": return t("routines.schedule.hint_once");
+      case "webhook": return t("routines.schedule.hint_webhook");
+    }
+  };
+
   const saveRoutine = async () => {
     const trimmedName = name().trim();
     const trimmedPrompt = prompt().trim();
@@ -258,20 +369,47 @@ export function RoutinesPanel(props: UiContext & {
       formError.set(t("routines.error.schedule_invalid"));
       return;
     }
-    const currentScope = scope();
-    const existing = editingId() ? routines().find((r) => r.routine_id === editingId()) : null;
+    const existing = props.editingRoutine;
+    const fixed = props.fixedScope;
     const now = Date.now();
-    const resolvedTeamChannelId = props.teamChannelId ?? selectedTeamChannelId() ?? null;
-    const resolvedTeamThreadId = resolvedTeamChannelId
-      ? (props.teamChannelId ? (existing?.team_thread_id ?? props.teamThreadId ?? null) : (existing?.team_channel_id === resolvedTeamChannelId ? (existing?.team_thread_id ?? null) : null))
-      : null;
-    const resolvedBotId = props.teamChannelId ? selectedBotId() : currentScope.botId;
-    const resolvedCwd = props.teamChannelId
-      ? (existing?.cwd ?? props.cwd ?? null)
-      : currentScope.botId
-        ? (existing?.cwd ?? null)
-        : currentScope.cwd;
     const trimmedPrecheck = precheckCommand().trim();
+
+    let resolvedTeamChannelId: string | null = null;
+    let resolvedTeamThreadId: string | null = null;
+    let resolvedBotId: string | null = null;
+    let resolvedCwd: string | null = null;
+
+    if (fixed) {
+      resolvedTeamChannelId = fixed.teamChannelId ?? selectedTeamChannelId() ?? null;
+      resolvedTeamThreadId = resolvedTeamChannelId
+        ? (fixed.teamChannelId
+            ? (existing?.team_thread_id ?? fixed.teamThreadId ?? null)
+            : (existing?.team_channel_id === resolvedTeamChannelId ? (existing?.team_thread_id ?? null) : null))
+        : null;
+      resolvedBotId = fixed.teamChannelId ? selectedBotId() : (fixed.botId ?? null);
+      resolvedCwd = fixed.teamChannelId
+        ? (existing?.cwd ?? fixed.cwd ?? null)
+        : fixed.botId
+          ? (existing?.cwd ?? null)
+          : (fixed.cwd ?? store.cwd());
+    } else {
+      const kind = targetScopeKind();
+      if (kind === "team") {
+        resolvedTeamChannelId = selectedTeamChannelId() ?? store.teamChannels()[0]?.channel_id ?? null;
+        resolvedBotId = selectedBotId();
+        resolvedCwd = activeTeamChannel()?.workspaces?.[0]?.cwd ?? existing?.cwd ?? null;
+      } else if (kind === "bot") {
+        resolvedBotId = selectedBotId() ?? store.bots()[0]?.bot_id ?? null;
+        resolvedTeamChannelId = selectedTeamChannelId();
+        resolvedCwd = existing?.cwd ?? null;
+      } else {
+        resolvedCwd = targetWorkspaceCwd().trim() || store.cwd() || null;
+        resolvedTeamChannelId = selectedTeamChannelId();
+      }
+      if (resolvedTeamChannelId && existing?.team_channel_id === resolvedTeamChannelId) {
+        resolvedTeamThreadId = existing.team_thread_id ?? null;
+      }
+    }
 
     saving.set(true);
     formError.set("");
@@ -302,14 +440,539 @@ export function RoutinesPanel(props: UiContext & {
           created_at_ms: existing?.created_at_ms ?? now,
           updated_at_ms: now,
         },
-        currentScope,
+        fixed,
       );
-      editing.set(false);
+      props.onClose();
     } catch (error) {
       formError.set(error instanceof Error ? error.message : String(error));
     } finally {
       saving.set(false);
     }
+  };
+
+  return (
+    <If when={props.open}>
+      <Dialog
+        open
+        animation="fade"
+        backdropClass="bg-popover/85"
+        onOpenChange={({ open }) => {
+          if (!open) props.onClose();
+        }}
+        testID="routine-editor"
+        class="mx-auto mt-[48px] w-[540px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+      >
+        <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+          <View class="flex-row items-center gap-2">
+            <Icon name="clock" size={16} color={token("primary")} />
+            <Text class="text-base font-semibold text-foreground">
+              {t(props.editingRoutine ? "routines.edit_title" : "routines.create_title")}
+            </Text>
+          </View>
+          <Button
+            testID="routine-dialog-close"
+            accessibilityLabel={t("common.cancel")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+            onPress={props.onClose}
+          >
+            <Icon name="x" size={14} color={token("muted-foreground")} />
+          </Button>
+        </View>
+
+        <Scroll style={{ maxHeight: 520 }} contentClass="gap-3.5 px-5 py-4">
+          <If when={formError().length > 0}>
+            <Text testID="routine-form-error" class="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {formError()}
+            </Text>
+          </If>
+
+          <If when={allowScopeSelection()}>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.target_scope")}</Text>
+              <Segmented
+                testID="routine-target-scope"
+                class="w-full"
+                tabClass="flex-1"
+                value={targetScopeKind()}
+                onChange={(next) => {
+                  targetScopeKind.set(next);
+                  if (next === "bot" && !selectedBotId() && store.bots().length > 0) {
+                    selectedBotId.set(store.bots()[0]!.bot_id);
+                  } else if (next === "team" && !selectedTeamChannelId() && store.teamChannels().length > 0) {
+                    selectedTeamChannelId.set(store.teamChannels()[0]!.channel_id);
+                    selectedBotId.set(null);
+                  } else if (next === "project") {
+                    selectedBotId.set(null);
+                  }
+                }}
+                options={[
+                  { value: "project", label: t("routines.field.scope_project_option") },
+                  { value: "bot", label: t("routines.field.scope_bot_option") },
+                  { value: "team", label: t("routines.field.scope_team_option") },
+                ]}
+              />
+              <If when={targetScopeKind() === "project"}>
+                <Input
+                  testID="routine-workspace-input"
+                  value={targetWorkspaceCwd()}
+                  placeholder={t("routines.field.workspace_placeholder")}
+                  onChange={({ value }) => targetWorkspaceCwd.set(value)}
+                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+                />
+              </If>
+              <If when={targetScopeKind() === "bot" && store.bots().length > 0}>
+                <Menu
+                  open={runnerBotMenuOpen()}
+                  onOpenChange={({ open }) => runnerBotMenuOpen.set(open)}
+                  placement="bottom"
+                  align="start"
+                  popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                  trigger={
+                    <View
+                      role="button"
+                      testID="routine-scope-bot-select"
+                      class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                    >
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {selectedRunnerBotLabel()}
+                      </Text>
+                      <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                    </View>
+                  }
+                >
+                  <Each of={store.bots()} key={(b) => b.bot_id}>
+                    {(b) => (
+                      <MenuItem
+                        testID={`routine-scope-bot-${b().bot_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                        onSelect={() => {
+                          selectedBotId.set(b().bot_id);
+                          runnerBotMenuOpen.set(false);
+                        }}
+                      >
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                          {b().name}
+                        </Text>
+                        <If when={selectedBotId() === b().bot_id}>
+                          <Icon name="check" size={13} color={token("foreground")} />
+                        </If>
+                      </MenuItem>
+                    )}
+                  </Each>
+                </Menu>
+              </If>
+              <If when={targetScopeKind() === "team" && store.teamChannels().length > 0}>
+                <Menu
+                  open={teamDeliveryMenuOpen()}
+                  onOpenChange={({ open }) => teamDeliveryMenuOpen.set(open)}
+                  placement="bottom"
+                  align="start"
+                  popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                  trigger={
+                    <View
+                      role="button"
+                      testID="routine-scope-channel-select"
+                      class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                    >
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {selectedTeamChannelLabel()}
+                      </Text>
+                      <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                    </View>
+                  }
+                >
+                  <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
+                    {(ch) => (
+                      <MenuItem
+                        testID={`routine-scope-channel-${ch().channel_id}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                        onSelect={() => {
+                          selectedTeamChannelId.set(ch().channel_id);
+                          teamDeliveryMenuOpen.set(false);
+                        }}
+                      >
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                          #{ch().name}
+                        </Text>
+                        <If when={selectedTeamChannelId() === ch().channel_id}>
+                          <Icon name="check" size={13} color={token("foreground")} />
+                        </If>
+                      </MenuItem>
+                    )}
+                  </Each>
+                </Menu>
+              </If>
+            </View>
+          </If>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.name")}</Text>
+            <Input
+              testID="routine-name-input"
+              value={name()}
+              placeholder={t("routines.field.name_placeholder")}
+              onChange={({ value }) => name.set(value)}
+              class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.prompt")}</Text>
+            <Input
+              testID="routine-prompt-input"
+              multiline
+              value={prompt()}
+              placeholder={t("routines.field.prompt_placeholder")}
+              onChange={({ value }) => prompt.set(value)}
+              class="min-h-24 rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.schedule")}</Text>
+            <Segmented
+              testID="routine-schedule-kind"
+              class="w-full"
+              tabClass="flex-1"
+              value={scheduleKind()}
+              onChange={selectScheduleKind}
+              options={[
+                { value: "cron", label: t("routines.schedule.cron") },
+                { value: "interval", label: t("routines.schedule.interval") },
+                { value: "once", label: t("routines.schedule.once") },
+                { value: "webhook", label: t("routines.schedule.webhook") },
+              ]}
+            />
+            <Input
+              testID="routine-schedule-input"
+              value={scheduleValue()}
+              placeholder={scheduleInputHint()}
+              onChange={({ value }) => scheduleValue.set(value)}
+              class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+            />
+            <Text class="text-[11px] text-muted-foreground">{scheduleInputHint()}</Text>
+          </View>
+
+          <View class="gap-1.5">
+            <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.precheck")}</Text>
+            <Input
+              testID="routine-precheck-input"
+              value={precheckCommand()}
+              placeholder={t("routines.field.precheck_placeholder")}
+              onChange={({ value }) => precheckCommand.set(value)}
+              class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
+            />
+            <Text class="text-[11px] text-muted-foreground">{t("routines.field.precheck_hint")}</Text>
+          </View>
+
+          <If when={!props.fixedScope?.teamChannelId && !(allowScopeSelection() && targetScopeKind() === "team")}>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.channel")}</Text>
+              <Segmented
+                testID="routine-channel"
+                class="w-full"
+                tabClass="flex-1"
+                value={channel()}
+                onChange={(next) => channel.set(next)}
+                options={[
+                  { value: "alongside", label: t("routines.channel.alongside") },
+                  { value: "in_chat", label: t("routines.channel.in_chat") },
+                ]}
+              />
+            </View>
+          </If>
+
+          <If when={(Boolean(props.fixedScope?.teamChannelId) || (allowScopeSelection() && targetScopeKind() === "team")) && channelMemberBots().length > 0}>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.team_bot")}</Text>
+              <Menu
+                open={runnerBotMenuOpen()}
+                onOpenChange={({ open }) => runnerBotMenuOpen.set(open)}
+                placement="bottom"
+                align="start"
+                popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="routine-runner-bot"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {selectedRunnerBotLabel()}
+                    </Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <MenuItem
+                  testID="routine-runner-bot-default"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                  onSelect={() => {
+                    selectedBotId.set(null);
+                    runnerBotMenuOpen.set(false);
+                  }}
+                >
+                  <Text class="flex-1 text-sm text-foreground">{t("routines.field.team_bot_default")}</Text>
+                  <If when={!selectedBotId()}>
+                    <Icon name="check" size={13} color={token("foreground")} />
+                  </If>
+                </MenuItem>
+                <Each of={channelMemberBots()} key={(b) => b.bot_id}>
+                  {(b) => (
+                    <MenuItem
+                      testID={`routine-runner-bot-${b().bot_id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                      onSelect={() => {
+                        selectedBotId.set(b().bot_id);
+                        runnerBotMenuOpen.set(false);
+                      }}
+                    >
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {b().name}
+                      </Text>
+                      <If when={selectedBotId() === b().bot_id}>
+                        <Icon name="check" size={13} color={token("foreground")} />
+                      </If>
+                    </MenuItem>
+                  )}
+                </Each>
+              </Menu>
+            </View>
+          </If>
+
+          <If when={!props.fixedScope?.teamChannelId && !(allowScopeSelection() && targetScopeKind() === "team") && store.teamChannels().length > 0}>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.team_delivery")}</Text>
+              <Menu
+                open={teamDeliveryMenuOpen()}
+                onOpenChange={({ open }) => teamDeliveryMenuOpen.set(open)}
+                placement="bottom"
+                align="start"
+                popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="routine-team-delivery"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {selectedTeamChannelLabel()}
+                    </Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <MenuItem
+                  testID="routine-team-delivery-none"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                  onSelect={() => {
+                    selectedTeamChannelId.set(null);
+                    teamDeliveryMenuOpen.set(false);
+                  }}
+                >
+                  <Text class="flex-1 text-sm text-foreground">{t("routines.field.team_delivery_none")}</Text>
+                  <If when={!selectedTeamChannelId()}>
+                    <Icon name="check" size={13} color={token("foreground")} />
+                  </If>
+                </MenuItem>
+                <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
+                  {(ch) => (
+                    <MenuItem
+                      testID={`routine-team-delivery-${ch().channel_id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                      onSelect={() => {
+                        selectedTeamChannelId.set(ch().channel_id);
+                        teamDeliveryMenuOpen.set(false);
+                      }}
+                    >
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        #{ch().name}
+                      </Text>
+                      <If when={selectedTeamChannelId() === ch().channel_id}>
+                        <Icon name="check" size={13} color={token("foreground")} />
+                      </If>
+                    </MenuItem>
+                  )}
+                </Each>
+              </Menu>
+            </View>
+          </If>
+
+          <View class="flex-row gap-3">
+            <View class="min-w-0 flex-1 gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.model")}</Text>
+              <Menu
+                open={modelMenuOpen()}
+                onOpenChange={({ open }) => modelMenuOpen.set(open)}
+                placement="bottom"
+                align="start"
+                popupClass="w-72 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="routine-model-select"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {selectedModelLabel()}
+                    </Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <Scroll class="max-h-56">
+                  <MenuItem
+                    testID="routine-model-default"
+                    class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                    onSelect={() => {
+                      providerId.set(null);
+                      modelId.set(null);
+                      modelMenuOpen.set(false);
+                    }}
+                  >
+                    <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.default_option")}</Text>
+                    <If when={!providerId() && !modelId()}>
+                      <Icon name="check" size={13} color={token("foreground")} />
+                    </If>
+                  </MenuItem>
+                  <Each of={modelOptions()} key={(item) => `${item.providerId}:${item.modelId}`}>
+                    {(item) => (
+                      <MenuItem
+                        testID={`routine-model-${item().providerId}-${item().modelId}`}
+                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                        onSelect={() => {
+                          providerId.set(item().providerId);
+                          modelId.set(item().modelId);
+                          modelMenuOpen.set(false);
+                        }}
+                      >
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                          {item().label}
+                        </Text>
+                        <If when={providerId() === item().providerId && modelId() === item().modelId}>
+                          <Icon name="check" size={13} color={token("foreground")} />
+                        </If>
+                      </MenuItem>
+                    )}
+                  </Each>
+                </Scroll>
+              </Menu>
+            </View>
+            <View class="w-36 shrink-0 gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.reasoning")}</Text>
+              <Menu
+                open={reasoningMenuOpen()}
+                onOpenChange={({ open }) => reasoningMenuOpen.set(open)}
+                placement="bottom"
+                align="end"
+                popupClass="w-40 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                trigger={
+                  <View
+                    role="button"
+                    testID="routine-reasoning-select"
+                    class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {selectedReasoningLabel()}
+                    </Text>
+                    <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
+                  </View>
+                }
+              >
+                <Each of={REASONING_LEVELS} key={(item) => item.value ?? "default"}>
+                  {(item) => (
+                    <MenuItem
+                      testID={`routine-reasoning-${item().value ?? "default"}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                      onSelect={() => {
+                        reasoningLevel.set(item().value);
+                        reasoningMenuOpen.set(false);
+                      }}
+                    >
+                      <Text class="flex-1 text-sm text-foreground">{t(item().labelKey)}</Text>
+                      <If when={reasoningLevel() === item().value}>
+                        <Icon name="check" size={13} color={token("foreground")} />
+                      </If>
+                    </MenuItem>
+                  )}
+                </Each>
+              </Menu>
+            </View>
+          </View>
+
+          <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
+            <View class="min-w-0 flex-1">
+              <Text class="text-xs font-medium text-foreground">{t("routines.field.quiet")}</Text>
+              <Text class="text-[11px] text-muted-foreground">{t("routines.field.quiet_desc")}</Text>
+            </View>
+            <Switch
+              testID="routine-quiet-switch"
+              checked={quiet()}
+              accessibilityLabel={t("routines.field.quiet")}
+              onChange={({ checked }) => quiet.set(checked)}
+              trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+              thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+            />
+          </View>
+        </Scroll>
+
+        <View class="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+          <Button
+            testID="routine-cancel"
+            class="rounded-(--radius) border border-border px-3.5 py-1.5 hover:bg-accent"
+            onPress={props.onClose}
+          >
+            <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+          </Button>
+          <Button
+            testID="routine-save"
+            disabled={saving()}
+            class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
+            onPress={() => void saveRoutine()}
+          >
+            <Text class="text-xs font-medium text-primary-foreground">{t("routines.save")}</Text>
+          </Button>
+        </View>
+      </Dialog>
+    </If>
+  );
+}
+
+export function RoutinesPanel(props: UiContext & {
+  botId?: string | null;
+  cwd?: string | null;
+  teamChannelId?: string | null;
+  teamThreadId?: string | null;
+  projectOnly?: boolean;
+}) {
+  const { store } = props;
+  const scope = () => ({
+    botId: props.teamChannelId ? null : (props.botId ?? null),
+    cwd: props.teamChannelId || props.botId ? null : (props.cwd ?? store.cwd()),
+    teamChannelId: props.teamChannelId ?? null,
+    teamThreadId: props.teamThreadId ?? null,
+    projectOnly: Boolean(props.projectOnly),
+  });
+  const routines = () => store.routinesForScope(scope());
+
+  const editorOpen = signal(false);
+  const editingRoutine = signal<Routine | null>(null);
+  const expandedRuns = signal<Record<string, boolean>>({});
+  const runError = signal("");
+
+  effect(() => {
+    const current = scope();
+    void store.loadRoutines(current);
+  });
+
+  const startCreate = () => {
+    editingRoutine.set(null);
+    editorOpen.set(true);
+  };
+
+  const startEdit = (routine: Routine) => {
+    editingRoutine.set(routine);
+    editorOpen.set(true);
   };
 
   const toggleHistory = (routineId: string) => {
@@ -329,15 +992,6 @@ export function RoutinesPanel(props: UiContext & {
       await store.runRoutineNow(routineId, scope());
     } catch (error) {
       runError.set(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  const scheduleInputHint = () => {
-    switch (scheduleKind()) {
-      case "cron": return t("routines.schedule.hint_cron");
-      case "interval": return t("routines.schedule.hint_interval");
-      case "once": return t("routines.schedule.hint_once");
-      case "webhook": return t("routines.schedule.hint_webhook");
     }
   };
 
@@ -365,6 +1019,14 @@ export function RoutinesPanel(props: UiContext & {
           </Text>
         </View>
         <View class="flex-row items-center gap-1">
+          <Button
+            testID="routines-open-center"
+            accessibilityLabel={t("routines.workspace.open_center")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+            onPress={() => void store.openRoutinesWorkspace()}
+          >
+            <Icon name="arrow-up-right" size={12} color={token("muted-foreground")} />
+          </Button>
           <Button
             testID="routines-refresh"
             accessibilityLabel={t("routines.refresh")}
@@ -406,6 +1068,7 @@ export function RoutinesPanel(props: UiContext & {
             const showRuns = () => expandedRuns()[routine().routine_id] ?? false;
             const deliveredChannel = () => teamChannelName(routine().team_channel_id);
             const hasPrecheck = () => Boolean(routine().precheck_command?.trim());
+            const nextRun = () => formatNextRunLabel(routine());
             const modelChip = () => {
               const mid = routine().model_id;
               const rl = routine().reasoning_level;
@@ -435,14 +1098,15 @@ export function RoutinesPanel(props: UiContext & {
                         <Text
                           testID={`routine-status-${routine().routine_id}`}
                           class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{ color: statusColor(routine().last_status!) }}
+                          style={{ color: routineStatusColor(routine().last_status!) }}
                         >
-                          {t(statusLabelKey(routine().last_status!))}
+                          {t(routineStatusLabelKey(routine().last_status!))}
                         </Text>
                       </If>
                     </View>
                     <Text class="font-mono text-[11px] text-muted-foreground">
                       {scheduleSummary(routine().schedule)} · {t(routine().channel === "alongside" ? "routines.channel.alongside" : "routines.channel.in_chat")}
+                      {nextRun() ? ` · ${nextRun()}` : ""}
                     </Text>
                     <If when={hasPrecheck() || Boolean(modelChip()) || (!props.teamChannelId && Boolean(deliveredChannel()))}>
                       <View class="flex-row flex-wrap items-center gap-1 pt-0.5">
@@ -495,6 +1159,9 @@ export function RoutinesPanel(props: UiContext & {
                       {t(isRunning() ? "routines.running" : "routines.run_now")}
                     </Text>
                   </Button>
+                  <If when={routine().schedule.kind === "webhook"}>
+                    <WebhookCopyMenu {...props} routine={routine()} />
+                  </If>
                   <Button
                     testID={`routine-history-${routine().routine_id}`}
                     class="rounded-(--radius) border border-border px-2 py-1 hover:bg-accent"
@@ -530,9 +1197,9 @@ export function RoutinesPanel(props: UiContext & {
                             <View class="flex-row items-center gap-1.5">
                               <Text
                                 class="text-[11px] font-medium"
-                                style={{ color: statusColor(run().status) }}
+                                style={{ color: routineStatusColor(run().status) }}
                               >
-                                {t(statusLabelKey(run().status))} · {run().trigger}
+                                {t(routineStatusLabelKey(run().status))} · {run().trigger}
                               </Text>
                               <If when={Boolean(run().delivered_message_id)}>
                                 <Text class="rounded bg-primary/10 px-1 py-0.5 text-[9px] text-primary">
@@ -541,7 +1208,7 @@ export function RoutinesPanel(props: UiContext & {
                               </If>
                             </View>
                             <Text class="text-[10px] text-muted-foreground">
-                              {formatDurationMs(run())}
+                              {formatRoutineDurationMs(run())}
                             </Text>
                           </View>
                           <If when={run().summary.length > 0}>
@@ -565,371 +1232,13 @@ export function RoutinesPanel(props: UiContext & {
         </Each>
       </Scroll>
 
-      <If when={editing()}>
-        <Dialog
-          open
-          animation="fade"
-          backdropClass="bg-popover/85"
-          onOpenChange={({ open }) => {
-            if (!open) editing.set(false);
-          }}
-          testID="routine-editor"
-          class="mx-auto mt-[48px] w-[540px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
-        >
-          <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
-            <View class="flex-row items-center gap-2">
-              <Icon name="clock" size={16} color={token("primary")} />
-              <Text class="text-base font-semibold text-foreground">
-                {t(editingId() ? "routines.edit_title" : "routines.create_title")}
-              </Text>
-            </View>
-            <Button
-              testID="routine-dialog-close"
-              accessibilityLabel={t("common.cancel")}
-              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
-              onPress={() => editing.set(false)}
-            >
-              <Icon name="x" size={14} color={token("muted-foreground")} />
-            </Button>
-          </View>
-
-          <Scroll style={{ maxHeight: 520 }} contentClass="gap-3.5 px-5 py-4">
-              <If when={formError().length > 0}>
-                <Text testID="routine-form-error" class="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  {formError()}
-                </Text>
-              </If>
-
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.name")}</Text>
-                <Input
-                  testID="routine-name-input"
-                  value={name()}
-                  placeholder={t("routines.field.name_placeholder")}
-                  onChange={({ value }) => name.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
-                />
-              </View>
-
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.prompt")}</Text>
-                <Input
-                  testID="routine-prompt-input"
-                  multiline
-                  value={prompt()}
-                  placeholder={t("routines.field.prompt_placeholder")}
-                  onChange={({ value }) => prompt.set(value)}
-                  class="min-h-24 rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
-                />
-              </View>
-
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.schedule")}</Text>
-                <Segmented
-                  testID="routine-schedule-kind"
-                  class="w-full"
-                  tabClass="flex-1"
-                  value={scheduleKind()}
-                  onChange={selectScheduleKind}
-                  options={[
-                    { value: "cron", label: t("routines.schedule.cron") },
-                    { value: "interval", label: t("routines.schedule.interval") },
-                    { value: "once", label: t("routines.schedule.once") },
-                    { value: "webhook", label: t("routines.schedule.webhook") },
-                  ]}
-                />
-                <Input
-                  testID="routine-schedule-input"
-                  value={scheduleValue()}
-                  placeholder={scheduleInputHint()}
-                  onChange={({ value }) => scheduleValue.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
-                />
-                <Text class="text-[11px] text-muted-foreground">{scheduleInputHint()}</Text>
-              </View>
-
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.precheck")}</Text>
-                <Input
-                  testID="routine-precheck-input"
-                  value={precheckCommand()}
-                  placeholder={t("routines.field.precheck_placeholder")}
-                  onChange={({ value }) => precheckCommand.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground"
-                />
-                <Text class="text-[11px] text-muted-foreground">{t("routines.field.precheck_hint")}</Text>
-              </View>
-
-              <If when={!props.teamChannelId}>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.channel")}</Text>
-                  <Segmented
-                    testID="routine-channel"
-                    class="w-full"
-                    tabClass="flex-1"
-                    value={channel()}
-                    onChange={(next) => channel.set(next)}
-                    options={[
-                      { value: "alongside", label: t("routines.channel.alongside") },
-                      { value: "in_chat", label: t("routines.channel.in_chat") },
-                    ]}
-                  />
-                </View>
-              </If>
-
-              <If when={Boolean(props.teamChannelId) && channelMemberBots().length > 0}>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.team_bot")}</Text>
-                  <Menu
-                    open={runnerBotMenuOpen()}
-                    onOpenChange={({ open }) => runnerBotMenuOpen.set(open)}
-                    placement="bottom"
-                    align="start"
-                    popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                    trigger={
-                      <View
-                        role="button"
-                        testID="routine-runner-bot"
-                        class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
-                      >
-                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                          {selectedRunnerBotLabel()}
-                        </Text>
-                        <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
-                      </View>
-                    }
-                  >
-                    <MenuItem
-                      testID="routine-runner-bot-default"
-                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                      onSelect={() => {
-                        selectedBotId.set(null);
-                        runnerBotMenuOpen.set(false);
-                      }}
-                    >
-                      <Text class="flex-1 text-sm text-foreground">{t("routines.field.team_bot_default")}</Text>
-                      <If when={!selectedBotId()}>
-                        <Icon name="check" size={13} color={token("foreground")} />
-                      </If>
-                    </MenuItem>
-                    <Each of={channelMemberBots()} key={(b) => b.bot_id}>
-                      {(b) => (
-                        <MenuItem
-                          testID={`routine-runner-bot-${b().bot_id}`}
-                          class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                          onSelect={() => {
-                            selectedBotId.set(b().bot_id);
-                            runnerBotMenuOpen.set(false);
-                          }}
-                        >
-                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                            {b().name}
-                          </Text>
-                          <If when={selectedBotId() === b().bot_id}>
-                            <Icon name="check" size={13} color={token("foreground")} />
-                          </If>
-                        </MenuItem>
-                      )}
-                    </Each>
-                  </Menu>
-                </View>
-              </If>
-
-              <If when={!props.teamChannelId && store.teamChannels().length > 0}>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.team_delivery")}</Text>
-                  <Menu
-                    open={teamDeliveryMenuOpen()}
-                    onOpenChange={({ open }) => teamDeliveryMenuOpen.set(open)}
-                    placement="bottom"
-                    align="start"
-                    popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                    trigger={
-                      <View
-                        role="button"
-                        testID="routine-team-delivery"
-                        class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
-                      >
-                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                          {selectedTeamChannelLabel()}
-                        </Text>
-                        <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
-                      </View>
-                    }
-                  >
-                    <MenuItem
-                      testID="routine-team-delivery-none"
-                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                      onSelect={() => {
-                        selectedTeamChannelId.set(null);
-                        teamDeliveryMenuOpen.set(false);
-                      }}
-                    >
-                      <Text class="flex-1 text-sm text-foreground">{t("routines.field.team_delivery_none")}</Text>
-                      <If when={!selectedTeamChannelId()}>
-                        <Icon name="check" size={13} color={token("foreground")} />
-                      </If>
-                    </MenuItem>
-                    <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
-                      {(ch) => (
-                        <MenuItem
-                          testID={`routine-team-delivery-${ch().channel_id}`}
-                          class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                          onSelect={() => {
-                            selectedTeamChannelId.set(ch().channel_id);
-                            teamDeliveryMenuOpen.set(false);
-                          }}
-                        >
-                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                            #{ch().name}
-                          </Text>
-                          <If when={selectedTeamChannelId() === ch().channel_id}>
-                            <Icon name="check" size={13} color={token("foreground")} />
-                          </If>
-                        </MenuItem>
-                      )}
-                    </Each>
-                  </Menu>
-                </View>
-              </If>
-
-              <View class="flex-row gap-3">
-                <View class="min-w-0 flex-1 gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.model")}</Text>
-                  <Menu
-                    open={modelMenuOpen()}
-                    onOpenChange={({ open }) => modelMenuOpen.set(open)}
-                    placement="bottom"
-                    align="start"
-                    popupClass="w-72 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                    trigger={
-                      <View
-                        role="button"
-                        testID="routine-model-select"
-                        class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
-                      >
-                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                          {selectedModelLabel()}
-                        </Text>
-                        <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
-                      </View>
-                    }
-                  >
-                    <Scroll class="max-h-56">
-                      <MenuItem
-                        testID="routine-model-default"
-                        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                        onSelect={() => {
-                          providerId.set(null);
-                          modelId.set(null);
-                          modelMenuOpen.set(false);
-                        }}
-                      >
-                        <Text class="flex-1 text-sm text-foreground">{t("bot.inspector.default_option")}</Text>
-                        <If when={!providerId() && !modelId()}>
-                          <Icon name="check" size={13} color={token("foreground")} />
-                        </If>
-                      </MenuItem>
-                      <Each of={modelOptions()} key={(item) => `${item.providerId}:${item.modelId}`}>
-                        {(item) => (
-                          <MenuItem
-                            testID={`routine-model-${item().providerId}-${item().modelId}`}
-                            class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                            onSelect={() => {
-                              providerId.set(item().providerId);
-                              modelId.set(item().modelId);
-                              modelMenuOpen.set(false);
-                            }}
-                          >
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                              {item().label}
-                            </Text>
-                            <If when={providerId() === item().providerId && modelId() === item().modelId}>
-                              <Icon name="check" size={13} color={token("foreground")} />
-                            </If>
-                          </MenuItem>
-                        )}
-                      </Each>
-                    </Scroll>
-                  </Menu>
-                </View>
-                <View class="w-36 shrink-0 gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("routines.field.reasoning")}</Text>
-                  <Menu
-                    open={reasoningMenuOpen()}
-                    onOpenChange={({ open }) => reasoningMenuOpen.set(open)}
-                    placement="bottom"
-                    align="end"
-                    popupClass="w-40 rounded-xl border border-border bg-popover p-1 shadow-xl"
-                    trigger={
-                      <View
-                        role="button"
-                        testID="routine-reasoning-select"
-                        class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent/50"
-                      >
-                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
-                          {selectedReasoningLabel()}
-                        </Text>
-                        <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
-                      </View>
-                    }
-                  >
-                    <Each of={REASONING_LEVELS} key={(item) => item.value ?? "default"}>
-                      {(item) => (
-                        <MenuItem
-                          testID={`routine-reasoning-${item().value ?? "default"}`}
-                          class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
-                          onSelect={() => {
-                            reasoningLevel.set(item().value);
-                            reasoningMenuOpen.set(false);
-                          }}
-                        >
-                          <Text class="flex-1 text-sm text-foreground">{t(item().labelKey)}</Text>
-                          <If when={reasoningLevel() === item().value}>
-                            <Icon name="check" size={13} color={token("foreground")} />
-                          </If>
-                        </MenuItem>
-                      )}
-                    </Each>
-                  </Menu>
-                </View>
-              </View>
-
-              <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
-                <View class="min-w-0 flex-1">
-                  <Text class="text-xs font-medium text-foreground">{t("routines.field.quiet")}</Text>
-                  <Text class="text-[11px] text-muted-foreground">{t("routines.field.quiet_desc")}</Text>
-                </View>
-                <Switch
-                  testID="routine-quiet-switch"
-                  checked={quiet()}
-                  accessibilityLabel={t("routines.field.quiet")}
-                  onChange={({ checked }) => quiet.set(checked)}
-                  trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
-                />
-              </View>
-            </Scroll>
-
-            <View class="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3.5">
-              <Button
-                testID="routine-cancel"
-                class="rounded-(--radius) border border-border px-3.5 py-1.5 hover:bg-accent"
-                onPress={() => editing.set(false)}
-              >
-                <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
-              </Button>
-              <Button
-                testID="routine-save"
-                disabled={saving()}
-                class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
-                onPress={() => void saveRoutine()}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">{t("routines.save")}</Text>
-              </Button>
-            </View>
-        </Dialog>
-      </If>
+      <RoutineEditorDialog
+        {...props}
+        open={editorOpen()}
+        editingRoutine={editingRoutine()}
+        fixedScope={scope()}
+        onClose={() => editorOpen.set(false)}
+      />
     </View>
   );
 }

@@ -67,9 +67,9 @@ import {
   TeamMessageSearchHit,
   TeamSendOutcome,
   TeamStreamUpdate,
-  TeamTask,
-  TeamTaskAttachment,
-  TeamTaskComment,
+  Task,
+  TaskAttachment,
+  TaskComment,
   TeamThread,
   ProviderConfig,
   ProviderCredentialStatus,
@@ -80,7 +80,7 @@ import {
   SessionMeta,
   WorkspaceMeta,
   SubagentView,
-  TaskSummary,
+  JobSummary,
   TodoItem,
   ToolItem,
   TurnState,
@@ -124,7 +124,7 @@ type PendingSubmission = {
   files: string[];
   images: PendingImage[];
   delivery: MessageDelivery;
-  taskForBinding?: TeamTask;
+  taskForBinding?: Task;
 };
 
 export class AgentStore {
@@ -158,8 +158,11 @@ export class AgentStore {
   readonly botPromptHistory = signal<Record<string, string[]>>({});
   readonly botSetupBanner = signal<{ botId: string; sessionId: string | null; previousPrompt: string; botName: string } | null>(null);
   readonly routines = signal<Record<string, Routine[]>>({});
+  readonly allRoutines = signal<Routine[]>([]);
   readonly routineRuns = signal<Record<string, RoutineRun[]>>({});
+  readonly recentRoutineRuns = signal<RoutineRun[]>([]);
   readonly routineRunning = signal<Record<string, boolean>>({});
+  readonly routinesWorkspaceOpen = signal(false);
   readonly unreadSessions = signal<Record<string, number>>({});
   readonly unreadRoutines = signal<Record<string, UnreadRoutineAlert>>({});
   readonly appForeground = signal(true);
@@ -171,12 +174,12 @@ export class AgentStore {
   readonly tasksWorkspaceChannelFilter = signal<string>("all");
   readonly tasksWorkspaceCwdFilter = signal<string>("all");
   readonly activeTaskDetailId = signal<string | null>(null);
-  readonly teamTaskComments = signal<Record<string, TeamTaskComment[]>>({});
+  readonly taskComments = signal<Record<string, TaskComment[]>>({});
   private readonly attachmentDataUrlCache = signal<Record<string, string>>({});
   private readonly pendingAttachmentLoads = new Set<string>();
   readonly teamThreads = signal<Record<string, TeamThread[]>>({});
   readonly teamMessages = signal<Record<string, TeamMessage[]>>({});
-  readonly teamTasks = signal<Record<string, TeamTask[]>>({});
+  readonly tasks = signal<Record<string, Task[]>>({});
   readonly teamSending = signal<Record<string, boolean>>({});
   readonly teamStreams = signal<Record<string, TeamStreamUpdate>>({});
   readonly teamUnread = signal<Record<string, number>>({});
@@ -219,7 +222,7 @@ export class AgentStore {
   readonly copiedItems = signal<Record<string, boolean>>({});
   readonly fileSearchResults = signal<{ query: string; results: string[] }>({ query: "", results: [] });
   readonly todos = signal<Record<string, TodoItem[]>>({});
-  readonly tasks = signal<Record<string, TaskSummary[]>>({});
+  readonly jobs = signal<Record<string, JobSummary[]>>({});
   readonly sessionChanges = signal<Record<string, Record<string, EditDiff>>>({});
   readonly retrying = signal<Record<string, RetryStatus | null>>({});
   readonly hookRunning = signal<Record<string, { event: string; label: string } | null>>({});
@@ -372,12 +375,16 @@ export class AgentStore {
     this.agent.onRoutineRunFinished((routine, run) => {
       this.handleRoutineRunFinished(routine as Routine, run as RoutineRun);
     });
+    this.agent.onRoutinesUpdated(() => {
+      void this.refreshAllRoutineCaches();
+    });
     this.agent.onTeamUpdated((channelId) => {
       void this.loadTeamChannels();
-      void this.loadAllTeamTasks();
+      void this.loadAllTasks();
+      void this.loadAllRoutines();
       const detailId = this.activeTaskDetailId();
       if (detailId) {
-        void this.loadTeamTaskComments(detailId);
+        void this.loadTaskComments(detailId);
         void this.loadTaskWorktreeStatus(detailId);
       }
       if (channelId) {
@@ -477,6 +484,7 @@ export class AgentStore {
     } else {
       this.activeTeamChannelId.set(null);
       this.tasksWorkspaceOpen.set(false);
+      this.routinesWorkspaceOpen.set(false);
       this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
@@ -546,6 +554,7 @@ export class AgentStore {
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -590,6 +599,7 @@ export class AgentStore {
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -729,6 +739,72 @@ export class AgentStore {
     return deleted;
   }
 
+  daemonHttpOrigin(): string | null {
+    return this.agent.daemonHttpOrigin;
+  }
+
+  enabledRoutineCount(): number {
+    return this.allRoutines().filter((r) => r.enabled).length;
+  }
+
+  totalUnreadRoutineCount(): number {
+    return Object.values(this.unreadRoutines()).reduce((sum, item) => sum + item.count, 0);
+  }
+
+  async loadAllRoutines(): Promise<Routine[]> {
+    try {
+      const list = await this.agent.listRoutines({}) as Routine[];
+      this.allRoutines.set(list);
+      return list;
+    } catch {
+      return this.allRoutines();
+    }
+  }
+
+  async loadRecentRoutineRuns(limit = 50): Promise<RoutineRun[]> {
+    try {
+      const list = await this.agent.listRecentRoutineRuns(limit) as RoutineRun[];
+      this.recentRoutineRuns.set(list);
+      return list;
+    } catch {
+      return this.recentRoutineRuns();
+    }
+  }
+
+  private async refreshAllRoutineCaches(): Promise<void> {
+    const all = await this.loadAllRoutines();
+    this.routines.update((prev) => {
+      const next: Record<string, Routine[]> = {};
+      for (const key of Object.keys(prev)) {
+        if (key.startsWith("team:")) {
+          const cid = key.slice("team:".length);
+          next[key] = all.filter((r) => r.team_channel_id === cid);
+        } else if (key.startsWith("bot:")) {
+          const bid = key.slice("bot:".length);
+          next[key] = all.filter((r) => r.bot_id === bid);
+        } else if (key.startsWith("project:")) {
+          const cwd = key.slice("project:".length);
+          next[key] = all.filter((r) => !r.bot_id && !r.team_channel_id && r.cwd === cwd);
+        } else {
+          next[key] = all;
+        }
+      }
+      return next;
+    });
+    if (this.routinesWorkspaceOpen()) {
+      void this.loadRecentRoutineRuns();
+    }
+  }
+
+  async openRoutinesWorkspace(): Promise<void> {
+    this.autoOpen = false;
+    this.activeTeamChannelId.set(null);
+    this.activeTeamThreadId.set(null);
+    this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(true);
+    await Promise.all([this.loadAllRoutines(), this.loadRecentRoutineRuns()]);
+  }
+
   private routineScopeKey(params: {
     botId?: string | null;
     cwd?: string | null;
@@ -768,32 +844,37 @@ export class AgentStore {
 
   async upsertRoutine(
     routine: Routine,
-    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
+    scope?: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<Routine> {
     const saved = await this.agent.upsertRoutine(routine as unknown as Record<string, unknown>) as Routine;
-    await this.loadRoutines(scope);
-    if (saved.team_channel_id && scope.teamChannelId !== saved.team_channel_id) {
-      void this.loadRoutines({ teamChannelId: saved.team_channel_id });
+    if (scope) {
+      await this.loadRoutines(scope);
+      if (saved.team_channel_id && scope.teamChannelId !== saved.team_channel_id) {
+        void this.loadRoutines({ teamChannelId: saved.team_channel_id });
+      }
     }
+    await this.loadAllRoutines();
     return saved;
   }
 
   async toggleRoutine(
     routineId: string,
     enabled: boolean,
-    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
+    scope?: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<Routine> {
     const saved = await this.agent.toggleRoutine(routineId, enabled) as Routine;
-    await this.loadRoutines(scope);
+    if (scope) await this.loadRoutines(scope);
+    await this.loadAllRoutines();
     return saved;
   }
 
   async deleteRoutine(
     routineId: string,
-    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
+    scope?: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<boolean> {
     const deleted = await this.agent.deleteRoutine(routineId);
-    await this.loadRoutines(scope);
+    if (scope) await this.loadRoutines(scope);
+    await this.loadAllRoutines();
     return deleted;
   }
 
@@ -805,12 +886,18 @@ export class AgentStore {
 
   async runRoutineNow(
     routineId: string,
-    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
+    scope?: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<RoutineRun> {
     this.routineRunning.update((all) => ({ ...all, [routineId]: true }));
     try {
       const run = await this.agent.runRoutineNow(routineId) as RoutineRun;
-      await Promise.all([this.loadRoutines(scope), this.loadRoutineRuns(routineId)]);
+      const tasks: Array<Promise<unknown>> = [
+        this.loadRoutineRuns(routineId),
+        this.loadAllRoutines(),
+        this.loadRecentRoutineRuns(),
+      ];
+      if (scope) tasks.push(this.loadRoutines(scope));
+      await Promise.all(tasks);
       return run;
     } finally {
       this.routineRunning.update((all) => ({ ...all, [routineId]: false }));
@@ -1086,6 +1173,18 @@ export class AgentStore {
         const deduped = [run, ...existing.filter((item) => item.run_id !== run.run_id)].slice(0, 30);
         return { ...all, [routine.routine_id]: deduped };
       });
+      this.allRoutines.update((list) => {
+        const idx = list.findIndex((item) => item.routine_id === routine.routine_id);
+        if (idx >= 0) {
+          const updated = [...list];
+          updated[idx] = routine;
+          return updated;
+        }
+        return [routine, ...list];
+      });
+      this.recentRoutineRuns.update((list) =>
+        [run, ...list.filter((item) => item.run_id !== run.run_id)].slice(0, 50),
+      );
 
       if (run.status === "quiet" || run.status === "skipped_precheck" || run.quiet) return;
 
@@ -1261,32 +1360,33 @@ export class AgentStore {
         }),
       );
       this.teamThreads.set(Object.fromEntries(threadEntries));
-      void this.loadAllTeamTasks();
+      void this.loadAllTasks();
+      void this.loadAllRoutines();
       return list;
     } catch {
       return this.teamChannels();
     }
   }
 
-  allTeamTasks(): TeamTask[] {
-    const map = this.teamTasks();
-    const list: TeamTask[] = [];
+  allTasks(): Task[] {
+    const map = this.tasks();
+    const list: Task[] = [];
     for (const tasks of Object.values(map)) {
       list.push(...tasks);
     }
     return list.sort((a, b) => b.updated_at_ms - a.updated_at_ms || (b.number ?? 0) - (a.number ?? 0));
   }
 
-  openTeamTaskCount(): number {
-    return this.allTeamTasks().filter(
+  openTaskCount(): number {
+    return this.allTasks().filter(
       (task) => task.status !== "done" && task.status !== "cancelled",
     ).length;
   }
 
-  async loadAllTeamTasks(): Promise<TeamTask[]> {
+  async loadAllTasks(): Promise<Task[]> {
     try {
-      const list = await this.agent.listAllTeamTasks() as TeamTask[];
-      const grouped: Record<string, TeamTask[]> = {};
+      const list = await this.agent.listAllTasks() as Task[];
+      const grouped: Record<string, Task[]> = {};
       for (const ch of this.teamChannels()) {
         grouped[ch.channel_id] = [];
       }
@@ -1294,10 +1394,10 @@ export class AgentStore {
         if (!grouped[task.channel_id]) grouped[task.channel_id] = [];
         grouped[task.channel_id]!.push(task);
       }
-      this.teamTasks.set(grouped);
+      this.tasks.set(grouped);
       return list;
     } catch {
-      return this.allTeamTasks();
+      return this.allTasks();
     }
   }
 
@@ -1312,22 +1412,23 @@ export class AgentStore {
     this.tasksWorkspaceChannelFilter.set(channelFilter);
     this.tasksWorkspaceCwdFilter.set(cwdFilter);
     this.activeTaskDetailId.set(taskId);
+    this.routinesWorkspaceOpen.set(false);
     this.tasksWorkspaceOpen.set(true);
     this.teamError.set("");
-    await this.loadAllTeamTasks();
+    await this.loadAllTasks();
     if (taskId) {
-      void this.loadTeamTaskComments(taskId);
+      void this.loadTaskComments(taskId);
     }
   }
 
-  isTaskRunning(task: TeamTask): boolean {
+  isTaskRunning(task: Task): boolean {
     if (task.active_session_id && this.running()[task.active_session_id]) return true;
     if (task.channel_id && this.isTeamChannelRunning(task.channel_id)) return true;
     return false;
   }
 
-  async dispatchTeamTask(
-    task: TeamTask,
+  async dispatchTask(
+    task: Task,
     options?: {
       forceHandoff?: boolean;
       threadId?: string | null;
@@ -1376,7 +1477,7 @@ export class AgentStore {
       }
     }
 
-    const recentComments = (await this.loadTeamTaskComments(workingTask.task_id)).slice(-5);
+    const recentComments = (await this.loadTaskComments(workingTask.task_id)).slice(-5);
     const ref = workingTask.number && workingTask.number > 0 ? `#${workingTask.number}` : `[task:${workingTask.task_id}]`;
     const parts: string[] = [];
 
@@ -1384,24 +1485,24 @@ export class AgentStore {
       const header = targetChannel
         ? (() => {
             const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
-            return `${targetBotId ? `@${targetBotId} ` : ""}${t("team.task.review.send_back_prompt", { ref, title: workingTask.title })}`;
+            return `${targetBotId ? `@${targetBotId} ` : ""}${t("task.review.send_back_prompt", { ref, title: workingTask.title })}`;
           })()
-        : t("team.task.review.send_back_prompt", { ref, title: workingTask.title });
+        : t("task.review.send_back_prompt", { ref, title: workingTask.title });
       parts.push(header);
       parts.push(options.feedbackNote.trim());
     } else if (targetChannel) {
       const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
       const prefix = targetBotId ? `@${targetBotId} ` : "";
-      parts.push(`${prefix}${t("team.task.dispatch_prompt", { ref, title: workingTask.title })}`);
+      parts.push(`${prefix}${t("task.dispatch_prompt", { ref, title: workingTask.title })}`);
     } else {
-      parts.push(t("team.task.dispatch_prompt", { ref, title: workingTask.title }));
+      parts.push(t("task.dispatch_prompt", { ref, title: workingTask.title }));
     }
 
     if (!options?.feedbackNote?.trim() && workingTask.description.trim()) {
       parts.push(workingTask.description.trim());
     }
     if (!options?.feedbackNote?.trim() && workingTask.result_summary?.trim()) {
-      parts.push(`${t("team.task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
+      parts.push(`${t("task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
     }
     if (preparedWorktree) {
       const baseInfo = preparedWorktree.derived_base
@@ -1425,7 +1526,7 @@ export class AgentStore {
     }
     if (!targetChannel) {
       parts.push(
-        `When you finish or hit a blocker, call TeamTaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment to leave notes on the task board.`,
+        `When you finish or hit a blocker, call TaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment to leave notes on the task board.`,
       );
     }
     const channelPrompt = parts.join("\n\n");
@@ -1438,11 +1539,11 @@ export class AgentStore {
             : (workingTask.description.trim() || workingTask.title);
           const ctxParts: string[] = [
             isFeedback
-              ? t("team.task.review.send_back_prompt", { ref, title: workingTask.title })
-              : t("team.task.dispatch_prompt", { ref, title: workingTask.title }),
+              ? t("task.review.send_back_prompt", { ref, title: workingTask.title })
+              : t("task.dispatch_prompt", { ref, title: workingTask.title }),
           ];
           if (!isFeedback && workingTask.result_summary?.trim()) {
-            ctxParts.push(`${t("team.task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
+            ctxParts.push(`${t("task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
           }
           if (preparedWorktree) {
             const baseInfo = preparedWorktree.derived_base
@@ -1465,7 +1566,7 @@ export class AgentStore {
             ctxParts.push(`Attachments:\n${attLines.join("\n")}`);
           }
           ctxParts.push(
-            `When you finish or hit a blocker, call TeamTaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment to leave notes on the task board.`,
+            `When you finish or hit a blocker, call TaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment to leave notes on the task board.`,
           );
           return formatTaskMessageEnvelope({
             kind: isFeedback ? "comment" : "dispatch",
@@ -1478,26 +1579,26 @@ export class AgentStore {
         })();
     const prompt = targetChannel ? channelPrompt : sessionPrompt;
 
-    const nextTask: TeamTask = {
+    const nextTask: Task = {
       ...workingTask,
       status: workingTask.status === "done" || workingTask.status === "cancelled" ? workingTask.status : "in_progress",
       updated_at_ms: Date.now(),
     };
-    const saved = await this.upsertTeamTask(nextTask);
+    const saved = await this.upsertTask(nextTask);
 
     if (targetChannel) {
       const targetBotId = saved.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || "";
       const handoffNote = preparedWorktree
-        ? t("team.task.handoff.to_channel_worktree", {
+        ? t("task.handoff.to_channel_worktree", {
             channel: targetChannel.name,
-            target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
+            target: targetBotId ? `@${targetBotId}` : t("task.unassigned"),
             branch: preparedWorktree.status.worktree.branch,
           })
-        : t("team.task.handoff.to_channel", {
+        : t("task.handoff.to_channel", {
             channel: targetChannel.name,
-            target: targetBotId ? `@${targetBotId}` : t("team.task.unassigned"),
+            target: targetBotId ? `@${targetBotId}` : t("task.unassigned"),
           });
-      void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
+      void this.addTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
       await this.sendTeamMessage(targetChannel.channel_id, prompt, {
         threadId: options?.threadId ?? saved.thread_id ?? null,
       });
@@ -1511,6 +1612,7 @@ export class AgentStore {
     if (existingSession) {
       this.activeTeamChannelId.set(null);
       this.tasksWorkspaceOpen.set(false);
+      this.routinesWorkspaceOpen.set(false);
       this.openSession(existingSession.id);
       this.command({
         SendMessage: {
@@ -1531,23 +1633,24 @@ export class AgentStore {
       || saved.workspace_cwd?.trim()
       || (assigneeBot ? "" : (this.localCwd() || this.cwd() || ""));
     const handoffNote = preparedWorktree
-      ? t("team.task.handoff.worktree", {
-          target: assigneeBot ? assigneeBot.name : t("team.task.assignee_project_default"),
+      ? t("task.handoff.worktree", {
+          target: assigneeBot ? assigneeBot.name : t("task.assignee_project_default"),
           branch: preparedWorktree.status.worktree.branch,
         })
       : assigneeBot
-        ? t("team.task.handoff.to_bot", {
+        ? t("task.handoff.to_bot", {
             bot: assigneeBot.name,
-            workspace: targetCwd || t("team.task.workspace_default"),
+            workspace: targetCwd || t("task.workspace_default"),
           })
-        : t("team.task.handoff.to_project", {
-            workspace: targetCwd || t("team.task.workspace_default"),
+        : t("task.handoff.to_project", {
+            workspace: targetCwd || t("task.workspace_default"),
           });
-    void this.addTeamTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
+    void this.addTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
 
     this.autoOpen = false;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.globalError.set("");
     const configuration = this.configuration();
 
@@ -1597,14 +1700,14 @@ export class AgentStore {
     this.taskWorktreeError.set("");
     this.taskWorktreeNotice.set("");
     if (taskId) {
-      void this.loadTeamTaskComments(taskId);
+      void this.loadTaskComments(taskId);
       void this.loadTaskWorktreeStatus(taskId);
     }
   }
 
   async loadTaskWorktreeStatus(taskId: string): Promise<WorktreeStatus | null> {
     try {
-      const status = (await this.agent.getTeamTaskWorktreeStatus(taskId)) as WorktreeStatus | null;
+      const status = (await this.agent.getTaskWorktreeStatus(taskId)) as WorktreeStatus | null;
       this.taskWorktrees.update((all) => ({ ...all, [taskId]: status ?? null }));
       return status ?? null;
     } catch {
@@ -1612,18 +1715,18 @@ export class AgentStore {
     }
   }
 
-  async prepareTaskWorktree(task: TeamTask, repoPath?: string): Promise<TaskWorktreePrepareResult> {
+  async prepareTaskWorktree(task: Task, repoPath?: string): Promise<TaskWorktreePrepareResult> {
     this.taskWorktreeBusy.set(task.task_id);
     this.taskWorktreeError.set("");
     try {
-      const res = (await this.agent.prepareTeamTaskWorktree({
+      const res = (await this.agent.prepareTaskWorktree({
         task_id: task.task_id,
         ...(repoPath ? { repo_path: repoPath } : {}),
         ...(task.base_branch ? { base_ref: task.base_branch } : {}),
         ...(task.assignee_bot_id ? { bot_id: task.assignee_bot_id } : {}),
       })) as TaskWorktreePrepareResult;
       this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: res.status }));
-      await this.loadAllTeamTasks();
+      await this.loadAllTasks();
       void this.refreshWorktrees();
       return res;
     } finally {
@@ -1632,21 +1735,21 @@ export class AgentStore {
   }
 
   async sendBackTeamTask(
-    task: TeamTask,
+    task: Task,
     feedback: string,
   ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string; error?: string }> {
     const trimmed = feedback.trim();
     if (!trimmed) return { dispatched: false };
-    await this.addTeamTaskComment(task.task_id, trimmed, [], false, "human");
-    return this.dispatchTeamTask(task, {
+    await this.addTaskComment(task.task_id, trimmed, [], false, "human");
+    return this.dispatchTask(task, {
       forceHandoff: false,
       resumeExistingSession: true,
       feedbackNote: trimmed,
     });
   }
 
-  async acceptTeamTaskReview(
-    task: TeamTask,
+  async acceptTaskReview(
+    task: Task,
     action: TaskReviewAcceptAction,
     commitMessage?: string,
   ): Promise<TaskReviewAcceptResult | null> {
@@ -1654,25 +1757,25 @@ export class AgentStore {
     this.taskWorktreeError.set("");
     this.taskWorktreeNotice.set("");
     try {
-      const res = (await this.agent.acceptTeamTaskReview({
+      const res = (await this.agent.acceptTaskReview({
         task_id: task.task_id,
         action,
         ...(commitMessage?.trim() ? { commit_message: commitMessage.trim() } : {}),
       })) as TaskReviewAcceptResult;
       if (res.merge_result) {
         this.taskWorktreeNotice.set(
-          t("team.task.review.merged_notice", {
+          t("task.review.merged_notice", {
             branch: res.merge_result.merged_branch,
             target: res.merge_result.target_branch,
           }),
         );
       } else if (res.kept_dirty_worktree) {
-        this.taskWorktreeNotice.set(t("team.task.review.kept_dirty_notice"));
+        this.taskWorktreeNotice.set(t("task.review.kept_dirty_notice"));
       } else if (res.branch_retained) {
-        this.taskWorktreeNotice.set(t("team.task.review.kept_branch_notice"));
+        this.taskWorktreeNotice.set(t("task.review.kept_branch_notice"));
       }
-      await this.loadAllTeamTasks();
-      await this.loadTeamTaskComments(task.task_id);
+      await this.loadAllTasks();
+      await this.loadTaskComments(task.task_id);
       await this.loadTaskWorktreeStatus(task.task_id);
       void this.refreshWorktrees();
       return res;
@@ -1684,7 +1787,7 @@ export class AgentStore {
     }
   }
 
-  async mergeTaskWorktree(task: TeamTask, commitMessage?: string): Promise<WorktreeMergeResult | null> {
+  async mergeTaskWorktree(task: Task, commitMessage?: string): Promise<WorktreeMergeResult | null> {
     if (!task.worktree_id) return null;
     this.taskWorktreeBusy.set(task.task_id);
     this.taskWorktreeError.set("");
@@ -1699,7 +1802,7 @@ export class AgentStore {
         true,
       )) as WorktreeMergeResult;
       if (res.removed_worktree) {
-        await this.upsertTeamTask({
+        await this.upsertTask({
           ...task,
           worktree_id: null,
           updated_at_ms: Date.now(),
@@ -1709,12 +1812,12 @@ export class AgentStore {
         await this.loadTaskWorktreeStatus(task.task_id);
       }
       this.taskWorktreeNotice.set(
-        t("team.task.review.merged_notice", {
+        t("task.review.merged_notice", {
           branch: res.merged_branch,
           target: res.target_branch,
         }),
       );
-      void this.addTeamTaskComment(
+      void this.addTaskComment(
         task.task_id,
         `Accepted & merged branch \`${res.merged_branch}\` into \`${res.target_branch}\` (worktree cleaned up).`,
         [],
@@ -1731,23 +1834,23 @@ export class AgentStore {
     }
   }
 
-  async discardTaskWorktree(task: TeamTask, deleteBranch = true): Promise<boolean> {
+  async discardTaskWorktree(task: Task, deleteBranch = true): Promise<boolean> {
     if (!task.worktree_id) return false;
     this.taskWorktreeBusy.set(task.task_id);
     this.taskWorktreeError.set("");
     this.taskWorktreeNotice.set("");
     try {
       await this.agent.worktreeDiscard(task.worktree_id, deleteBranch);
-      await this.upsertTeamTask({
+      await this.upsertTask({
         ...task,
         worktree_id: null,
         updated_at_ms: Date.now(),
       });
       this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
-      this.taskWorktreeNotice.set(t("team.task.worktree.discarded_notice"));
-      void this.addTeamTaskComment(
+      this.taskWorktreeNotice.set(t("task.worktree.discarded_notice"));
+      void this.addTaskComment(
         task.task_id,
-        t("team.task.worktree.discarded_comment"),
+        t("task.worktree.discarded_comment"),
         [],
         false,
         "system",
@@ -1762,23 +1865,25 @@ export class AgentStore {
     }
   }
 
-  openTaskDiffReview(task: TeamTask): void {
+  openTaskDiffReview(task: Task): void {
     if (task.active_session_id) {
       this.tasksWorkspaceOpen.set(false);
+      this.routinesWorkspaceOpen.set(false);
       this.openSession(task.active_session_id);
       void this.refreshWorktrees();
       this.refreshGitStatus();
       this.rightPanelRequest.set({ kind: "changes", key: `changes-${Date.now()}` });
     } else if (task.channel_id) {
       this.tasksWorkspaceOpen.set(false);
+      this.routinesWorkspaceOpen.set(false);
       void this.openTeamChannel(task.channel_id, task.thread_id ?? null);
     }
   }
 
   async sendCommentToTaskSession(
-    task: TeamTask,
+    task: Task,
     content: string,
-    attachments: TeamTaskAttachment[] = [],
+    attachments: TaskAttachment[] = [],
     options?: { keepStatus?: boolean },
   ): Promise<{ sent: boolean; mode?: "session" | "channel"; sessionId?: string; steered?: boolean }> {
     const trimmed = content.trim();
@@ -1791,8 +1896,8 @@ export class AgentStore {
 
     const isReviewSendBack = task.status === "in_review" && !options?.keepStatus;
     const headerPrompt = isReviewSendBack
-      ? t("team.task.review.send_back_prompt", { ref, title: task.title })
-      : t("team.task.comment.wake_prompt", { ref, title: task.title });
+      ? t("task.review.send_back_prompt", { ref, title: task.title })
+      : t("task.comment.wake_prompt", { ref, title: task.title });
 
     if (targetChannel) {
       const hasMention = /@[\w-]+/.test(trimmed);
@@ -1814,7 +1919,7 @@ export class AgentStore {
     }
     if (!targetChannel) {
       parts.push(
-        `When you finish or hit a blocker, call TeamTaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment.`,
+        `When you finish or hit a blocker, call TaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment.`,
       );
     }
     const channelPrompt = parts.join("\n\n");
@@ -1828,7 +1933,7 @@ export class AgentStore {
             ctxParts.push(`Attachments:\n${attLines.join("\n")}`);
           }
           ctxParts.push(
-            `When you finish or hit a blocker, call TeamTaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TeamTaskComment.`,
+            `When you finish or hit a blocker, call TaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment.`,
           );
           return formatTaskMessageEnvelope({
             kind: "comment",
@@ -1852,7 +1957,7 @@ export class AgentStore {
         !options?.keepStatus
         && (task.status === "todo" || task.status === "in_review" || task.status === "blocked")
       ) {
-        await this.upsertTeamTask({
+        await this.upsertTask({
           ...task,
           status: "in_progress",
           updated_at_ms: Date.now(),
@@ -1879,7 +1984,7 @@ export class AgentStore {
         !options?.keepStatus
         && (task.status === "todo" || task.status === "in_review" || task.status === "blocked")
       ) {
-        await this.upsertTeamTask({
+        await this.upsertTask({
           ...task,
           status: "in_progress",
           updated_at_ms: Date.now(),
@@ -1894,53 +1999,53 @@ export class AgentStore {
     return { sent: false };
   }
 
-  async loadTeamTaskComments(taskId: string): Promise<TeamTaskComment[]> {
+  async loadTaskComments(taskId: string): Promise<TaskComment[]> {
     try {
-      const list = await this.agent.listTeamTaskComments(taskId) as TeamTaskComment[];
-      this.teamTaskComments.update((all) => ({ ...all, [taskId]: list }));
+      const list = await this.agent.listTaskComments(taskId) as TaskComment[];
+      this.taskComments.update((all) => ({ ...all, [taskId]: list }));
       return list;
     } catch {
-      return this.teamTaskComments()[taskId] ?? [];
+      return this.taskComments()[taskId] ?? [];
     }
   }
 
-  async addTeamTaskComment(
+  async addTaskComment(
     taskId: string,
     content: string,
-    attachments: TeamTaskAttachment[] = [],
+    attachments: TaskAttachment[] = [],
     notifyChannel = false,
     authorKind?: "human" | "bot" | "system",
-  ): Promise<TeamTaskComment> {
+  ): Promise<TaskComment> {
     this.teamError.set("");
-    const saved = await this.agent.addTeamTaskComment(
+    const saved = await this.agent.addTaskComment(
       taskId,
       content,
       attachments,
       notifyChannel,
       authorKind,
-    ) as TeamTaskComment;
-    await this.loadTeamTaskComments(taskId);
-    await this.loadAllTeamTasks();
+    ) as TaskComment;
+    await this.loadTaskComments(taskId);
+    await this.loadAllTasks();
     return saved;
   }
 
-  async deleteTeamTaskComment(taskId: string, commentId: string): Promise<boolean> {
-    const deleted = await this.agent.deleteTeamTaskComment(commentId);
-    await this.loadTeamTaskComments(taskId);
-    await this.loadAllTeamTasks();
+  async deleteTaskComment(taskId: string, commentId: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTaskComment(commentId);
+    await this.loadTaskComments(taskId);
+    await this.loadAllTasks();
     return deleted;
   }
 
-  async uploadTeamTaskAttachment(
+  async uploadTaskAttachment(
     name: string,
     mime: string,
     dataBase64: string,
-  ): Promise<TeamTaskAttachment> {
-    return await this.agent.uploadTeamTaskAttachment(name, mime, dataBase64) as TeamTaskAttachment;
+  ): Promise<TaskAttachment> {
+    return await this.agent.uploadTaskAttachment(name, mime, dataBase64) as TaskAttachment;
   }
 
-  async importTeamTaskAttachmentPath(path: string): Promise<TeamTaskAttachment> {
-    return await this.agent.importTeamTaskAttachmentPath(path) as TeamTaskAttachment;
+  async importTaskAttachmentPath(path: string): Promise<TaskAttachment> {
+    return await this.agent.importTaskAttachmentPath(path) as TaskAttachment;
   }
 
   taskAttachmentDataUrl(path: string, mime?: string): string {
@@ -1969,6 +2074,7 @@ export class AgentStore {
     this.autoOpen = false;
     this.workMode.set("bot");
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.activeTeamChannelId.set(channelId);
     this.activeTeamThreadId.set(threadId);
     this.teamHighlightMessageId.set(highlightMessageId);
@@ -1992,13 +2098,13 @@ export class AgentStore {
     try {
       const [messages, tasks, threads, assignments] = await Promise.all([
         this.agent.listTeamMessages(channelId, 100, threadId) as Promise<TeamMessage[]>,
-        this.agent.listTeamTasks(channelId) as Promise<TeamTask[]>,
+        this.agent.listTasks(channelId) as Promise<Task[]>,
         this.agent.listTeamThreads(channelId) as Promise<TeamThread[]>,
         this.agent.listAssignments(channelId, 40).catch(() => this.teamAssignments()[channelId] ?? []) as Promise<Assignment[]>,
       ]);
       const key = this.teamRoomKey(channelId, threadId);
       this.teamMessages.update((all) => ({ ...all, [key]: messages }));
-      this.teamTasks.update((all) => ({ ...all, [channelId]: tasks }));
+      this.tasks.update((all) => ({ ...all, [channelId]: tasks }));
       this.teamThreads.update((all) => ({ ...all, [channelId]: threads }));
       this.teamAssignments.update((all) => ({ ...all, [channelId]: assignments }));
     } catch (error) {
@@ -2129,15 +2235,15 @@ export class AgentStore {
     }
   }
 
-  async upsertTeamTask(task: TeamTask, statusNote?: string): Promise<TeamTask> {
+  async upsertTask(task: Task, statusNote?: string): Promise<Task> {
     this.teamError.set("");
-    const saved = await this.agent.upsertTeamTask(
+    const saved = await this.agent.upsertTask(
       task as unknown as Record<string, unknown>,
       statusNote,
-    ) as TeamTask;
-    await this.loadAllTeamTasks();
+    ) as Task;
+    await this.loadAllTasks();
     if (this.activeTaskDetailId() === saved.task_id) {
-      await this.loadTeamTaskComments(saved.task_id);
+      await this.loadTaskComments(saved.task_id);
       if (saved.status === "done" || saved.worktree_id !== task.worktree_id) {
         void this.loadTaskWorktreeStatus(saved.task_id);
         void this.refreshWorktrees();
@@ -2146,9 +2252,9 @@ export class AgentStore {
     return saved;
   }
 
-  async deleteTeamTask(_channelId: string, taskId: string): Promise<boolean> {
-    const deleted = await this.agent.deleteTeamTask(taskId);
-    await this.loadAllTeamTasks();
+  async deleteTask(_channelId: string, taskId: string): Promise<boolean> {
+    const deleted = await this.agent.deleteTask(taskId);
+    await this.loadAllTasks();
     return deleted;
   }
 
@@ -2264,6 +2370,7 @@ export class AgentStore {
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.current.set(null);
     this.heroCwd.set(null);
     this.heroRemoteDeviceId.set(null);
@@ -2289,6 +2396,7 @@ export class AgentStore {
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     this.workMode.set("bot");
     this.current.set(null);
     this.heroBotId.set(botId);
@@ -2549,6 +2657,7 @@ export class AgentStore {
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
     const meta = this.sessions().find((item) => item.id === sessionId);
     if (meta) {
       if (meta.bot_id) {
@@ -3026,9 +3135,9 @@ export class AgentStore {
     return id ? (this.todos()[id] ?? []) : [];
   }
 
-  currentTasks(): TaskSummary[] {
+  currentJobs(): JobSummary[] {
     const id = this.current();
-    return id ? (this.tasks()[id] ?? []) : [];
+    return id ? (this.jobs()[id] ?? []) : [];
   }
 
   currentChanges(): EditDiff[] {
@@ -3142,8 +3251,8 @@ export class AgentStore {
     this.rightPanelRequest.set({ kind: "subagent", key: `agent-${agentId}-${Date.now()}`, sessionId, agentId });
   }
 
-  openTask(task: TaskSummary): void {
-    this.rightPanelRequest.set({ kind: "task", key: `task-${task.id}-${Date.now()}`, task });
+  openJob(job: JobSummary): void {
+    this.rightPanelRequest.set({ kind: "task", key: `job-${job.id}-${Date.now()}`, task: job });
   }
 
   readFile(
@@ -4012,7 +4121,7 @@ export class AgentStore {
         this.pendingSubmission = null;
         if (pending) {
           if (pending.taskForBinding && sessionId) {
-            void this.upsertTeamTask({
+            void this.upsertTask({
               ...pending.taskForBinding,
               active_session_id: sessionId,
               status: pending.taskForBinding.status === "done" || pending.taskForBinding.status === "cancelled"
@@ -4318,8 +4427,8 @@ export class AgentStore {
       case "TodoListChanged":
         this.todos.update((all) => ({ ...all, [sessionId!]: data.items ?? [] }));
         break;
-      case "TaskListChanged":
-        this.tasks.update((all) => ({ ...all, [sessionId!]: data.tasks ?? [] }));
+      case "JobListChanged":
+        this.jobs.update((all) => ({ ...all, [sessionId!]: data.tasks ?? [] }));
         break;
       case "RetryStatus":
         this.retrying.update((all) => ({
@@ -4766,7 +4875,7 @@ export class AgentStore {
         this.contextUsage.set({});
         this.contextBreakdowns.set({});
         this.todos.set({});
-        this.tasks.set({});
+        this.jobs.set({});
         this.sessionChanges.set({});
         this.retrying.set({});
         this.hookRunning.set({});

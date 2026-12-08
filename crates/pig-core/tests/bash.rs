@@ -1,6 +1,6 @@
 //! Bash foreground/background robustness: env injection, timeout auto-conversion to background, output spill to disk, process-group tree kill.
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_provider::ToolCall;
 
@@ -54,9 +54,9 @@ enum Dialect {
 fn dialect() -> Dialect {
     #[cfg(windows)]
     {
-        match pig_core::task::windows_sandbox_shell() {
-            pig_core::task::WindowsSandboxShell::PowerShell(_) => Dialect::PowerShell,
-            pig_core::task::WindowsSandboxShell::Cmd => Dialect::Cmd,
+        match pig_core::job::windows_sandbox_shell() {
+            pig_core::job::WindowsSandboxShell::PowerShell(_) => Dialect::PowerShell,
+            pig_core::job::WindowsSandboxShell::Cmd => Dialect::Cmd,
         }
     }
     #[cfg(not(windows))]
@@ -123,7 +123,7 @@ async fn bash_with_profile(
     tracker: &mut ChangeTracker,
     state: &SessionToolState,
     args: serde_json::Value,
-    sandbox_profile: pig_core::task::SandboxProfile,
+    sandbox_profile: pig_core::job::SandboxProfile,
 ) -> (String, bool) {
     let (out, is_error, _, _, _) = tool::execute(
         &call("ExecCommand", args),
@@ -298,20 +298,20 @@ async fn foreground_timeout_moves_to_background() {
             .find(|t| t.id == task_id)
             .expect("task registered");
         assert!(
-            matches!(entry.status, pig_protocol::TaskStatus::Running),
+            matches!(entry.status, pig_protocol::JobStatus::Running),
             "expected Running: {:?}",
             entry.status
         );
         assert!(entry.pid.is_some());
     }
 
-    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "TaskStop", &task_id).await;
+    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "JobStop", &task_id).await;
     assert!(!is_error, "{out}");
     {
         let tasks = state.tasks.lock().expect("tasks lock");
         let entry = tasks.iter().find(|t| t.id == task_id).unwrap();
         assert!(
-            matches!(entry.status, pig_protocol::TaskStatus::Killed),
+            matches!(entry.status, pig_protocol::JobStatus::Killed),
             "expected Killed after stop: {:?}",
             entry.status
         );
@@ -343,7 +343,7 @@ async fn timeout_task_completes_naturally() {
             let tasks = state.tasks.lock().expect("tasks lock");
             matches!(
                 tasks.iter().find(|t| t.id == task_id).map(|t| &t.status),
-                Some(pig_protocol::TaskStatus::Completed)
+                Some(pig_protocol::JobStatus::Completed)
             )
         };
         if done {
@@ -356,7 +356,7 @@ async fn timeout_task_completes_naturally() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "TaskOutput", &task_id).await;
+    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "JobOutput", &task_id).await;
     assert!(!is_error, "{out}");
     assert!(
         out.contains("done"),
@@ -598,7 +598,7 @@ async fn spills_do_not_collide_across_sessions_in_one_workspace() {
     let _ = std::fs::remove_dir_all(&data_dir);
 }
 
-async fn assert_stop_kills_process_group(profile: pig_core::task::SandboxProfile) {
+async fn assert_stop_kills_process_group(profile: pig_core::job::SandboxProfile) {
     let dir = temp_dir("pgroup");
     let mut tracker = ChangeTracker::default();
     let state = SessionToolState::for_test();
@@ -667,7 +667,7 @@ async fn assert_stop_kills_process_group(profile: pig_core::task::SandboxProfile
             .collect::<Vec<_>>()
     );
 
-    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "TaskStop", &task_id).await;
+    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "JobStop", &task_id).await;
     assert!(!is_error, "{out}");
     let tasks = state.tasks.lock().expect("tasks lock");
     let entry = tasks
@@ -675,7 +675,7 @@ async fn assert_stop_kills_process_group(profile: pig_core::task::SandboxProfile
         .find(|t| t.id == task_id)
         .expect("task registered");
     assert!(
-        matches!(entry.status, pig_protocol::TaskStatus::Killed),
+        matches!(entry.status, pig_protocol::JobStatus::Killed),
         "expected Killed: {:?}",
         entry.status
     );
@@ -699,7 +699,7 @@ async fn stop_kills_process_group() {
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_kills_process_group_without_sandbox() {
-    assert_stop_kills_process_group(pig_core::task::SandboxProfile::Unrestricted).await;
+    assert_stop_kills_process_group(pig_core::job::SandboxProfile::Unrestricted).await;
 }
 
 // ---------- 4.3 Destructive command blocklist ----------
@@ -776,7 +776,7 @@ async fn dangerous_command_not_blocked_at_execute_layer() {
     let profile = if common::native_sandbox_usable() {
         Default::default()
     } else {
-        pig_core::task::SandboxProfile::Unrestricted
+        pig_core::job::SandboxProfile::Unrestricted
     };
     let (out, is_error) = bash_with_profile(
         &dir,
@@ -810,7 +810,7 @@ async fn dangerous_command_not_blocked_at_execute_layer() {
 /// State with a real notify channel (for_test drops the receiver, so notifications never arrive)
 fn notify_state() -> (
     SessionToolState,
-    async_channel::Receiver<pig_core::task::TaskChange>,
+    async_channel::Receiver<pig_core::job::JobChange>,
 ) {
     let (tx, rx) = async_channel::bounded(1024);
     (SessionToolState::new("test".into(), tx, vec![], vec![]), rx)
@@ -828,7 +828,7 @@ async fn foreground_command_not_leaked_into_snapshot() {
     let (state, rx) = notify_state();
 
     // The background task exits after 0.2s → its watcher notify lands inside the foreground command's execution window
-    let bg_id = pig_core::task::spawn_background(&state, &dir, "sleep 0.2");
+    let bg_id = pig_core::job::spawn_background(&state, &dir, "sleep 0.2");
     rx.recv()
         .await
         .expect("spawn_background notifies upon registration");
@@ -836,7 +836,7 @@ async fn foreground_command_not_leaked_into_snapshot() {
     let fg_state = state.clone();
     let fg_dir = dir.clone();
     let fg = tokio::spawn(async move {
-        pig_core::task::run_foreground(
+        pig_core::job::run_foreground(
             &fg_state,
             &fg_dir,
             "sleep 1 && echo fg",
@@ -847,7 +847,7 @@ async fn foreground_command_not_leaked_into_snapshot() {
 
     // When the background-exit notify arrives, agent_loop pushes the snapshot at that moment
     rx.recv().await.expect("background exit should notify");
-    let snap = pig_core::task::snapshot(&state.tasks);
+    let snap = pig_core::job::snapshot(&state.tasks);
     assert!(
         snap.iter().any(|t| t.id == bg_id),
         "background task should be in the snapshot: {snap:?}"
@@ -861,7 +861,7 @@ async fn foreground_command_not_leaked_into_snapshot() {
     let outcome = fg.await.expect("fg join");
     assert!(matches!(
         outcome,
-        pig_core::task::ForegroundOutcome::Completed { .. }
+        pig_core::job::ForegroundOutcome::Completed { .. }
     ));
 }
 
@@ -875,9 +875,9 @@ async fn timeout_conversion_visible_and_notified() {
     let (state, rx) = notify_state();
 
     let outcome =
-        pig_core::task::run_foreground(&state, &dir, "sleep 5", std::time::Duration::from_secs(1))
+        pig_core::job::run_foreground(&state, &dir, "sleep 5", std::time::Duration::from_secs(1))
             .await;
-    let pig_core::task::ForegroundOutcome::TimedOut { task_id } = outcome else {
+    let pig_core::job::ForegroundOutcome::TimedOut { task_id } = outcome else {
         panic!("sleep 5 with a 1s limit should time out to background")
     };
 
@@ -885,16 +885,16 @@ async fn timeout_conversion_visible_and_notified() {
     rx.recv()
         .await
         .expect("conversion to background should notify");
-    let snap = pig_core::task::snapshot(&state.tasks);
+    let snap = pig_core::job::snapshot(&state.tasks);
     let entry = snap
         .iter()
         .find(|t| t.id == task_id)
         .expect("background-converted entry should be visible immediately: {snap:?}");
-    assert!(matches!(entry.status, pig_protocol::TaskStatus::Running));
+    assert!(matches!(entry.status, pig_protocol::JobStatus::Running));
 
     // Kill it in cleanup; leave no sleep process behind
     let mut tracker = ChangeTracker::default();
-    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "TaskStop", &task_id).await;
+    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "JobStop", &task_id).await;
     assert!(!is_error, "{out}");
 }
 
@@ -912,7 +912,7 @@ async fn cancelled_foreground_leaves_no_trace() {
     let fg_state = state.clone();
     let fg_dir = dir.clone();
     let handle = tokio::spawn(async move {
-        pig_core::task::run_foreground(
+        pig_core::job::run_foreground(
             &fg_state,
             &fg_dir,
             "sleep 5",
@@ -934,7 +934,7 @@ async fn cancelled_foreground_leaves_no_trace() {
         .expect("cancel should trigger a cleanup notify");
     let raw_empty = state.tasks.lock().expect("tasks lock").is_empty();
     assert!(raw_empty, "registry should have no orphan entries");
-    let snap = pig_core::task::snapshot(&state.tasks);
+    let snap = pig_core::job::snapshot(&state.tasks);
     assert!(
         snap.is_empty(),
         "snapshot should be empty after cancel: {snap:?}"
@@ -1000,7 +1000,7 @@ async fn background_output_cap_kills_and_notes() {
             let tasks = state.tasks.lock().expect("tasks lock");
             tasks
                 .iter()
-                .any(|t| t.id == task_id && matches!(t.status, pig_protocol::TaskStatus::Killed))
+                .any(|t| t.id == task_id && matches!(t.status, pig_protocol::JobStatus::Killed))
         };
         if killed {
             break;
@@ -1012,7 +1012,7 @@ async fn background_output_cap_kills_and_notes() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "TaskOutput", &task_id).await;
+    let (out, is_error) = task_ctl(&dir, &mut tracker, &state, "JobOutput", &task_id).await;
     assert!(!is_error, "{out}");
     assert!(
         out.contains("force-stopped"),
@@ -1153,7 +1153,7 @@ mod sandbox_tests {
     fn install_seeded_settings() {
         let mut config = pig_protocol::AppConfig::default();
         config.sandbox.deny = Some(pig_core::config::default_deny_groups());
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::from_config(
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::from_config(
             &config,
         ));
     }
@@ -1297,14 +1297,14 @@ mod sandbox_tests {
         // configurations must not interleave with each other.
         let mut without_env = pig_protocol::AppConfig::default();
         without_env.sandbox.deny = Some(pig_core::config::default_deny_groups()[1..].to_vec());
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::from_config(
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::from_config(
             &without_env,
         ));
         let readable = run(&workspace, &state, "/bin/cat .env").await;
         let ssh = run(&workspace, &state, "/bin/cat id_rsa").await;
         // Reset the slot before asserting, so a failure cannot leak the
         // weakened table into another test.
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::new(Vec::new()));
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::new(Vec::new()));
 
         assert_succeeded(&readable);
         assert!(readable.contains("ENV-SECRET"), "{readable}");
@@ -1344,9 +1344,9 @@ mod sandbox_tests {
                     entry.id == task_id
                         && matches!(
                             &entry.status,
-                            pig_protocol::TaskStatus::Completed
-                                | pig_protocol::TaskStatus::Failed
-                                | pig_protocol::TaskStatus::Killed
+                            pig_protocol::JobStatus::Completed
+                                | pig_protocol::JobStatus::Failed
+                                | pig_protocol::JobStatus::Killed
                         )
                 });
             if finished {
@@ -1391,7 +1391,7 @@ mod sandbox_tests {
                 tracker: &mut tracker,
                 state: &state,
                 fs_grant: None,
-                sandbox_override: pig_core::task::SandboxOverride::EscalatedWithRestrictions,
+                sandbox_override: pig_core::job::SandboxOverride::EscalatedWithRestrictions,
                 sandbox_profile: Default::default(),
                 additional_permissions: Default::default(),
             },
@@ -1414,9 +1414,9 @@ mod sandbox_tests {
                     entry.id == task_id
                         && matches!(
                             &entry.status,
-                            pig_protocol::TaskStatus::Completed
-                                | pig_protocol::TaskStatus::Failed
-                                | pig_protocol::TaskStatus::Killed
+                            pig_protocol::JobStatus::Completed
+                                | pig_protocol::JobStatus::Failed
+                                | pig_protocol::JobStatus::Killed
                         )
                 });
             if finished {
@@ -1532,8 +1532,8 @@ mod sandbox_tests {
                     state,
                     fs_grant: None,
                     sandbox_override: Default::default(),
-                    sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                    additional_permissions: pig_core::task::AdditionalPermissions::read_roots(
+                    sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                    additional_permissions: pig_core::job::AdditionalPermissions::read_roots(
                         vec![approved.to_path_buf()],
                     ),
                 },
@@ -1673,23 +1673,23 @@ mod windows_sandbox_tests {
     fn install_seeded_settings() {
         let mut config = pig_protocol::AppConfig::default();
         config.sandbox.deny = Some(pig_core::config::default_deny_groups());
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::from_config(
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::from_config(
             &config,
         ));
     }
 
     /// Empty the process-wide settings slot (every test here mutates it).
     fn reset_sandbox_settings() {
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::new(Vec::new()));
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::new(Vec::new()));
     }
 
     /// The model shell on Windows is PowerShell (falling back to cmd): Git Bash
     /// cannot start inside the PSEC AppContainer token, so the tests must speak
     /// the detected dialect.
     fn shell_kind() -> &'static str {
-        match pig_core::task::windows_sandbox_shell() {
-            pig_core::task::WindowsSandboxShell::PowerShell(_) => "powershell",
-            pig_core::task::WindowsSandboxShell::Cmd => "cmd",
+        match pig_core::job::windows_sandbox_shell() {
+            pig_core::job::WindowsSandboxShell::PowerShell(_) => "powershell",
+            pig_core::job::WindowsSandboxShell::Cmd => "cmd",
         }
     }
 
@@ -1724,7 +1724,7 @@ mod windows_sandbox_tests {
             cwd,
             state,
             command,
-            pig_core::task::SandboxProfile::WorkspaceWrite,
+            pig_core::job::SandboxProfile::WorkspaceWrite,
         )
         .await
     }
@@ -1734,7 +1734,7 @@ mod windows_sandbox_tests {
         cwd: &Path,
         state: &SessionToolState,
         command: &str,
-        profile: pig_core::task::SandboxProfile,
+        profile: pig_core::job::SandboxProfile,
     ) -> String {
         let mut tracker = ChangeTracker::default();
         let (out, _, _, _, _) = tool::execute(
@@ -1758,8 +1758,8 @@ mod windows_sandbox_tests {
         cwd: &Path,
         state: &SessionToolState,
         command: &str,
-        sandbox_override: pig_core::task::SandboxOverride,
-        profile: pig_core::task::SandboxProfile,
+        sandbox_override: pig_core::job::SandboxOverride,
+        profile: pig_core::job::SandboxProfile,
     ) -> String {
         let mut tracker = ChangeTracker::default();
         let (out, _, _, _, _) = tool::execute(
@@ -1930,7 +1930,7 @@ mod windows_sandbox_tests {
             &workspace,
             &state,
             &cat("input.txt"),
-            pig_core::task::SandboxProfile::ReadOnly,
+            pig_core::job::SandboxProfile::ReadOnly,
         )
         .await;
         assert_succeeded(&read);
@@ -1941,7 +1941,7 @@ mod windows_sandbox_tests {
             &workspace,
             &state,
             "git --version",
-            pig_core::task::SandboxProfile::ReadOnly,
+            pig_core::job::SandboxProfile::ReadOnly,
         )
         .await;
         assert_succeeded(&git);
@@ -1966,7 +1966,7 @@ mod windows_sandbox_tests {
                 &workspace,
                 &state,
                 &command,
-                pig_core::task::SandboxProfile::ReadOnly,
+                pig_core::job::SandboxProfile::ReadOnly,
             )
             .await;
             assert_failed(&output);
@@ -2033,8 +2033,8 @@ mod windows_sandbox_tests {
                 state: &state,
                 fs_grant: None,
                 sandbox_override: Default::default(),
-                sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                additional_permissions: pig_core::task::AdditionalPermissions::write_roots(vec![
+                sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                additional_permissions: pig_core::job::AdditionalPermissions::write_roots(vec![
                     outside.clone(),
                 ]),
             },
@@ -2068,8 +2068,8 @@ mod windows_sandbox_tests {
                 state: &state,
                 fs_grant: None,
                 sandbox_override: Default::default(),
-                sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                additional_permissions: pig_core::task::AdditionalPermissions::write_roots(vec![
+                sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                additional_permissions: pig_core::job::AdditionalPermissions::write_roots(vec![
                     outside.clone(),
                 ]),
             },
@@ -2109,8 +2109,8 @@ mod windows_sandbox_tests {
             &workspace,
             &state,
             &write_file(&target, "granted"),
-            pig_core::task::SandboxOverride::EscalatedWithRestrictions,
-            pig_core::task::SandboxProfile::WorkspaceWrite,
+            pig_core::job::SandboxOverride::EscalatedWithRestrictions,
+            pig_core::job::SandboxProfile::WorkspaceWrite,
         )
         .await;
         assert_succeeded(&granted);
@@ -2123,8 +2123,8 @@ mod windows_sandbox_tests {
             &workspace,
             &state,
             &cat(".env"),
-            pig_core::task::SandboxOverride::EscalatedWithRestrictions,
-            pig_core::task::SandboxProfile::WorkspaceWrite,
+            pig_core::job::SandboxOverride::EscalatedWithRestrictions,
+            pig_core::job::SandboxProfile::WorkspaceWrite,
         )
         .await;
         assert_failed(&secret);
@@ -2199,7 +2199,7 @@ mod windows_sandbox_tests {
         std::fs::write(workspace.join("certs").join("readme.md"), "PUBLIC")
             .expect("write public file");
 
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::new(vec![
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::new(vec![
             "vault".to_string(),
             "**/*.pem".to_string(),
         ]));
@@ -2255,7 +2255,7 @@ mod windows_sandbox_tests {
             vault.join("public.txt").display().to_string(),
             pig_protocol::SandboxFsPermission::Access(pig_protocol::SandboxFsAccess::Read),
         );
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::from_config(
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::from_config(
             &config,
         ));
 
@@ -2327,8 +2327,8 @@ mod windows_sandbox_tests {
                 state: &state,
                 fs_grant: None,
                 sandbox_override: Default::default(),
-                sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                additional_permissions: pig_core::task::AdditionalPermissions::write_roots(vec![
+                sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                additional_permissions: pig_core::job::AdditionalPermissions::write_roots(vec![
                     known_hosts.clone(),
                 ]),
             },
@@ -2353,8 +2353,8 @@ mod windows_sandbox_tests {
                 state: &state,
                 fs_grant: None,
                 sandbox_override: Default::default(),
-                sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                additional_permissions: pig_core::task::AdditionalPermissions::write_roots(vec![
+                sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                additional_permissions: pig_core::job::AdditionalPermissions::write_roots(vec![
                     known_hosts.clone(),
                 ]),
             },
@@ -2441,8 +2441,8 @@ mod windows_sandbox_tests {
                         state: &state,
                         fs_grant: None,
                         sandbox_override: Default::default(),
-                        sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                        additional_permissions: pig_core::task::AdditionalPermissions::write_roots(
+                        sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                        additional_permissions: pig_core::job::AdditionalPermissions::write_roots(
                             vec![grant.clone()],
                         ),
                     },
@@ -2583,8 +2583,8 @@ mod windows_sandbox_tests {
                         state: &state,
                         fs_grant: None,
                         sandbox_override: Default::default(),
-                        sandbox_profile: pig_core::task::SandboxProfile::WorkspaceWrite,
-                        additional_permissions: pig_core::task::AdditionalPermissions::read_roots(
+                        sandbox_profile: pig_core::job::SandboxProfile::WorkspaceWrite,
+                        additional_permissions: pig_core::job::AdditionalPermissions::read_roots(
                             vec![grant.clone()],
                         ),
                     },
@@ -2634,7 +2634,7 @@ mod windows_sandbox_tests {
         // entry point a config load uses.
         let mut config = pig_protocol::AppConfig::default();
         config.sandbox.deny = Some(pig_core::config::default_deny_groups()[1..].to_vec());
-        pig_core::task::init_sandbox_settings(pig_core::task::SandboxSettings::from_config(
+        pig_core::job::init_sandbox_settings(pig_core::job::SandboxSettings::from_config(
             &config,
         ));
         let allowed = run(&workspace, &state, &cat(".env")).await;
@@ -2768,9 +2768,9 @@ mod windows_sandbox_tests {
                     entry.id == task_id
                         && matches!(
                             &entry.status,
-                            pig_protocol::TaskStatus::Completed
-                                | pig_protocol::TaskStatus::Failed
-                                | pig_protocol::TaskStatus::Killed
+                            pig_protocol::JobStatus::Completed
+                                | pig_protocol::JobStatus::Failed
+                                | pig_protocol::JobStatus::Killed
                         )
                 });
             if finished {

@@ -206,10 +206,10 @@ pub fn format_swarm_receipt(children: &[SwarmReceiptChild]) -> String {
     }
     let mut out = format!(
         "Swarm launched in the background: {total} subagents total{notes}.\n\
-         Each item's terminal notification is delivered automatically; use TaskWait to wait \
-         and TaskOutput for progress rather than repeatedly polling. The full result is in \
+         Each item's terminal notification is delivered automatically; use JobWait to wait \
+         and JobOutput for progress rather than repeatedly polling. The full result is in \
          the file the notification points to (read it with Read).\n\
-         Use TaskList to list tasks, TaskStop to stop one, and \
+         Use JobList to list jobs, JobStop to stop one, and \
          Agent(resume=\"agent_id\", prompt=\"...\") to resume a specific item.\n"
     );
     for (ix, child) in children.iter().enumerate() {
@@ -285,7 +285,7 @@ mod tests {
     /// Prep context for an items batch call (cwd/data_dir both under the temp dir)
     fn prep_ctx<'a>(
         tmp: &'a TempDir,
-        state: &'a crate::task::SessionToolState,
+        state: &'a crate::job::SessionToolState,
         parent: &'a ResolvedModel,
     ) -> ChildPrepCtx<'a> {
         ChildPrepCtx {
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn prepare_two_items_writes_jsonl() {
         let tmp = TempDir::new("items");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let plan = crate::tool::parse_swarm_args(&serde_json::json!({
             "prompt_template": "Review {{item}}",
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn prepare_nested_delegation_respects_depth_and_profile() {
         let tmp = TempDir::new("nested-depth");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let plan = crate::tool::parse_swarm_args(&serde_json::json!({
             "prompt_template": "Review {{item}}",
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn child_budget_counts_batch_reservations_but_not_resume() {
         let tmp = TempDir::new("child-budget");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let plan = crate::tool::parse_swarm_args(&serde_json::json!({
             "prompt_template": "Review {{item}}",
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn parent_profile_allowlist_applies_to_fresh_and_resume() {
         let tmp = TempDir::new("child-allowlist");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let profiles = load_profiles_with_trust(&tmp.0, &tmp.0, &WorkspaceTrust::untrusted(&tmp.0));
         let allowed = vec!["explore".to_string()];
@@ -555,7 +555,7 @@ mod tests {
             "-m",
             "init",
         ]);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let profiles = load_profiles_with_trust(&tmp.0, &tmp.0, &WorkspaceTrust::untrusted(&tmp.0));
         let mut ctx = prep_ctx(&tmp, &state, &parent);
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn prepare_fork_copies_an_independent_replayable_snapshot() {
         let tmp = TempDir::new("fork-context");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let profiles = load_profiles_with_trust(&tmp.0, &tmp.0, &WorkspaceTrust::untrusted(&tmp.0));
         let profile = find_profile(&profiles, "general-purpose")
@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn prepare_bad_subagent_type_fails_whole_call() {
         let tmp = TempDir::new("bad-type");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let plan = crate::tool::parse_swarm_args(&serde_json::json!({
             "prompt_template": "Review {{item}}",
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn prepare_inherits_mcp_tools_by_profile() {
         let tmp = TempDir::new("mcp-inherit");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let mcp = std::sync::Arc::new(crate::mcp::McpManager::for_test(
             "srv",
@@ -775,7 +775,7 @@ mod tests {
     #[test]
     fn prepare_rejects_mcp_name_collisions() {
         let tmp = TempDir::new("mcp-collision");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let mcp = std::sync::Arc::new(crate::mcp::McpManager::for_test(
             "srv",
@@ -809,7 +809,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let tmp = TempDir::new("prep-write-fail");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         // Pre-create the agent directory without write permission so the
         // child's meta line cannot be created.
@@ -856,7 +856,7 @@ mod tests {
             "---\nname: demo\ndescription: project skill\n---\nPROJECT_SKILL_BODY\n",
         )
         .unwrap();
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let plan = crate::tool::parse_swarm_args(&serde_json::json!({
             "prompt_template": "Review {{item}}",
@@ -903,7 +903,7 @@ mod tests {
     }
 
     async fn run_swarm_skill(prep: &ChildPrep) -> (String, bool) {
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let mut tracker = crate::tool::ChangeTracker::default();
         let call = pig_provider::ToolCall {
             id: "call-skill".into(),
@@ -916,7 +916,7 @@ mod tests {
             state: &state,
             fs_grant: None,
             sandbox_override: Default::default(),
-            sandbox_profile: crate::task::sandbox_profile_for(
+            sandbox_profile: crate::job::sandbox_profile_for(
                 pig_protocol::PermissionSettings::default(),
                 false,
             ),
@@ -929,7 +929,7 @@ mod tests {
     #[test]
     fn prepare_project_profiles_require_trust() {
         let tmp = TempDir::new("profiles-trust");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         std::fs::create_dir_all(tmp.0.join(".pigcode/agents")).unwrap();
         std::fs::write(
@@ -974,10 +974,10 @@ mod tests {
     #[test]
     fn prepare_resume_conflict_fails_only_that_entry() {
         let tmp = TempDir::new("conflict");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         // A Running task with the same agent_id conflicts before any read.
-        let task_id = crate::task::register_agent_task(
+        let task_id = crate::job::register_agent_job(
             &state,
             "subagent explore: running".to_string(),
             tokio_util::sync::CancellationToken::new(),
@@ -1009,7 +1009,7 @@ mod tests {
     #[test]
     fn prepare_resume_preserves_depth_and_enforces_limit() {
         let tmp = TempDir::new("resume");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let agents = agents_dir(&tmp.0.join("sessions"), "s-test");
         std::fs::create_dir_all(&agents).unwrap();
@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     fn prepare_resume_projects_pdf_out_when_child_lacks_input() {
         let tmp = TempDir::new("resume-pdf");
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let parent = parent_model();
         let agents = agents_dir(&tmp.0.join("sessions"), "s-test");
         std::fs::create_dir_all(&agents).unwrap();
@@ -1312,7 +1312,7 @@ mod tests {
             "failure count in the header: {out}"
         );
         assert!(
-            out.contains("terminal notification") && out.contains("TaskWait"),
+            out.contains("terminal notification") && out.contains("JobWait"),
             "notification semantics stated: {out}"
         );
         assert!(out.contains("1. Review a.rs"), "each item listed: {out}");

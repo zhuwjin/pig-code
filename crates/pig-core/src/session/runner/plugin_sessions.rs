@@ -18,7 +18,7 @@ use futures_util::stream::FuturesUnordered;
 use pig_protocol::{
     CoreError, Event, MessageDelivery, PluginAgentConversation, PluginAgentOutcome,
     PluginAgentProfileInfo, PluginAgentStarted, PluginModelResponse, PluginModelUsage,
-    PluginPackageInfo, PluginSessionAction, PluginSource, TaskStatus,
+    PluginPackageInfo, PluginSessionAction, PluginSource, JobStatus,
 };
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -610,7 +610,7 @@ impl Manager {
         {
             Ok(()) => Ok(serde_json::Value::Null),
             Err(error) if entry.state.agents.is_active(&agent_id) => {
-                Err(CoreError::TaskStore { detail: error })
+                Err(CoreError::JobStore { detail: error })
             }
             Err(_) => Err(CoreError::PluginPermission {
                 detail: format!("no running subagent `{agent_id}` in this session"),
@@ -636,7 +636,7 @@ impl Manager {
                 detail: format!("no running subagent `{agent_id}` in this session"),
             }
         })?;
-        crate::task::request_task_stop_with_agents(
+        crate::job::request_job_stop_with_agents(
             &entry.state.tasks,
             &task_id,
             &entry.state.task_notify,
@@ -703,7 +703,7 @@ impl Manager {
                     );
                     return;
                 };
-                if matches!(status, TaskStatus::Running | TaskStatus::Queued) {
+                if matches!(status, JobStatus::Running | JobStatus::Queued) {
                     if Instant::now() >= deadline {
                         emit_plugin_result(
                             &event_tx,
@@ -724,9 +724,9 @@ impl Manager {
                     continue;
                 }
                 let status_name = match status {
-                    TaskStatus::Completed => "completed",
-                    TaskStatus::Killed => "stopped",
-                    TaskStatus::Failed => "failed",
+                    JobStatus::Completed => "completed",
+                    JobStatus::Killed => "stopped",
+                    JobStatus::Failed => "failed",
                     _ => "finished",
                 };
                 let summary = result_path
@@ -778,7 +778,7 @@ impl Manager {
             .iter()
             .any(|task| {
                 task.agent_id.as_deref() == Some(agent_id.as_str())
-                    && matches!(task.status, TaskStatus::Running | TaskStatus::Queued)
+                    && matches!(task.status, JobStatus::Running | JobStatus::Queued)
             });
         let sessions_dir = self.sessions_dir.clone();
         let event_tx = event_tx.clone();

@@ -60,7 +60,7 @@ impl Tool for EditFile {
             // Edit locates the change by matching existing text, which requires
             // reading the file — and a credential file is not readable. Refuse
             // with the way out instead of failing when the content cannot be read.
-            if crate::task::credential_grant(ctx.state, &full) == crate::task::CredentialGrant::File
+            if crate::job::credential_grant(ctx.state, &full) == crate::job::CredentialGrant::File
             {
                 return Err(format!(
                     "{} is inside a protected credential directory, so its current content cannot be read and Edit cannot locate `old_string`. Use Write to replace the whole file (the user approves that one file), or ask the user to make the change.",

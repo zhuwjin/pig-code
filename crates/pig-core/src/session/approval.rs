@@ -32,7 +32,7 @@ pub(super) struct SessionGateSnapshot {
     plugin_tool_filter: crate::plugins::PluginToolFilter,
     permissions: PermissionSettings,
     media: tool::MediaCapabilities,
-    state: crate::task::SessionToolState,
+    state: crate::job::SessionToolState,
     reviewer: Arc<dyn ApprovalReviewer>,
     permission_rules: Arc<Mutex<crate::permissions::PermissionRules>>,
     always_allowed: Arc<Mutex<HashSet<(String, String)>>>,
@@ -44,7 +44,8 @@ pub(super) struct SessionGateSnapshot {
     global_session: bool,
     control_plane: crate::control_plane::ControlPlaneHandle,
     memory_scope: Option<tool::MemoryToolScope>,
-    team_task_scope: Option<tool::TeamTaskToolScope>,
+    task_scope: Option<tool::TaskToolScope>,
+    routine_scope: Option<tool::RoutineToolScope>,
 }
 
 impl SessionGateSnapshot {
@@ -70,13 +71,15 @@ impl SessionGateSnapshot {
         // Root-only stateless tools reach the generic executor through the
         // extra channel (all_root is schema-side only)
         extra.push(Box::new(tool::SendMessageTool));
-        extra.push(Box::new(tool::RoutineNoUpdateTool));
-        extra.push(Box::new(tool::RoutineReportFailureTool));
+        extra.push(Box::new(tool::RoutineFinishTool));
         if let Some(scope) = self.memory_scope.clone() {
             extra.extend(tool::memory_tools(scope));
         }
-        if let Some(scope) = self.team_task_scope.clone() {
-            extra.extend(tool::team_task_tools(scope));
+        if let Some(scope) = self.task_scope.clone() {
+            extra.extend(tool::task_tools(scope));
+        }
+        if let Some(scope) = self.routine_scope.clone() {
+            extra.extend(tool::routine_management_tools(scope));
         }
         if self.bot_capabilities.is_some_and(|c| c.control_plane) {
             extra.extend(crate::control_plane::control_plane_tools(
@@ -146,7 +149,8 @@ impl Session {
             global_session: self.global,
             control_plane: self.control_plane.clone(),
             memory_scope: self.memory_tool_scope(),
-            team_task_scope: self.team_task_tool_scope(),
+            task_scope: self.task_tool_scope(),
+            routine_scope: self.routine_tool_scope(),
         }
     }
 

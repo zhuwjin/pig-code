@@ -388,12 +388,12 @@ impl Store {
     pub(crate) fn commit_runtime_task_mailbox(
         &mut self,
         session_id: &str,
-        task: &super::tasks::BackgroundTask,
+        task: &super::jobs::BackgroundJob,
         message: &RuntimeMailboxMessage,
         event: &RuntimeControlEvent,
     ) -> Result<(), RuntimeError> {
         let transaction = self.conn.transaction().map_err(store_error)?;
-        super::tasks::write_background_task(&transaction, session_id, task)
+        super::jobs::write_background_job(&transaction, session_id, task)
             .map_err(|error| RuntimeError::Store(pig_provider::core_error_en(&error)))?;
         write_mailbox(&transaction, message)?;
         write_event(&transaction, event)?;
@@ -403,16 +403,16 @@ impl Store {
     pub(crate) fn commit_runtime_root_notification(
         &mut self,
         session_id: &str,
-        task: &super::tasks::BackgroundTask,
-        notification: &pig_protocol::TaskNotification,
+        task: &super::jobs::BackgroundJob,
+        notification: &pig_protocol::JobNotification,
         message: Option<&RuntimeMailboxMessage>,
         event: Option<&RuntimeControlEvent>,
     ) -> Result<(), RuntimeError> {
         let transaction = self.conn.transaction().map_err(store_error)?;
-        super::tasks::write_background_task(&transaction, session_id, task)
+        super::jobs::write_background_job(&transaction, session_id, task)
             .map_err(|error| RuntimeError::Store(pig_provider::core_error_en(&error)))?;
         if task.detached && !task.terminal_notification_suppressed {
-            super::tasks::schedule_notification_on(&transaction, session_id, notification)
+            super::jobs::schedule_notification_on(&transaction, session_id, notification)
                 .map_err(|error| RuntimeError::Store(pig_provider::core_error_en(&error)))?;
         }
         if let Some(message) = message {

@@ -140,7 +140,7 @@ fn writer_claim_blocks_resume_until_the_driver_terminates() {
     let guard = claim_resume_writer(&state, "a1-1").expect("resume after termination");
     drop(guard);
 
-    let task_id = crate::task::register_agent_task(
+    let task_id = crate::job::register_agent_job(
         &state,
         "subagent explore: test".to_string(),
         tokio_util::sync::CancellationToken::new(),

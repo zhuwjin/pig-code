@@ -16,10 +16,10 @@ import { Button, Dialog, Input } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
 import type {
   TeamChannel,
-  TeamTask,
-  TeamTaskAttachment,
-  TeamTaskExecutionMode,
-  TeamTaskStatus,
+  Task,
+  TaskAttachment,
+  TaskExecutionMode,
+  TaskStatus,
 } from "../protocol";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -30,7 +30,7 @@ import { ImageViewer } from "./image-viewer";
 import { Segmented } from "./segmented";
 import { TaskMarkdownEditor } from "./task-markdown-editor";
 
-export const TASK_STATUS_ORDER: TeamTaskStatus[] = [
+export const TASK_STATUS_ORDER: TaskStatus[] = [
   "todo",
   "in_progress",
   "in_review",
@@ -38,7 +38,7 @@ export const TASK_STATUS_ORDER: TeamTaskStatus[] = [
   "blocked",
 ];
 
-export const ALL_TASK_STATUSES: TeamTaskStatus[] = [
+export const ALL_TASK_STATUSES: TaskStatus[] = [
   "todo",
   "in_progress",
   "in_review",
@@ -47,29 +47,29 @@ export const ALL_TASK_STATUSES: TeamTaskStatus[] = [
   "cancelled",
 ];
 
-export function nextTaskStatus(current: TeamTaskStatus): TeamTaskStatus {
+export function nextTaskStatus(current: TaskStatus): TaskStatus {
   const idx = TASK_STATUS_ORDER.indexOf(current);
   return TASK_STATUS_ORDER[(idx + 1) % TASK_STATUS_ORDER.length] ?? "todo";
 }
 
-export function taskStatusLabelKey(status: TeamTaskStatus): MessageKey {
+export function taskStatusLabelKey(status: TaskStatus): MessageKey {
   switch (status) {
     case "todo":
-      return "team.task.status.todo";
+      return "task.status.todo";
     case "in_progress":
-      return "team.task.status.in_progress";
+      return "task.status.in_progress";
     case "in_review":
-      return "team.task.status.in_review";
+      return "task.status.in_review";
     case "blocked":
-      return "team.task.status.blocked";
+      return "task.status.blocked";
     case "done":
-      return "team.task.status.done";
+      return "task.status.done";
     case "cancelled":
-      return "team.task.status.cancelled";
+      return "task.status.cancelled";
   }
 }
 
-export function taskStatusClass(status: TeamTaskStatus): string {
+export function taskStatusClass(status: TaskStatus): string {
   switch (status) {
     case "done":
       return "border-success/35 bg-success/10 text-success";
@@ -84,15 +84,15 @@ export function taskStatusClass(status: TeamTaskStatus): string {
   }
 }
 
-export function taskRefLabel(task: TeamTask): string {
+export function taskRefLabel(task: Task): string {
   return task.number && task.number > 0 ? `#${task.number}` : `[task:${task.task_id}]`;
 }
 
-export function isTaskDependencySatisfied(status: TeamTaskStatus): boolean {
+export function isTaskDependencySatisfied(status: TaskStatus): boolean {
   return status === "in_review" || status === "done";
 }
 
-export function unsatisfiedDepLabelsForTask(task: TeamTask, channelTasks: readonly TeamTask[]): string[] {
+export function unsatisfiedDepLabelsForTask(task: Task, channelTasks: readonly Task[]): string[] {
   const deps = task.depends_on ?? [];
   if (deps.length === 0) return [];
   const pending: string[] = [];
@@ -121,7 +121,7 @@ export function filePathToUrl(path: string): string {
 
 export async function pickAndUploadTaskAttachments(
   store: UiContext["store"],
-  onAdded: (attachments: TeamTaskAttachment[]) => void,
+  onAdded: (attachments: TaskAttachment[]) => void,
   onError?: (message: string) => void,
 ): Promise<void> {
   try {
@@ -131,15 +131,15 @@ export async function pickAndUploadTaskAttachments(
       maxSize: 32 * 1024 * 1024,
     });
     if (!picked || picked.length === 0) return;
-    const uploaded: TeamTaskAttachment[] = [];
+    const uploaded: TaskAttachment[] = [];
     for (const item of picked) {
       if (item.status !== "read" || !item.file) {
-        onError?.(t("team.task.attachment.too_large", { name: item.name }));
+        onError?.(t("task.attachment.too_large", { name: item.name }));
         continue;
       }
       const buffer = await item.file.arrayBuffer();
       const base64 = Buffer.from(new Uint8Array(buffer)).toString("base64");
-      const saved = await store.uploadTeamTaskAttachment(
+      const saved = await store.uploadTaskAttachment(
         item.name || item.file.name || "attachment",
         item.type || item.file.type || "application/octet-stream",
         base64,
@@ -167,12 +167,12 @@ function decodeFileUri(uri: string): string {
 export async function handleTaskPasteEvent(
   store: UiContext["store"],
   event: PasteEvent,
-  onAdded: (attachments: TeamTaskAttachment[]) => void,
+  onAdded: (attachments: TaskAttachment[]) => void,
   onError?: (message: string) => void,
 ): Promise<void> {
-  const uploaded: TeamTaskAttachment[] = [];
+  const uploaded: TaskAttachment[] = [];
   for (const oversized of event.tooLarge ?? []) {
-    onError?.(t("team.task.attachment.too_large", { name: oversized.name }));
+    onError?.(t("task.attachment.too_large", { name: oversized.name }));
   }
   const uploadedImages = new Set<string>();
   for (const file of event.files ?? []) {
@@ -182,7 +182,7 @@ export async function handleTaskPasteEvent(
       const ext = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : mime.includes("gif") ? "gif" : "png";
       const name = file.name || `pasted-${Date.now().toString(36)}.${ext}`;
       const base64 = Buffer.from(new Uint8Array(buffer)).toString("base64");
-      const saved = await store.uploadTeamTaskAttachment(name, mime, base64);
+      const saved = await store.uploadTaskAttachment(name, mime, base64);
       uploaded.push(saved);
       if (mime.startsWith("image/")) uploadedImages.add(name.toLowerCase());
     } catch (err) {
@@ -195,7 +195,7 @@ export async function handleTaskPasteEvent(
     const isDuplicateImage = uploadedImages.size > 0 && /\.(avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i.test(path);
     if (isDuplicateImage) continue;
     try {
-      const saved = await store.importTeamTaskAttachmentPath(path);
+      const saved = await store.importTaskAttachmentPath(path);
       uploaded.push(saved);
     } catch (err) {
       onError?.(errorMessage(err));
@@ -212,14 +212,14 @@ export async function handleTaskFileDrop(
     uris: string[];
     files: Array<{ file: File | null; name: string; type: string; size: number; status: "read" | "tooLarge" }>;
   },
-  onAdded: (attachments: TeamTaskAttachment[]) => void,
+  onAdded: (attachments: TaskAttachment[]) => void,
   onError?: (message: string) => void,
 ): Promise<void> {
-  const uploaded: TeamTaskAttachment[] = [];
+  const uploaded: TaskAttachment[] = [];
   const handledNames = new Set<string>();
   for (const item of event.files ?? []) {
     if (item.status !== "read" || !item.file) {
-      onError?.(t("team.task.attachment.too_large", { name: item.name }));
+      onError?.(t("task.attachment.too_large", { name: item.name }));
       continue;
     }
     try {
@@ -227,7 +227,7 @@ export async function handleTaskFileDrop(
       const name = item.name || item.file.name || "attachment";
       const mime = item.type || item.file.type || "application/octet-stream";
       const base64 = Buffer.from(new Uint8Array(buffer)).toString("base64");
-      const saved = await store.uploadTeamTaskAttachment(name, mime, base64);
+      const saved = await store.uploadTaskAttachment(name, mime, base64);
       uploaded.push(saved);
       handledNames.add(name.toLowerCase());
     } catch (err) {
@@ -239,7 +239,7 @@ export async function handleTaskFileDrop(
       const path = decodeFileUri(uri);
       if (!path) continue;
       try {
-        const saved = await store.importTeamTaskAttachmentPath(path);
+        const saved = await store.importTaskAttachmentPath(path);
         uploaded.push(saved);
       } catch (err) {
         onError?.(errorMessage(err));
@@ -253,13 +253,13 @@ export async function handleTaskFileDrop(
 
 export async function pasteImageTaskAttachment(
   store: UiContext["store"],
-  onAdded: (attachment: TeamTaskAttachment) => void,
+  onAdded: (attachment: TaskAttachment) => void,
   onError?: (message: string) => void,
 ): Promise<void> {
   try {
     const img = await Clipboard.readImage();
     if (!img) {
-      onError?.(t("team.task.attachment.no_clipboard_image"));
+      onError?.(t("task.attachment.no_clipboard_image"));
       return;
     }
     const resp = await fetch(img.url);
@@ -267,7 +267,7 @@ export async function pasteImageTaskAttachment(
     const mime = resp.headers.get("content-type") || "image/png";
     const ext = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png";
     const base64 = Buffer.from(new Uint8Array(buffer)).toString("base64");
-    const saved = await store.uploadTeamTaskAttachment(
+    const saved = await store.uploadTaskAttachment(
       `screenshot-${Date.now().toString(36)}.${ext}`,
       mime,
       base64,
@@ -279,7 +279,7 @@ export async function pasteImageTaskAttachment(
 }
 
 export function TaskAttachmentGallery(props: UiContext & {
-  attachments: () => TeamTaskAttachment[];
+  attachments: () => TaskAttachment[];
   removable?: boolean;
   onRemove?: (attachmentId: string) => void;
   testIDPrefix?: string;
@@ -467,14 +467,14 @@ export function shortTaskWorkspaceName(path: string): string {
   return parts[parts.length - 1] || normalized;
 }
 
-export function TeamTaskDialog(props: UiContext & {
+export function TaskDialog(props: UiContext & {
   open: boolean;
   defaultChannelId?: string | null;
   defaultWorkspaceCwd?: string | null;
-  defaultStatus?: TeamTaskStatus;
-  editingTask?: TeamTask | null;
+  defaultStatus?: TaskStatus;
+  editingTask?: Task | null;
   onClose: () => void;
-  onSaved?: (task: TeamTask) => void;
+  onSaved?: (task: Task) => void;
 }) {
   const { store } = props;
   const title = signal("");
@@ -482,12 +482,12 @@ export function TeamTaskDialog(props: UiContext & {
   const channelId = signal("");
   const workspaceCwd = signal<string>("");
   const workspacePickerOpen = signal(false);
-  const executionMode = signal<TeamTaskExecutionMode>("local");
+  const executionMode = signal<TaskExecutionMode>("local");
   const baseBranch = signal("");
   const assigneeBotId = signal<string | null>(null);
   const parentTaskId = signal<string | null>(null);
   const dependsOn = signal<string[]>([]);
-  const attachments = signal<TeamTaskAttachment[]>([]);
+  const attachments = signal<TaskAttachment[]>([]);
   const startMode = signal<"ready" | "backlog">("backlog");
   const submitting = signal(false);
   const error = signal("");
@@ -517,7 +517,7 @@ export function TeamTaskDialog(props: UiContext & {
     }
     return list.slice(0, 8);
   };
-  const channelTasks = (): TeamTask[] => store.teamTasks()[channelId()] ?? [];
+  const channelTasks = (): Task[] => store.tasks()[channelId()] ?? [];
   const selfTaskId = () => props.editingTask?.task_id ?? null;
   const selectableChannelTasks = () =>
     channelTasks().filter((item) => item.task_id !== selfTaskId());
@@ -592,7 +592,7 @@ export function TeamTaskDialog(props: UiContext & {
   const handleSubmit = async () => {
     const trimmedTitle = title().trim();
     if (!trimmedTitle) {
-      error.set(t("team.task.dialog.error_title_required"));
+      error.set(t("task.dialog.error_title_required"));
       return;
     }
     const targetChannelId = channelId().trim();
@@ -603,19 +603,19 @@ export function TeamTaskDialog(props: UiContext & {
       const now = Date.now();
       const editing = props.editingTask ?? null;
       const deps = dependsOn();
-      const allInScope = store.teamTasks()[targetChannelId] ?? [];
+      const allInScope = store.tasks()[targetChannelId] ?? [];
       const hasUnsatisfiedDeps = deps.some((depId) => {
         const target = allInScope.find((t) => t.task_id === depId);
         return target ? !isTaskDependencySatisfied(target.status) : false;
       });
       const shouldAutoStart = !editing && startMode() === "ready" && !hasUnsatisfiedDeps;
-      const nextStatus: TeamTaskStatus = editing
+      const nextStatus: TaskStatus = editing
         ? editing.status
         : shouldAutoStart
           ? "in_progress"
           : (props.defaultStatus ?? "todo");
 
-      const payload: TeamTask = editing
+      const payload: Task = editing
         ? {
             ...editing,
             title: trimmedTitle,
@@ -645,15 +645,15 @@ export function TeamTaskDialog(props: UiContext & {
             workspace_cwd: targetWorkspace,
             active_session_id: null,
             attachments: attachments(),
-            creator_name: t("team.task.creator_me"),
+            creator_name: t("task.creator_me"),
             comment_count: 0,
             created_at_ms: now,
             updated_at_ms: now,
           };
 
-      const saved = await store.upsertTeamTask(payload);
+      const saved = await store.upsertTask(payload);
       if (shouldAutoStart) {
-        void store.dispatchTeamTask(saved);
+        void store.dispatchTask(saved);
       }
       props.onSaved?.(saved);
       props.onClose();
@@ -673,14 +673,14 @@ export function TeamTaskDialog(props: UiContext & {
         onOpenChange={({ open }) => {
           if (!open) props.onClose();
         }}
-        testID="team-task-dialog"
+        testID="task-dialog"
         class="mx-auto mt-[40px] w-[700px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">
             <Icon name="list-checks" size={16} color={token("primary")} />
             <Text class="text-base font-semibold text-foreground">
-              {props.editingTask ? t("team.task.dialog.edit_title") : t("team.task.dialog.create_title")}
+              {props.editingTask ? t("task.dialog.edit_title") : t("task.dialog.create_title")}
             </Text>
           </View>
           <Button
@@ -696,12 +696,12 @@ export function TeamTaskDialog(props: UiContext & {
         <Scroll style={{ maxHeight: 540 }} contentClass="gap-4 px-5 py-4">
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.title_label")}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("task.dialog.title_label")}</Text>
             <Input
               testID="task-dialog-title"
               autoFocus
               value={title()}
-              placeholder={t("team.task.dialog.title_placeholder")}
+              placeholder={t("task.dialog.title_placeholder")}
               onChange={({ value }) => {
                 title.set(value);
                 if (error()) error.set("");
@@ -711,7 +711,7 @@ export function TeamTaskDialog(props: UiContext & {
           </View>
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.description_label")}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("task.dialog.description_label")}</Text>
             <TaskMarkdownEditor
               {...props}
               testID="task-dialog-description"
@@ -720,7 +720,7 @@ export function TeamTaskDialog(props: UiContext & {
               attachments={attachments}
               onAttachmentsChange={(updater) => attachments.update(updater)}
               onError={(msg) => error.set(msg)}
-              placeholder={t("team.task.dialog.description_placeholder")}
+              placeholder={t("task.dialog.description_placeholder")}
               minHeight={132}
               defaultMode="write"
             />
@@ -729,14 +729,14 @@ export function TeamTaskDialog(props: UiContext & {
           {/* Optional Project Workspace Binding */}
           <View class="gap-1.5">
             <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.workspace_label")}</Text>
+              <Text class="text-xs font-medium text-foreground">{t("task.dialog.workspace_label")}</Text>
               <Button
                 testID="task-dialog-workspace-pick"
                 class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-0.5 hover:bg-muted"
                 onPress={() => workspacePickerOpen.set(true)}
               >
                 <Icon name="folder-plus" size={11} color={token("muted-foreground")} />
-                <Text class="text-[11px] text-foreground">{t("team.task.dialog.workspace_pick")}</Text>
+                <Text class="text-[11px] text-foreground">{t("task.dialog.workspace_pick")}</Text>
               </Button>
             </View>
             <View class="flex-row flex-wrap items-center gap-1.5">
@@ -751,7 +751,7 @@ export function TeamTaskDialog(props: UiContext & {
                 onPress={() => workspaceCwd.set("")}
               >
                 <Text class={`text-xs ${workspaceCwd() === "" ? "font-medium text-primary" : "text-muted-foreground"}`}>
-                  {t("team.task.workspace_default")}
+                  {t("task.workspace_default")}
                 </Text>
               </Button>
               <Each of={knownWorkspaces()} key={(ws) => ws}>
@@ -782,11 +782,11 @@ export function TeamTaskDialog(props: UiContext & {
           <View class="gap-1.5">
             <View class="flex-row items-center justify-between gap-2">
               <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-xs font-medium text-foreground">{t("team.task.execution_mode.label")}</Text>
+                <Text class="text-xs font-medium text-foreground">{t("task.execution_mode.label")}</Text>
                 <Text class="text-[11px] text-muted-foreground">
                   {executionMode() === "worktree"
-                    ? t("team.task.execution_mode.worktree_hint")
-                    : t("team.task.execution_mode.local_hint")}
+                    ? t("task.execution_mode.worktree_hint")
+                    : t("task.execution_mode.local_hint")}
                 </Text>
               </View>
               <Segmented
@@ -795,8 +795,8 @@ export function TeamTaskDialog(props: UiContext & {
                 value={executionMode()}
                 onChange={(next) => executionMode.set(next)}
                 options={[
-                  { value: "local", label: t("team.task.execution_mode.local") },
-                  { value: "worktree", label: t("team.task.execution_mode.worktree") },
+                  { value: "local", label: t("task.execution_mode.local") },
+                  { value: "worktree", label: t("task.execution_mode.worktree") },
                 ]}
               />
             </View>
@@ -804,12 +804,12 @@ export function TeamTaskDialog(props: UiContext & {
               <View class="flex-row items-center gap-2 rounded-lg border border-border/70 bg-muted/25 px-2.5 py-1.5">
                 <Icon name="git-branch" size={12} color={token("primary")} />
                 <Text class="shrink-0 text-[11px] text-muted-foreground">
-                  {t("team.task.execution_mode.base_branch_label")}
+                  {t("task.execution_mode.base_branch_label")}
                 </Text>
                 <Input
                   testID="task-dialog-base-branch"
                   value={baseBranch()}
-                  placeholder={t("team.task.execution_mode.base_branch_placeholder")}
+                  placeholder={t("task.execution_mode.base_branch_placeholder")}
                   onChange={({ value }) => baseBranch.set(value)}
                   class="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground"
                 />
@@ -819,7 +819,7 @@ export function TeamTaskDialog(props: UiContext & {
 
           <If when={!props.editingTask}>
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.channel_label")}</Text>
+              <Text class="text-xs font-medium text-foreground">{t("task.dialog.channel_label")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Button
                   testID="task-dialog-channel-none"
@@ -833,7 +833,7 @@ export function TeamTaskDialog(props: UiContext & {
                 >
                   <Icon name="folder" size={11} color={token(channelId() === "" ? "primary" : "muted-foreground")} />
                   <Text class={`text-xs ${channelId() === "" ? "font-medium text-primary" : "text-foreground"}`}>
-                    {t("team.task.dialog.channel_none")}
+                    {t("task.dialog.channel_none")}
                   </Text>
                 </Button>
                 <Each of={channels()} key={(ch) => ch.channel_id}>
@@ -863,7 +863,7 @@ export function TeamTaskDialog(props: UiContext & {
           </If>
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.assignee_label")}</Text>
+            <Text class="text-xs font-medium text-foreground">{t("task.dialog.assignee_label")}</Text>
             <View class="flex-row flex-wrap gap-1.5">
               <Button
                 testID="task-dialog-assignee-none"
@@ -886,7 +886,7 @@ export function TeamTaskDialog(props: UiContext & {
                   />
                 </View>
                 <Text class={`text-xs ${assigneeBotId() === null ? "font-medium text-foreground" : "text-foreground"}`}>
-                  {channelId() ? t("team.task.unassigned") : t("team.task.assignee_project_default")}
+                  {channelId() ? t("task.unassigned") : t("task.assignee_project_default")}
                 </Text>
               </Button>
               <Each of={assigneeCandidates()} key={(m) => m.bot_id}>
@@ -914,7 +914,7 @@ export function TeamTaskDialog(props: UiContext & {
 
           <If when={selectableChannelTasks().length > 0}>
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.parent_label")}</Text>
+              <Text class="text-xs font-medium text-foreground">{t("task.dialog.parent_label")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Button
                   testID="task-dialog-parent-none"
@@ -926,7 +926,7 @@ export function TeamTaskDialog(props: UiContext & {
                   }`}
                   onPress={() => parentTaskId.set(null)}
                 >
-                  <Text class="text-xs text-muted-foreground">{t("team.task.dialog.parent_none")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("task.dialog.parent_none")}</Text>
                 </Button>
                 <Each of={selectableChannelTasks()} key={(item) => item.task_id}>
                   {(item) => {
@@ -965,8 +965,8 @@ export function TeamTaskDialog(props: UiContext & {
 
           <If when={depCandidates().length > 0}>
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.depends_label")}</Text>
-              <Text class="text-[11px] text-muted-foreground">{t("team.task.dialog.depends_hint")}</Text>
+              <Text class="text-xs font-medium text-foreground">{t("task.dialog.depends_label")}</Text>
+              <Text class="text-[11px] text-muted-foreground">{t("task.dialog.depends_hint")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 <Each of={depCandidates()} key={(dep) => dep.task_id}>
                   {(dep) => {
@@ -1008,16 +1008,16 @@ export function TeamTaskDialog(props: UiContext & {
           <If when={!props.editingTask}>
             <View class="flex-row items-center justify-between gap-2">
               <View class="gap-0.5">
-                <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.start_label")}</Text>
-                <Text class="text-[11px] text-muted-foreground">{t("team.task.dialog.start_hint")}</Text>
+                <Text class="text-xs font-medium text-foreground">{t("task.dialog.start_label")}</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("task.dialog.start_hint")}</Text>
               </View>
               <Segmented
                 testID="task-dialog-start-mode"
                 value={startMode()}
                 onChange={(next) => startMode.set(next)}
                 options={[
-                  { value: "ready", label: t("team.task.dialog.start_ready") },
-                  { value: "backlog", label: t("team.task.dialog.start_backlog") },
+                  { value: "ready", label: t("task.dialog.start_ready") },
+                  { value: "backlog", label: t("task.dialog.start_backlog") },
                 ]}
               />
             </View>
@@ -1045,7 +1045,7 @@ export function TeamTaskDialog(props: UiContext & {
             onPress={() => void handleSubmit()}
           >
             <Text class="text-xs font-medium text-primary-foreground">
-              {props.editingTask ? t("settings.bots.save") : t("team.task.dialog.submit")}
+              {props.editingTask ? t("settings.bots.save") : t("task.dialog.submit")}
             </Text>
           </Button>
         </View>

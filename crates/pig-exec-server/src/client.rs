@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use pig_core::task::{
+use pig_core::job::{
     CapturedOutput, EnvCapabilities, EnvironmentKind, ExecutionEnvironment, ExecutorFileSystem,
     ForegroundOutcome, FsDirEntry, FsMetadata, PathStyle, ProcessBackgroundRequest,
     ProcessRunRequest, ProcessService, SandboxProfile, SessionToolState,

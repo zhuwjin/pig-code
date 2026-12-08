@@ -2,30 +2,30 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use pig_protocol::{TaskKind, TaskStatus};
+use pig_protocol::{JobKind, JobStatus};
 
 use crate::rollout::now_secs;
 
-use super::notification::{TaskChange, terminal_change};
+use super::notification::{JobChange, terminal_change};
 use super::output::{OutputMeter, read_into};
-use super::registry::{SessionToolState, TaskEntry, TaskRegistry, next_task_id, spill_for};
+use super::registry::{SessionToolState, JobEntry, JobRegistry, next_task_id, spill_for};
 use super::sandbox::{AdditionalPermissions, SandboxOverride, SandboxProfile};
 use super::shell::*;
 
 mod tree;
-pub(crate) use tree::{ManagedChild, ProcessTask, spawn};
+pub(crate) use tree::{ManagedChild, ProcessJob, spawn};
 
 /// Watcher: wait for child exit + drain both readers → settle a terminal status
 /// only when still Running (avoiding overwriting the Killed set earlier by
-/// stop_task) → send the session_id via task_notify. Shared by spawn_background
+/// stop_job) → send the session_id via task_notify. Shared by spawn_background
 /// and run_foreground's timeout-to-background path.
 fn spawn_watcher(
-    registry: TaskRegistry,
-    notify: async_channel::Sender<TaskChange>,
+    registry: JobRegistry,
+    notify: async_channel::Sender<JobChange>,
     session_id: String,
     task_id: String,
     mut child: ManagedChild,
-    process: ProcessTask,
+    process: ProcessJob,
     read_out: tokio::task::JoinHandle<()>,
     read_err: tokio::task::JoinHandle<()>,
 ) {
@@ -58,15 +58,15 @@ fn spawn_watcher(
                     }
                     if !failures.is_empty() {
                         entry.reason = Some(failures.join("; "));
-                        if matches!(entry.status, TaskStatus::Running) {
-                            entry.status = TaskStatus::Failed;
+                        if matches!(entry.status, JobStatus::Running) {
+                            entry.status = JobStatus::Failed;
                         }
                         entry.ended_at.get_or_insert_with(now_secs);
-                    } else if matches!(entry.status, TaskStatus::Running) {
+                    } else if matches!(entry.status, JobStatus::Running) {
                         entry.status = if code == 0 {
-                            TaskStatus::Completed
+                            JobStatus::Completed
                         } else {
-                            TaskStatus::Failed
+                            JobStatus::Failed
                         };
                         entry.exit_code = Some(code);
                         entry.ended_at = Some(now_secs());
@@ -125,9 +125,9 @@ pub(crate) fn spawn_background_with_profile(
         let mut tasks = state.tasks.lock().expect("task registry lock");
         let id = next_task_id(&state.task_seq);
         let (status, ended_at, pid, output, reason) = match &spawned {
-            Ok(child) => (TaskStatus::Running, None, child.id(), String::new(), None),
+            Ok(child) => (JobStatus::Running, None, child.id(), String::new(), None),
             Err(error) => (
-                TaskStatus::Failed,
+                JobStatus::Failed,
                 Some(now_secs()),
                 None,
                 format!("Failed to start: {error}"),
@@ -135,9 +135,9 @@ pub(crate) fn spawn_background_with_profile(
             ),
         };
         let exit_code = spawned.as_ref().err().map(|_| -1);
-        tasks.push(TaskEntry {
+        tasks.push(JobEntry {
             id: id.clone(),
-            kind: TaskKind::Shell,
+            kind: JobKind::Shell,
             command: command.to_string(),
             status,
             exit_code,
@@ -244,7 +244,7 @@ async fn cleanup_cancelled_foreground(
     state: SessionToolState,
     task_id: String,
     mut child: ManagedChild,
-    process: ProcessTask,
+    process: ProcessJob,
     read_out: Option<tokio::task::JoinHandle<()>>,
     read_err: Option<tokio::task::JoinHandle<()>>,
     termination: Option<String>,
@@ -295,7 +295,7 @@ async fn cleanup_cancelled_foreground(
         let mut tasks = state.tasks.lock().expect("task registry lock");
         if let Some(error) = cleanup_error {
             if let Some(entry) = tasks.iter_mut().find(|task| task.id == task_id) {
-                entry.status = TaskStatus::Failed;
+                entry.status = JobStatus::Failed;
                 entry.reason = Some(error);
                 entry.ended_at = Some(now_secs());
                 entry.foreground = false;
@@ -303,7 +303,7 @@ async fn cleanup_cancelled_foreground(
             None
         } else {
             tasks.retain(|task| task.id != task_id);
-            Some(TaskChange::Snapshot {
+            Some(JobChange::Snapshot {
                 session_id: state.session_id.clone(),
                 task: None,
             })
@@ -410,11 +410,11 @@ pub(crate) async fn run_foreground_with_profile(
     let task_id = {
         let mut tasks = state.tasks.lock().expect("task registry lock");
         let id = next_task_id(&state.task_seq);
-        tasks.push(TaskEntry {
+        tasks.push(JobEntry {
             id: id.clone(),
-            kind: TaskKind::Shell,
+            kind: JobKind::Shell,
             command: command.to_string(),
-            status: TaskStatus::Running,
+            status: JobStatus::Running,
             exit_code: None,
             reason: None,
             started_at: now_secs(),
@@ -520,7 +520,7 @@ pub(crate) async fn run_foreground_with_profile(
                 if quiescence.is_ok() {
                     tasks.retain(|t| t.id != task_id);
                 } else if let Some(entry) = tasks.iter_mut().find(|t| t.id == task_id) {
-                    entry.status = TaskStatus::Failed;
+                    entry.status = JobStatus::Failed;
                     entry.reason = quiescence.as_ref().err().cloned();
                     entry.ended_at = Some(now_secs());
                     entry.foreground = false;
@@ -604,14 +604,14 @@ pub(crate) async fn run_foreground_with_profile(
 }
 
 pub(crate) struct TaskStopRequest {
-    process: Option<ProcessTask>,
+    process: Option<ProcessJob>,
     termination_error: Option<String>,
 }
 
-pub(crate) fn request_task_stop_with_agents(
-    registry: &TaskRegistry,
+pub(crate) fn request_job_stop_with_agents(
+    registry: &JobRegistry,
     task_id: &str,
-    notify: &async_channel::Sender<TaskChange>,
+    notify: &async_channel::Sender<JobChange>,
     session_id: &str,
     agents: Option<&crate::agent::AgentExecutionRegistry>,
 ) -> Result<TaskStopRequest, String> {
@@ -623,8 +623,8 @@ pub(crate) fn request_task_stop_with_agents(
         let settled = entry
             .process
             .as_ref()
-            .map_or(true, ProcessTask::is_quiescent);
-        if !matches!(entry.status, TaskStatus::Running | TaskStatus::Queued) && settled {
+            .map_or(true, ProcessJob::is_quiescent);
+        if !matches!(entry.status, JobStatus::Running | JobStatus::Queued) && settled {
             return Err(format!("Task already finished: {task_id}"));
         }
         entry.run.as_ref().map(|run| run.run_id.clone())
@@ -637,7 +637,7 @@ pub(crate) fn request_task_stop_with_agents(
         let Some(entry) = tasks.iter_mut().find(|task| task.id == task_id) else {
             return Err(format!("Task not found: {task_id}"));
         };
-        entry.status = TaskStatus::Killed;
+        entry.status = JobStatus::Killed;
         entry.reason = Some("Stop requested by user; waiting for execution to settle".to_string());
         entry.ended_at = None;
         let change = super::notification::snapshot_change(session_id, entry);
@@ -667,23 +667,23 @@ pub(crate) fn request_task_stop_with_agents(
     })
 }
 
-pub async fn stop_task(
-    registry: &TaskRegistry,
+pub async fn stop_job(
+    registry: &JobRegistry,
     task_id: &str,
-    notify: &async_channel::Sender<TaskChange>,
+    notify: &async_channel::Sender<JobChange>,
     session_id: &str,
 ) -> Result<String, String> {
-    stop_task_with_agents(registry, task_id, notify, session_id, None).await
+    stop_job_with_agents(registry, task_id, notify, session_id, None).await
 }
 
-pub(crate) async fn stop_task_with_agents(
-    registry: &TaskRegistry,
+pub(crate) async fn stop_job_with_agents(
+    registry: &JobRegistry,
     task_id: &str,
-    notify: &async_channel::Sender<TaskChange>,
+    notify: &async_channel::Sender<JobChange>,
     session_id: &str,
     agents: Option<&crate::agent::AgentExecutionRegistry>,
 ) -> Result<String, String> {
-    let request = request_task_stop_with_agents(registry, task_id, notify, session_id, agents)?;
+    let request = request_job_stop_with_agents(registry, task_id, notify, session_id, agents)?;
     let Some(process) = request.process else {
         return request.termination_error.map_or_else(
             || Ok(format!("Stop requested for task {task_id}")),
@@ -719,7 +719,7 @@ pub(crate) async fn stop_task_with_agents(
     if let Some(error) = request.termination_error {
         failure.push_str(&format!("; termination request failed: {error}"));
     }
-    let failure = format!("Task {task_id} is not quiescent: {failure}; retry TaskStop");
+    let failure = format!("Task {task_id} is not quiescent: {failure}; retry JobStop");
     let change = {
         let mut tasks = registry.lock().expect("task registry lock");
         tasks

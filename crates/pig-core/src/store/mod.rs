@@ -21,14 +21,14 @@ pub use execution::ExecutionClaim;
 mod routines;
 mod runtime;
 mod search;
-mod tasks;
+mod jobs;
 mod team;
 mod worktrees;
 pub use search::{
     SearchBackfillReport, SessionSearchHit, SessionSearchQuery, backfill_session_search,
 };
-pub use tasks::BackgroundTask;
-pub use team::{newly_unlocked_team_tasks, team_task_unsatisfied_deps};
+pub use jobs::BackgroundJob;
+pub use team::{newly_unlocked_tasks, task_unsatisfied_deps};
 
 /// Current SQLite schema version tracked via `PRAGMA user_version`.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
@@ -171,7 +171,7 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 deletions INTEGER NOT NULL,
                 PRIMARY KEY (session_id, path)
             );
-            CREATE TABLE IF NOT EXISTS background_tasks (
+            CREATE TABLE IF NOT EXISTS background_jobs (
                 session_id TEXT NOT NULL,
                 task_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
@@ -199,9 +199,9 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 terminal_notification_suppressed INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (session_id, task_id)
             );
-            CREATE INDEX IF NOT EXISTS idx_background_tasks_session
-                ON background_tasks(session_id, started_at_ms);
-            CREATE TABLE IF NOT EXISTS task_notifications (
+            CREATE INDEX IF NOT EXISTS idx_background_jobs_session
+                ON background_jobs(session_id, started_at_ms);
+            CREATE TABLE IF NOT EXISTS job_notifications (
                 notification_id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
                 task_id TEXT NOT NULL,
@@ -213,8 +213,8 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 delivered_at_ms INTEGER,
                 last_error TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_task_notifications_pending
-                ON task_notifications(session_id, delivery_state, created_at_ms);
+            CREATE INDEX IF NOT EXISTS idx_job_notifications_pending
+                ON job_notifications(session_id, delivery_state, created_at_ms);
             CREATE TABLE IF NOT EXISTS file_originals (
                 session_id TEXT NOT NULL,
                 path TEXT NOT NULL,
@@ -388,7 +388,7 @@ impl Store {
         let transaction =
             self.conn
                 .transaction()
-                .map_err(|error| pig_protocol::CoreError::TaskStore {
+                .map_err(|error| pig_protocol::CoreError::JobStore {
                     detail: error.to_string(),
                 })?;
         let requested: bool = transaction
@@ -397,17 +397,17 @@ impl Store {
                 params![id],
                 |row| row.get(0),
             )
-            .map_err(|error| pig_protocol::CoreError::TaskStore {
+            .map_err(|error| pig_protocol::CoreError::JobStore {
                 detail: format!("Failed to verify session deletion request for {id}: {error}"),
             })?;
         if !requested {
-            return Err(pig_protocol::CoreError::TaskStore {
+            return Err(pig_protocol::CoreError::JobStore {
                 detail: format!("Session {id} has no durable deletion request"),
             });
         }
         transaction
             .execute("DELETE FROM sessions WHERE id = ?1", params![id])
-            .map_err(|error| pig_protocol::CoreError::TaskStore {
+            .map_err(|error| pig_protocol::CoreError::JobStore {
                 detail: format!("Failed to delete session {id}: {error}"),
             })?;
         for table in [
@@ -418,8 +418,8 @@ impl Store {
             "pending_queue",
             "execution_claims",
             "execution_receipts",
-            "background_tasks",
-            "task_notifications",
+            "background_jobs",
+            "job_notifications",
             "runtime_agents",
             "runtime_runs",
             "runtime_attempts",
@@ -432,7 +432,7 @@ impl Store {
                     &format!("DELETE FROM {table} WHERE session_id = ?1"),
                     params![id],
                 )
-                .map_err(|error| pig_protocol::CoreError::TaskStore {
+                .map_err(|error| pig_protocol::CoreError::JobStore {
                     detail: format!("Failed to delete {table} for session {id}: {error}"),
                 })?;
         }
@@ -441,12 +441,12 @@ impl Store {
                 "DELETE FROM session_deletions WHERE session_id = ?1",
                 params![id],
             )
-            .map_err(|error| pig_protocol::CoreError::TaskStore {
+            .map_err(|error| pig_protocol::CoreError::JobStore {
                 detail: format!("Failed to clear deletion request for session {id}: {error}"),
             })?;
         transaction
             .commit()
-            .map_err(|error| pig_protocol::CoreError::TaskStore {
+            .map_err(|error| pig_protocol::CoreError::JobStore {
                 detail: error.to_string(),
             })?;
         if let Err(error) = self.delete_session_search(id) {

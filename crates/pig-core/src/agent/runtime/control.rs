@@ -408,7 +408,7 @@ impl AgentRuntime {
 
     pub fn enqueue_task_notification_blocking(
         &self,
-        task: crate::store::BackgroundTask,
+        task: crate::store::BackgroundJob,
         message: RuntimeMailboxMessage,
     ) -> Result<RuntimeMailboxMessage, RuntimeError> {
         self.dispatch_blocking(move |state| state.enqueue_task_notification(task, message))
@@ -416,8 +416,8 @@ impl AgentRuntime {
 
     pub fn consume_notification_with_task_blocking(
         &self,
-        task: crate::store::BackgroundTask,
-        notification: pig_protocol::TaskNotification,
+        task: crate::store::BackgroundJob,
+        notification: pig_protocol::JobNotification,
     ) -> Result<Option<RuntimeMailboxMessage>, RuntimeError> {
         self.dispatch_blocking(move |state| {
             state.consume_notification_with_task(task, notification)
@@ -695,7 +695,7 @@ impl RuntimeState {
 
     fn enqueue_task_notification(
         &mut self,
-        task: crate::store::BackgroundTask,
+        task: crate::store::BackgroundJob,
         message: RuntimeMailboxMessage,
     ) -> Result<RuntimeMailboxMessage, RuntimeError> {
         if let Some(existing) = self.validate_mailbox_message(&message)? {
@@ -765,8 +765,8 @@ impl RuntimeState {
 
     fn consume_notification_with_task(
         &mut self,
-        task: crate::store::BackgroundTask,
-        notification: pig_protocol::TaskNotification,
+        task: crate::store::BackgroundJob,
+        notification: pig_protocol::JobNotification,
     ) -> Result<Option<RuntimeMailboxMessage>, RuntimeError> {
         let current = self
             .mailbox

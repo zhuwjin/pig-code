@@ -8,9 +8,10 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use pig_core::{AgentHandle, Projected, ProjectionRegistry, ProjectionResync};
 use pig_protocol::{
     ContextBreakdown, ContextUsageSnapshot, Event, EventCursor, EventEnvelope, Op,
-    PendingApprovalRequest, PendingQuestionRequest, SessionStateSnapshot, TaskNotification,
-    TaskSummary, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot, TurnStatusSnapshot,
+    PendingApprovalRequest, PendingQuestionRequest, SessionStateSnapshot, JobNotification,
+    JobSummary, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot, TurnStatusSnapshot,
 };
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
@@ -52,8 +53,8 @@ struct SessionOverlay {
     approvals: HashMap<String, PendingApprovalRequest>,
     questions: HashMap<String, PendingQuestionRequest>,
     todos: Vec<TodoItem>,
-    tasks: Vec<TaskSummary>,
-    task_notifications: Vec<TaskNotification>,
+    tasks: Vec<JobSummary>,
+    job_notifications: Vec<JobNotification>,
     context_usage: Option<ContextUsageSnapshot>,
     context_breakdown: Option<ContextBreakdown>,
 }
@@ -166,9 +167,9 @@ impl SessionOverlay {
                 }
             }
             Event::TodoListChanged { items, .. } => self.todos = items.clone(),
-            Event::TaskListChanged { tasks, .. } => self.tasks = tasks.clone(),
-            Event::TaskNotificationQueueChanged { notifications, .. } => {
-                self.task_notifications = notifications.clone();
+            Event::JobListChanged { tasks, .. } => self.tasks = tasks.clone(),
+            Event::JobNotificationQueueChanged { notifications, .. } => {
+                self.job_notifications = notifications.clone();
             }
             Event::ContextUsage {
                 used,
@@ -499,8 +500,8 @@ impl SharedState {
             }),
             todos: overlay.map_or_else(Vec::new, |state| state.todos.clone()),
             tasks: overlay.map_or_else(Vec::new, |state| state.tasks.clone()),
-            task_notifications: overlay
-                .map_or_else(Vec::new, |state| state.task_notifications.clone()),
+            job_notifications: overlay
+                .map_or_else(Vec::new, |state| state.job_notifications.clone()),
             context_usage: overlay.and_then(|state| state.context_usage.clone()),
             context_breakdown: overlay.and_then(|state| state.context_breakdown.clone()),
             running: self.projection.session_running(session_id),
@@ -1112,6 +1113,207 @@ async fn run_core(
     }
 }
 
+const MAX_WEBHOOK_HEADER_BYTES: usize = 16 * 1024;
+const MAX_WEBHOOK_BODY_BYTES: usize = 256 * 1024;
+
+async fn write_http_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    body: &serde_json::Value,
+) -> Result<(), String> {
+    let payload = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\
+         \r\n\
+         {payload}",
+        payload.len()
+    );
+    stream
+        .write_all(response.as_bytes())
+        .await
+        .map_err(|error| error.to_string())?;
+    let _ = stream.flush().await;
+    Ok(())
+}
+
+async fn handle_routine_webhook_http(
+    mut stream: TcpStream,
+    rpc_ctx: crate::rpc::RpcContext,
+) -> Result<(), String> {
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            stream.read(&mut chunk),
+        )
+        .await
+        .map_err(|_| "timed out reading webhook HTTP request".to_string())?
+        .map_err(|error| error.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if raw.len() > MAX_WEBHOOK_HEADER_BYTES {
+            return write_http_json_response(
+                &mut stream,
+                431,
+                "Request Header Fields Too Large",
+                &serde_json::json!({ "error": "request headers too large" }),
+            )
+            .await;
+        }
+    };
+
+    let header_text = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = header_text.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    if method != "POST" {
+        return write_http_json_response(
+            &mut stream,
+            405,
+            "Method Not Allowed",
+            &serde_json::json!({ "error": "only POST is supported" }),
+        )
+        .await;
+    }
+
+    let path_only = target.split('?').next().unwrap_or(target);
+    let Some(raw_routine_id) = path_only.strip_prefix("/webhooks/routines/") else {
+        return write_http_json_response(
+            &mut stream,
+            404,
+            "Not Found",
+            &serde_json::json!({ "error": "unknown webhook path" }),
+        )
+        .await;
+    };
+    let routine_id = raw_routine_id.trim_matches('/').to_string();
+    if routine_id.is_empty() || routine_id.contains('/') {
+        return write_http_json_response(
+            &mut stream,
+            400,
+            "Bad Request",
+            &serde_json::json!({ "error": "invalid routine_id in path" }),
+        )
+        .await;
+    }
+
+    let mut content_length: usize = 0;
+    let mut bearer_token: Option<String> = None;
+    let mut header_token: Option<String> = None;
+    let mut delivery_id: Option<String> = None;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name_lower = name.trim().to_ascii_lowercase();
+            let val = value.trim();
+            match name_lower.as_str() {
+                "content-length" => {
+                    content_length = val.parse::<usize>().unwrap_or(0);
+                }
+                "authorization" => {
+                    if let Some(tok) = val.strip_prefix("Bearer ").or_else(|| val.strip_prefix("bearer ")) {
+                        bearer_token = Some(tok.trim().to_string());
+                    }
+                }
+                "x-routine-token" => {
+                    header_token = Some(val.to_string());
+                }
+                "x-delivery-id" | "x-github-delivery" => {
+                    if !val.is_empty() {
+                        delivery_id = Some(val.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if content_length > MAX_WEBHOOK_BODY_BYTES {
+        return write_http_json_response(
+            &mut stream,
+            413,
+            "Payload Too Large",
+            &serde_json::json!({ "error": "webhook payload exceeds 256 KiB limit" }),
+        )
+        .await;
+    }
+
+    let mut body_bytes = raw[header_end..].to_vec();
+    while body_bytes.len() < content_length {
+        let remaining = content_length - body_bytes.len();
+        let to_read = remaining.min(chunk.len());
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            stream.read(&mut chunk[..to_read]),
+        )
+        .await
+        .map_err(|_| "timed out reading webhook HTTP body".to_string())?
+        .map_err(|error| error.to_string())?;
+        if n == 0 {
+            break;
+        }
+        body_bytes.extend_from_slice(&chunk[..n]);
+    }
+    body_bytes.truncate(content_length);
+
+    let Some(token) = header_token.or(bearer_token).filter(|t| !t.is_empty()) else {
+        return write_http_json_response(
+            &mut stream,
+            401,
+            "Unauthorized",
+            &serde_json::json!({ "error": "missing Authorization Bearer token or X-Routine-Token header" }),
+        )
+        .await;
+    };
+
+    let delivery_id = delivery_id.unwrap_or_else(|| format!("http_{}", uuid::Uuid::new_v4().simple()));
+    let payload = if body_bytes.is_empty() {
+        None
+    } else {
+        Some(String::from_utf8_lossy(&body_bytes).to_string())
+    };
+
+    match rpc_ctx
+        .routines
+        .trigger_webhook(routine_id, token, delivery_id, payload)
+        .await
+    {
+        Ok(result) => {
+            let body = serde_json::to_value(&result).unwrap_or_else(|_| serde_json::json!({}));
+            write_http_json_response(&mut stream, 200, "OK", &body).await
+        }
+        Err(error) => {
+            let (status, reason) = if error.contains("invalid webhook token") {
+                (401, "Unauthorized")
+            } else if error.contains("not found") {
+                (404, "Not Found")
+            } else if error.contains("already running") {
+                (409, "Conflict")
+            } else {
+                (400, "Bad Request")
+            };
+            write_http_json_response(
+                &mut stream,
+                status,
+                reason,
+                &serde_json::json!({ "error": error }),
+            )
+            .await
+        }
+    }
+}
+
 async fn handle_connection(
     stream: TcpStream,
     agent: Arc<AgentHandle>,
@@ -1119,6 +1321,20 @@ async fn handle_connection(
     token: String,
     rpc_ctx: crate::rpc::RpcContext,
 ) -> Result<(), String> {
+    // Peek incoming request line so local scripts / curl can trigger webhook routines
+    // via plain HTTP `POST /webhooks/routines/{routine_id}` on the same localhost port.
+    let mut peek_buf = [0u8; 32];
+    if let Ok(Ok(n)) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        stream.peek(&mut peek_buf),
+    )
+    .await
+    {
+        if peek_buf[..n].starts_with(b"POST /webhooks/routines/") {
+            return handle_routine_webhook_http(stream, rpc_ctx).await;
+        }
+    }
+
     let expected = format!("Bearer {token}");
     let mut websocket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {

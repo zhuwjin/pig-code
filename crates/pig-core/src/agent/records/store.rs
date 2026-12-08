@@ -174,7 +174,7 @@ pub(crate) fn read_agent_stored(path: &Path) -> Result<(AgentMeta, Vec<StoredAge
                 None,
                 None,
             )),
-            RolloutRecord::TaskNotificationBatch {
+            RolloutRecord::JobNotificationBatch {
                 model_text,
                 sent_at_ms,
                 ..
@@ -291,7 +291,7 @@ pub(crate) fn agent_mailbox_deliveries(
             } => delivered
                 .notification_ids
                 .extend(delivered_notification_ids),
-            RolloutRecord::TaskNotificationBatch { notifications, .. } => {
+            RolloutRecord::JobNotificationBatch { notifications, .. } => {
                 delivered.notification_ids.extend(
                     notifications
                         .into_iter()

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
-use pig_core::task::{
+use pig_core::job::{
     CapturedOutput, EnvCapabilities, EnvOs, EnvironmentKind, ExecutionEnvironment,
     ExecutorFileSystem, ForegroundOutcome, FsDirEntry, FsMetadata, PathStyle,
     ProcessBackgroundRequest, ProcessRunRequest, ProcessService, SessionToolState,

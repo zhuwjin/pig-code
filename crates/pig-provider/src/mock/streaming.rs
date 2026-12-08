@@ -1098,7 +1098,7 @@ pub(super) fn responses_chunks(body: &str, tool_results: usize) -> Vec<String> {
             responses_tool_call(
                 &mut out,
                 "call_task_wait",
-                "TaskWait",
+                "JobWait",
                 &serde_json::json!({"timeout_ms": 30_000}).to_string(),
             );
         } else {
@@ -1971,7 +1971,7 @@ pub(super) fn anthropic_chunks(body: &str, tool_results: usize) -> Vec<String> {
                 &mut out,
                 1,
                 "call_task_wait",
-                "TaskWait",
+                "JobWait",
                 &serde_json::json!({"timeout_ms": 30_000}).to_string(),
             );
         } else {

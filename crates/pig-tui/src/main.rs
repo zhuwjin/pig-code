@@ -601,6 +601,7 @@ async fn run(mut tui: Tui) -> Result<(), String> {
                         | DaemonMessage::RpcResult { .. }
                         | DaemonMessage::PluginEvent { .. }
                         | DaemonMessage::RoutineRunFinished { .. }
+                        | DaemonMessage::RoutinesUpdated
                         | DaemonMessage::TeamUpdated { .. }
                         | DaemonMessage::TeamStream(_)
                         | DaemonMessage::TerminalOutput { .. }

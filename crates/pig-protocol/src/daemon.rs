@@ -110,9 +110,9 @@ pub struct SessionStateSnapshot {
     #[serde(default)]
     pub todos: Vec<TodoItem>,
     #[serde(default)]
-    pub tasks: Vec<TaskSummary>,
+    pub tasks: Vec<JobSummary>,
     #[serde(default)]
-    pub task_notifications: Vec<TaskNotification>,
+    pub job_notifications: Vec<JobNotification>,
     #[serde(default)]
     pub context_usage: Option<ContextUsageSnapshot>,
     #[serde(default)]
@@ -190,6 +190,7 @@ pub enum DaemonMessage {
         routine: Routine,
         run: RoutineRun,
     },
+    RoutinesUpdated,
     TeamUpdated {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel_id: Option<String>,

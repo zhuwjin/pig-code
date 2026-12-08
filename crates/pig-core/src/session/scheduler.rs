@@ -56,8 +56,8 @@ pub(crate) enum ExecutionWave {
 const EXCLUSIVE_TOOLS: &[&str] = &[
     "Browser",
     "TodoList",
-    "TaskStop",
-    "TaskWait",
+    "JobStop",
+    "JobWait",
     "AskUserQuestion",
     "EnterPlanMode",
     "ExitPlanMode",
@@ -75,7 +75,7 @@ pub(crate) fn classify_tool_access(
     plan_enabled: bool,
     media: tool::MediaCapabilities,
     permission_rules: &crate::permissions::PermissionRules,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     cwd: &Path,
     hooks: &crate::hooks::HookSet,
 ) -> ToolAccessPlan {
@@ -114,7 +114,7 @@ pub(crate) fn classify_tool_access(
     }
     if call.name == "FetchURL" {
         if permissions.sandbox.mode != pig_protocol::SandboxMode::DangerFullAccess
-            && crate::task::network_blocked_for(state)
+            && crate::job::network_blocked_for(state)
         {
             return ToolAccessPlan::Exclusive;
         }
@@ -130,7 +130,7 @@ pub(crate) fn classify_tool_access(
     let targets = tool::file_tool_targets(cwd, call);
     if targets
         .iter()
-        .any(|target| crate::task::credential_grant(state, target) != crate::task::CredentialGrant::Outside)
+        .any(|target| crate::job::credential_grant(state, target) != crate::job::CredentialGrant::Outside)
     {
         return ToolAccessPlan::Exclusive;
     }

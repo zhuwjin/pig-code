@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 /// The header carries the permission statement: project reference guidance, not a
 /// privileged instruction channel (prompt-injection hardening, same as kimi-code).
 pub fn agents_md(data_dir: &Path, cwd: &Path) -> String {
-    agents_md_with_env(&crate::task::ExecutionEnvironment::local(), data_dir, cwd)
+    agents_md_with_env(&crate::job::ExecutionEnvironment::local(), data_dir, cwd)
 }
 
 /// Discover `AGENTS.md` using the host global `{data_dir}/AGENTS.md` plus workspace
 /// files read through `env.fs` (working identically for local and remote environments).
 pub fn agents_md_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     data_dir: &Path,
     cwd: &Path,
 ) -> String {
@@ -81,7 +81,7 @@ fn append_agents_md_section(out: &mut String, label: &str, path: &Path, content:
 }
 
 fn agents_md_chain_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
 ) -> Vec<(String, PathBuf)> {
     let candidate = cwd.join("AGENTS.md");
@@ -409,7 +409,7 @@ pub fn system_prompt_with_bot(
          - For complex tasks or large changes, call EnterPlanMode first: research read-only, \
          write the plan to the plan file, then call ExitPlanMode for user confirmation.\n\
          - Run long-lived commands (dev servers, watchers, long builds) with ExecCommand \
-         run_in_background, and check their output with TaskOutput.\n\
+         run_in_background, and check their output with JobOutput.\n\
          - Background subagents notify you automatically on completion; the full result is in \
          the file the notification points to (read it with Read). Keep working or wrap up \
          meanwhile — do not poll task status.\n\
@@ -580,16 +580,16 @@ pub(crate) fn access_line(
     permissions: PermissionSettings,
     plan_enabled: bool,
     cwd: &Path,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
 ) -> String {
     let effective = if plan_enabled {
         SandboxMode::ReadOnly
     } else {
         permissions.sandbox.mode
     };
-    let summary = crate::task::denial_summary(state, cwd);
-    let write_roots = crate::task::session_write_roots(cwd, state);
-    let carve_outs = crate::task::metadata_carve_outs(&write_roots, cwd);
+    let summary = crate::job::denial_summary(state, cwd);
+    let write_roots = crate::job::session_write_roots(cwd, state);
+    let carve_outs = crate::job::metadata_carve_outs(&write_roots, cwd);
     let network = if summary.network_blocked {
         if effective == SandboxMode::DangerFullAccess {
             "blocked (full access refuses commands because the block cannot be enforced without a sandbox)"
@@ -685,7 +685,7 @@ pub(crate) fn turn_reminder(
     plan_enabled: bool,
     session_id: &str,
     cwd: &Path,
-    tool_state: &crate::task::SessionToolState,
+    tool_state: &crate::job::SessionToolState,
     permissions_reminded: &mut Option<(PermissionSettings, bool, String)>,
     date_frozen: &str,
     date_reminded: &mut String,
@@ -809,13 +809,13 @@ fn tool_summaries() -> &'static [(&'static str, &'static str)] {
             "Worktree",
             "create, list, inspect, or discard daemon-managed isolated Git worktrees so edits never dirty the primary repository checkout",
         ),
-        ("TaskList", "list background tasks (id, status, elapsed)"),
+        ("JobList", "list background jobs (id, status, elapsed)"),
         (
-            "TaskOutput",
-            "read a background task's output (tail excerpt)",
+            "JobOutput",
+            "read a background job's output (tail excerpt)",
         ),
-        ("TaskWait", "wait for background tasks to finish"),
-        ("TaskStop", "stop a running background task"),
+        ("JobWait", "wait for background jobs to finish"),
+        ("JobStop", "stop a running background job"),
         (
             "AskUserQuestion",
             "ask the user 1-4 structured questions (2-4 options each) when a decision is needed",
@@ -900,7 +900,7 @@ fn env_block_scoped(cwd: &Path, git: Option<&str>, date: &str, global_session: b
         cwd.display(),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        crate::task::shell_label(),
+        crate::job::shell_label(),
         git.map(|g| format!("git: {g} (snapshot at session start)\n"))
             .unwrap_or_default(),
     )
@@ -951,17 +951,17 @@ pub(crate) fn today() -> String {
 /// validity with the first edit/commit.
 #[allow(dead_code)]
 pub fn git_snapshot(cwd: &Path) -> Option<String> {
-    git_snapshot_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+    git_snapshot_with_env(&crate::job::ExecutionEnvironment::local(), cwd)
 }
 
 /// Environment-aware git snapshot (branch + dirty) for local and remote sessions.
 pub fn git_snapshot_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
 ) -> Option<String> {
     let hooks_null = match env.capabilities().path_style {
-        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
-        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+        crate::job::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::job::PathStyle::Posix => "core.hooksPath=/dev/null",
     };
     let git_env = [
         ("GIT_OPTIONAL_LOCKS", "0"),
@@ -1223,7 +1223,7 @@ mod tests {
     ) -> Option<String> {
         let cwd = std::env::temp_dir().join(format!("pig-prompt-access-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&cwd);
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         super::turn_reminder(
             permissions,
             plan_enabled,

@@ -4,7 +4,7 @@
 
 mod common;
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_protocol::{Event, ExecMode, Op};
 use pig_provider::ToolCall;
@@ -111,7 +111,7 @@ async fn run_with_read_roots(
             fs_grant: None,
             sandbox_override: Default::default(),
             sandbox_profile: Default::default(),
-            additional_permissions: pig_core::task::AdditionalPermissions::read_roots(roots),
+            additional_permissions: pig_core::job::AdditionalPermissions::read_roots(roots),
         },
     )
     .await;

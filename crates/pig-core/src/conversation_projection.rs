@@ -548,7 +548,7 @@ impl ConversationProjection {
                     item,
                 )])
             }
-            Event::TaskNotificationBatch {
+            Event::JobNotificationBatch {
                 session_id,
                 notifications,
                 sent_at_ms,
@@ -1033,7 +1033,7 @@ mod tests {
         let mut projection = ConversationProjection::new();
         let item = ConversationItem::Tool {
             id: "t1-0".into(),
-            tool: "TaskWait".into(),
+            tool: "JobWait".into(),
             summary: "wait for b1".into(),
             detail: "{}".into(),
             output: String::new(),
@@ -1363,7 +1363,7 @@ mod tests {
     #[test]
     fn projection_registry_deduplicates_journal_envelopes() {
         let mut registry = ProjectionRegistry::new();
-        let event = Event::TaskListChanged {
+        let event = Event::JobListChanged {
             session_id: "s1".into(),
             tasks: Vec::new(),
         };
@@ -1391,7 +1391,7 @@ mod tests {
             agent_id: None,
             run_id: None,
             epoch: "journal-test".into(),
-            event: Event::TaskListChanged {
+            event: Event::JobListChanged {
                 session_id: "s1".into(),
                 tasks: Vec::new(),
             },

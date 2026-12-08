@@ -991,21 +991,21 @@ mod tests {
 
         let (task_tx, _task_rx) = async_channel::bounded(16);
         let tool_state =
-            crate::task::SessionToolState::new("sess-1".into(), task_tx, vec![], vec![]);
+            crate::job::SessionToolState::new("sess-1".into(), task_tx, vec![], vec![]);
         let mut tracker = crate::tool::ChangeTracker::default();
         fn make_ctx<'a>(
             cwd: &'a Path,
             tracker: &'a mut crate::tool::ChangeTracker,
-            state: &'a crate::task::SessionToolState,
+            state: &'a crate::job::SessionToolState,
         ) -> crate::tool::ToolContext<'a> {
             crate::tool::ToolContext {
                 cwd,
                 tracker,
                 state,
                 fs_grant: None,
-                sandbox_override: crate::task::SandboxOverride::default(),
-                sandbox_profile: crate::task::SandboxProfile::WorkspaceWrite,
-                additional_permissions: crate::task::AdditionalPermissions::default(),
+                sandbox_override: crate::job::SandboxOverride::default(),
+                sandbox_profile: crate::job::SandboxProfile::WorkspaceWrite,
+                additional_permissions: crate::job::AdditionalPermissions::default(),
             }
         }
 

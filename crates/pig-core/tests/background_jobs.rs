@@ -45,15 +45,15 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
         let sid = new_session(&agent, cwd).await;
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_TRIGGER).await;
 
-        let note = automatic_notification(&agent, "b1", pig_protocol::TaskStatus::Completed).await;
-        assert_eq!(note.kind, pig_protocol::TaskKind::Shell);
+        let note = automatic_notification(&agent, "b1", pig_protocol::JobStatus::Completed).await;
+        assert_eq!(note.kind, pig_protocol::JobKind::Shell);
         assert_eq!(
             note.status,
-            pig_protocol::TaskStatus::Completed,
+            pig_protocol::JobStatus::Completed,
             "background command failed: {note:?}"
         );
         assert_eq!(note.exit_code, Some(0));
-        let Some(pig_protocol::TaskNotificationOutput::Preview { text, .. }) = &note.output else {
+        let Some(pig_protocol::JobNotificationOutput::Preview { text, .. }) = &note.output else {
             panic!("{name}: small command output should be a preview")
         };
         assert!(text.contains(mock::BACKGROUND_TASK_OUTPUT));
@@ -61,7 +61,7 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
         let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
         let (state, channel): (String, String) = db
             .query_row(
-                "SELECT delivery_state, delivery_channel FROM task_notifications WHERE notification_id = ?1",
+                "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
                 rusqlite::params![note.id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -120,7 +120,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
         };
         match event {
             Event::TurnComplete { .. } => completions += 1,
-            Event::TaskNotificationBatch { .. } => automatic_batch = true,
+            Event::JobNotificationBatch { .. } => automatic_batch = true,
             _ => {}
         }
     }
@@ -132,14 +132,14 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
     let (state, channel): (String, String) = db
         .query_row(
-            "SELECT delivery_state, delivery_channel FROM task_notifications WHERE notification_id = ?1",
+            "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
             rusqlite::params![notification_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("delivery row");
     assert_eq!(
         (state.as_str(), channel.as_str()),
-        ("delivered", "task_wait")
+        ("delivered", "job_wait")
     );
 
     send(&agent, &sid, "ECHO_HISTORY after TaskWait").await;
@@ -155,7 +155,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
         };
         match event {
             Event::TurnComplete { .. } => completions += 1,
-            Event::TaskNotificationBatch { .. } => automatic_batch = true,
+            Event::JobNotificationBatch { .. } => automatic_batch = true,
             _ => {}
         }
     }
@@ -183,12 +183,12 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
 async fn automatic_notification(
     agent: &pig_core::AgentHandle,
     task_id: &str,
-    status: pig_protocol::TaskStatus,
-) -> pig_protocol::TaskNotification {
+    status: pig_protocol::JobStatus,
+) -> pig_protocol::JobNotification {
     let mut notification = None;
     crate::common::recv_until(&agent.events, Duration::from_secs(30), |event| {
         match event {
-            Event::TaskNotificationBatch { notifications, .. } => {
+            Event::JobNotificationBatch { notifications, .. } => {
                 if let Some(note) = notifications
                     .iter()
                     .find(|notification| notification.task_id == task_id)
@@ -213,7 +213,7 @@ async fn task_wait_delivery(agent: &pig_core::AgentHandle, notification_id: &str
             Event::ToolCallEnd { output, .. } if output.contains(notification_id) => {
                 delivered = true;
             }
-            Event::TaskNotificationBatch { notifications, .. }
+            Event::JobNotificationBatch { notifications, .. }
                 if notifications
                     .iter()
                     .any(|notification| notification.id == notification_id) =>
@@ -232,7 +232,7 @@ fn assert_delivery(data_dir: &std::path::Path, notification_id: &str, channel: &
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
     let delivery: (String, String) = db
         .query_row(
-            "SELECT delivery_state, delivery_channel FROM task_notifications WHERE notification_id = ?1",
+            "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
             rusqlite::params![notification_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -268,7 +268,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
 
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_TRIGGER).await;
         let success =
-            automatic_notification(&agent, "b1", pig_protocol::TaskStatus::Completed).await;
+            automatic_notification(&agent, "b1", pig_protocol::JobStatus::Completed).await;
         assert_delivery(&data_dir, &success.id, "automatic");
         assert_eq!(
             requests
@@ -282,7 +282,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
         );
 
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_FAILURE_TRIGGER).await;
-        let failure = automatic_notification(&agent, "b2", pig_protocol::TaskStatus::Failed).await;
+        let failure = automatic_notification(&agent, "b2", pig_protocol::JobStatus::Failed).await;
         assert_eq!(failure.exit_code, Some(7));
         assert_delivery(&data_dir, &failure.id, "automatic");
         assert_eq!(
@@ -299,7 +299,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
         let waited_id = format!("task:{sid}:b3:completed");
         send(&agent, &sid, mock::SCENARIO_TASK_WAIT_TRIGGER).await;
         task_wait_delivery(&agent, &waited_id).await;
-        assert_delivery(&data_dir, &waited_id, "task_wait");
+        assert_delivery(&data_dir, &waited_id, "job_wait");
         let requests = requests.lock().expect("request log");
         assert_eq!(
             requests

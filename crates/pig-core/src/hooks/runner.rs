@@ -43,7 +43,7 @@ pub(crate) async fn run_entry(
         .collect();
     let mut command = match entry.kind {
         HookKind::Command => {
-            match crate::task::prepare_shell(&run.cwd, &command_text, entry.shell) {
+            match crate::job::prepare_shell(&run.cwd, &command_text, entry.shell) {
                 Ok(command) => command,
                 Err(error) => {
                     return HookRaw {
@@ -54,7 +54,7 @@ pub(crate) async fn run_entry(
                 }
             }
         }
-        HookKind::Process => crate::task::prepare_program(&run.cwd, &command_text, &args),
+        HookKind::Process => crate::job::prepare_program(&run.cwd, &command_text, &args),
     };
     command
         .stdin(std::process::Stdio::piped())
@@ -66,7 +66,7 @@ pub(crate) async fn run_entry(
         .env("CLAUDE_SESSION_ID", &run.session_id)
         .env("CLAUDE_CODE_SESSION_ID", &run.session_id)
         .env("CLAUDE_PROJECT_DIR", run.cwd.display().to_string());
-    let mut child = match crate::task::spawn_managed(&mut command) {
+    let mut child = match crate::job::spawn_managed(&mut command) {
         Ok(child) => child,
         Err(error) => {
             return HookRaw {
@@ -196,8 +196,8 @@ impl Drop for TranscriptFile {
 }
 
 async fn kill(
-    child: &mut crate::task::ManagedChild,
-    process: &crate::task::ProcessTask,
+    child: &mut crate::job::ManagedChild,
+    process: &crate::job::ProcessJob,
 ) -> Result<(), String> {
     let termination = process.terminate();
     let waited = tokio::time::timeout(Duration::from_secs(5), async {

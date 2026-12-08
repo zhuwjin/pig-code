@@ -4,11 +4,11 @@ use std::time::Duration;
 
 pub(crate) struct ManagedChild {
     child: tokio::process::Child,
-    process: ProcessTask,
+    process: ProcessJob,
 }
 
 impl ManagedChild {
-    pub(crate) fn process(&self) -> ProcessTask {
+    pub(crate) fn process(&self) -> ProcessJob {
         self.process.clone()
     }
 }
@@ -28,13 +28,13 @@ impl DerefMut for ManagedChild {
 }
 
 #[derive(Clone)]
-pub(crate) struct ProcessTask {
+pub(crate) struct ProcessJob {
     tree: ProcessTree,
     quiescent: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
     watching: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl ProcessTask {
+impl ProcessJob {
     fn new(tree: ProcessTree) -> Self {
         let (quiescent, _) = tokio::sync::watch::channel(false);
         Self {
@@ -128,7 +128,7 @@ pub(crate) fn spawn(command: &mut tokio::process::Command) -> io::Result<Managed
             )
         });
     }
-    let process = ProcessTask::new(tree);
+    let process = ProcessJob::new(tree);
     Ok(ManagedChild { child, process })
 }
 

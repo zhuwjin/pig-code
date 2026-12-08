@@ -1,5 +1,5 @@
 import { t, tCount, type MessageKey } from "./i18n";
-import type { ChatItem, EditDiff, MarkdownItem, TaskStatus, TurnState, TurnUsageStats } from "./protocol";
+import type { ChatItem, EditDiff, MarkdownItem, JobStatus, TurnState, TurnUsageStats } from "./protocol";
 import type { IconName } from "./components/icon";
 
 export type ConversationRow =
@@ -254,7 +254,7 @@ export function turnDurationMs(turn: TurnState | undefined): number | undefined 
   return statsDuration && statsDuration > 0 ? statsDuration : turn?.durationMs;
 }
 
-export function taskStatusLabel(status: TaskStatus): string {
+export function taskStatusLabel(status: JobStatus): string {
   switch (status) {
     case "queued": return t("tasks.status.queued");
     case "running": return t("tasks.status.running");
@@ -346,10 +346,15 @@ export function toolIcon(tool: string): IconName {
     case "AskUserQuestion": return "message-circle-question-mark";
     case "MemoryUpdate": return "book-marked";
     case "MemorySearch": return "book-search";
-    case "TeamTaskList": return "list-checks";
-    case "TeamTaskCreate": return "list-todo";
-    case "TeamTaskUpdate": return "list-checks";
-    case "TeamTaskComment": return "message-square";
+    case "TaskList": return "list-checks";
+    case "TaskCreate": return "list-todo";
+    case "TaskUpdate": return "list-checks";
+    case "TaskComment": return "message-square";
+    case "RoutineList":
+    case "RoutineCreate":
+    case "RoutineUpdate":
+    case "RoutineDelete":
+    case "RoutineFinish": return "clock";
     case "Agent":
     case "AgentSwarm": return "bot";
     default: return "settings";
@@ -369,18 +374,23 @@ export function toolLabel(tool: string, running: boolean): string {
     case "FetchURL": return t("tools.fetch_url");
     case "Browser": return t("tools.browser");
     case "Worktree": return t("tools.worktree");
-    case "TaskWait": return t("tools.wait_for");
-    case "TaskList":
-    case "TaskOutput":
-    case "TaskStop": return t("tools.background_task");
+    case "JobWait": return t("tools.wait_for");
+    case "JobList":
+    case "JobOutput":
+    case "JobStop": return t("tools.background_job");
     case "AskUserQuestion": return t("tools.ask_user");
     case "ExitPlanMode": return t("tools.exit_plan");
     case "MemoryUpdate": return running ? t("tools.memory_updating") : t("tools.memory_update");
     case "MemorySearch": return running ? t("tools.memory_searching") : t("tools.memory_search");
-    case "TeamTaskList": return running ? t("tools.team_task_listing") : t("tools.team_task_list");
-    case "TeamTaskCreate": return running ? t("tools.team_task_creating") : t("tools.team_task_create");
-    case "TeamTaskUpdate": return running ? t("tools.team_task_updating") : t("tools.team_task_update");
-    case "TeamTaskComment": return running ? t("tools.team_task_commenting") : t("tools.team_task_comment");
+    case "TaskList": return running ? t("tools.task_listing") : t("tools.task_list");
+    case "TaskCreate": return running ? t("tools.task_creating") : t("tools.task_create");
+    case "TaskUpdate": return running ? t("tools.task_updating") : t("tools.task_update");
+    case "TaskComment": return running ? t("tools.task_commenting") : t("tools.task_comment");
+    case "RoutineList": return running ? t("tools.routine_listing") : t("tools.routine_list");
+    case "RoutineCreate": return running ? t("tools.routine_creating") : t("tools.routine_create");
+    case "RoutineUpdate": return running ? t("tools.routine_updating") : t("tools.routine_update");
+    case "RoutineDelete": return running ? t("tools.routine_deleting") : t("tools.routine_delete");
+    case "RoutineFinish": return t("tools.routine_finish");
     default: return tool;
   }
 }
@@ -601,11 +611,11 @@ export function parseMemorySearch(detail: string, output: string): MemorySearchI
   };
 }
 
-export function isTeamTaskTool(tool: string): boolean {
-  return tool === "TeamTaskList"
-    || tool === "TeamTaskCreate"
-    || tool === "TeamTaskUpdate"
-    || tool === "TeamTaskComment";
+export function isTaskTool(tool: string): boolean {
+  return tool === "TaskList"
+    || tool === "TaskCreate"
+    || tool === "TaskUpdate"
+    || tool === "TaskComment";
 }
 
 export type TeamTaskToolEntry = {
@@ -619,7 +629,7 @@ export type TeamTaskToolEntry = {
   waitingOn: string[];
 };
 
-export type TeamTaskToolInfo = {
+export type TaskToolInfo = {
   action: "list" | "create" | "update";
   channelId?: string;
   task?: TeamTaskToolEntry;
@@ -652,7 +662,7 @@ function parseTaskEntry(raw: Record<string, unknown> | undefined): TeamTaskToolE
   };
 }
 
-export function parseTeamTaskTool(tool: string, detail: string, output: string): TeamTaskToolInfo | null {
+export function parseTaskTool(tool: string, detail: string, output: string): TaskToolInfo | null {
   let req: Record<string, unknown> | null = null;
   let res: Record<string, unknown> | null = null;
   try {
@@ -666,9 +676,9 @@ export function parseTeamTaskTool(tool: string, detail: string, output: string):
     res = null;
   }
   if (!req && !res) return null;
-  const action: TeamTaskToolInfo["action"] = tool === "TeamTaskCreate"
+  const action: TaskToolInfo["action"] = tool === "TaskCreate"
     ? "create"
-    : tool === "TeamTaskUpdate"
+    : tool === "TaskUpdate"
       ? "update"
       : "list";
   const channelId = typeof res?.channel_id === "string" ? res.channel_id : undefined;

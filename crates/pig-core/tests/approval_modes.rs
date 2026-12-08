@@ -1121,7 +1121,7 @@ async fn full_sensitive_file_still_blocked() {
     std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
 
     let mut tracker = pig_core::tool::ChangeTracker::default();
-    let state = pig_core::task::SessionToolState::for_test();
+    let state = pig_core::job::SessionToolState::for_test();
     let call = pig_provider::ToolCall {
         id: "t1".into(),
         name: "Read".into(),
@@ -1447,7 +1447,7 @@ fn approval_subject_extracts() {
     );
     // Other tools → empty string (tool-level memory)
     assert_eq!(
-        pig_core::tool::approval_subject(&call("TaskStop", serde_json::json!({"task_id": "b1"}))),
+        pig_core::tool::approval_subject(&call("JobStop", serde_json::json!({"task_id": "b1"}))),
         ""
     );
 }
@@ -1457,9 +1457,9 @@ fn task_stop_read_only_exempt_from_approval() {
     let tools = pig_core::tool::all();
     let stop = tools
         .iter()
-        .find(|t| t.name() == "TaskStop")
-        .expect("TaskStop exists");
-    assert!(stop.read_only(), "TaskStop should be marked read-only");
+        .find(|t| t.name() == "JobStop")
+        .expect("JobStop exists");
+    assert!(stop.read_only(), "JobStop should be marked read-only");
     assert!(
         !pig_core::tool::requires_approval(stop.as_ref(), ExecMode::ReadOnly.permissions()),
         "exempt even under ReadOnly"

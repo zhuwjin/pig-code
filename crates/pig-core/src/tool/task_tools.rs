@@ -1,5 +1,5 @@
-//! Structured Task Board tools (`TeamTaskList`, `TeamTaskCreate`,
-//! `TeamTaskUpdate`, `TeamTaskComment`) available across Project sessions,
+//! Structured Task Board tools (`TaskList`, `TaskCreate`,
+//! `TaskUpdate`, `TaskComment`) available across Project sessions,
 //! single-Bot sessions, and Team Channel member sessions.
 //!
 //! All mutations persist directly to the SQLite task table with monotonic
@@ -11,13 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pig_protocol::{
-    TeamSenderKind, TeamTask, TeamTaskComment, TeamTaskExecutionMode, TeamTaskStatus,
+    TeamSenderKind, Task, TaskComment, TaskExecutionMode, TaskStatus,
 };
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolEffect};
 use crate::control_plane::BoxFuture;
-use crate::store::{Store, newly_unlocked_team_tasks, team_task_unsatisfied_deps};
+use crate::store::{Store, newly_unlocked_tasks, task_unsatisfied_deps};
 
 static TASK_ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -28,7 +28,7 @@ fn next_task_id(now_ms: u64) -> String {
 
 /// Active session binding for structured task-board tools.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TeamTaskToolScope {
+pub struct TaskToolScope {
     pub data_dir: PathBuf,
     /// Bound Team Channel ID, or `None` for project/standalone sessions.
     pub channel_id: Option<String>,
@@ -37,10 +37,10 @@ pub struct TeamTaskToolScope {
     pub workspace_cwd: Option<String>,
 }
 
-struct TeamTaskListTool(TeamTaskToolScope);
-struct TeamTaskCreateTool(TeamTaskToolScope);
-struct TeamTaskUpdateTool(TeamTaskToolScope);
-struct TeamTaskCommentTool(TeamTaskToolScope);
+struct TaskListTool(TaskToolScope);
+struct TaskCreateTool(TaskToolScope);
+struct TaskUpdateTool(TaskToolScope);
+struct TaskCommentTool(TaskToolScope);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -57,35 +57,35 @@ fn opt_str(args: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn parse_status(raw: &str) -> Result<TeamTaskStatus, String> {
+fn parse_status(raw: &str) -> Result<TaskStatus, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "todo" => Ok(TeamTaskStatus::Todo),
-        "in_progress" | "in-progress" => Ok(TeamTaskStatus::InProgress),
-        "in_review" | "in-review" | "review" => Ok(TeamTaskStatus::InReview),
-        "blocked" => Ok(TeamTaskStatus::Blocked),
-        "done" | "completed" => Ok(TeamTaskStatus::Done),
-        "cancelled" | "canceled" => Ok(TeamTaskStatus::Cancelled),
+        "todo" => Ok(TaskStatus::Todo),
+        "in_progress" | "in-progress" => Ok(TaskStatus::InProgress),
+        "in_review" | "in-review" | "review" => Ok(TaskStatus::InReview),
+        "blocked" => Ok(TaskStatus::Blocked),
+        "done" | "completed" => Ok(TaskStatus::Done),
+        "cancelled" | "canceled" => Ok(TaskStatus::Cancelled),
         other => Err(format!(
             "invalid task status `{other}` — expected `todo`, `in_progress`, `in_review`, `blocked`, `done`, or `cancelled`"
         )),
     }
 }
 
-fn status_slug(status: TeamTaskStatus) -> &'static str {
+fn status_slug(status: TaskStatus) -> &'static str {
     match status {
-        TeamTaskStatus::Todo => "todo",
-        TeamTaskStatus::InProgress => "in_progress",
-        TeamTaskStatus::InReview => "in_review",
-        TeamTaskStatus::Blocked => "blocked",
-        TeamTaskStatus::Done => "done",
-        TeamTaskStatus::Cancelled => "cancelled",
+        TaskStatus::Todo => "todo",
+        TaskStatus::InProgress => "in_progress",
+        TaskStatus::InReview => "in_review",
+        TaskStatus::Blocked => "blocked",
+        TaskStatus::Done => "done",
+        TaskStatus::Cancelled => "cancelled",
     }
 }
 
-fn parse_execution_mode(raw: &str) -> Result<TeamTaskExecutionMode, String> {
+fn parse_execution_mode(raw: &str) -> Result<TaskExecutionMode, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "local" => Ok(TeamTaskExecutionMode::Local),
-        "worktree" => Ok(TeamTaskExecutionMode::Worktree),
+        "local" => Ok(TaskExecutionMode::Local),
+        "worktree" => Ok(TaskExecutionMode::Worktree),
         other => Err(format!(
             "invalid execution_mode `{other}` — expected `local` or `worktree`"
         )),
@@ -104,7 +104,7 @@ fn resolve_dep_refs(store: &Store, channel_id: &str, raw_refs: &[Value]) -> Resu
             continue;
         };
         let resolved = store
-            .resolve_team_task(channel_id, raw)
+            .resolve_task(channel_id, raw)
             .ok_or_else(|| format!("prerequisite task `{raw}` was not found in scope `{channel_id}`"))?;
         if !out.contains(&resolved.task_id) {
             out.push(resolved.task_id);
@@ -115,26 +115,26 @@ fn resolve_dep_refs(store: &Store, channel_id: &str, raw_refs: &[Value]) -> Resu
 
 fn resolve_task_for_scope(
     store: &Store,
-    scope: &TeamTaskToolScope,
+    scope: &TaskToolScope,
     explicit_channel: Option<&str>,
     task_ref: &str,
-) -> Result<TeamTask, String> {
+) -> Result<Task, String> {
     let trimmed = task_ref.trim();
     if trimmed.is_empty() {
         return Err("missing required parameter `task`".to_string());
     }
     // 1. Direct task_id match works regardless of scope.
-    if let Some(found) = store.get_team_task(trimmed) {
+    if let Some(found) = store.get_task(trimmed) {
         return Ok(found);
     }
     // 2. Explicit channel_id or bound Team Channel scope.
     if let Some(cid) = explicit_channel.or(scope.channel_id.as_deref()) {
         return store
-            .resolve_team_task(cid, trimmed)
+            .resolve_task(cid, trimmed)
             .ok_or_else(|| format!("task `{trimmed}` was not found in channel `{cid}`"));
     }
     // 3. Standalone / Project scope (`channel_id == ""`) first.
-    if let Some(found) = store.resolve_team_task("", trimmed) {
+    if let Some(found) = store.resolve_task("", trimmed) {
         return Ok(found);
     }
     // 4. Fallback: search across all tasks for a unique `#N` match.
@@ -142,8 +142,8 @@ fn resolve_task_for_scope(
     if let Ok(num) = num_str.parse::<u32>()
         && num > 0
     {
-        let matches: Vec<TeamTask> = store
-            .list_all_team_tasks()
+        let matches: Vec<Task> = store
+            .list_all_tasks()
             .into_iter()
             .filter(|t| t.number == num)
             .collect();
@@ -171,8 +171,8 @@ fn resolve_task_for_scope(
     Err(format!("task `{trimmed}` was not found on the task board"))
 }
 
-fn serialize_task_summary(task: &TeamTask, all: &[TeamTask]) -> Value {
-    let unsatisfied: Vec<Value> = team_task_unsatisfied_deps(task, all)
+fn serialize_task_summary(task: &Task, all: &[Task]) -> Value {
+    let unsatisfied: Vec<Value> = task_unsatisfied_deps(task, all)
         .into_iter()
         .map(|dep| {
             json!({
@@ -183,7 +183,7 @@ fn serialize_task_summary(task: &TeamTask, all: &[TeamTask]) -> Value {
             })
         })
         .collect();
-    let waiting_on: Vec<String> = team_task_unsatisfied_deps(task, all)
+    let waiting_on: Vec<String> = task_unsatisfied_deps(task, all)
         .into_iter()
         .map(|dep| {
             if dep.number > 0 {
@@ -207,7 +207,7 @@ fn serialize_task_summary(task: &TeamTask, all: &[TeamTask]) -> Value {
         "depends_on": task.depends_on,
         "waiting_on": waiting_on,
         "unsatisfied_deps": unsatisfied,
-        "ready": task.status == TeamTaskStatus::Todo && unsatisfied.is_empty(),
+        "ready": task.status == TaskStatus::Todo && unsatisfied.is_empty(),
         "parent_task_id": task.parent_task_id,
         "thread_id": task.thread_id,
         "execution_mode": task.execution_mode,
@@ -217,9 +217,9 @@ fn serialize_task_summary(task: &TeamTask, all: &[TeamTask]) -> Value {
     })
 }
 
-impl Tool for TeamTaskListTool {
+impl Tool for TaskListTool {
     fn name(&self) -> &str {
-        "TeamTaskList"
+        "TaskList"
     }
 
     fn read_only(&self) -> bool {
@@ -272,14 +272,14 @@ impl Tool for TeamTaskListTool {
             let explicit_channel = args.get("channel_id").and_then(Value::as_str);
 
             let (resolved_scope, mut all) = if let Some(cid) = explicit_channel {
-                (cid.to_string(), store.list_team_tasks(cid))
+                (cid.to_string(), store.list_tasks(cid))
             } else if scope_arg.as_deref() == Some("standalone") {
-                (String::new(), store.list_team_tasks(""))
+                (String::new(), store.list_tasks(""))
             } else if scope_arg.as_deref() == Some("all") || self.0.channel_id.is_none() {
-                ("all".to_string(), store.list_all_team_tasks())
+                ("all".to_string(), store.list_all_tasks())
             } else {
                 let cid = self.0.channel_id.as_deref().unwrap_or("");
-                (cid.to_string(), store.list_team_tasks(cid))
+                (cid.to_string(), store.list_tasks(cid))
             };
 
             all.sort_by_key(|t| (t.channel_id.clone(), t.number, t.created_at_ms));
@@ -298,9 +298,9 @@ impl Tool for TeamTaskListTool {
     }
 }
 
-impl Tool for TeamTaskCreateTool {
+impl Tool for TaskCreateTool {
     fn name(&self) -> &str {
-        "TeamTaskCreate"
+        "TaskCreate"
     }
 
     fn read_only(&self) -> bool {
@@ -379,14 +379,14 @@ impl Tool for TeamTaskCreateTool {
             let assignee_bot_id = opt_str(&args, "assignee_bot_id");
             let execution_mode = match opt_str(&args, "execution_mode").as_deref() {
                 Some(raw) => parse_execution_mode(raw)?,
-                None => TeamTaskExecutionMode::Local,
+                None => TaskExecutionMode::Local,
             };
             let base_branch = opt_str(&args, "base_branch");
             let claim = args.get("claim").and_then(Value::as_bool).unwrap_or(false);
             let status = match opt_str(&args, "status").as_deref() {
                 Some(raw) => parse_status(raw)?,
-                None if claim => TeamTaskStatus::InProgress,
-                None => TeamTaskStatus::Todo,
+                None if claim => TaskStatus::InProgress,
+                None => TaskStatus::Todo,
             };
             let target_channel_id = args
                 .get("channel_id")
@@ -404,7 +404,7 @@ impl Tool for TeamTaskCreateTool {
             let parent_task_id = match opt_str(&args, "parent_task_id") {
                 Some(raw) => {
                     let parent = store
-                        .resolve_team_task(&target_channel_id, &raw)
+                        .resolve_task(&target_channel_id, &raw)
                         .ok_or_else(|| format!("parent task `{raw}` was not found in scope `{target_channel_id}`"))?;
                     Some(parent.task_id)
                 }
@@ -412,7 +412,7 @@ impl Tool for TeamTaskCreateTool {
             };
 
             let now = now_ms();
-            let task = TeamTask {
+            let task = Task {
                 task_id: next_task_id(now),
                 channel_id: target_channel_id.clone(),
                 number: 0,
@@ -444,8 +444,8 @@ impl Tool for TeamTaskCreateTool {
                 created_at_ms: now,
                 updated_at_ms: now,
             };
-            let saved = store.upsert_team_task(&task)?;
-            let all = store.list_team_tasks(&target_channel_id);
+            let saved = store.upsert_task(&task)?;
+            let all = store.list_tasks(&target_channel_id);
             Ok(format_json(json!({
                 "action": "create",
                 "channel_id": target_channel_id,
@@ -455,9 +455,9 @@ impl Tool for TeamTaskCreateTool {
     }
 }
 
-impl Tool for TeamTaskUpdateTool {
+impl Tool for TaskUpdateTool {
     fn name(&self) -> &str {
-        "TeamTaskUpdate"
+        "TaskUpdate"
     }
 
     fn read_only(&self) -> bool {
@@ -551,7 +551,7 @@ impl Tool for TeamTaskUpdateTool {
             let prev_status = task.status;
             let prev_assignee = task.assignee_bot_id.clone();
             let task_channel_id = task.channel_id.clone();
-            let before = store.list_team_tasks(&task_channel_id);
+            let before = store.list_tasks(&task_channel_id);
 
             let claim = args.get("claim").and_then(Value::as_bool).unwrap_or(false);
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
@@ -562,7 +562,7 @@ impl Tool for TeamTaskUpdateTool {
                     && !prev_sid.is_empty()
                     && prev_sid != self.0.session_id
                     && !force
-                    && matches!(task.status, TeamTaskStatus::InProgress)
+                    && matches!(task.status, TaskStatus::InProgress)
                 {
                     return Err(format!(
                         "task `{}` is already claimed and in progress in session `{prev_sid}`; pass `force: true` only if the user explicitly asked to take over",
@@ -573,8 +573,8 @@ impl Tool for TeamTaskUpdateTool {
                     claimed_now = true;
                 }
                 task.active_session_id = Some(self.0.session_id.clone());
-                if args.get("status").is_none() && task.status == TeamTaskStatus::Todo {
-                    task.status = TeamTaskStatus::InProgress;
+                if args.get("status").is_none() && task.status == TaskStatus::Todo {
+                    task.status = TaskStatus::InProgress;
                 }
                 if task.workspace_cwd.is_none() && task.channel_id.is_empty() {
                     task.workspace_cwd = self.0.workspace_cwd.clone();
@@ -583,7 +583,7 @@ impl Tool for TeamTaskUpdateTool {
 
             if let Some(raw_status) = opt_str(&args, "status") {
                 task.status = parse_status(&raw_status)?;
-                if task.status == TeamTaskStatus::InProgress
+                if task.status == TaskStatus::InProgress
                     && task.active_session_id.is_none()
                     && !self.0.session_id.is_empty()
                 {
@@ -618,14 +618,14 @@ impl Tool for TeamTaskUpdateTool {
             let now = now_ms();
             task.updated_at_ms = now;
 
-            let mut saved = store.upsert_team_task(&task)?;
+            let mut saved = store.upsert_task(&task)?;
             let mut added_system_entry = false;
             if claimed_now {
                 let claim_note = match self.0.bot_id.as_deref() {
                     Some(b) => format!("Claimed by @{b} (session `{}`)", self.0.session_id),
                     None => format!("Claimed by session `{}`", self.0.session_id),
                 };
-                let _ = store.add_team_task_comment(&TeamTaskComment {
+                let _ = store.add_task_comment(&TaskComment {
                     comment_id: format!(
                         "tcmt_{now:x}_{:x}_{:x}",
                         std::process::id(),
@@ -665,7 +665,7 @@ impl Tool for TeamTaskUpdateTool {
                         status_slug(saved.status)
                     ),
                 };
-                let _ = store.add_team_task_comment(&TeamTaskComment {
+                let _ = store.add_task_comment(&TaskComment {
                     comment_id: format!(
                         "tcmt_{now:x}_{:x}_{:x}",
                         std::process::id(),
@@ -682,7 +682,7 @@ impl Tool for TeamTaskUpdateTool {
                 });
                 added_system_entry = true;
             } else if let Some(note) = explicit_status_note.as_deref() {
-                let _ = store.add_team_task_comment(&TeamTaskComment {
+                let _ = store.add_task_comment(&TaskComment {
                     comment_id: format!(
                         "tcmt_{now:x}_{:x}_{:x}",
                         std::process::id(),
@@ -704,7 +704,7 @@ impl Tool for TeamTaskUpdateTool {
                     Some(b) if !b.trim().is_empty() => format!("@{b}"),
                     _ => "default".to_string(),
                 };
-                let _ = store.add_team_task_comment(&TeamTaskComment {
+                let _ = store.add_task_comment(&TaskComment {
                     comment_id: format!(
                         "tcmt_{now:x}_{:x}_{:x}",
                         std::process::id(),
@@ -722,12 +722,12 @@ impl Tool for TeamTaskUpdateTool {
                 added_system_entry = true;
             }
             if added_system_entry
-                && let Some(refreshed) = store.get_team_task(&saved.task_id)
+                && let Some(refreshed) = store.get_task(&saved.task_id)
             {
                 saved = refreshed;
             }
-            let after = store.list_team_tasks(&task_channel_id);
-            let unlocked: Vec<Value> = newly_unlocked_team_tasks(&before, &after, &saved.task_id)
+            let after = store.list_tasks(&task_channel_id);
+            let unlocked: Vec<Value> = newly_unlocked_tasks(&before, &after, &saved.task_id)
                 .into_iter()
                 .map(|t| {
                     json!({
@@ -750,9 +750,9 @@ impl Tool for TeamTaskUpdateTool {
     }
 }
 
-impl Tool for TeamTaskCommentTool {
+impl Tool for TaskCommentTool {
     fn name(&self) -> &str {
-        "TeamTaskComment"
+        "TaskComment"
     }
 
     fn read_only(&self) -> bool {
@@ -820,7 +820,7 @@ impl Tool for TeamTaskCommentTool {
                         .map(|b| b.name)
                 })
                 .unwrap_or_else(|| "Agent".to_string());
-            let comment = TeamTaskComment {
+            let comment = TaskComment {
                 comment_id: format!(
                     "tcmt_{now:x}_{:x}_{:x}",
                     std::process::id(),
@@ -835,9 +835,9 @@ impl Tool for TeamTaskCommentTool {
                 attachments: Vec::new(),
                 created_at_ms: now,
             };
-            let saved = store.add_team_task_comment(&comment)?;
-            let all = store.list_team_tasks(&task.channel_id);
-            let updated_task = store.get_team_task(&task.task_id).unwrap_or(task);
+            let saved = store.add_task_comment(&comment)?;
+            let all = store.list_tasks(&task.channel_id);
+            let updated_task = store.get_task(&task.task_id).unwrap_or(task);
             Ok(format_json(json!({
                 "action": "comment",
                 "channel_id": updated_task.channel_id,
@@ -849,12 +849,12 @@ impl Tool for TeamTaskCommentTool {
 }
 
 /// Build the structured Task Board tools bound to `scope`.
-pub fn team_task_tools(scope: TeamTaskToolScope) -> Vec<Box<dyn Tool>> {
+pub fn task_tools(scope: TaskToolScope) -> Vec<Box<dyn Tool>> {
     vec![
-        Box::new(TeamTaskListTool(scope.clone())),
-        Box::new(TeamTaskCreateTool(scope.clone())),
-        Box::new(TeamTaskUpdateTool(scope.clone())),
-        Box::new(TeamTaskCommentTool(scope)),
+        Box::new(TaskListTool(scope.clone())),
+        Box::new(TaskCreateTool(scope.clone())),
+        Box::new(TaskUpdateTool(scope.clone())),
+        Box::new(TaskCommentTool(scope)),
     ]
 }
 
@@ -863,7 +863,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::task::SessionToolState;
+    use crate::job::SessionToolState;
     use crate::tool::{ChangeTracker, ToolContext};
 
     fn make_ctx<'a>(
@@ -893,16 +893,16 @@ mod tests {
         ));
         std::fs::create_dir_all(&data_dir).expect("data_dir");
 
-        let scope = TeamTaskToolScope {
+        let scope = TaskToolScope {
             data_dir: data_dir.clone(),
             channel_id: Some("ch-plan".to_string()),
             bot_id: Some("pig-coder".to_string()),
             session_id: "sess-ch-1".to_string(),
             workspace_cwd: None,
         };
-        let list_tool = TeamTaskListTool(scope.clone());
-        let create_tool = TeamTaskCreateTool(scope.clone());
-        let update_tool = TeamTaskUpdateTool(scope);
+        let list_tool = TaskListTool(scope.clone());
+        let create_tool = TaskCreateTool(scope.clone());
+        let update_tool = TaskUpdateTool(scope);
 
         let state = SessionToolState::for_test();
         let mut tracker = ChangeTracker::default();
@@ -975,23 +975,23 @@ mod tests {
         assert_eq!(lv["count"], 2);
 
         // Standalone project session can create, list all, claim, and guard against stealing.
-        let proj_scope_a = TeamTaskToolScope {
+        let proj_scope_a = TaskToolScope {
             data_dir: data_dir.clone(),
             channel_id: None,
             bot_id: None,
             session_id: "sess-proj-a".to_string(),
             workspace_cwd: Some("/repo/app".to_string()),
         };
-        let proj_scope_b = TeamTaskToolScope {
+        let proj_scope_b = TaskToolScope {
             data_dir: data_dir.clone(),
             channel_id: None,
             bot_id: Some("pig-reviewer".to_string()),
             session_id: "sess-bot-b".to_string(),
             workspace_cwd: Some("/repo/app".to_string()),
         };
-        let proj_create = TeamTaskCreateTool(proj_scope_a.clone());
-        let proj_update_a = TeamTaskUpdateTool(proj_scope_a);
-        let proj_update_b = TeamTaskUpdateTool(proj_scope_b);
+        let proj_create = TaskCreateTool(proj_scope_a.clone());
+        let proj_update_a = TaskUpdateTool(proj_scope_a);
+        let proj_update_b = TaskUpdateTool(proj_scope_b);
 
         let p1 = proj_create
             .execute(json!({ "title": "Fix login race" }), make_ctx(&mut tracker, &state))

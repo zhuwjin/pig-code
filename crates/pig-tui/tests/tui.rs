@@ -143,6 +143,7 @@ async fn until_event(
             | DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
             | DaemonMessage::RoutineRunFinished { .. }
+            | DaemonMessage::RoutinesUpdated
             | DaemonMessage::TeamUpdated { .. }
             | DaemonMessage::TeamStream(_)
             | DaemonMessage::TerminalOutput { .. }

@@ -987,7 +987,7 @@ impl AgentExecutionRegistry {
     pub(crate) fn push_terminal_notification(
         &self,
         agent_id: &str,
-        task: &crate::store::BackgroundTask,
+        task: &crate::store::BackgroundJob,
         steer: AgentSteer,
     ) -> Result<(), String> {
         if let Some(runtime) = &self.runtime {
@@ -1020,21 +1020,21 @@ impl AgentExecutionRegistry {
 
     pub(crate) fn record_root_terminal(
         &self,
-        task: &crate::store::BackgroundTask,
-        notification: &pig_protocol::TaskNotification,
+        task: &crate::store::BackgroundJob,
+        notification: &pig_protocol::JobNotification,
     ) -> Result<(), pig_protocol::CoreError> {
         if let Some(runtime) = &self.runtime {
             return runtime
                 .consume_notification_with_task_blocking(task.clone(), notification.clone())
                 .map(|_| ())
-                .map_err(|error| pig_protocol::CoreError::TaskStore {
+                .map_err(|error| pig_protocol::CoreError::JobStore {
                     detail: error.to_string(),
                 });
         }
         let store = self
             .store
             .as_ref()
-            .ok_or_else(|| pig_protocol::CoreError::TaskStore {
+            .ok_or_else(|| pig_protocol::CoreError::JobStore {
                 detail: "Agent registry has no task store".to_string(),
             })?;
         store
@@ -1167,25 +1167,25 @@ impl AgentExecutionRegistry {
     pub(crate) fn restore_mailbox(&self) -> Result<(), pig_protocol::CoreError> {
         if let Some(runtime) = &self.runtime {
             let snapshot = runtime.snapshot_blocking().map_err(|error| {
-                pig_protocol::CoreError::TaskStore {
+                pig_protocol::CoreError::JobStore {
                     detail: error.to_string(),
                 }
             })?;
             for agent in &snapshot.agents {
                 let delivered = match &agent.conversation_path {
                     Some(path) if path.is_file() => crate::agent::agent_mailbox_deliveries(path)
-                        .map_err(|detail| pig_protocol::CoreError::TaskStore { detail })?,
+                        .map_err(|detail| pig_protocol::CoreError::JobStore { detail })?,
                     _ => Default::default(),
                 };
                 runtime
                     .reconcile_mailbox_blocking(agent.agent_id.clone(), delivered)
-                    .map_err(|error| pig_protocol::CoreError::TaskStore {
+                    .map_err(|error| pig_protocol::CoreError::JobStore {
                         detail: error.to_string(),
                     })?;
             }
             let pending = runtime
                 .snapshot_blocking()
-                .map_err(|error| pig_protocol::CoreError::TaskStore {
+                .map_err(|error| pig_protocol::CoreError::JobStore {
                     detail: error.to_string(),
                 })?
                 .mailbox
@@ -1198,11 +1198,11 @@ impl AgentExecutionRegistry {
                     && store
                         .lock()
                         .expect("store lock")
-                        .task_notification_exists(notification_id)?
+                        .job_notification_exists(notification_id)?
                 {
                     runtime
                         .consume_notification_blocking(notification_id.clone())
-                        .map_err(|error| pig_protocol::CoreError::TaskStore {
+                        .map_err(|error| pig_protocol::CoreError::JobStore {
                             detail: error.to_string(),
                         })?;
                 }
@@ -1529,7 +1529,7 @@ mod tests {
             &path,
             &crate::rollout::RolloutRecord::ToolCall {
                 execution_id: "execution-1".into(),
-                tool: "TaskWait".into(),
+                tool: "JobWait".into(),
                 summary: "wait for task".into(),
                 arguments: "{}".into(),
                 output: "completed".into(),

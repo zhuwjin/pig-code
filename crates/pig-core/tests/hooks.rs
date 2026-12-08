@@ -25,8 +25,8 @@ mod shell_hooks {
         () => {
             #[cfg(windows)]
             if !matches!(
-                pig_core::task::windows_shell(),
-                pig_core::task::WindowsShell::GitBash(_)
+                pig_core::job::windows_shell(),
+                pig_core::job::WindowsShell::GitBash(_)
             ) {
                 eprintln!("[hooks] skipped: Git Bash is not installed (the Windows hook shell)");
                 return;
@@ -826,7 +826,7 @@ credential_dirs = []
     #[cfg(windows)]
     #[tokio::test]
     async fn a_hook_entry_can_select_powershell() {
-        if !pig_core::task::available_hook_shells().contains(&pig_protocol::HookShell::PowerShell) {
+        if !pig_core::job::available_hook_shells().contains(&pig_protocol::HookShell::PowerShell) {
             eprintln!("[hooks] skipped: Windows PowerShell is not installed");
             return;
         }
@@ -1092,12 +1092,12 @@ credential_dirs = []
         require_git_bash!();
         let fixture = start_with("argv-deny", |_dir| {
             #[cfg(windows)]
-            let program = match pig_core::task::windows_shell() {
-                pig_core::task::WindowsShell::GitBash(bash) => {
+            let program = match pig_core::job::windows_shell() {
+                pig_core::job::WindowsShell::GitBash(bash) => {
                     bash.display().to_string().replace('\\', "/")
                 }
                 // require_git_bash! has already skipped this host.
-                pig_core::task::WindowsShell::Cmd => "sh".to_string(),
+                pig_core::job::WindowsShell::Cmd => "sh".to_string(),
             };
             #[cfg(unix)]
             let program = "sh".to_string();

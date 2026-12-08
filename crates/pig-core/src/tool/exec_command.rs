@@ -57,7 +57,7 @@ fn shell_choices() -> (&'static [&'static str], &'static str) {
 /// a dead SMB share, and `canonicalize` may sit in an OS timeout for seconds;
 /// that must not stall the core's async runtime.
 async fn resolve_workdir(
-    fs: std::sync::Arc<dyn crate::task::ExecutorFileSystem>,
+    fs: std::sync::Arc<dyn crate::job::ExecutorFileSystem>,
     is_local: bool,
     workspace: &Path,
     raw: Option<&str>,
@@ -93,13 +93,13 @@ async fn resolve_workdir(
     .map_err(|error| format!("workdir resolution failed: {error}"))?
 }
 
-fn format_pty_outcome(outcome: crate::task::PtyOutcome) -> String {
+fn format_pty_outcome(outcome: crate::job::PtyOutcome) -> String {
     match outcome {
-        crate::task::PtyOutcome::Completed { mut output, code } => {
+        crate::job::PtyOutcome::Completed { mut output, code } => {
             if output.chars().count() > MAX_EXEC_OUTPUT {
                 let total = output.chars().count();
                 let head: String = output.chars().take(4096).collect();
-                let tail = crate::task::tail_chars(&output, 1024);
+                let tail = crate::job::tail_chars(&output, 1024);
                 output = format!(
                     "{head}\n\n[...middle omitted ({total} chars total)...]\n\n{tail}"
                 );
@@ -110,7 +110,7 @@ fn format_pty_outcome(outcome: crate::task::PtyOutcome) -> String {
             output.push_str(&format!("[exit code: {code}]"));
             output
         }
-        crate::task::PtyOutcome::Running {
+        crate::job::PtyOutcome::Running {
             pty_session_id,
             task_id,
             mut output,
@@ -118,7 +118,7 @@ fn format_pty_outcome(outcome: crate::task::PtyOutcome) -> String {
             if output.chars().count() > MAX_EXEC_OUTPUT {
                 let total = output.chars().count();
                 let head: String = output.chars().take(4096).collect();
-                let tail = crate::task::tail_chars(&output, 1024);
+                let tail = crate::job::tail_chars(&output, 1024);
                 output = format!(
                     "{head}\n\n[...middle omitted ({total} chars total)...]\n\n{tail}"
                 );
@@ -127,7 +127,7 @@ fn format_pty_outcome(outcome: crate::task::PtyOutcome) -> String {
                 output.push('\n');
             }
             output.push_str(&format!(
-                "[PTY session still running: session_id={pty_session_id}, task_id={task_id}. Use WriteStdin with session_id=\"{pty_session_id}\" to send input or poll more output, or TaskStop with task_id=\"{task_id}\" to stop it.]"
+                "[PTY session still running: session_id={pty_session_id}, task_id={task_id}. Use WriteStdin with session_id=\"{pty_session_id}\" to send input or poll more output, or JobStop with task_id=\"{task_id}\" to stop it.]"
             ));
             output
         }
@@ -243,7 +243,7 @@ the background with run_in_background.",
                 .as_str()
                 .ok_or("Missing required parameter: command")?;
             let shell =
-                crate::task::resolve_model_shell(args["shell"].as_str(), args["login"].as_bool())
+                crate::job::resolve_model_shell(args["shell"].as_str(), args["login"].as_bool())
                     .map_err(|error| format!("Invalid shell selection: {error}"))?;
             let workdir = resolve_workdir(
                 ctx.state.env.fs.clone(),
@@ -269,13 +269,13 @@ the background with run_in_background.",
                 }
                 let yield_time_ms = args["yield_time_ms"]
                     .as_u64()
-                    .unwrap_or(crate::task::DEFAULT_PTY_START_YIELD_MS);
+                    .unwrap_or(crate::job::DEFAULT_PTY_START_YIELD_MS);
                 let outcome = ctx
                     .state
                     .pty
                     .start(
                         ctx.state,
-                        crate::task::PtyStartRequest {
+                        crate::job::PtyStartRequest {
                             workspace: ctx.cwd.to_path_buf(),
                             workdir,
                             command: command.to_string(),
@@ -294,7 +294,7 @@ the background with run_in_background.",
             if run_in_background {
                 let task_id = ctx.state.env.process.spawn_background(
                     ctx.state.clone(),
-                    crate::task::ProcessBackgroundRequest {
+                    crate::job::ProcessBackgroundRequest {
                         workspace: ctx.cwd.to_path_buf(),
                         workdir,
                         command: command.to_string(),
@@ -309,7 +309,7 @@ the background with run_in_background.",
                     },
                 );
                 return Ok(ToolEffect::plain(format!(
-                    "Started in the background, task_id: {task_id}. Use TaskOutput to check its output and TaskStop to stop it."
+                    "Started in the background, task_id: {task_id}. Use JobOutput to check its output and JobStop to stop it."
                 )));
             }
             let secs = args["timeout"].as_u64().unwrap_or(60).clamp(1, 300);
@@ -319,7 +319,7 @@ the background with run_in_background.",
                 .process
                 .run_foreground(
                     ctx.state.clone(),
-                    crate::task::ProcessRunRequest {
+                    crate::job::ProcessRunRequest {
                         workspace: ctx.cwd.to_path_buf(),
                         workdir,
                         command: command.to_string(),
@@ -332,15 +332,15 @@ the background with run_in_background.",
                 )
                 .await
             {
-                crate::task::ForegroundOutcome::SpawnFailed { error } => {
+                crate::job::ForegroundOutcome::SpawnFailed { error } => {
                     Err(format!("Failed to start command: {error}"))
                 }
-                crate::task::ForegroundOutcome::TimedOut { task_id } => {
+                crate::job::ForegroundOutcome::TimedOut { task_id } => {
                     Ok(ToolEffect::plain(format!(
-                        "Command did not finish within {secs}s; moved to background task {task_id} (output is preserved). Use TaskOutput to check it and TaskStop to stop it."
+                        "Command did not finish within {secs}s; moved to background job {task_id} (output is preserved). Use JobOutput to check it and JobStop to stop it."
                     )))
                 }
-                crate::task::ForegroundOutcome::Completed {
+                crate::job::ForegroundOutcome::Completed {
                     output,
                     code,
                     spill_path,
@@ -356,7 +356,7 @@ the background with run_in_background.",
                         // Head/tail preview + the full output in the spill file (the registry output has a 64KB rolling cap and does not count)
                         let total = text.chars().count();
                         let head: String = text.chars().take(4096).collect();
-                        let tail = crate::task::tail_chars(&text, 1024);
+                        let tail = crate::job::tail_chars(&text, 1024);
                         // The spill lives under the session data root (already an
                         // always-readable root for the model), outside the
                         // workspace: report its absolute path.
@@ -428,7 +428,7 @@ impl Tool for WriteStdin {
             let chars = args["chars"].as_str().unwrap_or("");
             let yield_time_ms = args["yield_time_ms"]
                 .as_u64()
-                .unwrap_or(crate::task::DEFAULT_PTY_WRITE_YIELD_MS);
+                .unwrap_or(crate::job::DEFAULT_PTY_WRITE_YIELD_MS);
             let outcome = ctx
                 .state
                 .pty
@@ -448,8 +448,8 @@ mod tests {
         // Sessions hand the tool a canonical workspace; macOS's `temp_dir()`
         // sits behind the `/var` → `/private/var` symlink, so canonicalize the
         // fixture instead of assuming the raw path already matches.
-        let fs: std::sync::Arc<dyn crate::task::ExecutorFileSystem> =
-            std::sync::Arc::new(crate::task::LocalFileSystem);
+        let fs: std::sync::Arc<dyn crate::job::ExecutorFileSystem> =
+            std::sync::Arc::new(crate::job::LocalFileSystem);
         let workspace = canonicalize(&std::env::temp_dir()).unwrap();
         assert_eq!(
             resolve_workdir(fs.clone(), true, &workspace, None)

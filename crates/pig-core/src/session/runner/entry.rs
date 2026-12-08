@@ -64,7 +64,7 @@ pub(super) struct SessionEntry {
     pub(super) plugin_dispatcher: crate::plugins::PluginToolDispatcher,
     /// Tool state sharing an Arc with Session: still usable to fetch todo/task
     /// snapshots while the session is inside the turn future (session=None)
-    pub(super) state: crate::task::SessionToolState,
+    pub(super) state: crate::job::SessionToolState,
     /// Workspace root (usable while the Session is inside a turn future)
     pub(super) cwd: PathBuf,
     /// Optional remote device ID hosting this session.

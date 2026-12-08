@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pig_core::task::{
+use pig_core::job::{
     EnvCapabilities, ExecutorFileSystem as _, ForegroundOutcome, LocalFileSystem,
     LocalProcessService, ProcessRunRequest, ProcessService as _, SandboxOverride, SandboxProfile,
     SessionToolState,
@@ -254,7 +254,7 @@ impl ExecServerHandler {
                     workspace: PathBuf::from(&params.workspace),
                     workdir: PathBuf::from(&params.workdir),
                     command: params.command.clone(),
-                    shell: pig_core::task::default_model_shell(),
+                    shell: pig_core::job::default_model_shell(),
                     timeout: Duration::from_millis(params.timeout_ms.max(100)),
                     sandbox_override: SandboxOverride::NoOverride,
                     sandbox_profile,

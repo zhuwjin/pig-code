@@ -1,13 +1,13 @@
 import { signal, Text, token, View, type JSX } from "nsh";
 import { Button, Popover } from "nsh/base";
 import { t } from "../i18n";
-import type { TaskStatus, TaskSummary } from "../protocol";
+import type { JobStatus, JobSummary } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { changeTotals, formatDuration, taskStatusLabel } from "../conversation";
 import { Icon, type IconName } from "./icon";
 import { Segmented } from "./segmented";
 
-function taskStatusIcon(status: TaskStatus): { name: IconName; color: string; spin?: boolean } {
+function taskStatusIcon(status: JobStatus): { name: IconName; color: string; spin?: boolean } {
   switch (status) {
     case "queued": return { name: "clock", color: token("muted-foreground") };
     case "running": return { name: "loader-circle", color: token("info"), spin: true };
@@ -21,7 +21,7 @@ function taskStatusIcon(status: TaskStatus): { name: IconName; color: string; sp
 
 function TaskPanel(props: UiContext & { kind: "shell" | "subagent" }) {
   const filter = signal<"running" | "finished" | "all">("running");
-  const tasks = () => props.store.currentTasks().filter((task) => {
+  const tasks = () => props.store.currentJobs().filter((task) => {
     if (task.kind !== props.kind) return false;
     if (filter() === "all") return true;
     const active = task.status === "queued" || task.status === "running";
@@ -52,13 +52,13 @@ function TaskPanel(props: UiContext & { kind: "shell" | "subagent" }) {
         <Text class="py-4 text-center text-xs text-muted-foreground">{t("tasks.empty")}</Text>
       </If>
       <Each of={tasks()} key={(task) => task.id}>
-        {(task) => <TaskRow {...props} task={task} />}
+        {(task) => <JobRow {...props} task={task} />}
       </Each>
     </View>
   );
 }
 
-function TaskRow(props: UiContext & { task: () => TaskSummary }) {
+function JobRow(props: UiContext & { task: () => JobSummary }) {
   const task = () => props.task();
   const icon = () => taskStatusIcon(task().status);
   const duration = () => formatDuration((task().ended_at_ms ?? Date.now()) - task().started_at_ms);
@@ -67,7 +67,7 @@ function TaskRow(props: UiContext & { task: () => TaskSummary }) {
       testID={`task-${task().id}`}
       accessibilityLabel={`${task().command}, ${taskStatusLabel(task().status)}, ${duration()}`}
       class="flex-row items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent"
-      onPress={() => props.store.openTask(task())}
+      onPress={() => props.store.openJob(task())}
     >
       <Icon
         name={icon().name}
@@ -120,12 +120,12 @@ function AuxPopover(props: UiContext & {
 }
 
 export function ComposerAux(props: UiContext) {
-  const tasks = () => props.store.currentTasks();
+  const tasks = () => props.store.currentJobs();
   const todos = () => props.store.currentTodos();
   const changes = () => props.store.currentChanges();
   const shell = () => tasks().filter((task) => task.kind === "shell");
   const agents = () => tasks().filter((task) => task.kind === "subagent");
-  const running = (items: TaskSummary[]) => items.filter((task) => task.status === "queued" || task.status === "running").length;
+  const running = (items: JobSummary[]) => items.filter((task) => task.status === "queued" || task.status === "running").length;
   const done = () => todos().filter((todo) => todo.status === "Done").length;
   const totals = () => changeTotals(changes());
   return (

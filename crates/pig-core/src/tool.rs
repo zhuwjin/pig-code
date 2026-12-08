@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use pig_protocol::{ApprovalPolicy, CoreError, PermissionSettings, SandboxMode};
 
-use crate::task::SessionToolState;
+use crate::job::SessionToolState;
 use pig_provider::ToolCall;
 use pig_utils::text::{FileEncoding, LineEnding};
 
@@ -205,7 +205,7 @@ mod worktree;
 mod media;
 mod memory_tools;
 mod routine_tools;
-mod team_task_tools;
+mod task_tools;
 mod misc;
 mod patch;
 mod paths;
@@ -222,8 +222,8 @@ pub(crate) use write::atomic_write;
 pub(crate) use fetch::*;
 pub(crate) use media::*;
 pub(crate) use memory_tools::*;
-pub use routine_tools::{RoutineNoUpdateTool, RoutineReportFailureTool};
-pub(crate) use team_task_tools::*;
+pub use routine_tools::{RoutineFinishTool, RoutineToolScope, routine_management_tools};
+pub(crate) use task_tools::*;
 pub(crate) use misc::*;
 pub(crate) use paths::*;
 pub(crate) use read::*;
@@ -263,18 +263,18 @@ pub type TodoHandle = std::sync::Arc<std::sync::Mutex<Vec<TodoItem>>>;
 pub struct ToolContext<'a> {
     pub cwd: &'a Path,
     pub tracker: &'a mut ChangeTracker,
-    pub state: &'a crate::task::SessionToolState,
+    pub state: &'a crate::job::SessionToolState,
     /// One-call out-of-workspace grant: Some(access) when the gate just got an
     /// approval for exactly this call's outside access — resolve_with_access
     /// lets this single call through. Approvals are per request, so the grant
     /// is never shared with another call.
     pub fs_grant: Option<paths::FsAccess>,
-    pub sandbox_override: crate::task::SandboxOverride,
+    pub sandbox_override: crate::job::SandboxOverride,
     /// Base filesystem policy for spawned model commands. Plan mode and
     /// ReadOnly pass `ReadOnly` so the kernel enforces writes the command
     /// classifier cannot; Auto uses `WorkspaceWrite`; Full passes
     /// `Unrestricted` and spawns without an OS sandbox.
-    pub sandbox_profile: crate::task::SandboxProfile,
+    pub sandbox_profile: crate::job::SandboxProfile,
     /// Extra permissions granted to this one command by an approved
     /// `sandbox_permissions: with_additional_permissions` request.
     ///
@@ -282,7 +282,7 @@ pub struct ToolContext<'a> {
     /// entries join the command's writable set for this launch only, and every
     /// other restriction (sensitive-file denies, read-only carve-outs) still
     /// applies.
-    pub additional_permissions: crate::task::AdditionalPermissions,
+    pub additional_permissions: crate::job::AdditionalPermissions,
 }
 
 /// A model-requested widening of the sandbox for one command.
@@ -487,10 +487,10 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(FetchUrl),
         Box::new(browser::BrowserTool),
         Box::new(worktree::WorktreeTool),
-        Box::new(TaskList),
-        Box::new(TaskOutput),
-        Box::new(TaskWait),
-        Box::new(TaskStop),
+        Box::new(JobList),
+        Box::new(JobOutput),
+        Box::new(JobWait),
+        Box::new(JobStop),
         Box::new(AskUserQuestionTool),
         Box::new(ExitPlanModeTool),
         Box::new(EnterPlanModeTool),
@@ -606,8 +606,7 @@ pub fn all_root_with_summary(
     tools.push(Box::new(AgentTool::from_summary(profiles_summary)));
     tools.push(Box::new(AgentSwarmTool::from_summary(profiles_summary)));
     tools.push(Box::new(SendMessageTool));
-    tools.push(Box::new(RoutineNoUpdateTool));
-    tools.push(Box::new(RoutineReportFailureTool));
+    tools.push(Box::new(RoutineFinishTool));
     tools.push(Box::new(SkillTool::new(cwd, plugins)));
     tools
 }
@@ -634,15 +633,15 @@ pub fn schemas_root(
 pub fn requires_approval(tool: &dyn Tool, permissions: PermissionSettings) -> bool {
     // Agent/AgentSwarm are always approval-free: each write operation inside the subagent goes through its own approval gate,
     // so the delegated call itself is not approved twice (dialog copy could not describe the whole subtask anyway).
-    // MemoryUpdate and TeamTask* are strictly bounded to the session's own memory/channel board.
+    // MemoryUpdate and Task* are strictly bounded to the session's own memory/task board.
     if matches!(
         tool.name(),
         "Agent"
             | "AgentSwarm"
             | "MemoryUpdate"
-            | "TeamTaskCreate"
-            | "TeamTaskUpdate"
-            | "TeamTaskComment"
+            | "TaskCreate"
+            | "TaskUpdate"
+            | "TaskComment"
     ) {
         return false;
     }
@@ -824,15 +823,15 @@ pub fn summarize(call: &ToolCall) -> String {
                 "list memory files".to_string()
             }
         }
-        "TeamTaskList" => match args["status"].as_str().filter(|s| !s.is_empty()) {
+        "TaskList" => match args["status"].as_str().filter(|s| !s.is_empty()) {
             Some(status) => format!("status={status}"),
-            None => "list channel tasks".to_string(),
+            None => "list tasks".to_string(),
         },
-        "TeamTaskCreate" => args["title"]
+        "TaskCreate" => args["title"]
             .as_str()
             .map(|s| s.chars().take(60).collect())
             .unwrap_or_else(|| "create task".to_string()),
-        "TeamTaskUpdate" => {
+        "TaskUpdate" => {
             let task = args["task"]
                 .as_str()
                 .or_else(|| args["task_id"].as_str())
@@ -842,26 +841,42 @@ pub fn summarize(call: &ToolCall) -> String {
                 None => task.to_string(),
             }
         }
-        "TeamTaskComment" => {
+        "TaskComment" => {
             let task = args["task"]
                 .as_str()
                 .or_else(|| args["task_id"].as_str())
                 .unwrap_or("?");
             format!("{task} comment")
         }
-        "RoutineNoUpdate" => args["reason"]
+        "RoutineList" => match args["scope"].as_str().filter(|s| !s.is_empty()) {
+            Some(scope) => format!("scope={scope}"),
+            None => "list routines".to_string(),
+        },
+        "RoutineCreate" => args["name"]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
             .map(|s| s.chars().take(60).collect())
-            .unwrap_or_else(|| "no update".to_string()),
-        "RoutineReportFailure" => args["reason"]
+            .unwrap_or_else(|| "create routine".to_string()),
+        "RoutineUpdate" => args["routine"]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
+            .or_else(|| args["routine_id"].as_str())
             .map(|s| s.chars().take(60).collect())
-            .unwrap_or_else(|| "routine failure".to_string()),
+            .unwrap_or_else(|| "update routine".to_string()),
+        "RoutineDelete" => args["routine"]
+            .as_str()
+            .or_else(|| args["routine_id"].as_str())
+            .map(|s| s.chars().take(60).collect())
+            .unwrap_or_else(|| "delete routine".to_string()),
+        "RoutineFinish" => {
+            let outcome = args["outcome"].as_str().unwrap_or("quiet");
+            match args["reason"].as_str().filter(|s| !s.trim().is_empty()) {
+                Some(reason) => format!("{outcome}: {}", reason.chars().take(50).collect::<String>()),
+                None => outcome.to_string(),
+            }
+        }
         "Skill" => args["skill"].as_str().unwrap_or("?").to_string(),
-        "TaskList" => "list background tasks".to_string(),
-        "TaskOutput" | "TaskStop" => args["task_id"].as_str().unwrap_or("?").to_string(),
+        "JobList" => "list background jobs".to_string(),
+        "JobOutput" | "JobStop" => args["task_id"].as_str().unwrap_or("?").to_string(),
+        "JobWait" => "wait for background jobs".to_string(),
         "AskUserQuestion" => args["questions"][0]["question"]
             .as_str()
             .unwrap_or("?")
@@ -1183,7 +1198,7 @@ mod outside_intent_tests {
         std::fs::create_dir_all(&outside).expect("outside");
         std::os::unix::fs::symlink(&outside, workspace.join("linked")).expect("link");
 
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let arguments = serde_json::json!({"path": "linked/report.md"}).to_string();
         let (access, named) = fs_outside_intent(&state, &workspace, "Write", &arguments)
             .expect("an outside write needs approval");

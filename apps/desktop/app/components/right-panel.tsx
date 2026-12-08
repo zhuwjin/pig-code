@@ -2,7 +2,7 @@ import { List, Scroll, Text, View, computed, effect, platform, signal, token, ty
 import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
-import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, TaskSummary, TurnState } from "../protocol";
+import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
 import { type UiContext } from "../ui-context";
 import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { Icon, type IconName } from "./icon";
@@ -330,7 +330,7 @@ function TaskContent(props: UiContext & { request: Extract<RightPanelRequest, { 
 function subagentRows(
   agentId: string,
   history: SubagentView | undefined,
-  task: TaskSummary | undefined,
+  task: JobSummary | undefined,
   fallbackDuration: number | undefined,
   turnCache: Map<string, TurnState>,
   isTurnExpanded: (id: string) => boolean,
@@ -408,7 +408,7 @@ function subagentRows(
 function SubagentContent(props: UiContext & { request: Extract<RightPanelRequest, { kind: "subagent" }> }) {
   const key = () => `${props.request.sessionId}:${props.request.agentId}`;
   const history = () => props.store.subagents()[key()];
-  const task = () => (props.store.tasks()[props.request.sessionId] ?? [])
+  const task = () => (props.store.jobs()[props.request.sessionId] ?? [])
     .find((entry) => entry.kind === "subagent" && entry.agent_id === props.request.agentId);
   const parentTurnDuration = () => {
     const items = props.store.items()[props.request.sessionId] ?? [];

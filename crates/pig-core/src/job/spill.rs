@@ -9,7 +9,7 @@
 //! (task ids are per-session sequences).
 //!
 //! The file is created lazily: output up to [`SPILL_THRESHOLD_BYTES`] stays in
-//! memory only (the registry's rolling window plus the TaskSummary tail), and
+//! memory only (the registry's rolling window plus the JobSummary tail), and
 //! the first larger chunk creates the file with the buffered prefix. The
 //! opened handle is then held for later chunks instead of reopening the file
 //! per chunk. Failures are retained and surfaced through the task; a

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pig_core::routines::{
-    ROUTINE_NO_UPDATE_TOOL, ROUTINE_REPORT_FAILURE_TOOL, build_routine_prompt_with_context,
-    compute_next_run_ms, parse_quiet_routine_output, validate_routine,
+    ROUTINE_FINISH_TOOL, build_routine_prompt_with_context, compute_next_run_ms,
+    parse_quiet_routine_output, validate_routine,
 };
 use pig_core::store::Store;
 use pig_protocol::{
@@ -35,6 +35,7 @@ pub struct RoutineManager {
     events: broadcast::Sender<Event>,
     broadcast: Option<Arc<dyn Fn(DaemonMessage) + Send + Sync>>,
     in_flight: Arc<Mutex<HashSet<String>>>,
+    routine_tool_items: Arc<Mutex<HashSet<String>>>,
     creating_session: Arc<tokio::sync::Mutex<()>>,
     wake: Arc<Notify>,
 }
@@ -66,6 +67,7 @@ impl RoutineManager {
             events,
             broadcast: None,
             in_flight: Arc::new(Mutex::new(HashSet::new())),
+            routine_tool_items: Arc::new(Mutex::new(HashSet::new())),
             creating_session: Arc::new(tokio::sync::Mutex::new(())),
             wake: Arc::new(Notify::new()),
         }
@@ -76,7 +78,43 @@ impl RoutineManager {
         self
     }
 
+    fn notify_updated(&self) {
+        if let Some(broadcast) = &self.broadcast {
+            broadcast(DaemonMessage::RoutinesUpdated);
+        }
+    }
+
     pub fn handle_core_event(&self, event: &Event) {
+        match event {
+            Event::ToolCallBegin { item_id, tool, .. }
+                if matches!(
+                    tool.as_str(),
+                    "RoutineCreate" | "RoutineUpdate" | "RoutineDelete"
+                ) =>
+            {
+                self.routine_tool_items
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(item_id.clone());
+            }
+            Event::ToolCallEnd {
+                item_id,
+                is_error,
+                stopped,
+                ..
+            } => {
+                let was_routine_tool = self
+                    .routine_tool_items
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(item_id);
+                if was_routine_tool && !*is_error && !*stopped {
+                    self.wake.notify_one();
+                    self.notify_updated();
+                }
+            }
+            _ => {}
+        }
         let _ = self.events.send(event.clone());
     }
 
@@ -280,6 +318,7 @@ impl RoutineManager {
         .await
         .map_err(|error| error.to_string())??;
         self.wake.notify_one();
+        self.notify_updated();
         Ok(saved)
     }
 
@@ -303,17 +342,22 @@ impl RoutineManager {
         .await
         .map_err(|error| error.to_string())??;
         self.wake.notify_one();
+        self.notify_updated();
         Ok(saved)
     }
 
     pub async fn delete(&self, routine_id: String) -> Result<bool, String> {
         let data_dir = self.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
+        let deleted = tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
             store.delete_routine(&routine_id)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+        if deleted {
+            self.notify_updated();
+        }
+        Ok(deleted)
     }
 
     pub async fn runs(&self, routine_id: String, limit: usize) -> Result<Vec<RoutineRun>, String> {
@@ -321,6 +365,16 @@ impl RoutineManager {
         tokio::task::spawn_blocking(move || {
             let store = Store::open(&data_dir)?;
             Ok(store.list_routine_runs(&routine_id, limit))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn recent_runs(&self, limit: usize) -> Result<Vec<RoutineRun>, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(&data_dir)?;
+            Ok(store.list_recent_routine_runs(limit))
         })
         .await
         .map_err(|error| error.to_string())?
@@ -570,23 +624,22 @@ impl RoutineManager {
                     };
                     match event {
                         Event::ToolCallBegin { session_id: sid, item_id, tool, .. }
-                            if sid == session_id
-                                && (tool == ROUTINE_NO_UPDATE_TOOL
-                                    || tool == ROUTINE_REPORT_FAILURE_TOOL) =>
+                            if sid == session_id && tool == ROUTINE_FINISH_TOOL =>
                         {
                             tracked_routine_tools.insert(item_id, tool);
                         }
                         Event::ToolCallEnd { session_id: sid, item_id, output, is_error, .. }
                             if sid == session_id =>
                         {
-                            if let Some(tool) = tracked_routine_tools.remove(&item_id)
-                                && !is_error
-                            {
-                                if tool == ROUTINE_NO_UPDATE_TOOL {
+                            if tracked_routine_tools.remove(&item_id).is_some() && !is_error {
+                                let outcome = parse_routine_tool_field(&output, "outcome")
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase();
+                                if outcome == "quiet" {
                                     let reason = parse_routine_tool_field(&output, "reason")
                                         .unwrap_or_default();
                                     structured_quiet = Some(reason);
-                                } else if tool == ROUTINE_REPORT_FAILURE_TOOL {
+                                } else if outcome == "failed" {
                                     let reason = parse_routine_tool_field(&output, "reason")
                                         .unwrap_or_else(|| output.trim().to_string());
                                     let details = parse_routine_tool_field(&output, "details");

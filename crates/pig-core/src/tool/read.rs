@@ -210,11 +210,11 @@ impl Tool for ReadFile {
 
 /// Disk-read error shared by Read/Edit: on file-not-found, append up to 20 file names from the parent directory to guide the model to correct the path
 pub(crate) fn read_io_error(path: &str, full: &Path, error: std::io::Error) -> String {
-    read_io_error_with_fs(&crate::task::LocalFileSystem, path, full, error)
+    read_io_error_with_fs(&crate::job::LocalFileSystem, path, full, error)
 }
 
 pub(crate) fn read_io_error_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     path: &str,
     full: &Path,
     error: std::io::Error,
@@ -257,7 +257,7 @@ pub(crate) fn record_read_state(
     bytes: &[u8],
     view: (usize, usize, usize),
 ) {
-    let entry = crate::task::ReadState {
+    let entry = crate::job::ReadState {
         hash: hash_bytes(bytes),
         view,
     };

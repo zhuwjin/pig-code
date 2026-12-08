@@ -521,10 +521,10 @@ mod tests {
 
     /// The groups a fresh install is seeded with (`[[sandbox.deny]]`), in the
     /// compiled wire shape.
-    fn seeded_groups() -> Vec<crate::task::sandbox::deny_rules::DenyRuleGroup> {
+    fn seeded_groups() -> Vec<crate::job::sandbox::deny_rules::DenyRuleGroup> {
         crate::config::default_deny_groups()
             .iter()
-            .map(crate::task::sandbox::deny_rules::DenyRuleGroup::from)
+            .map(crate::job::sandbox::deny_rules::DenyRuleGroup::from)
             .collect()
     }
 
@@ -534,10 +534,10 @@ mod tests {
             program: "cmd".into(),
             args: vec!["/C".into(), "echo hello".into()],
             working_directory: work.display().to_string(),
-            kind: crate::task::sandbox::SandboxKind::Restricted,
+            kind: crate::job::sandbox::SandboxKind::Restricted,
             entries: vec![
-                crate::task::sandbox::SandboxEntry::read_root(),
-                crate::task::sandbox::SandboxEntry::write(work.to_path_buf()),
+                crate::job::sandbox::SandboxEntry::read_root(),
+                crate::job::sandbox::SandboxEntry::write(work.to_path_buf()),
             ],
             deny_sensitive_files: true,
             network_allow: true,
@@ -679,10 +679,10 @@ mod tests {
 
         let mut request = request(&work);
         request.entries = vec![
-            crate::task::sandbox::SandboxEntry::read_root(),
-            crate::task::sandbox::SandboxEntry::write(work.clone()),
-            crate::task::sandbox::SandboxEntry::deny(vault.clone()),
-            crate::task::sandbox::SandboxEntry::read(vault.join("public.txt")),
+            crate::job::sandbox::SandboxEntry::read_root(),
+            crate::job::sandbox::SandboxEntry::write(work.clone()),
+            crate::job::sandbox::SandboxEntry::deny(vault.clone()),
+            crate::job::sandbox::SandboxEntry::read(vault.join("public.txt")),
         ];
         let plan = build_plan(&request).expect("plan");
         let denied: Vec<String> = plan
@@ -737,9 +737,9 @@ mod tests {
         );
         request.deny_groups = compiled.groups;
         request.entries = vec![
-            crate::task::sandbox::SandboxEntry::read_root(),
-            crate::task::sandbox::SandboxEntry::write(work.clone()),
-            crate::task::sandbox::SandboxEntry::read(vault.join("notes.md")),
+            crate::job::sandbox::SandboxEntry::read_root(),
+            crate::job::sandbox::SandboxEntry::write(work.clone()),
+            crate::job::sandbox::SandboxEntry::read(vault.join("notes.md")),
         ];
 
         let plan = build_plan(&request).expect("plan");
@@ -763,9 +763,9 @@ mod tests {
         std::fs::write(work.join(".env"), "SECRET=1").unwrap();
         let mut request = request(&work);
         request.entries = vec![
-            crate::task::sandbox::SandboxEntry::read_root(),
-            crate::task::sandbox::SandboxEntry::write(work.clone()),
-            crate::task::sandbox::SandboxEntry::read(work.join(".env")),
+            crate::job::sandbox::SandboxEntry::read_root(),
+            crate::job::sandbox::SandboxEntry::write(work.clone()),
+            crate::job::sandbox::SandboxEntry::read(work.join(".env")),
         ];
 
         let plan = build_plan(&request).expect("plan");
@@ -823,11 +823,11 @@ mod tests {
     fn rejected_relative_root() {
         let work = temp_dir("bad-root");
         let mut request = request(&work);
-        request.entries = vec![crate::task::sandbox::SandboxEntry::new(
-            crate::task::sandbox::SandboxPath::Path {
+        request.entries = vec![crate::job::sandbox::SandboxEntry::new(
+            crate::job::sandbox::SandboxPath::Path {
                 path: PathBuf::from("relative"),
             },
-            crate::task::sandbox::SandboxAccess::Write,
+            crate::job::sandbox::SandboxAccess::Write,
         )];
 
         assert!(build_plan(&request).is_err());
@@ -860,8 +860,8 @@ mod tests {
         let missing = work.join("missing");
         let mut request = request(&work);
         request.entries = vec![
-            crate::task::sandbox::SandboxEntry::read_root(),
-            crate::task::sandbox::SandboxEntry::write(missing),
+            crate::job::sandbox::SandboxEntry::read_root(),
+            crate::job::sandbox::SandboxEntry::write(missing),
         ];
 
         assert!(build_plan(&request).is_err());

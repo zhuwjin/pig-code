@@ -1,4 +1,4 @@
-//! Session-scoped shell and subagent tasks share one registry and TaskChange
+//! Session-scoped shell and subagent tasks share one registry and JobChange
 //! channel. Task facts and the notification outbox live in SQLite; watchers
 //! publish terminal snapshots only after output is drained. Foreground commands
 //! that time out continue in the background, and their spill file
@@ -34,27 +34,27 @@ pub use env::{
     LocalFileSystem, LocalProcessService, PathStyle, ProcessBackgroundRequest, ProcessRunRequest,
     ProcessService,
 };
-pub use notification::TaskChange;
+pub use notification::JobChange;
 pub use output::OutputDeltaSink;
 pub(crate) use output::with_tool_output_stream;
-pub use process::{ForegroundOutcome, run_foreground, spawn_background, stop_task};
+pub use process::{ForegroundOutcome, run_foreground, spawn_background, stop_job};
 pub use pty::{
     DEFAULT_PTY_START_YIELD_MS, DEFAULT_PTY_WRITE_YIELD_MS, MAX_PTY_SESSIONS, PtyOutcome,
     PtySessionManager, PtyStartRequest,
 };
 pub(crate) use process::{
-    ManagedChild, ProcessTask, request_task_stop_with_agents, spawn as spawn_managed,
-    stop_task_with_agents,
+    ManagedChild, ProcessJob, request_job_stop_with_agents, spawn as spawn_managed,
+    stop_job_with_agents,
 };
 pub use registry::{
-    AgentRunMetadata, ReadState, SessionToolState, TaskEntry, TaskRegistry,
-    mark_agent_task_started, note_output, register_agent_run_queued, register_agent_task,
-    register_agent_task_queued, snapshot, tail_chars,
+    AgentRunMetadata, ReadState, SessionToolState, JobEntry, JobRegistry,
+    mark_agent_job_started, note_output, register_agent_run_queued, register_agent_job,
+    register_agent_job_queued, snapshot, tail_chars,
 };
 
 pub(crate) use registry::{
-    TaskWaitInterest, mark_agent_notification_delivered, release_agent_mailbox,
-    task_wait_is_pending, task_wait_pending,
+    JobWaitInterest, mark_agent_notification_delivered, release_agent_mailbox,
+    job_wait_is_pending, job_wait_pending,
 };
 
 pub use sandbox::AdditionalPermissions;

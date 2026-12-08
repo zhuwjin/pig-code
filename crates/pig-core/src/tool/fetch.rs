@@ -279,8 +279,8 @@ impl Tool for FetchUrl {
         ctx: ToolContext<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<ToolEffect, String>> + Send + 'a>> {
         Box::pin(async move {
-            if ctx.sandbox_profile != crate::task::SandboxProfile::Unrestricted
-                && crate::task::network_blocked_for(ctx.state)
+            if ctx.sandbox_profile != crate::job::SandboxProfile::Unrestricted
+                && crate::job::network_blocked_for(ctx.state)
             {
                 return Err(
                     "Network access is blocked by the sandbox policy; FetchURL cannot make outbound requests."
@@ -487,7 +487,7 @@ mod tests {
                     state: &state,
                     fs_grant: None,
                     sandbox_override: Default::default(),
-                    sandbox_profile: crate::task::SandboxProfile::ReadOnly,
+                    sandbox_profile: crate::job::SandboxProfile::ReadOnly,
                     additional_permissions: Default::default(),
                 },
             )

@@ -199,7 +199,7 @@ pub(crate) async fn exec_tool_gated_ctx(
                 .as_deref()
                 != Some("close")))
         && ctx.permissions.sandbox.mode != SandboxMode::DangerFullAccess
-        && crate::task::network_blocked_for(ctx.state)
+        && crate::job::network_blocked_for(ctx.state)
     {
         return GatedToolOutcome::Rejected {
             note: format!(
@@ -278,8 +278,8 @@ pub(crate) async fn exec_tool_gated_ctx(
     let file_targets = tool::file_tool_targets(ctx.cwd, call);
     let file_target = file_targets.first().cloned();
     for target in &file_targets {
-        match crate::task::credential_grant(ctx.state, target) {
-            crate::task::CredentialGrant::Directory => {
+        match crate::job::credential_grant(ctx.state, target) {
+            crate::job::CredentialGrant::Directory => {
                 if file_tool_is_write || !file_tool_lists {
                     return GatedToolOutcome::Rejected {
                         note: format!(
@@ -297,7 +297,7 @@ pub(crate) async fn exec_tool_gated_ctx(
                 credential_listing = true;
                 file_tool_target = Some(target.clone());
             }
-            crate::task::CredentialGrant::File => {
+            crate::job::CredentialGrant::File => {
                 if call.name == tool::APPLY_PATCH_TOOL {
                     return GatedToolOutcome::Rejected {
                         note: format!(
@@ -309,10 +309,10 @@ pub(crate) async fn exec_tool_gated_ctx(
                 credential_file_grant = true;
                 credential_read_grant = !file_tool_is_write;
                 credential_high_risk =
-                    file_tool_is_write && crate::task::credential_write_is_high_risk(target);
+                    file_tool_is_write && crate::job::credential_write_is_high_risk(target);
                 file_tool_target = Some(target.clone());
             }
-            crate::task::CredentialGrant::Outside => {}
+            crate::job::CredentialGrant::Outside => {}
         }
     }
     if !ctx.allow_scope_widening && credential_file_grant {
@@ -328,9 +328,9 @@ pub(crate) async fn exec_tool_gated_ctx(
     // Credential targets have their own working channel and never reach this.
     if fs_outside.is_some()
         && let Some(target) = &file_target
-        && crate::task::credential_grant(ctx.state, target) == crate::task::CredentialGrant::Outside
+        && crate::job::credential_grant(ctx.state, target) == crate::job::CredentialGrant::Outside
     {
-        if let Some(reason) = crate::task::sandbox_read_denial(ctx.state, ctx.cwd, target) {
+        if let Some(reason) = crate::job::sandbox_read_denial(ctx.state, ctx.cwd, target) {
             return GatedToolOutcome::Rejected {
                 note: format!(
                     "{reason}. Approvals cannot lift deny rules. Choose a different path or name."
@@ -407,13 +407,13 @@ pub(crate) async fn exec_tool_gated_ctx(
         let already_writable = if ctx.permissions.sandbox.mode == SandboxMode::ReadOnly {
             Vec::new()
         } else {
-            crate::task::session_write_roots(ctx.cwd, ctx.state)
+            crate::job::session_write_roots(ctx.cwd, ctx.state)
         };
         // Compiled once for the doom checks below: a root a deny rule covers
         // can never be granted — sensitive denies stay on inside approved
         // roots — so the dialog could not take effect. Those requests are
         // rejected upfront instead of an approval that must fail.
-        let denials = crate::task::SandboxDenialView::new(ctx.state, ctx.cwd);
+        let denials = crate::job::SandboxDenialView::new(ctx.state, ctx.cwd);
         // Workspace metadata is read-only inside the writable root, so naming
         // one of those paths as a widening root cannot take effect. The
         // redundancy check below would call it "already writable" and drop it,
@@ -422,15 +422,15 @@ pub(crate) async fn exec_tool_gated_ctx(
         let carve_outs = if request.write_roots.is_empty() {
             Vec::new()
         } else {
-            crate::task::metadata_carve_outs(
-                &crate::task::session_write_roots(ctx.cwd, ctx.state),
+            crate::job::metadata_carve_outs(
+                &crate::job::session_write_roots(ctx.cwd, ctx.state),
                 ctx.cwd,
             )
         };
         let mut kept_writes = Vec::with_capacity(request.write_roots.len());
         for root in std::mem::take(&mut request.write_roots) {
-            match crate::task::credential_grant(ctx.state, &root) {
-                crate::task::CredentialGrant::Directory => {
+            match crate::job::credential_grant(ctx.state, &root) {
+                crate::job::CredentialGrant::Directory => {
                     let root_name = root.display();
                     return GatedToolOutcome::Rejected {
                         note: format!(
@@ -441,13 +441,13 @@ pub(crate) async fn exec_tool_gated_ctx(
                         ),
                     };
                 }
-                crate::task::CredentialGrant::File => {
+                crate::job::CredentialGrant::File => {
                     credential_file_grant = true;
-                    credential_high_risk |= crate::task::credential_write_is_high_risk(&root);
+                    credential_high_risk |= crate::job::credential_write_is_high_risk(&root);
                     kept_writes.push(root);
                 }
-                crate::task::CredentialGrant::Outside => {
-                    let root = crate::task::canonical_root(root);
+                crate::job::CredentialGrant::Outside => {
+                    let root = crate::job::canonical_root(root);
                     if let Some(reason) = denials.reason(&root) {
                         return GatedToolOutcome::Rejected {
                             note: format!(
@@ -458,7 +458,7 @@ pub(crate) async fn exec_tool_gated_ctx(
                     }
                     if let Some(carve) = carve_outs
                         .iter()
-                        .find(|carve| crate::task::sandbox_within(&root, carve))
+                        .find(|carve| crate::job::sandbox_within(&root, carve))
                     {
                         let root_name = root.display();
                         let carve_name = carve.display();
@@ -474,7 +474,7 @@ pub(crate) async fn exec_tool_gated_ctx(
                     }
                     if already_writable
                         .iter()
-                        .any(|w| crate::task::sandbox_within(&root, w))
+                        .any(|w| crate::job::sandbox_within(&root, w))
                     {
                         dropped_writes.push(root);
                     } else {
@@ -490,12 +490,12 @@ pub(crate) async fn exec_tool_gated_ctx(
         // round-trip over nothing.
         let mut kept_reads = Vec::with_capacity(request.read_roots.len());
         for root in std::mem::take(&mut request.read_roots) {
-            match crate::task::credential_grant(ctx.state, &root) {
+            match crate::job::credential_grant(ctx.state, &root) {
                 // A **directory** read asks to list names only: the sandbox then
                 // denies every child, so contents stay unreadable. That is
                 // narrower than a file grant in what it reveals, so it is
                 // approvable — and it is the answer to "what is in here?".
-                crate::task::CredentialGrant::Directory => {
+                crate::job::CredentialGrant::Directory => {
                     if root.is_dir() {
                         credential_file_grant = true;
                         credential_read_grant = true;
@@ -511,13 +511,13 @@ pub(crate) async fn exec_tool_gated_ctx(
                         };
                     }
                 }
-                crate::task::CredentialGrant::File => {
+                crate::job::CredentialGrant::File => {
                     credential_file_grant = true;
                     credential_read_grant = true;
                     kept_reads.push(root);
                 }
-                crate::task::CredentialGrant::Outside => {
-                    let root = crate::task::canonical_root(root);
+                crate::job::CredentialGrant::Outside => {
+                    let root = crate::job::canonical_root(root);
                     // Same doom check as the write side: a denied path stays
                     // denied after any approval.
                     if let Some(reason) = denials.reason(&root) {
@@ -579,7 +579,7 @@ pub(crate) async fn exec_tool_gated_ctx(
     // are active, because an unsandboxed run would silently drop them. In that
     // case approval keeps the sandbox and grants a full-disk write instead.
     let require_escalated_denials = require_escalated
-        && crate::task::SandboxDenialView::new(ctx.state, ctx.cwd).requires_sandbox_for_denials();
+        && crate::job::SandboxDenialView::new(ctx.state, ctx.cwd).requires_sandbox_for_denials();
     // A file tool's target is its own approval subject, so the dialog detail is
     // built from it when there is no sandbox widening to describe.
     let credential_detail = credential_file_grant
@@ -967,23 +967,23 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
     // Auto from the workspace-write base; an approved request is an overlay of
     // `Write` entries on either, so "read-only plus one directory" is one
     // policy with an extra entry rather than a fourth profile.
-    let mut sandbox_profile = crate::task::sandbox_profile_for(ctx.permissions, ctx.plan_enabled);
-    let mut sandbox_override = crate::task::SandboxOverride::NoOverride;
+    let mut sandbox_profile = crate::job::sandbox_profile_for(ctx.permissions, ctx.plan_enabled);
+    let mut sandbox_override = crate::job::SandboxOverride::NoOverride;
     if require_escalated {
         if require_escalated_denials {
             // Codex's EscalatedSandboxWithRestrictions: root write, but the
             // deny rules (and metadata carve-outs) stay enforced.
-            sandbox_override = crate::task::SandboxOverride::EscalatedWithRestrictions;
+            sandbox_override = crate::job::SandboxOverride::EscalatedWithRestrictions;
         } else {
             // Codex's BypassSandboxFirstAttempt: no denied reads, so the
             // approved command runs without a sandbox.
-            sandbox_profile = crate::task::SandboxProfile::Unrestricted;
+            sandbox_profile = crate::job::SandboxProfile::Unrestricted;
         }
     }
     // Roots this command may write: only the roots approved for this one (a
     // widening has no session tier). Only approved requests reach this point;
     // a rejected one returned above.
-    let mut additional_permissions = crate::task::AdditionalPermissions::default();
+    let mut additional_permissions = crate::job::AdditionalPermissions::default();
     if let Some(escalation) = &escalation {
         additional_permissions.extend_write_roots(escalation.write_roots.iter().cloned());
         additional_permissions.extend_read_roots(escalation.read_roots.iter().cloned());
@@ -1033,7 +1033,7 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
         let stream_tx = tx.clone();
         let stream_session_id = ctx.session_id.to_string();
         let stream_item_id = item_id.to_string();
-        let output_sink: crate::task::OutputDeltaSink = Arc::new(move |chunk: &str| {
+        let output_sink: crate::job::OutputDeltaSink = Arc::new(move |chunk: &str| {
             if chunk.is_empty() || !stream_active.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }
@@ -1046,7 +1046,7 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
         tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
-            result = crate::task::with_tool_output_stream(
+            result = crate::job::with_tool_output_stream(
                 output_sink,
                 tool::execute_with_extra(call, tool_ctx, ctx.extra_tools),
             ) => Some(result),

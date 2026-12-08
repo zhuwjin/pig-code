@@ -84,11 +84,11 @@ impl Tool for TodoListTool {
     }
 }
 
-fn task_status_label(status: pig_protocol::TaskStatus) -> String {
+fn job_status_label(status: pig_protocol::JobStatus) -> String {
     status.as_str().to_string()
 }
 
-fn task_duration_label(started_at: u64, ended_at: Option<u64>) -> String {
+fn job_duration_label(started_at: u64, ended_at: Option<u64>) -> String {
     let secs = ended_at
         .unwrap_or_else(crate::rollout::now_secs)
         .saturating_sub(started_at);
@@ -99,11 +99,11 @@ fn task_duration_label(started_at: u64, ended_at: Option<u64>) -> String {
     }
 }
 
-pub(crate) struct TaskList;
+pub(crate) struct JobList;
 
-impl Tool for TaskList {
+impl Tool for JobList {
     fn name(&self) -> &'static str {
-        "TaskList"
+        "JobList"
     }
 
     fn read_only(&self) -> bool {
@@ -114,8 +114,8 @@ impl Tool for TaskList {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "TaskList",
-                "description": "List the background tasks of this session (id, status, command, elapsed time).",
+                "name": "JobList",
+                "description": "List the background jobs (shell commands and subagents) of this session (id, status, command, elapsed time).",
                 "parameters": {
                     "type": "object",
                     "properties": {}
@@ -140,9 +140,9 @@ impl Tool for TaskList {
                     format!(
                         "{} [{}] {} ({})",
                         entry.id,
-                        task_status_label(entry.status),
+                        job_status_label(entry.status),
                         entry.command,
-                        task_duration_label(entry.started_at, entry.ended_at)
+                        job_duration_label(entry.started_at, entry.ended_at)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -152,11 +152,11 @@ impl Tool for TaskList {
     }
 }
 
-pub(crate) struct TaskOutput;
+pub(crate) struct JobOutput;
 
-impl Tool for TaskOutput {
+impl Tool for JobOutput {
     fn name(&self) -> &'static str {
-        "TaskOutput"
+        "JobOutput"
     }
 
     fn read_only(&self) -> bool {
@@ -167,8 +167,8 @@ impl Tool for TaskOutput {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "TaskOutput",
-                "description": "Read a background task's output (tail excerpt).",
+                "name": "JobOutput",
+                "description": "Read a background job's output (tail excerpt).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -210,7 +210,7 @@ impl Tool for TaskOutput {
                 output.push_str("\n\n");
                 output.push_str(reason);
             }
-            let tail = crate::task::tail_chars(&output, 16000);
+            let tail = crate::job::tail_chars(&output, 16000);
             let tail = if tail.is_empty() {
                 "(no output yet)".to_string()
             } else {
@@ -219,8 +219,8 @@ impl Tool for TaskOutput {
             Ok(ToolEffect::plain(format!(
                 "Output of task {} ({}, {}):\n{tail}",
                 summary.id,
-                task_status_label(summary.status),
-                task_duration_label(
+                job_status_label(summary.status),
+                job_duration_label(
                     summary.started_at_ms / 1_000,
                     summary.ended_at_ms.map(|value| value / 1_000)
                 )
@@ -229,16 +229,16 @@ impl Tool for TaskOutput {
     }
 }
 
-struct TaskWaitBatch {
-    notifications: Vec<pig_protocol::TaskNotification>,
+struct JobWaitBatch {
+    notifications: Vec<pig_protocol::JobNotification>,
     delivered_notification_ids: Vec<String>,
-    active: Vec<pig_protocol::TaskSummary>,
+    active: Vec<pig_protocol::JobSummary>,
 }
 
-fn task_wait_batch(
-    state: &crate::task::SessionToolState,
+fn job_wait_batch(
+    state: &crate::job::SessionToolState,
     task_ids: &std::collections::HashSet<String>,
-) -> Result<TaskWaitBatch, String> {
+) -> Result<JobWaitBatch, String> {
     let tasks = state.tasks.lock().map_err(|error| error.to_string())?;
     for id in task_ids {
         if !tasks.iter().any(|entry| &entry.id == id) {
@@ -254,7 +254,7 @@ fn task_wait_batch(
         })
         .map(|entry| {
             (
-                crate::task::notification::terminal_notification(&state.session_id, entry),
+                crate::job::notification::terminal_notification(&state.session_id, entry),
                 entry.terminal_notification_suppressed,
             )
         })
@@ -265,7 +265,7 @@ fn task_wait_batch(
             !entry.foreground
                 && matches!(
                     entry.status,
-                    pig_protocol::TaskStatus::Queued | pig_protocol::TaskStatus::Running
+                    pig_protocol::JobStatus::Queued | pig_protocol::JobStatus::Running
                 )
                 && (task_ids.is_empty() || task_ids.contains(&entry.id))
         })
@@ -306,18 +306,18 @@ fn task_wait_batch(
             delivered_notification_ids.push(notification.id);
         }
     }
-    Ok(TaskWaitBatch {
+    Ok(JobWaitBatch {
         notifications,
         delivered_notification_ids,
         active,
     })
 }
 
-pub(crate) struct TaskWait;
+pub(crate) struct JobWait;
 
-impl Tool for TaskWait {
+impl Tool for JobWait {
     fn name(&self) -> &'static str {
-        "TaskWait"
+        "JobWait"
     }
 
     fn read_only(&self) -> bool {
@@ -328,8 +328,8 @@ impl Tool for TaskWait {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "TaskWait",
-                "description": "Wait for background tasks to reach a terminal state. Root-session results acknowledge returned notification IDs after the tool result is durable; subagent waits are queries and do not consume the parent's notifications.",
+                "name": "JobWait",
+                "description": "Wait for background jobs to reach a terminal state. Root-session results acknowledge returned notification IDs after the tool result is durable; subagent waits are queries and do not consume the parent's notifications.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -380,14 +380,14 @@ impl Tool for TaskWait {
                 .clone()
                 .unwrap_or_else(|| ctx.state.session_id.clone());
             let mut wait_interest =
-                crate::task::TaskWaitInterest::register(ctx.state, &wait_owner, &task_ids);
+                crate::job::JobWaitInterest::register(ctx.state, &wait_owner, &task_ids);
             let mut revision = ctx.state.tasks.subscribe();
             loop {
-                let batch = task_wait_batch(ctx.state, &task_ids)?;
+                let batch = job_wait_batch(ctx.state, &task_ids)?;
                 if !batch.notifications.is_empty() {
                     wait_interest.delivered(&batch.notifications);
                     let mut output =
-                        crate::task::notification::render_notification_batch(&batch.notifications);
+                        crate::job::notification::render_notification_batch(&batch.notifications);
                     if ctx.state.owner_agent_id.is_none()
                         && batch.delivered_notification_ids.is_empty()
                     {
@@ -428,14 +428,14 @@ impl Tool for TaskWait {
     }
 }
 
-pub(crate) struct TaskStop;
+pub(crate) struct JobStop;
 
-impl Tool for TaskStop {
+impl Tool for JobStop {
     fn name(&self) -> &'static str {
-        "TaskStop"
+        "JobStop"
     }
 
-    /// It kills only background tasks this session started itself — risk equivalent to in-session state cleanup;
+    /// It kills only background jobs this session started itself — risk equivalent to in-session state cleanup;
     /// also allowed in plan mode (same policy as TodoList write operations)
     fn read_only(&self) -> bool {
         true
@@ -445,8 +445,8 @@ impl Tool for TaskStop {
         serde_json::json!({
             "type": "function",
             "function": {
-                "name": "TaskStop",
-                "description": "Stop (kill) a background task that is still running.",
+                "name": "JobStop",
+                "description": "Stop (kill) a background job that is still running.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -467,7 +467,7 @@ impl Tool for TaskStop {
             let task_id = args["task_id"]
                 .as_str()
                 .ok_or("Missing required parameter: task_id")?;
-            let result = crate::task::stop_task_with_agents(
+            let result = crate::job::stop_job_with_agents(
                 &ctx.state.tasks,
                 task_id,
                 &ctx.state.task_notify,
@@ -754,7 +754,7 @@ impl Tool for AgentSwarmTool {
              - For one or two dissimilar tasks, use Agent instead; expanded prompts must be pairwise distinct; items are capped at {MAX_SWARM_ITEMS}.\n\
              - resume_agent_ids continues existing subagents (existing agent_id -> appended prompt) and can be combined with items; subagent_type is meaningless for resume-only calls.\n\
              - Foreground by default: blocks until all finish and returns aggregated results (failed items carry their error; each item's full result is in the result.md file named in the aggregated result — read it with Read); cancelling during the run cancels all subagents.\n\
-             - run_in_background=true returns immediately with per-item receipts (agent_id/task_id/status) and runs the swarm in the background: each terminal notification is delivered automatically; TaskWait waits and TaskOutput reads progress (the full result is in the file the notification points to; read it with Read). Background subagents are not cancelled with this session's turns and can be stopped individually with TaskStop.\n\
+             - run_in_background=true returns immediately with per-item receipts (agent_id/task_id/status) and runs the swarm in the background: each terminal notification is delivered automatically; JobWait waits and JobOutput reads progress (the full result is in the file the notification points to; read it with Read). Background subagents are not cancelled with this session's turns and can be stopped individually with JobStop.\n\
              Available subagent types (default when subagent_type is omitted: general-purpose):\n\
              {}",
             self.profiles_summary
@@ -779,7 +779,7 @@ impl Tool for AgentSwarmTool {
                             "additionalProperties": { "type": "string" }
                         },
                         "subagent_type": { "type": "string", "description": "Subagent type; defaults to general-purpose when omitted; applies only to subagents newly launched from items" },
-                        "run_in_background": { "type": "boolean", "description": "true returns immediately (listing agent_id/task_id per item) and runs the swarm in the background; terminal notifications arrive automatically, TaskWait waits, and the full result is in the file the notification points to (read it with Read)" },
+                        "run_in_background": { "type": "boolean", "description": "true returns immediately (listing agent_id/task_id per item) and runs the swarm in the background; terminal notifications arrive automatically, JobWait waits, and the full result is in the file the notification points to (read it with Read)" },
                         "output_schema": { "type": "object", "description": "Optional object-rooted JSON Schema applied to every child's final structured result" },
                         "cwd": { "type": "string", "description": "Optional existing working directory shared by newly launched items" },
                         "worktree": { "type": "boolean", "description": "Create a separate Git worktree from HEAD for each newly launched item" }
@@ -1346,9 +1346,9 @@ mod tests {
 }
 
 #[cfg(test)]
-mod task_wait_tests {
-    use super::{TaskOutput, TaskWait, task_wait_batch};
-    use crate::task::notification::DeliveryReceipt;
+mod job_wait_tests {
+    use super::{JobOutput, JobWait, job_wait_batch};
+    use crate::job::notification::DeliveryReceipt;
     use crate::tool::{ChangeTracker, Tool, ToolContext};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1357,7 +1357,7 @@ mod task_wait_tests {
     fn fixture(
         name: &str,
     ) -> (
-        crate::task::SessionToolState,
+        crate::job::SessionToolState,
         Arc<Mutex<crate::store::Store>>,
         PathBuf,
     ) {
@@ -1370,40 +1370,40 @@ mod task_wait_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("fixture");
         let store = Arc::new(Mutex::new(crate::store::Store::open(&root).expect("store")));
-        let state = crate::task::SessionToolState::for_test()
+        let state = crate::job::SessionToolState::for_test()
             .with_notification_store(store.clone(), Default::default());
         (state, store, root)
     }
 
-    fn register(state: &crate::task::SessionToolState, queued: bool) -> String {
+    fn register(state: &crate::job::SessionToolState, queued: bool) -> String {
         let cancel = tokio_util::sync::CancellationToken::new();
         if queued {
-            crate::task::register_agent_task_queued(
+            crate::job::register_agent_job_queued(
                 state,
                 "wait for me".into(),
                 cancel,
                 "a-wait".into(),
             )
         } else {
-            crate::task::register_agent_task(state, "wait for me".into(), cancel, "a-wait".into())
+            crate::job::register_agent_job(state, "wait for me".into(), cancel, "a-wait".into())
         }
     }
 
-    fn finish(state: &crate::task::SessionToolState, task_id: &str) {
+    fn finish(state: &crate::job::SessionToolState, task_id: &str) {
         let mut tasks = state.tasks.lock().expect("tasks");
         let entry = tasks
             .iter_mut()
             .find(|entry| entry.id == task_id)
             .expect("task");
-        entry.status = pig_protocol::TaskStatus::Completed;
+        entry.status = pig_protocol::JobStatus::Completed;
         entry.exit_code = Some(0);
         entry.ended_at = Some(crate::rollout::now_secs());
         drop(tasks);
-        crate::task::note_output(&state.tasks, task_id, "finished\n");
+        crate::job::note_output(&state.tasks, task_id, "finished\n");
     }
 
     fn context<'a>(
-        state: &'a crate::task::SessionToolState,
+        state: &'a crate::job::SessionToolState,
         tracker: &'a mut ChangeTracker,
         cwd: &'a Path,
     ) -> ToolContext<'a> {
@@ -1422,7 +1422,7 @@ mod task_wait_tests {
     async fn wait_wakes_on_terminal_revision_and_deduplicates_delivery() {
         let (mut state, store, root) = fixture("wake");
         let task_id = register(&state, false);
-        let initial = task_wait_batch(&state, &Default::default()).expect("initial state");
+        let initial = job_wait_batch(&state, &Default::default()).expect("initial state");
         assert_eq!(initial.active.len(), 1);
         assert!(initial.notifications.is_empty());
 
@@ -1432,7 +1432,7 @@ mod task_wait_tests {
             let task_id = task_id.clone();
             async move {
                 let mut tracker = ChangeTracker::default();
-                TaskWait
+                JobWait
                     .execute(
                         serde_json::json!({"task_ids": [task_id], "timeout_ms": 2_000}),
                         context(&state, &mut tracker, &root),
@@ -1463,17 +1463,17 @@ mod task_wait_tests {
         state.delivery_receipts.lock().expect("receipts").insert(
             notification_id.clone(),
             DeliveryReceipt {
-                channel: pig_protocol::DeliveryChannel::TaskWait,
+                channel: pig_protocol::DeliveryChannel::JobWait,
                 confirmed: false,
             },
         );
         let selected = std::collections::HashSet::from([task_id.clone()]);
-        let duplicate = task_wait_batch(&state, &selected).expect("query");
+        let duplicate = job_wait_batch(&state, &selected).expect("query");
         assert_eq!(duplicate.notifications.len(), 1);
         assert!(duplicate.delivered_notification_ids.is_empty());
 
         let mut tracker = ChangeTracker::default();
-        let queried = TaskOutput
+        let queried = JobOutput
             .execute(
                 serde_json::json!({"task_id": task_id}),
                 context(&state, &mut tracker, &root),
@@ -1497,14 +1497,14 @@ mod task_wait_tests {
             .expect("store")
             .mark_delivered(
                 &[notification_id],
-                pig_protocol::DeliveryChannel::TaskWait,
+                pig_protocol::DeliveryChannel::JobWait,
                 1,
             )
             .expect("confirm");
 
         state.task_store = None;
         let mut tracker = ChangeTracker::default();
-        let child = TaskWait
+        let child = JobWait
             .execute(
                 serde_json::json!({"task_ids": [task_id], "timeout_ms": 1}),
                 context(&state, &mut tracker, &root),
@@ -1527,7 +1527,7 @@ mod task_wait_tests {
             let task_id = task_id.clone();
             async move {
                 let mut tracker = ChangeTracker::default();
-                TaskWait
+                JobWait
                     .execute(
                         serde_json::json!({"task_ids": [task_id], "timeout_ms": 2_000}),
                         context(&state, &mut tracker, &root),
@@ -1541,7 +1541,7 @@ mod task_wait_tests {
         let effect = waiting.await.expect("join");
         assert!(effect.output.contains("task:test:b1:completed"));
         assert!(
-            crate::task::task_wait_pending(&state, "a1", &task_id),
+            crate::job::job_wait_pending(&state, "a1", &task_id),
             "a successful child wait suppresses the duplicate steer"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1561,7 +1561,7 @@ mod task_wait_tests {
                 .iter()
                 .find(|entry| entry.id == task_id)
                 .expect("finished task");
-            crate::task::notification::terminal_notification(&state.session_id, entry)
+            crate::job::notification::terminal_notification(&state.session_id, entry)
         };
         assert_eq!(notification.id, "task:test:b1:completed");
         state
@@ -1583,7 +1583,7 @@ mod task_wait_tests {
                 .is_ok()
         );
         let mut tracker = ChangeTracker::default();
-        let effect = TaskWait
+        let effect = JobWait
             .execute(
                 serde_json::json!({"task_ids": [task_id], "timeout_ms": 1_000}),
                 context(&state, &mut tracker, &root),
@@ -1605,7 +1605,7 @@ mod task_wait_tests {
         state.owner_agent_id = Some("a1".into());
         let task_id = register(&state, false);
         let mut tracker = ChangeTracker::default();
-        let effect = TaskWait
+        let effect = JobWait
             .execute(
                 serde_json::json!({"task_ids": [task_id.clone()], "timeout_ms": 5}),
                 context(&state, &mut tracker, &root),
@@ -1614,7 +1614,7 @@ mod task_wait_tests {
             .expect("timeout");
         assert!(effect.output.contains("Wait timed out"));
         assert!(
-            !crate::task::task_wait_pending(&state, "a1", &task_id),
+            !crate::job::job_wait_pending(&state, "a1", &task_id),
             "a timed-out wait must leave the steer path open"
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1632,11 +1632,11 @@ mod task_wait_tests {
                 .iter_mut()
                 .find(|task| task.id == task_id)
                 .expect("task");
-            task.status = pig_protocol::TaskStatus::Completed;
+            task.status = pig_protocol::JobStatus::Completed;
             task.ended_at = Some(task.started_at + 1);
         }
         while changes.try_recv().is_ok() {}
-        let wait = crate::task::TaskWaitInterest::register(
+        let wait = crate::job::JobWaitInterest::register(
             &state,
             "a1",
             &std::collections::HashSet::from([task_id.clone()]),
@@ -1647,7 +1647,7 @@ mod task_wait_tests {
             .await
             .expect("terminal notification requeued")
         {
-            crate::task::TaskChange::Terminal { task, .. } => assert_eq!(task.summary.id, task_id),
+            crate::job::JobChange::Terminal { task, .. } => assert_eq!(task.summary.id, task_id),
             other => panic!("unexpected task change: {other:?}"),
         }
         let _ = std::fs::remove_dir_all(root);
@@ -1658,7 +1658,7 @@ mod task_wait_tests {
         let (state, _store, root) = fixture("timeout");
         let task_id = register(&state, false);
         let mut tracker = ChangeTracker::default();
-        let effect = TaskWait
+        let effect = JobWait
             .execute(
                 serde_json::json!({"task_ids": [task_id.clone()], "timeout_ms": 5}),
                 context(&state, &mut tracker, &root),
@@ -1669,10 +1669,10 @@ mod task_wait_tests {
         assert!(effect.delivered_notification_ids.is_empty());
         assert_eq!(
             state.tasks.lock().expect("tasks")[0].status,
-            pig_protocol::TaskStatus::Running
+            pig_protocol::JobStatus::Running
         );
         assert!(
-            task_wait_batch(&state, &std::collections::HashSet::from(["missing".into()])).is_err()
+            job_wait_batch(&state, &std::collections::HashSet::from(["missing".into()])).is_err()
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1685,7 +1685,7 @@ mod task_wait_tests {
             .cancel
             .clone()
             .expect("cancel");
-        crate::task::stop_task(
+        crate::job::stop_job(
             &state.tasks,
             &task_id,
             &state.task_notify,
@@ -1696,13 +1696,13 @@ mod task_wait_tests {
         assert!(cancel.is_cancelled());
         assert_eq!(
             state.tasks.lock().expect("tasks")[0].status,
-            pig_protocol::TaskStatus::Killed
+            pig_protocol::JobStatus::Killed
         );
-        let notification = crate::task::notification::terminal_notification(
+        let notification = crate::job::notification::terminal_notification(
             &state.session_id,
             &state.tasks.lock().expect("tasks")[0],
         );
-        assert_eq!(notification.status, pig_protocol::TaskStatus::Killed);
+        assert_eq!(notification.status, pig_protocol::JobStatus::Killed);
         let _ = std::fs::remove_dir_all(root);
     }
 }

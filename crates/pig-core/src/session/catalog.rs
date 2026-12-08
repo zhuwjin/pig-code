@@ -1,6 +1,6 @@
 use super::*;
 
-fn runtime_task_catalog(state: &crate::task::SessionToolState) -> Option<Vec<AgentCatalogEntry>> {
+fn runtime_task_catalog(state: &crate::job::SessionToolState) -> Option<Vec<AgentCatalogEntry>> {
     let snapshot = state.agents.runtime_snapshot()?;
     let agents: std::collections::HashMap<String, crate::agent::runtime::RuntimeAgent> = snapshot
         .agents
@@ -58,7 +58,7 @@ fn runtime_task_catalog(state: &crate::task::SessionToolState) -> Option<Vec<Age
     Some(entries)
 }
 
-pub(crate) fn task_catalog(state: &crate::task::SessionToolState) -> Vec<AgentCatalogEntry> {
+pub(crate) fn task_catalog(state: &crate::job::SessionToolState) -> Vec<AgentCatalogEntry> {
     if let Some(entries) = runtime_task_catalog(state) {
         return entries;
     }
@@ -213,21 +213,21 @@ impl Session {
             let result_path = path.with_file_name(format!("{}.result.md", agent.agent_id));
             let status = match run.status {
                 crate::agent::runtime::RuntimeRunStatus::Completed => {
-                    pig_protocol::TaskStatus::Completed
+                    pig_protocol::JobStatus::Completed
                 }
                 crate::agent::runtime::RuntimeRunStatus::Cancelled => {
-                    pig_protocol::TaskStatus::Killed
+                    pig_protocol::JobStatus::Killed
                 }
-                crate::agent::runtime::RuntimeRunStatus::Failed => pig_protocol::TaskStatus::Failed,
+                crate::agent::runtime::RuntimeRunStatus::Failed => pig_protocol::JobStatus::Failed,
                 crate::agent::runtime::RuntimeRunStatus::Queued
                 | crate::agent::runtime::RuntimeRunStatus::Running
                 | crate::agent::runtime::RuntimeRunStatus::Stopping
-                | crate::agent::runtime::RuntimeRunStatus::Lost => pig_protocol::TaskStatus::Lost,
+                | crate::agent::runtime::RuntimeRunStatus::Lost => pig_protocol::JobStatus::Lost,
             };
-            let mut task = crate::task::TaskEntry::recovered_agent(
+            let mut task = crate::job::JobEntry::recovered_agent(
                 task_id.clone(),
                 format!("Subagent {}", agent.profile),
-                crate::task::AgentRunMetadata {
+                crate::job::AgentRunMetadata {
                     agent_id: agent.agent_id.clone(),
                     run_id: run.run_id.clone(),
                     parent_agent_id: agent.parent_agent_id.clone(),
@@ -242,7 +242,7 @@ impl Session {
             );
             task.status = status;
             task.turns = Some(run.turns.min(u32::MAX as usize) as u32);
-            if status != pig_protocol::TaskStatus::Lost {
+            if status != pig_protocol::JobStatus::Lost {
                 task.reason = run.stop_reason.clone();
                 task.ended_at = run.ended_at_ms.map(|value| value / 1_000);
             }
@@ -252,7 +252,7 @@ impl Session {
                 .expect("task registry lock")
                 .push(task);
             self.state.notify_task(&task_id);
-            if status == pig_protocol::TaskStatus::Lost {
+            if status == pig_protocol::JobStatus::Lost {
                 self.state.notify_terminal(&task_id);
             }
         }

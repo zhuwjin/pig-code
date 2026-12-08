@@ -42,10 +42,21 @@ impl Session {
         })
     }
 
-    pub(super) fn team_task_tool_scope(&self) -> Option<tool::TeamTaskToolScope> {
+    pub(super) fn routine_tool_scope(&self) -> Option<tool::RoutineToolScope> {
         let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
             .then(|| self.agent.cwd.to_string_lossy().to_string());
-        Some(tool::TeamTaskToolScope {
+        Some(tool::RoutineToolScope {
+            data_dir: self.data_dir.clone(),
+            channel_id: self.channel_id.clone(),
+            bot_id: self.bot_id().map(str::to_string),
+            workspace_cwd,
+        })
+    }
+
+    pub(super) fn task_tool_scope(&self) -> Option<tool::TaskToolScope> {
+        let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
+            .then(|| self.agent.cwd.to_string_lossy().to_string());
+        Some(tool::TaskToolScope {
             data_dir: self.data_dir.clone(),
             channel_id: self.channel_id.clone(),
             bot_id: self.bot_id().map(str::to_string),
@@ -68,8 +79,11 @@ impl Session {
         if let Some(scope) = self.memory_tool_scope() {
             tools.extend(tool::memory_tools(scope));
         }
-        if let Some(scope) = self.team_task_tool_scope() {
-            tools.extend(tool::team_task_tools(scope));
+        if let Some(scope) = self.task_tool_scope() {
+            tools.extend(tool::task_tools(scope));
+        }
+        if let Some(scope) = self.routine_tool_scope() {
+            tools.extend(tool::routine_management_tools(scope));
         }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             tools.extend(crate::control_plane::control_plane_tools(
@@ -101,8 +115,11 @@ impl Session {
         if let Some(scope) = self.memory_tool_scope() {
             builtins.extend(tool::memory_tools(scope));
         }
-        if let Some(scope) = self.team_task_tool_scope() {
-            builtins.extend(tool::team_task_tools(scope));
+        if let Some(scope) = self.task_tool_scope() {
+            builtins.extend(tool::task_tools(scope));
+        }
+        if let Some(scope) = self.routine_tool_scope() {
+            builtins.extend(tool::routine_management_tools(scope));
         }
         if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
             builtins.extend(crate::control_plane::control_plane_tools(

@@ -349,7 +349,7 @@ mod layering_tests {
                 .is_some_and(|entries| entries.contains_key("project-rule/**")),
             "project deny_read folds into the additive filesystem map"
         );
-        let merged = crate::task::SandboxSettings::new(vec!["user-rule/**".to_string()])
+        let merged = crate::job::SandboxSettings::new(vec!["user-rule/**".to_string()])
             .with_project(&layer);
         assert_eq!(
             merged.deny_read,
@@ -393,7 +393,7 @@ mod layering_tests {
         ));
         let config = load(&fixture);
         let layer = project_sandbox_layer(&fixture.workspace, /*trusted*/ true);
-        let user = crate::task::SandboxSettings::from_config(&config);
+        let user = crate::job::SandboxSettings::from_config(&config);
         let merged = user.with_project(&layer);
         assert_eq!(
             merged.filesystem.get(&repo),

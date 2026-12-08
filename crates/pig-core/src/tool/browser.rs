@@ -172,7 +172,7 @@ impl Tool for BrowserTool {
                 return Ok(ToolEffect::plain(ctx.state.browser.close().await));
             }
 
-            if crate::task::network_blocked_for(ctx.state) {
+            if crate::job::network_blocked_for(ctx.state) {
                 return Err(
                     "Network access is blocked by the sandbox policy; Browser cannot make outbound requests."
                         .to_string(),
@@ -362,7 +362,7 @@ mod tests {
 
     #[tokio::test]
     async fn browser_tool_respects_sandbox_network_block() {
-        let mut state = crate::task::SessionToolState::for_test();
+        let mut state = crate::job::SessionToolState::for_test();
         state.sandbox_project = std::sync::Arc::new(std::sync::RwLock::new(
             crate::config::ProjectSandboxLayer {
                 network_block: Some(true),
@@ -392,7 +392,7 @@ mod tests {
 
     #[tokio::test]
     async fn browser_tool_blocks_ssrf_and_file_urls_before_launching_browser() {
-        let state = crate::task::SessionToolState::for_test();
+        let state = crate::job::SessionToolState::for_test();
         let mut tracker = ChangeTracker::default();
         let ctx = ToolContext {
             cwd: Path::new("."),

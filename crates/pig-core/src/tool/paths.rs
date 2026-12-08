@@ -39,7 +39,7 @@ fn join_style_name(parent: &Path, name: &std::ffi::OsStr) -> PathBuf {
 }
 
 fn resolve_core_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     cwd: &Path,
     path: &str,
     create_parents: bool,
@@ -120,7 +120,7 @@ fn resolve_core_with_fs(
 /// final symlink; a missing non-link path is returned as-is so the caller can
 /// report "File not found" exactly as before.
 fn canonical_read_target_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     resolved: PathBuf,
     raw_path: &str,
 ) -> Result<PathBuf, String> {
@@ -160,7 +160,7 @@ pub(crate) fn read_through_rejection(ctx: &ToolContext<'_>, full: &Path) -> Opti
     if target == *full {
         return None;
     }
-    if let Some(message) = crate::task::sandbox_read_denial(ctx.state, ctx.cwd, &target) {
+    if let Some(message) = crate::job::sandbox_read_denial(ctx.state, ctx.cwd, &target) {
         return Some(message);
     }
     if is_sensitive_file(&target) {
@@ -176,7 +176,7 @@ pub(crate) fn read_through_rejection(ctx: &ToolContext<'_>, full: &Path) -> Opti
 /// it opened the canonical target, so a later Read of that same spelling can
 /// answer "file unchanged".
 pub(crate) fn write_spelling(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     cwd: &Path,
     path: &str,
 ) -> Option<PathBuf> {
@@ -190,11 +190,11 @@ pub(crate) fn write_spelling(
 /// intentionally keep acting on the spelling the model named (their write is a
 /// rename over that entry, not a write through it).
 pub(crate) fn canonical_read_target_for_gate(path: &Path) -> PathBuf {
-    canonical_read_target_for_gate_with_fs(&crate::task::LocalFileSystem, path)
+    canonical_read_target_for_gate_with_fs(&crate::job::LocalFileSystem, path)
 }
 
 pub(crate) fn canonical_read_target_for_gate_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     path: &Path,
 ) -> PathBuf {
     fs.canonicalize(path).unwrap_or_else(|_| {
@@ -210,11 +210,11 @@ pub(crate) fn canonical_read_target_for_gate_with_fs(
 /// dangling links (target does not exist, cannot canonicalize) are rejected fail-closed — otherwise Write would
 /// follow the link and create a file outside the workspace.
 pub fn resolve_checked(cwd: &Path, path: &str, create_parents: bool) -> Result<PathBuf, String> {
-    resolve_checked_with_fs(&crate::task::LocalFileSystem, cwd, path, create_parents)
+    resolve_checked_with_fs(&crate::job::LocalFileSystem, cwd, path, create_parents)
 }
 
 pub fn resolve_checked_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     cwd: &Path,
     path: &str,
     create_parents: bool,
@@ -295,7 +295,7 @@ pub fn sandbox_read_rejection(
     if approved_this_call(ctx, target) {
         return None;
     }
-    crate::task::sandbox_read_denial(ctx.state, ctx.cwd, target)
+    crate::job::sandbox_read_denial(ctx.state, ctx.cwd, target)
 }
 
 /// Refuse a file-tool write the session's sandbox rules deny.
@@ -308,7 +308,7 @@ pub fn sandbox_write_rejection(ctx: &ToolContext<'_>, target: &Path) -> Option<S
     if approved_this_call(ctx, target) {
         return None;
     }
-    crate::task::sandbox_read_denial(ctx.state, ctx.cwd, target)
+    crate::job::sandbox_read_denial(ctx.state, ctx.cwd, target)
 }
 
 /// Refuse a file-tool write into workspace metadata.
@@ -325,7 +325,7 @@ pub fn sandbox_write_rejection(ctx: &ToolContext<'_>, target: &Path) -> Option<S
 /// model to write there, and nothing under it is executed.
 pub fn metadata_write_rejection(
     cwd: &Path,
-    state: &crate::task::SessionToolState,
+    state: &crate::job::SessionToolState,
     raw_path: &str,
     target: &Path,
 ) -> Option<String> {
@@ -334,7 +334,7 @@ pub fn metadata_write_rejection(
     }
     let mut roots = vec![cwd.to_path_buf()];
     roots.extend(state.all_rw_roots());
-    let blocked = crate::task::metadata_carve_outs(&roots, cwd)
+    let blocked = crate::job::metadata_carve_outs(&roots, cwd)
         .into_iter()
         .find(|carve| path_is_under(target, carve))?;
     Some(format!(
@@ -539,7 +539,7 @@ pub fn fs_intent_of_tool(name: &str) -> Option<FsAccess> {
 /// platforms where temp/user dirs traverse symlinks (macOS `/var` ->
 /// `/private/var`) or Windows 8.3 short paths (`RUNNER~1` -> `runneradmin`).
 fn canonicalize_existing_prefix(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     path: &Path,
 ) -> PathBuf {
     let normalized = lexical_normalize(path);
@@ -738,7 +738,7 @@ pub(crate) fn sensitive_file_error(path: &Path) -> String {
 #[cfg(test)]
 mod global_memory_path_tests {
     use super::*;
-    use crate::task::SessionToolState;
+    use crate::job::SessionToolState;
 
     #[test]
     fn global_session_empty_cwd_allows_extra_rw_root_memory_io_and_rejects_outside() {

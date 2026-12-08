@@ -107,13 +107,13 @@ pub(crate) fn prepare_command_with_helper(
 /// from the platform roots: `...\Git\bin\bash.exe` needs `...\Git` readable for
 /// its own DLLs and helper executables.
 pub(crate) fn shell_read_root() -> Option<PathBuf> {
-    match crate::task::windows_shell() {
-        crate::task::WindowsShell::GitBash(bash) => bash
+    match crate::job::windows_shell() {
+        crate::job::WindowsShell::GitBash(bash) => bash
             .parent()
             .and_then(Path::parent)
             .map(Path::to_path_buf)
             .filter(|root| root.is_dir()),
-        crate::task::WindowsShell::Cmd => None,
+        crate::job::WindowsShell::Cmd => None,
     }
 }
 
@@ -436,8 +436,8 @@ mod tests {
     fn policy(cwd: &Path) -> SandboxPolicy {
         let (tx, _rx) = async_channel::bounded(1024);
         let state =
-            crate::task::SessionToolState::new("windows-sandbox-test".into(), tx, vec![], vec![]);
-        SandboxPolicy::for_session(cwd, &state, crate::task::SandboxProfile::WorkspaceWrite)
+            crate::job::SessionToolState::new("windows-sandbox-test".into(), tx, vec![], vec![]);
+        SandboxPolicy::for_session(cwd, &state, crate::job::SandboxProfile::WorkspaceWrite)
             .expect("policy")
     }
 

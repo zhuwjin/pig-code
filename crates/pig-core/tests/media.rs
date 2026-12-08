@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_protocol::{Event, ExecMode, Op};
 use pig_provider::ToolCall;

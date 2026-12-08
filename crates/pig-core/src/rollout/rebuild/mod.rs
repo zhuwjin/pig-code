@@ -163,7 +163,7 @@ fn rebuild_records(
             | RolloutRecord::StepUsage { .. }
             | RolloutRecord::TurnChanges { .. }
             | RolloutRecord::AgentRun { .. } => {}
-            RolloutRecord::TaskNotificationBatch {
+            RolloutRecord::JobNotificationBatch {
                 notifications,
                 model_text,
                 ..
@@ -328,7 +328,7 @@ fn rebuild_records(
                     for id in delivered_notification_ids {
                         notification_receipts
                             .entry(id.clone())
-                            .or_insert((Some(index), pig_protocol::DeliveryChannel::TaskWait));
+                            .or_insert((Some(index), pig_protocol::DeliveryChannel::JobWait));
                     }
                     continue;
                 }
@@ -370,7 +370,7 @@ fn rebuild_records(
                 for id in delivered_notification_ids {
                     notification_receipts
                         .entry(id.clone())
-                        .or_insert((Some(index), pig_protocol::DeliveryChannel::TaskWait));
+                        .or_insert((Some(index), pig_protocol::DeliveryChannel::JobWait));
                 }
             }
             RolloutRecord::Compact {

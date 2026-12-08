@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog, and GitHub-Issue Detail with attachments & comments", async () => {
-  const app = await open("./App.team-tasks.fixture.tsx", {
+  const app = await open("./App.tasks.fixture.tsx", {
     platform: "windows",
     locale: "zh-CN",
     width: 1220,
@@ -34,17 +34,17 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
 
   // 3. Create a standalone/project task in Worktree mode without choosing any channel, and also create a channel task with parent + prerequisite.
   await app.press("id:tasks-workspace-create-btn");
-  await app.waitFor("id:team-task-dialog", { timeout: 5000 });
+  await app.waitFor("id:task-dialog", { timeout: 5000 });
   await app.type("id:task-dialog-title", "Standalone lint cleanup");
   await app.press("id:task-dialog-execution-mode-worktree");
   await app.waitFor("id:task-dialog-base-branch", { timeout: 5000 });
   await app.type("id:task-dialog-base-branch", "main");
   await app.press("id:task-dialog-submit");
-  await app.waitFor("id:team-task-dialog", { state: "gone", timeout: 5000 });
+  await app.waitFor("id:task-dialog", { state: "gone", timeout: 5000 });
   await app.waitFor("text:Standalone lint cleanup", { timeout: 5000 });
 
   await app.press("id:tasks-workspace-create-btn");
-  await app.waitFor("id:team-task-dialog", { timeout: 5000 });
+  await app.waitFor("id:task-dialog", { timeout: 5000 });
   await app.type("id:task-dialog-title", "Verify mobile Safari");
   await app.press("id:task-dialog-description-tab-split");
   await app.waitFor("id:task-dialog-description-preview", { timeout: 5000 });
@@ -54,7 +54,7 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.press("id:task-dialog-dep-task-sub");
   await app.press("id:task-dialog-start-mode-ready");
   await app.press("id:task-dialog-submit");
-  await app.waitFor("id:team-task-dialog", { state: "gone", timeout: 5000 });
+  await app.waitFor("id:task-dialog", { state: "gone", timeout: 5000 });
 
   // Because #2 (task-sub) is still todo (unsatisfied), the new task #3 stays todo and shows Waiting on #2!
   await app.waitFor("text:Verify mobile Safari", { timeout: 5000 });

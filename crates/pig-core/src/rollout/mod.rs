@@ -259,8 +259,8 @@ pub enum RolloutRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sent_input_image: Option<bool>,
     },
-    TaskNotificationBatch {
-        notifications: Vec<pig_protocol::TaskNotification>,
+    JobNotificationBatch {
+        notifications: Vec<pig_protocol::JobNotification>,
         model_text: String,
         sent_at_ms: u64,
     },

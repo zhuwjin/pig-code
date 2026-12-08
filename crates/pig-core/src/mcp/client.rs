@@ -623,7 +623,7 @@ struct StdioTransport {
     name: String,
     timeout: Duration,
     writer: Writer,
-    child: tokio::sync::Mutex<crate::task::ManagedChild>,
+    child: tokio::sync::Mutex<crate::job::ManagedChild>,
     pending: PendingMap,
     next_id: AtomicU64,
     closed: Arc<AtomicBool>,
@@ -711,7 +711,7 @@ impl StdioTransport {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         let mut child =
-            crate::task::spawn_managed(&mut command).map_err(|e| CoreError::McpSpawn {
+            crate::job::spawn_managed(&mut command).map_err(|e| CoreError::McpSpawn {
                 command: config.command.clone(),
                 detail: e.to_string(),
             })?;

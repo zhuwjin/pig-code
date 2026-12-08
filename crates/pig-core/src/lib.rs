@@ -37,7 +37,7 @@ pub mod rollout;
 pub mod routines;
 pub mod session;
 pub mod store;
-pub mod task;
+pub mod job;
 pub mod tool;
 pub mod usage;
 pub mod worktree;
@@ -97,7 +97,7 @@ impl<T> NoConsoleExt for T {
 #[doc(hidden)]
 #[cfg(windows)]
 pub fn windows_sandbox_helper_main() -> i32 {
-    crate::task::helper_main()
+    crate::job::helper_main()
 }
 
 #[derive(Clone)]
@@ -107,7 +107,7 @@ pub struct AgentHandle {
     pub journal: EventJournal,
     pub credentials: std::sync::Arc<crate::credentials::CredentialManager>,
     pub control_plane: crate::control_plane::ControlPlaneHandle,
-    pub environment_resolver: crate::task::EnvironmentResolverHandle,
+    pub environment_resolver: crate::job::EnvironmentResolverHandle,
     thread: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
@@ -121,7 +121,7 @@ impl AgentHandle {
 
     pub fn set_environment_resolver(
         &self,
-        resolver: std::sync::Arc<dyn crate::task::EnvironmentResolver>,
+        resolver: std::sync::Arc<dyn crate::job::EnvironmentResolver>,
     ) -> Result<(), String> {
         self.environment_resolver.set(resolver)
     }
@@ -323,7 +323,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
     let agent_credentials = credentials.clone();
     let control_plane = crate::control_plane::ControlPlaneHandle::new();
     let loop_control_plane = control_plane.clone();
-    let environment_resolver = crate::task::EnvironmentResolverHandle::new();
+    let environment_resolver = crate::job::EnvironmentResolverHandle::new();
     let loop_environment_resolver = environment_resolver.clone();
     let thread = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()

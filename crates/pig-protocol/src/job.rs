@@ -4,12 +4,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskKind {
+pub enum JobKind {
     Shell,
     Subagent,
 }
 
-impl TaskKind {
+impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Shell => "shell",
@@ -20,7 +20,7 @@ impl TaskKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskStatus {
+pub enum JobStatus {
     Queued,
     Running,
     Completed,
@@ -30,7 +30,7 @@ pub enum TaskStatus {
     Lost,
 }
 
-impl TaskStatus {
+impl JobStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Queued => "queued",
@@ -89,11 +89,11 @@ pub struct AgentCatalogEntry {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TaskSummary {
+pub struct JobSummary {
     pub id: String,
-    pub kind: TaskKind,
+    pub kind: JobKind,
     pub command: String,
-    pub status: TaskStatus,
+    pub status: JobStatus,
     pub exit_code: Option<i32>,
     pub reason: Option<String>,
     pub started_at_ms: u64,
@@ -121,7 +121,7 @@ impl NotificationSeverity {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum TaskNotificationOutput {
+pub enum JobNotificationOutput {
     File {
         path: PathBuf,
         bytes: u64,
@@ -134,11 +134,11 @@ pub enum TaskNotificationOutput {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TaskNotification {
+pub struct JobNotification {
     pub id: String,
     pub task_id: String,
-    pub kind: TaskKind,
-    pub status: TaskStatus,
+    pub kind: JobKind,
+    pub status: JobStatus,
     pub exit_code: Option<i32>,
     pub severity: NotificationSeverity,
     pub description: String,
@@ -149,21 +149,21 @@ pub struct TaskNotification {
     pub model: Option<String>,
     pub agent_id: Option<String>,
     pub record_path: Option<PathBuf>,
-    pub output: Option<TaskNotificationOutput>,
+    pub output: Option<JobNotificationOutput>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryChannel {
     Automatic,
-    TaskWait,
+    JobWait,
 }
 
 impl DeliveryChannel {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Automatic => "automatic",
-            Self::TaskWait => "task_wait",
+            Self::JobWait => "job_wait",
         }
     }
 }

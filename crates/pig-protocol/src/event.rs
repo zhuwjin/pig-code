@@ -233,7 +233,7 @@ pub enum ConversationItem {
     },
     Notification {
         id: String,
-        notifications: Vec<TaskNotification>,
+        notifications: Vec<JobNotification>,
         sent_at_ms: u64,
     },
 }
@@ -729,9 +729,9 @@ pub enum Event {
         items: Vec<TodoItem>,
     },
     /// Panel snapshot after a background task's status changes (start/exit/stop)
-    TaskListChanged {
+    JobListChanged {
         session_id: String,
-        tasks: Vec<TaskSummary>,
+        tasks: Vec<JobSummary>,
     },
     AgentCatalogChanged {
         session_id: String,
@@ -743,15 +743,15 @@ pub enum Event {
         run_id: Option<String>,
         text: String,
     },
-    TaskNotificationBatch {
+    JobNotificationBatch {
         session_id: String,
-        notifications: Vec<TaskNotification>,
+        notifications: Vec<JobNotification>,
         model_text: String,
         sent_at_ms: u64,
     },
-    TaskNotificationQueueChanged {
+    JobNotificationQueueChanged {
         session_id: String,
-        notifications: Vec<TaskNotification>,
+        notifications: Vec<JobNotification>,
     },
     TurnComplete {
         session_id: String,
@@ -988,11 +988,11 @@ impl Event {
             | Self::FileChanged { session_id, .. }
             | Self::FileReverted { session_id, .. }
             | Self::TodoListChanged { session_id, .. }
-            | Self::TaskListChanged { session_id, .. }
+            | Self::JobListChanged { session_id, .. }
             | Self::AgentCatalogChanged { session_id, .. }
             | Self::AgentOutput { session_id, .. }
-            | Self::TaskNotificationBatch { session_id, .. }
-            | Self::TaskNotificationQueueChanged { session_id, .. }
+            | Self::JobNotificationBatch { session_id, .. }
+            | Self::JobNotificationQueueChanged { session_id, .. }
             | Self::TurnComplete { session_id, .. }
             | Self::TurnAborted { session_id, .. }
             | Self::TurnFileChanges { session_id, .. }

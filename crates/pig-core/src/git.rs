@@ -98,18 +98,18 @@ fn cap_text(mut text: String) -> (String, bool) {
 
 /// Query a directory's git info: current branch + local branch list. Non-git directories return (None, vec![]).
 pub fn git_info(cwd: &Path) -> (Option<String>, Vec<String>) {
-    git_info_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+    git_info_with_env(&crate::job::ExecutionEnvironment::local(), cwd)
 }
 
 /// Environment-aware version of [`git_info`] that runs hardened read-only `git`
-/// inside any local or remote [`crate::task::ExecutionEnvironment`].
+/// inside any local or remote [`crate::job::ExecutionEnvironment`].
 pub fn git_info_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
 ) -> (Option<String>, Vec<String>) {
     let hooks_null = match env.capabilities().path_style {
-        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
-        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+        crate::job::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::job::PathStyle::Posix => "core.hooksPath=/dev/null",
     };
     let git_env = [
         ("GIT_OPTIONAL_LOCKS", "0"),
@@ -170,13 +170,13 @@ pub fn git_info_with_env(
 }
 
 fn run_git_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
     args: &[&str],
 ) -> Option<String> {
     let hooks_null = match env.capabilities().path_style {
-        crate::task::PathStyle::Windows => "core.hooksPath=NUL",
-        crate::task::PathStyle::Posix => "core.hooksPath=/dev/null",
+        crate::job::PathStyle::Windows => "core.hooksPath=NUL",
+        crate::job::PathStyle::Posix => "core.hooksPath=/dev/null",
     };
     let git_env = [
         ("GIT_OPTIONAL_LOCKS", "0"),
@@ -201,12 +201,12 @@ fn run_git_with_env(
 }
 
 fn join_env_path(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     base: &Path,
     rel: &str,
 ) -> std::path::PathBuf {
     match env.capabilities().path_style {
-        crate::task::PathStyle::Posix => {
+        crate::job::PathStyle::Posix => {
             let base_str = base.to_string_lossy();
             let base_trimmed = base_str.trim_end_matches('/');
             let rel_trimmed = rel.trim_start_matches('/');
@@ -216,18 +216,18 @@ fn join_env_path(
                 std::path::PathBuf::from(format!("{base_trimmed}/{rel_trimmed}"))
             }
         }
-        crate::task::PathStyle::Windows => base.join(rel),
+        crate::job::PathStyle::Windows => base.join(rel),
     }
 }
 
 /// Switch branches; failure forwards git stderr.
 pub fn checkout(cwd: &Path, branch: &str) -> Result<(), CoreError> {
-    checkout_with_env(&crate::task::ExecutionEnvironment::local(), cwd, branch)
+    checkout_with_env(&crate::job::ExecutionEnvironment::local(), cwd, branch)
 }
 
 /// Environment-aware version of [`checkout`].
 pub fn checkout_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
     branch: &str,
 ) -> Result<(), CoreError> {
@@ -256,12 +256,12 @@ pub fn checkout_with_env(
 /// Same criteria as ZCode's gitCliRepo: porcelain for status, numstat for added/removed lines,
 /// untracked files read and line-counted per file (>1MB / binary with NUL counts as 0).
 pub fn git_status(cwd: &Path) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)> {
-    git_status_with_env(&crate::task::ExecutionEnvironment::local(), cwd)
+    git_status_with_env(&crate::job::ExecutionEnvironment::local(), cwd)
 }
 
 /// Environment-aware version of [`git_status`].
 pub fn git_status_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
 ) -> Option<(Vec<GitFileChange>, Vec<GitFileChange>)> {
     let status_out = run_git_with_env(
@@ -356,12 +356,12 @@ pub fn git_status_with_env(
 /// get a hand-built /dev/null all-added diff), true means staged (git diff --cached).
 /// note = Some: diff unavailable/truncated (the UI localizes the placeholder text by kind); the diff field is truncated text or empty.
 pub fn git_diff(cwd: &Path, path: &str, staged: bool) -> (String, Option<GitDiffNote>) {
-    git_diff_with_env(&crate::task::ExecutionEnvironment::local(), cwd, path, staged)
+    git_diff_with_env(&crate::job::ExecutionEnvironment::local(), cwd, path, staged)
 }
 
 /// Environment-aware version of [`git_diff`].
 pub fn git_diff_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
     path: &str,
     staged: bool,
@@ -417,7 +417,7 @@ fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
 /// Synthesized diff for untracked files (same idea as ZCode's buildUntrackedTextDiffResult):
 /// empty -> full text. Binary/over-1MB yields no text diff (note placeholder).
 fn untracked_diff_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     cwd: &Path,
     path: &str,
 ) -> Option<(String, Option<GitDiffNote>)> {
@@ -429,11 +429,11 @@ fn untracked_diff_with_env(
 }
 
 fn untracked_diff_at(base: &Path, full: &Path) -> Option<(String, Option<GitDiffNote>)> {
-    untracked_diff_at_with_env(&crate::task::ExecutionEnvironment::local(), base, full)
+    untracked_diff_at_with_env(&crate::job::ExecutionEnvironment::local(), base, full)
 }
 
 fn untracked_diff_at_with_env(
-    env: &crate::task::ExecutionEnvironment,
+    env: &crate::job::ExecutionEnvironment,
     base: &Path,
     full: &Path,
 ) -> Option<(String, Option<GitDiffNote>)> {
@@ -505,11 +505,11 @@ fn parse_numstat(out: &str) -> std::collections::HashMap<String, (u32, u32)> {
 
 #[cfg(test)]
 fn count_file_lines(path: &Path) -> u32 {
-    count_file_lines_with_env(&crate::task::ExecutionEnvironment::local(), path)
+    count_file_lines_with_env(&crate::job::ExecutionEnvironment::local(), path)
 }
 
 /// Untracked file line count: >1MB or containing NUL (binary) counts as 0; a missing final line ending adds 1 line.
-fn count_file_lines_with_env(env: &crate::task::ExecutionEnvironment, path: &Path) -> u32 {
+fn count_file_lines_with_env(env: &crate::job::ExecutionEnvironment, path: &Path) -> u32 {
     let Ok(meta) = env.fs.metadata(path) else {
         return 0;
     };

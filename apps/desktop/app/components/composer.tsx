@@ -513,7 +513,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
           )}
         >
           <If when={props.hero}><WorkspaceSelector {...props} /></If>
-          <If when={!props.hero && (store.currentTodos().length > 0 || store.currentTasks().length > 0 || store.currentChanges().length > 0)}>
+          <If when={!props.hero && (store.currentTodos().length > 0 || store.currentJobs().length > 0 || store.currentChanges().length > 0)}>
             <ComposerAux {...props} />
           </If>
           <If when={question()}>

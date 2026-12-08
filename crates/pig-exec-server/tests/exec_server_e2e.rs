@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use pig_core::agents_md_with_env;
 use pig_core::config::WorkspaceTrust;
 use pig_core::git::git_info_with_env;
-use pig_core::task::{SandboxProfile, SessionToolState};
+use pig_core::job::{SandboxProfile, SessionToolState};
 use pig_core::tool::{APPLY_PATCH_TOOL, ChangeTracker, EXEC_COMMAND_TOOL, ToolContext};
 use pig_exec_server::ExecServerClient;
 use pig_protocol::AppConfig;

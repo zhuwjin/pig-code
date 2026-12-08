@@ -1159,7 +1159,7 @@ pub(super) fn task_wait_scenario_response(body: &str) -> Vec<String> {
     if tool_answered(body, "call_task_wait_background") {
         return tool_call_chunks(
             "call_task_wait",
-            "TaskWait",
+            "JobWait",
             &serde_json::json!({"timeout_ms": 30_000}).to_string(),
             None,
         );
@@ -1505,7 +1505,7 @@ pub(super) fn subagent_parent_response(body: &str) -> Vec<String> {
                     extract_marker_id(body, "task_id: ").unwrap_or_else(|| "b1".to_string());
                 return tool_call_chunks(
                     "call_taskstop",
-                    "TaskStop",
+                    "JobStop",
                     &serde_json::json!({"task_id": task_id}).to_string(),
                     None,
                 );
@@ -1715,7 +1715,7 @@ pub(super) fn subagent_child_response(body: &str, tool_results: usize) -> Vec<St
                 .expect("nested background receipt should contain task_id");
             tool_call_chunks(
                 "call_nested_stop",
-                "TaskStop",
+                "JobStop",
                 &serde_json::json!({"task_id": task_id}).to_string(),
                 None,
             )
@@ -1725,7 +1725,7 @@ pub(super) fn subagent_child_response(body: &str, tool_results: usize) -> Vec<St
                 .expect("nested background receipt should contain task_id");
             tool_call_chunks(
                 "call_nested_wait",
-                "TaskWait",
+                "JobWait",
                 &serde_json::json!({"task_ids": [task_id], "timeout_ms": 10_000}).to_string(),
                 None,
             )

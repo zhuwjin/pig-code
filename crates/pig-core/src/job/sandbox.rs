@@ -540,7 +540,7 @@ impl DenialView {
         self.listing_roots = roots
             .into_iter()
             .filter(|root| root.is_dir())
-            .map(crate::task::sandbox::canonical_root)
+            .map(crate::job::sandbox::canonical_root)
             .collect();
         self
     }
@@ -1278,7 +1278,7 @@ mod tests {
 
         init_sandbox_settings(SandboxSettings::new(Vec::new()));
         let roots = credential_roots(&state);
-        let grant = crate::task::credential_grant(&state, &profile.join(".ssh"));
+        let grant = crate::job::credential_grant(&state, &profile.join(".ssh"));
 
         init_sandbox_settings(SandboxSettings::new(Vec::new()));
         if let Some(previous) = previous_userprofile {
@@ -1294,7 +1294,7 @@ mod tests {
             "HOME supplies the profile: {roots:?}"
         );
         assert!(
-            matches!(grant, crate::task::CredentialGrant::Directory),
+            matches!(grant, crate::job::CredentialGrant::Directory),
             "`.ssh` under HOME is a credential directory"
         );
     }

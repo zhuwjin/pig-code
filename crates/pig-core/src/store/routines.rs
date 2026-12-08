@@ -247,6 +247,28 @@ impl Store {
             .collect()
     }
 
+    /// List the most recent routine runs across all routines (newest first).
+    pub fn list_recent_routine_runs(&self, limit: usize) -> Vec<RoutineRun> {
+        let limit = limit.clamp(1, 200) as i64;
+        let mut stmt = match self.conn.prepare(
+            r#"
+            SELECT payload_json FROM routine_runs
+            ORDER BY started_at_ms DESC
+            LIMIT ?1
+            "#,
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match stmt.query_map(params![limit], |row| row.get::<_, String>(0)) {
+            Ok(rows) => rows,
+            Err(_) => return Vec::new(),
+        };
+        rows.filter_map(Result::ok)
+            .filter_map(|raw| serde_json::from_str::<RoutineRun>(&raw).ok())
+            .collect()
+    }
+
     /// Crash/restart recovery: mark any stale `Running` routine runs left over from
     /// a previous daemon process as `Failed` so history stays accurate.
     pub fn recover_interrupted_routine_runs(&self, now_ms: u64) -> usize {

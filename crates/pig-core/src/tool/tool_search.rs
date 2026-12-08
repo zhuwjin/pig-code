@@ -557,7 +557,7 @@ mod tests {
     #[tokio::test]
     async fn tool_search_returns_full_json_schema_and_call_tool_instructions() {
         let (tx, _rx) = async_channel::unbounded();
-        let state = crate::task::SessionToolState::new("s-search".into(), tx, vec![], vec![]);
+        let state = crate::job::SessionToolState::new("s-search".into(), tx, vec![], vec![]);
         state
             .deferred_tools
             .lock()
@@ -576,9 +576,9 @@ mod tests {
             tracker: &mut tracker,
             state: &state,
             fs_grant: None,
-            sandbox_override: crate::task::SandboxOverride::default(),
-            sandbox_profile: crate::task::SandboxProfile::WorkspaceWrite,
-            additional_permissions: crate::task::AdditionalPermissions::default(),
+            sandbox_override: crate::job::SandboxOverride::default(),
+            sandbox_profile: crate::job::SandboxProfile::WorkspaceWrite,
+            additional_permissions: crate::job::AdditionalPermissions::default(),
         };
         let effect = ToolSearchTool
             .execute(serde_json::json!({ "query": "slack" }), ctx)

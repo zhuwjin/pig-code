@@ -304,7 +304,7 @@ export type RightPanelRequest =
   | { kind: "changes"; key: string }
   | { kind: "file"; key: string; path: string; cwd: string; remoteDeviceId?: string | null; line?: number }
   | { kind: "subagent"; key: string; sessionId: string; agentId: string }
-  | { kind: "task"; key: string; task: TaskSummary }
+  | { kind: "task"; key: string; task: JobSummary }
   | { kind: "compact"; key: string; text: string }
   | { kind: "bot"; key: string; botId: string }
   | { kind: "team"; key: string; channelId: string }
@@ -321,11 +321,11 @@ export interface NoteItem {
   summary?: string | null;
 }
 
-export interface TaskNotification {
+export interface JobNotification {
   id: string;
   task_id: string;
   kind: "shell" | "subagent";
-  status: TaskStatus;
+  status: JobStatus;
   exit_code?: number | null;
   severity: "info" | "warning";
   description: string;
@@ -347,7 +347,7 @@ export interface TaskNotification {
 export interface NotificationItem {
   kind: "notification";
   id: string;
-  notifications: TaskNotification[];
+  notifications: JobNotification[];
   sentAtMs: number;
 }
 
@@ -370,12 +370,12 @@ export interface TodoItem {
   status: TodoStatus;
 }
 
-export type TaskStatus = "queued" | "running" | "completed" | "failed" | "timed_out" | "killed" | "lost";
-export interface TaskSummary {
+export type JobStatus = "queued" | "running" | "completed" | "failed" | "timed_out" | "killed" | "lost";
+export interface JobSummary {
   id: string;
   kind: "shell" | "subagent";
   command: string;
-  status: TaskStatus;
+  status: JobStatus;
   exit_code?: number | null;
   reason?: string | null;
   started_at_ms: number;
@@ -898,13 +898,13 @@ export interface TeamMessage {
   created_at_ms: number;
 }
 
-export type TeamTaskStatus = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
+export type TaskStatus = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 
-export type TeamTaskExecutionMode = "local" | "worktree";
+export type TaskExecutionMode = "local" | "worktree";
 
 export type TeamTaskAttachmentKind = "image" | "video" | "file";
 
-export interface TeamTaskAttachment {
+export interface TaskAttachment {
   attachment_id: string;
   name: string;
   mime: string;
@@ -914,7 +914,7 @@ export interface TeamTaskAttachment {
   created_at_ms: number;
 }
 
-export interface TeamTaskComment {
+export interface TaskComment {
   comment_id: string;
   task_id: string;
   channel_id: string;
@@ -922,29 +922,29 @@ export interface TeamTaskComment {
   author_id: string;
   author_name: string;
   content: string;
-  attachments?: TeamTaskAttachment[];
+  attachments?: TaskAttachment[];
   created_at_ms: number;
 }
 
-export interface TeamTask {
+export interface Task {
   task_id: string;
   channel_id: string;
   number?: number;
   title: string;
   description: string;
   assignee_bot_id?: string | null;
-  status: TeamTaskStatus;
+  status: TaskStatus;
   result_summary?: string | null;
   assignment_id?: string | null;
   depends_on?: string[];
   parent_task_id?: string | null;
   thread_id?: string | null;
-  execution_mode?: TeamTaskExecutionMode;
+  execution_mode?: TaskExecutionMode;
   base_branch?: string | null;
   worktree_id?: string | null;
   workspace_cwd?: string | null;
   active_session_id?: string | null;
-  attachments?: TeamTaskAttachment[];
+  attachments?: TaskAttachment[];
   creator_name?: string | null;
   comment_count?: number;
   created_at_ms: number;
@@ -952,7 +952,7 @@ export interface TeamTask {
 }
 
 export interface TaskWorktreePrepareResult {
-  task: TeamTask;
+  task: Task;
   status: WorktreeStatus;
   cwd: string;
   derived_base?: string | null;
@@ -962,7 +962,7 @@ export interface TaskWorktreePrepareResult {
 export type TaskReviewAcceptAction = "merge_and_cleanup" | "keep_branch" | "done_only";
 
 export interface TaskReviewAcceptResult {
-  task: TeamTask;
+  task: Task;
   merge_result?: WorktreeMergeResult | null;
   worktree_removed: boolean;
   branch_retained: boolean;

@@ -495,12 +495,12 @@ fn normalize_unicode_line(input: &str) -> String {
 
 /// Preview diff for the approval dialog without mutating disk.
 pub fn preview_patch(cwd: &Path, patch: &str) -> String {
-    preview_patch_with_fs(&crate::task::LocalFileSystem, cwd, patch)
+    preview_patch_with_fs(&crate::job::LocalFileSystem, cwd, patch)
 }
 
-/// Preview diff for the approval dialog against any [`crate::task::ExecutorFileSystem`].
+/// Preview diff for the approval dialog against any [`crate::job::ExecutorFileSystem`].
 pub fn preview_patch_with_fs(
-    fs: &dyn crate::task::ExecutorFileSystem,
+    fs: &dyn crate::job::ExecutorFileSystem,
     cwd: &Path,
     patch: &str,
 ) -> String {
@@ -589,7 +589,7 @@ fn validate_write_target(ctx: &ToolContext<'_>, path: &str, full: &Path) -> Resu
     if let Some(message) = metadata_write_rejection(ctx.cwd, ctx.state, path, full) {
         return Err(message);
     }
-    if crate::task::credential_grant(ctx.state, full) != crate::task::CredentialGrant::Outside {
+    if crate::job::credential_grant(ctx.state, full) != crate::job::CredentialGrant::Outside {
         return Err(format!(
             "{} is inside a protected credential directory; ApplyPatch cannot touch credential files. Use Write for an explicit single-file replacement.",
             full.display()
@@ -961,7 +961,7 @@ impl Tool for ApplyPatchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::SessionToolState;
+    use crate::job::SessionToolState;
 
     fn test_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -988,9 +988,9 @@ mod tests {
             tracker,
             state,
             fs_grant: None,
-            sandbox_override: crate::task::SandboxOverride::default(),
-            sandbox_profile: crate::task::SandboxProfile::WorkspaceWrite,
-            additional_permissions: crate::task::AdditionalPermissions::default(),
+            sandbox_override: crate::job::SandboxOverride::default(),
+            sandbox_profile: crate::job::SandboxProfile::WorkspaceWrite,
+            additional_permissions: crate::job::AdditionalPermissions::default(),
         }
     }
 

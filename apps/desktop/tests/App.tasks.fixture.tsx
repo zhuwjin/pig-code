@@ -1,14 +1,14 @@
 import { mount, View } from "nsh";
-import { TeamTasksWorkspace } from "../app/components/team-tasks-workspace";
+import { TasksWorkspace } from "../app/components/tasks-workspace";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
 import type {
   BotProfile,
   TeamChannel,
   TeamMessage,
-  TeamTask,
-  TeamTaskAttachment,
-  TeamTaskComment,
+  Task,
+  TaskAttachment,
+  TaskComment,
 } from "../app/protocol";
 
 const store = new AgentStore(true);
@@ -76,7 +76,7 @@ const bots: BotProfile[] = [
   },
 ];
 
-const sampleAttachments: TeamTaskAttachment[] = [
+const sampleAttachments: TaskAttachment[] = [
   {
     attachment_id: "att-img-1",
     name: "safari-bug.png",
@@ -97,7 +97,7 @@ const sampleAttachments: TeamTaskAttachment[] = [
   },
 ];
 
-let tasksState: TeamTask[] = [
+let tasksState: Task[] = [
   {
     task_id: "task-epic",
     channel_id: "ch-web",
@@ -173,7 +173,7 @@ let tasksState: TeamTask[] = [
   },
 ];
 
-const commentsState: Record<string, TeamTaskComment[]> = {
+const commentsState: Record<string, TaskComment[]> = {
   "task-epic": [
     {
       comment_id: "cmt-1",
@@ -192,19 +192,19 @@ const commentsState: Record<string, TeamTaskComment[]> = {
 let dispatchedMessages: Array<{ channelId: string; content: string }> = [];
 
 const syncTasksToStore = () => {
-  const grouped: Record<string, TeamTask[]> = { "": [], "ch-web": [], "ch-ops": [] };
+  const grouped: Record<string, Task[]> = { "": [], "ch-web": [], "ch-ops": [] };
   for (const t of tasksState) {
     if (!grouped[t.channel_id]) grouped[t.channel_id] = [];
     grouped[t.channel_id]!.push(t);
   }
-  store.teamTasks.set(grouped);
+  store.tasks.set(grouped);
 };
 
-store.loadAllTeamTasks = async () => {
+store.loadAllTasks = async () => {
   syncTasksToStore();
   return [...tasksState];
 };
-store.upsertTeamTask = async (task: TeamTask, statusNote?: string) => {
+store.upsertTask = async (task: Task, statusNote?: string) => {
   const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
   const prev = idx >= 0 ? tasksState[idx]! : null;
   let nextTask = { ...task };
@@ -221,32 +221,32 @@ store.upsertTeamTask = async (task: TeamTask, statusNote?: string) => {
     const content = cleanNote
       ? `Status changed: ${prev.status} -> ${nextTask.status} — ${cleanNote}`
       : `Status changed: ${prev.status} -> ${nextTask.status}`;
-    await store.addTeamTaskComment(nextTask.task_id, content, [], false, "system");
+    await store.addTaskComment(nextTask.task_id, content, [], false, "system");
   } else if (prev && cleanNote) {
-    await store.addTeamTaskComment(nextTask.task_id, `Status note (${nextTask.status}): ${cleanNote}`, [], false, "system");
+    await store.addTaskComment(nextTask.task_id, `Status note (${nextTask.status}): ${cleanNote}`, [], false, "system");
   }
   syncTasksToStore();
   return nextTask;
 };
-store.deleteTeamTask = async (_cid: string, taskId: string) => {
+store.deleteTask = async (_cid: string, taskId: string) => {
   tasksState = tasksState.filter((t) => t.task_id !== taskId);
   syncTasksToStore();
   return true;
 };
-store.loadTeamTaskComments = async (taskId: string) => {
+store.loadTaskComments = async (taskId: string) => {
   const list = [...(commentsState[taskId] ?? [])];
-  store.teamTaskComments.update((all) => ({ ...all, [taskId]: list }));
+  store.taskComments.update((all) => ({ ...all, [taskId]: list }));
   return list;
 };
-store.addTeamTaskComment = async (
+store.addTaskComment = async (
   taskId: string,
   content: string,
-  attachments: TeamTaskAttachment[] = [],
+  attachments: TaskAttachment[] = [],
   _notify = false,
   authorKind?: "human" | "bot" | "system",
 ) => {
   const target = tasksState.find((t) => t.task_id === taskId)!;
-  const saved: TeamTaskComment = {
+  const saved: TaskComment = {
     comment_id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     task_id: taskId,
     channel_id: target.channel_id,
@@ -259,7 +259,7 @@ store.addTeamTaskComment = async (
   };
   commentsState[taskId] = [...(commentsState[taskId] ?? []), saved];
   target.comment_count = commentsState[taskId]!.length;
-  store.teamTaskComments.update((all) => ({ ...all, [taskId]: [...commentsState[taskId]!] }));
+  store.taskComments.update((all) => ({ ...all, [taskId]: [...commentsState[taskId]!] }));
   syncTasksToStore();
   return saved;
 };
@@ -314,7 +314,7 @@ store.loadTaskWorktreeStatus = async (taskId: string) => {
 store.mergeTaskWorktree = async (task) => {
   worktreeState[task.task_id] = null;
   store.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
-  await store.upsertTeamTask({
+  await store.upsertTask({
     ...task,
     worktree_id: null,
     updated_at_ms: Date.now(),
@@ -329,14 +329,14 @@ store.mergeTaskWorktree = async (task) => {
   };
 };
 
-store.acceptTeamTaskReview = async (task, action) => {
-  const updated: TeamTask = {
+store.acceptTaskReview = async (task, action) => {
+  const updated: Task = {
     ...task,
     status: "done",
     worktree_id: action === "merge_and_cleanup" ? null : task.worktree_id,
     updated_at_ms: Date.now(),
   };
-  await store.upsertTeamTask(updated);
+  await store.upsertTask(updated);
   if (action === "merge_and_cleanup") {
     worktreeState[task.task_id] = null;
     store.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
@@ -370,7 +370,7 @@ syncTasksToStore();
 function Fixture() {
   return (
     <View class="h-full w-full bg-background">
-      <TeamTasksWorkspace store={store} themeStore={themeStore} />
+      <TasksWorkspace store={store} themeStore={themeStore} />
     </View>
   );
 }

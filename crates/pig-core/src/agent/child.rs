@@ -13,7 +13,7 @@ use pig_provider::{ChatMsg, ResolvedModel};
 use super::AgentWriterGuard;
 use super::*;
 use crate::config::{RuntimeConfig, WorkspaceTrust};
-use crate::task::SessionToolState;
+use crate::job::SessionToolState;
 
 /// Immutable session-level inputs for child preparation.
 pub(crate) struct ChildPrepCtx<'a> {
@@ -101,8 +101,8 @@ pub(crate) struct ChildPrep {
 }
 
 impl ChildPrep {
-    pub(crate) fn run_metadata(&self) -> crate::task::AgentRunMetadata {
-        crate::task::AgentRunMetadata {
+    pub(crate) fn run_metadata(&self) -> crate::job::AgentRunMetadata {
+        crate::job::AgentRunMetadata {
             agent_id: self.agent_id.clone(),
             run_id: self.run_id.clone(),
             parent_agent_id: Some(self.parent_agent_id.clone()),

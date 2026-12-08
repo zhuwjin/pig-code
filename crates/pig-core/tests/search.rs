@@ -2,7 +2,7 @@
 //! .gitignore, includes hidden files, skips VCS directories, sensitive-file
 //! filtering, mtime ordering, ignore_case).
 
-use pig_core::task::SessionToolState;
+use pig_core::job::SessionToolState;
 use pig_core::tool::{self, ChangeTracker, ToolContext};
 use pig_provider::ToolCall;
 

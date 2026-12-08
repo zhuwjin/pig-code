@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pig_protocol::{TaskKind, TaskStatus, TaskSummary};
+use pig_protocol::{JobKind, JobStatus, JobSummary};
 
 use crate::rollout::now_secs;
-use crate::store::BackgroundTask;
+use crate::store::BackgroundJob;
 use crate::tool::TodoHandle;
 
 use super::spill;
@@ -37,23 +37,23 @@ pub struct AgentRunMetadata {
     pub usage: (u64, u64, u64),
 }
 
-pub struct TaskEntry {
+pub struct JobEntry {
     // Agent-run fields are live/durable projections of AgentRuntime. This entry
     // owns task output, cancellation and artifact paths, not Agent run authority.
     pub id: String,
-    pub kind: TaskKind,
+    pub kind: JobKind,
     pub command: String,
-    pub status: TaskStatus,
+    pub status: JobStatus,
     pub exit_code: Option<i32>,
     pub reason: Option<String>,
     pub started_at: u64,
     pub ended_at: Option<u64>,
     pub pid: Option<u32>,
-    pub(super) process: Option<super::process::ProcessTask>,
+    pub(super) process: Option<super::process::ProcessJob>,
     pub output: String,
     /// Full-output spill (lazily created under the session's data-dir tool-results dir)
     pub(super) spill: Option<spill::Spill>,
-    /// Driver cancellation token for subagent tasks (always None for shell commands); stop_task prefers it over killing the process tree
+    /// Driver cancellation token for subagent tasks (always None for shell commands); stop_job prefers it over killing the process tree
     pub cancel: Option<tokio_util::sync::CancellationToken>,
     /// agent_id of subagent tasks (always None for shell commands); used for resume-while-running conflict detection
     pub agent_id: Option<String>,
@@ -73,9 +73,9 @@ pub struct TaskEntry {
     pub foreground: bool,
 }
 
-impl TaskEntry {
+impl JobEntry {
     pub(crate) fn needs_stop(&self) -> bool {
-        matches!(self.status, TaskStatus::Running | TaskStatus::Queued)
+        matches!(self.status, JobStatus::Running | JobStatus::Queued)
             || self
                 .process
                 .as_ref()
@@ -93,9 +93,9 @@ impl TaskEntry {
     ) -> Self {
         Self {
             id,
-            kind: TaskKind::Subagent,
+            kind: JobKind::Subagent,
             command,
-            status: TaskStatus::Lost,
+            status: JobStatus::Lost,
             exit_code: None,
             reason: Some("The previous process ended before this child was registered".to_string()),
             started_at: created_at,
@@ -123,8 +123,8 @@ impl TaskEntry {
         self.spill.as_ref().map(spill::Spill::path)
     }
 
-    pub fn summary(&self) -> TaskSummary {
-        TaskSummary {
+    pub fn summary(&self) -> JobSummary {
+        JobSummary {
             id: self.id.clone(),
             kind: self.kind,
             command: self.command.clone(),
@@ -139,8 +139,8 @@ impl TaskEntry {
         }
     }
 
-    pub fn background(&self) -> BackgroundTask {
-        BackgroundTask {
+    pub fn background(&self) -> BackgroundJob {
+        BackgroundJob {
             summary: self.summary(),
             detached: !self.foreground,
             record_path: self.record_path.clone(),
@@ -154,12 +154,12 @@ impl TaskEntry {
 }
 
 #[derive(Clone)]
-pub struct TaskRegistry {
-    entries: Arc<Mutex<Vec<TaskEntry>>>,
+pub struct JobRegistry {
+    entries: Arc<Mutex<Vec<JobEntry>>>,
     revision: tokio::sync::watch::Sender<u64>,
 }
 
-impl Default for TaskRegistry {
+impl Default for JobRegistry {
     fn default() -> Self {
         let (revision, _) = tokio::sync::watch::channel(0);
         Self {
@@ -169,7 +169,7 @@ impl Default for TaskRegistry {
     }
 }
 
-impl TaskRegistry {
+impl JobRegistry {
     pub fn lock(&self) -> Result<RegistryGuard<'_>, std::sync::PoisonError<RegistryGuard<'_>>> {
         self.entries
             .lock()
@@ -203,7 +203,7 @@ impl TaskRegistry {
 }
 
 pub struct RegistryGuard<'a> {
-    guard: std::sync::MutexGuard<'a, Vec<TaskEntry>>,
+    guard: std::sync::MutexGuard<'a, Vec<JobEntry>>,
     revision: &'a tokio::sync::watch::Sender<u64>,
     changed: bool,
 }
@@ -217,7 +217,7 @@ impl Drop for RegistryGuard<'_> {
 }
 
 impl std::ops::Deref for RegistryGuard<'_> {
-    type Target = Vec<TaskEntry>;
+    type Target = Vec<JobEntry>;
 
     fn deref(&self) -> &Self::Target {
         &self.guard
@@ -234,7 +234,7 @@ impl std::ops::DerefMut for RegistryGuard<'_> {
 /// Registration of a root or delegated agent's explicit TaskWait interest.
 /// Successfully delivered ids stay registered to prevent duplicate delivery;
 /// timeout, cancellation and errors release the pending registration.
-pub(crate) struct TaskWaitInterest {
+pub(crate) struct JobWaitInterest {
     waits: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     state: SessionToolState,
     owner: String,
@@ -242,7 +242,7 @@ pub(crate) struct TaskWaitInterest {
     delivered: bool,
 }
 
-impl TaskWaitInterest {
+impl JobWaitInterest {
     pub(crate) fn register(
         state: &SessionToolState,
         owner: &str,
@@ -271,7 +271,7 @@ impl TaskWaitInterest {
     /// The wait returned these terminal notifications: keep suppression for
     /// exactly those tasks. Tasks still running lose their registration so a
     /// later terminal notification can still reach the child as a steer.
-    pub(crate) fn delivered(&mut self, notifications: &[pig_protocol::TaskNotification]) {
+    pub(crate) fn delivered(&mut self, notifications: &[pig_protocol::JobNotification]) {
         let delivered: HashSet<String> = notifications
             .iter()
             .map(|notification| notification.task_id.clone())
@@ -305,7 +305,7 @@ impl TaskWaitInterest {
     }
 }
 
-impl Drop for TaskWaitInterest {
+impl Drop for JobWaitInterest {
     fn drop(&mut self) {
         if self.delivered {
             return;
@@ -320,7 +320,7 @@ impl Drop for TaskWaitInterest {
             }
         }
         drop(waits);
-        let changes: Vec<super::notification::TaskChange> = {
+        let changes: Vec<super::notification::JobChange> = {
             let tasks = self.state.tasks.lock().expect("task registry lock");
             tasks
                 .iter()
@@ -340,7 +340,7 @@ impl Drop for TaskWaitInterest {
 }
 
 /// Whether `owner` has an active or delivered TaskWait claim for `task_id`.
-pub(crate) fn task_wait_pending(state: &SessionToolState, owner: &str, task_id: &str) -> bool {
+pub(crate) fn job_wait_pending(state: &SessionToolState, owner: &str, task_id: &str) -> bool {
     state
         .agent_task_waits
         .lock()
@@ -349,7 +349,7 @@ pub(crate) fn task_wait_pending(state: &SessionToolState, owner: &str, task_id: 
         .is_some_and(|ids| ids.contains(task_id) || ids.contains("*"))
 }
 
-pub(crate) fn task_wait_is_pending(state: &SessionToolState, task_id: &str) -> bool {
+pub(crate) fn job_wait_is_pending(state: &SessionToolState, task_id: &str) -> bool {
     state
         .agent_task_waits
         .lock()
@@ -396,7 +396,7 @@ pub(crate) fn release_agent_mailbox(state: &SessionToolState, owner: &str) {
     if task_ids.is_empty() {
         return;
     }
-    let changes: Vec<super::notification::TaskChange> = {
+    let changes: Vec<super::notification::JobChange> = {
         let tasks = state.tasks.lock().expect("task registry lock");
         tasks
             .iter()
@@ -409,15 +409,15 @@ pub(crate) fn release_agent_mailbox(state: &SessionToolState, owner: &str) {
     }
 }
 
-/// Session-scoped shared tool state: todo list + task registry + TaskChange
+/// Session-scoped shared tool state: todo list + task registry + JobChange
 /// channel + task sequence + file read views. All fields are
 /// Clone-able (Arc/atomic/sender); Session and agent_loop's SessionEntry each
 /// hold one shared copy.
 pub struct SessionToolState {
     pub todos: TodoHandle,
-    pub tasks: TaskRegistry,
+    pub tasks: JobRegistry,
     /// Task snapshots and terminal notifications share one channel to the manager.
-    pub task_notify: async_channel::Sender<super::notification::TaskChange>,
+    pub task_notify: async_channel::Sender<super::notification::JobChange>,
     pub session_id: String,
     /// The subagent that owns tasks spawned through this state; None for the
     /// root session (its background tasks notify it directly).
@@ -519,7 +519,7 @@ impl Clone for SessionToolState {
 impl SessionToolState {
     pub fn new(
         session_id: String,
-        task_notify: async_channel::Sender<super::notification::TaskChange>,
+        task_notify: async_channel::Sender<super::notification::JobChange>,
         extra_read_roots: Vec<PathBuf>,
         extra_rw_roots: Vec<PathBuf>,
     ) -> Self {
@@ -537,7 +537,7 @@ impl SessionToolState {
         backends.attach_scheduler(scheduler.clone());
         Self {
             todos: TodoHandle::default(),
-            tasks: TaskRegistry::default(),
+            tasks: JobRegistry::default(),
             task_notify,
             session_id: session_id.clone(),
             owner_agent_id: None,
@@ -660,20 +660,20 @@ impl SessionToolState {
         self
     }
 
-    pub fn restore_tasks(&self, tasks: Vec<BackgroundTask>) {
+    pub fn restore_tasks(&self, tasks: Vec<BackgroundJob>) {
         for task in &tasks {
             if let Some(run) = &task.run {
                 let status = match task.summary.status {
-                    TaskStatus::Queued | TaskStatus::Running => pig_protocol::AgentRunStatus::Lost,
-                    TaskStatus::Completed => pig_protocol::AgentRunStatus::Completed,
-                    TaskStatus::Killed => pig_protocol::AgentRunStatus::Cancelled,
-                    TaskStatus::Failed | TaskStatus::TimedOut => {
+                    JobStatus::Queued | JobStatus::Running => pig_protocol::AgentRunStatus::Lost,
+                    JobStatus::Completed => pig_protocol::AgentRunStatus::Completed,
+                    JobStatus::Killed => pig_protocol::AgentRunStatus::Cancelled,
+                    JobStatus::Failed | JobStatus::TimedOut => {
                         pig_protocol::AgentRunStatus::Failed
                     }
-                    TaskStatus::Lost => pig_protocol::AgentRunStatus::Lost,
+                    JobStatus::Lost => pig_protocol::AgentRunStatus::Lost,
                 };
                 let lifecycle = match task.summary.status {
-                    TaskStatus::Lost | TaskStatus::Queued | TaskStatus::Running => {
+                    JobStatus::Lost | JobStatus::Queued | JobStatus::Running => {
                         crate::agent::AgentLifecycle::Lost
                     }
                     _ => crate::agent::AgentLifecycle::Idle,
@@ -703,8 +703,8 @@ impl SessionToolState {
         self.tasks.restore(tasks);
     }
 
-    pub fn task_snapshot(&self) -> Vec<pig_protocol::TaskSummary> {
-        let mut summaries = crate::task::snapshot(&self.tasks);
+    pub fn task_snapshot(&self) -> Vec<pig_protocol::JobSummary> {
+        let mut summaries = crate::job::snapshot(&self.tasks);
         let Some(runtime) = self.agents.runtime_snapshot() else {
             return summaries;
         };
@@ -733,23 +733,23 @@ impl SessionToolState {
             };
             match run.status {
                 crate::agent::runtime::RuntimeRunStatus::Queued => {
-                    summary.status = pig_protocol::TaskStatus::Queued
+                    summary.status = pig_protocol::JobStatus::Queued
                 }
                 crate::agent::runtime::RuntimeRunStatus::Running => {
-                    summary.status = pig_protocol::TaskStatus::Running
+                    summary.status = pig_protocol::JobStatus::Running
                 }
                 crate::agent::runtime::RuntimeRunStatus::Stopping => {}
                 crate::agent::runtime::RuntimeRunStatus::Completed => {
-                    summary.status = pig_protocol::TaskStatus::Completed
+                    summary.status = pig_protocol::JobStatus::Completed
                 }
                 crate::agent::runtime::RuntimeRunStatus::Cancelled => {
-                    summary.status = pig_protocol::TaskStatus::Killed
+                    summary.status = pig_protocol::JobStatus::Killed
                 }
                 crate::agent::runtime::RuntimeRunStatus::Failed => {
-                    summary.status = pig_protocol::TaskStatus::Failed
+                    summary.status = pig_protocol::JobStatus::Failed
                 }
                 crate::agent::runtime::RuntimeRunStatus::Lost => {
-                    summary.status = pig_protocol::TaskStatus::Lost
+                    summary.status = pig_protocol::JobStatus::Lost
                 }
             }
             if let Some(reason) = &run.stop_reason {
@@ -853,7 +853,7 @@ impl SessionToolState {
             .iter()
             .find(|task| {
                 task.agent_id.as_deref() == Some(agent_id)
-                    && matches!(task.status, TaskStatus::Running | TaskStatus::Queued)
+                    && matches!(task.status, JobStatus::Running | JobStatus::Queued)
             })
             .map(|task| task.id.clone())
     }
@@ -872,22 +872,22 @@ pub fn tail_chars(text: &str, max: usize) -> String {
 /// running in the foreground are not shown (a plain command is not a background
 /// task; this prevents an arbitrary notify during execution from surfacing it
 /// as "Background Bash · Running").
-pub fn snapshot(registry: &TaskRegistry) -> Vec<TaskSummary> {
+pub fn snapshot(registry: &JobRegistry) -> Vec<JobSummary> {
     registry
         .lock()
         .expect("task registry lock")
         .iter()
         .filter(|entry| !entry.foreground)
-        .map(TaskEntry::summary)
+        .map(JobEntry::summary)
         .collect()
 }
 
-impl TaskRegistry {
-    pub fn restore(&self, tasks: Vec<BackgroundTask>) {
+impl JobRegistry {
+    pub fn restore(&self, tasks: Vec<BackgroundJob>) {
         let mut entries = self.lock().expect("task registry lock");
         for task in tasks {
             let summary = task.summary;
-            entries.push(TaskEntry {
+            entries.push(JobEntry {
                 id: summary.id,
                 kind: summary.kind,
                 command: summary.command,
@@ -931,7 +931,7 @@ pub(super) fn spill_for(state: &SessionToolState, task_id: &str) -> Option<spill
 /// task's spill. raw goes to the spill (byte-faithful, including incomplete
 /// suspended sequences); text is the decoded view (produced by StreamDecoder,
 /// falling back to GBK for non-UTF-8 output on Windows).
-pub(super) fn append_output(registry: &TaskRegistry, task_id: &str, raw: &[u8], text: &str) {
+pub(super) fn append_output(registry: &JobRegistry, task_id: &str, raw: &[u8], text: &str) {
     let mut tasks = registry.lock().expect("task registry lock");
     let Some(entry) = tasks.iter_mut().find(|t| t.id == task_id) else {
         return;
@@ -953,7 +953,7 @@ pub(super) fn append_output(registry: &TaskRegistry, task_id: &str, raw: &[u8], 
 }
 
 /// Append text to entry.output (same 64KB head truncation; no spill write) — used for subagent progress/results.
-pub fn note_output(registry: &TaskRegistry, task_id: &str, line: &str) {
+pub fn note_output(registry: &JobRegistry, task_id: &str, line: &str) {
     let mut tasks = registry.lock().expect("task registry lock");
     let Some(entry) = tasks.iter_mut().find(|t| t.id == task_id) else {
         return;
@@ -972,7 +972,7 @@ pub fn note_output(registry: &TaskRegistry, task_id: &str, line: &str) {
 /// cancellation token, agent_id for resume-while-running conflict detection
 /// and panel labeling), notify immediately so the panel shows the entry, and
 /// return the task_id.
-pub fn register_agent_task(
+pub fn register_agent_job(
     state: &SessionToolState,
     command: String,
     cancel: tokio_util::sync::CancellationToken,
@@ -983,7 +983,7 @@ pub fn register_agent_task(
         command,
         cancel,
         agent_id,
-        TaskStatus::Running,
+        JobStatus::Running,
         None,
         false,
     )
@@ -994,16 +994,16 @@ fn register_agent_task_with_status(
     command: String,
     cancel: tokio_util::sync::CancellationToken,
     agent_id: String,
-    status: TaskStatus,
+    status: JobStatus,
     run: Option<AgentRunMetadata>,
     terminal_notification_suppressed: bool,
 ) -> String {
     let id = {
         let mut tasks = state.tasks.lock().expect("task registry lock");
         let id = next_task_id(&state.task_seq);
-        tasks.push(TaskEntry {
+        tasks.push(JobEntry {
             id: id.clone(),
-            kind: TaskKind::Subagent,
+            kind: JobKind::Subagent,
             command,
             status,
             exit_code: None,
@@ -1033,7 +1033,7 @@ fn register_agent_task_with_status(
 
 /// Register a subagent task in the queued state and move it to Running once a
 /// session-tree concurrency slot has been acquired.
-pub fn register_agent_task_queued(
+pub fn register_agent_job_queued(
     state: &SessionToolState,
     command: String,
     cancel: tokio_util::sync::CancellationToken,
@@ -1044,7 +1044,7 @@ pub fn register_agent_task_queued(
         command,
         cancel,
         agent_id,
-        TaskStatus::Queued,
+        JobStatus::Queued,
         None,
         false,
     )
@@ -1062,20 +1062,20 @@ pub fn register_agent_run_queued(
         command,
         cancel,
         run.agent_id.clone(),
-        TaskStatus::Queued,
+        JobStatus::Queued,
         Some(run),
         !background,
     )
 }
 
 /// Concurrency slot acquired: move the task to Running and refresh the panel.
-pub fn mark_agent_task_started(state: &SessionToolState, task_id: &str) {
+pub fn mark_agent_job_started(state: &SessionToolState, task_id: &str) {
     {
         let mut tasks = state.tasks.lock().expect("task registry lock");
         if let Some(entry) = tasks.iter_mut().find(|entry| entry.id == task_id)
-            && entry.status == TaskStatus::Queued
+            && entry.status == JobStatus::Queued
         {
-            entry.status = TaskStatus::Running;
+            entry.status = JobStatus::Running;
         }
     }
     state.notify_task(task_id);

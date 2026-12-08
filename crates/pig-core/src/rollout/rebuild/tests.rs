@@ -1046,12 +1046,12 @@ fn preserved_user_with_missing_media_reports_the_degradation() {
 }
 
 fn task_notification(id: &str) -> RolloutRecord {
-    RolloutRecord::TaskNotificationBatch {
-        notifications: vec![pig_protocol::TaskNotification {
+    RolloutRecord::JobNotificationBatch {
+        notifications: vec![pig_protocol::JobNotification {
             id: id.into(),
             task_id: "b1".into(),
-            kind: pig_protocol::TaskKind::Shell,
-            status: pig_protocol::TaskStatus::Completed,
+            kind: pig_protocol::JobKind::Shell,
+            status: pig_protocol::JobStatus::Completed,
             exit_code: Some(0),
             severity: pig_protocol::NotificationSeverity::Info,
             description: "cargo test".into(),
@@ -1085,7 +1085,7 @@ fn notification_batches_are_not_real_user_anchors() {
 #[test]
 fn receipt_recall_and_compaction_follow_live_history() {
     let id = "task:s1:b1:completed";
-    let mut wait = result("TaskWait", "{}", "done");
+    let mut wait = result("JobWait", "{}", "done");
     let RolloutRecord::ToolCall {
         delivered_notification_ids,
         ..
@@ -1097,7 +1097,7 @@ fn receipt_recall_and_compaction_follow_live_history() {
     let receipts = notification_delivery_receipts(&[user("one"), wait]);
     assert_eq!(
         receipts.get(id),
-        Some(&pig_protocol::DeliveryChannel::TaskWait)
+        Some(&pig_protocol::DeliveryChannel::JobWait)
     );
     assert!(
         notification_delivery_receipts(&[

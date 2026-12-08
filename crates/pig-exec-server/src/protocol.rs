@@ -7,7 +7,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-use pig_core::task::{EnvCapabilities, FsDirEntry, FsMetadata};
+use pig_core::job::{EnvCapabilities, FsDirEntry, FsMetadata};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

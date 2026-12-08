@@ -23,7 +23,7 @@ import {
 } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { t, tCount } from "../i18n";
-import type { ChatItem, MarkdownItem, NoteItem, NotificationItem, TaskNotification, UserItem } from "../protocol";
+import type { ChatItem, MarkdownItem, NoteItem, NotificationItem, JobNotification, UserItem } from "../protocol";
 import { toggleExpanded, toggleTurnExpanded, toggleUserExpanded, type UiContext } from "../ui-context";
 import {
   activitySummary,
@@ -483,13 +483,13 @@ function NoteRow(props: UiContext & { item: Accessor<NoteItem> }) {
   );
 }
 
-function notificationFailed(notification: TaskNotification): boolean {
+function notificationFailed(notification: JobNotification): boolean {
   return notification.status === "failed"
     || notification.status === "timed_out"
     || notification.status === "lost";
 }
 
-function notificationTitle(notification: TaskNotification): string {
+function notificationTitle(notification: JobNotification): string {
   const description = notification.description
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -497,7 +497,7 @@ function notificationTitle(notification: TaskNotification): string {
   return description || notification.title;
 }
 
-function notificationStatusLine(notification: TaskNotification): string {
+function notificationStatusLine(notification: JobNotification): string {
   const status = taskStatusLabel(notification.status);
   return notification.duration_ms != null
     ? `${status} · ${t("messages.notification.duration", { duration: formatDuration(notification.duration_ms) })}`
@@ -531,8 +531,8 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
                     props.store.openSubagent(notification().agent_id!);
                     return;
                   }
-                  const task = props.store.currentTasks().find((candidate) => candidate.id === notification().task_id);
-                  if (task) props.store.openTask(task);
+                  const job = props.store.currentJobs().find((candidate) => candidate.id === notification().task_id);
+                  if (job) props.store.openJob(job);
                 }}
               >
                 <Text

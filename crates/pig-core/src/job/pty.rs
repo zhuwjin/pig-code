@@ -2,7 +2,7 @@
 //!
 //! Backed by `portable-pty` (ConPTY on Windows, POSIX PTY on macOS/Linux).
 //! Each session owns one pseudo-terminal and child process, registers a visible
-//! entry in [`TaskRegistry`] (so `TaskList`/`TaskOutput`/`TaskStop` and session
+//! entry in [`JobRegistry`] (so `TaskList`/`TaskOutput`/`TaskStop` and session
 //! deletion manage it uniformly), enforces the session sandbox via
 //! [`super::shell::prepare_model_command`], and streams live output chunks to
 //! the active [`OutputDeltaSink`].
@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pig_protocol::{TaskKind, TaskStatus};
+use pig_protocol::{JobKind, JobStatus};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::rollout::now_secs;
 
 use super::notification::terminal_change;
 use super::output::{OutputDeltaSink, current_output_stream};
-use super::registry::{SessionToolState, TaskEntry, append_output, next_task_id, spill_for};
+use super::registry::{SessionToolState, JobEntry, append_output, next_task_id, spill_for};
 use super::sandbox::{AdditionalPermissions, SandboxOverride, SandboxProfile};
 use super::shell::{ModelShell, prepare_model_command};
 
@@ -178,7 +178,7 @@ impl PtySessionManager {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if sessions.len() >= MAX_PTY_SESSIONS {
                 return Err(format!(
-                    "Maximum active PTY sessions ({MAX_PTY_SESSIONS}) reached; finish or stop an existing PTY session with WriteStdin/TaskStop before starting another"
+                    "Maximum active PTY sessions ({MAX_PTY_SESSIONS}) reached; finish or stop an existing PTY session with WriteStdin/JobStop before starting another"
                 ));
             }
         }
@@ -266,11 +266,11 @@ impl PtySessionManager {
         let task_id = {
             let mut tasks = state.tasks.lock().expect("task registry lock");
             let id = next_task_id(&state.task_seq);
-            tasks.push(TaskEntry {
+            tasks.push(JobEntry {
                 id: id.clone(),
-                kind: TaskKind::Shell,
+                kind: JobKind::Shell,
                 command: format!("[pty:{pty_session_id}] {}", request.command),
-                status: TaskStatus::Running,
+                status: JobStatus::Running,
                 exit_code: None,
                 reason: None,
                 started_at: now_secs(),
@@ -330,7 +330,7 @@ impl PtySessionManager {
             });
         }
 
-        // Reader thread: decodes PTY output, feeds TaskRegistry/spill, appends
+        // Reader thread: decodes PTY output, feeds JobRegistry/spill, appends
         // to the incremental unread buffer, and streams to the live sink.
         {
             let session_ref = Arc::clone(&session);
@@ -345,7 +345,7 @@ impl PtySessionManager {
         }
 
         // Exit watcher thread: waits for child termination and settles the
-        // TaskRegistry entry.
+        // JobRegistry entry.
         {
             let session_ref = Arc::clone(&session);
             let registry = state.tasks.clone();
@@ -367,11 +367,11 @@ impl PtySessionManager {
                     let change = {
                         let mut tasks = registry.lock().expect("task registry lock");
                         tasks.iter_mut().find(|entry| entry.id == tid).map(|entry| {
-                            if matches!(entry.status, TaskStatus::Running) {
+                            if matches!(entry.status, JobStatus::Running) {
                                 entry.status = if code == 0 {
-                                    TaskStatus::Completed
+                                    JobStatus::Completed
                                 } else {
-                                    TaskStatus::Failed
+                                    JobStatus::Failed
                                 };
                                 entry.exit_code = Some(code);
                                 entry.ended_at = Some(now_secs());
@@ -390,7 +390,7 @@ impl PtySessionManager {
         let yield_ms = request.yield_time_ms.clamp(MIN_YIELD_MS, MAX_YIELD_MS);
         let outcome = self.wait_for_outcome(state, &session, yield_ms).await;
         if matches!(outcome, PtyOutcome::Running { .. }) {
-            // Expose the live persistent PTY in TaskRegistry snapshots so the
+            // Expose the live persistent PTY in JobRegistry snapshots so the
             // user and model can inspect or stop it via TaskList/TaskStop.
             {
                 let mut tasks = state.tasks.lock().expect("task registry lock");
@@ -568,7 +568,7 @@ impl PtySessionManager {
 fn read_pty_loop(
     mut reader: Box<dyn std::io::Read + Send>,
     session: Arc<PtySession>,
-    registry: super::registry::TaskRegistry,
+    registry: super::registry::JobRegistry,
     task_id: String,
 ) {
     const DSR_CURSOR_QUERY: &[u8] = b"\x1b[6n";
@@ -691,16 +691,16 @@ fn emit_pty_live(session: &PtySession, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::output::with_tool_output_stream;
+    use crate::job::output::with_tool_output_stream;
 
     #[tokio::test]
     async fn interactive_pty_accepts_write_stdin_and_streams_live_output() {
         let state = SessionToolState::for_test();
         let workspace = std::env::temp_dir();
         let shell = if cfg!(windows) {
-            crate::task::resolve_model_shell(Some("cmd"), None).expect("cmd shell")
+            crate::job::resolve_model_shell(Some("cmd"), None).expect("cmd shell")
         } else {
-            crate::task::resolve_model_shell(Some("sh"), None).expect("sh shell")
+            crate::job::resolve_model_shell(Some("sh"), None).expect("sh shell")
         };
         let command = if cfg!(windows) {
             "set /p REPLY=PROMPT: && cmd /v:on /c echo GOT-!REPLY!"
@@ -786,9 +786,9 @@ mod tests {
         let state = SessionToolState::for_test();
         let workspace = std::env::temp_dir();
         let shell = if cfg!(windows) {
-            crate::task::resolve_model_shell(Some("cmd"), None).expect("cmd shell")
+            crate::job::resolve_model_shell(Some("cmd"), None).expect("cmd shell")
         } else {
-            crate::task::resolve_model_shell(Some("sh"), None).expect("sh shell")
+            crate::job::resolve_model_shell(Some("sh"), None).expect("sh shell")
         };
         let command = if cfg!(windows) {
             "set /p WAIT=waiting:"

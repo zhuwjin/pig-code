@@ -306,6 +306,7 @@ max_output_tokens = 8192
     };
     let daemon_task = tokio::spawn(async move { serve_with_ready(daemon_cfg, Some(ready_tx)).await });
     let endpoint = ready_rx.await.expect("daemon ready");
+    let http_origin = format!("http://{}", endpoint.address);
 
     let client = DaemonClient::connect(endpoint, None)
         .await
@@ -477,6 +478,38 @@ max_output_tokens = 8192
     .expect("duplicate webhook delivery");
     assert_eq!(duplicate_delivery["accepted"], Value::Bool(false));
     assert_eq!(duplicate_delivery["duplicate"], Value::Bool(true));
+
+    // 4b. Direct localhost HTTP webhook endpoint (`POST /webhooks/routines/{id}`) + global recent runs RPC.
+    let http = reqwest::Client::new();
+    let bad_http = http
+        .post(format!("{http_origin}/webhooks/routines/proj-webhook-audit"))
+        .header("Authorization", "Bearer wrong_token_999")
+        .body("{\"event\":\"push\"}")
+        .send()
+        .await
+        .expect("http bad token");
+    assert_eq!(bad_http.status().as_u16(), 401);
+
+    let ok_http = http
+        .post(format!("{http_origin}/webhooks/routines/proj-webhook-audit"))
+        .header("Authorization", "Bearer whsec_test_123456")
+        .header("X-Delivery-Id", "http-deliv-2")
+        .body("{\"event\":\"ci_failed\"}")
+        .send()
+        .await
+        .expect("http valid webhook");
+    assert_eq!(ok_http.status().as_u16(), 200);
+    let ok_json: Value = ok_http.json().await.expect("parse http webhook json");
+    assert_eq!(ok_json["accepted"], Value::Bool(true));
+    assert_eq!(ok_json["duplicate"], Value::Bool(false));
+
+    let recent_runs: Vec<RoutineRun> = serde_json::from_value(
+        call_rpc(&client, "routine.runs_recent", json!({ "limit": 20 }))
+            .await
+            .expect("routine.runs_recent"),
+    )
+    .expect("parse recent runs");
+    assert!(recent_runs.len() >= 3, "expected global recent runs across bot + webhook routines");
 
     // 5. Persistence across restart: reopen SQLite store and verify both routines + runs + dedup survived.
     drop(client);
@@ -710,14 +743,14 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                     sim_manager2.handle_core_event(&Event::ToolCallBegin {
                         session_id: session_id.clone(),
                         item_id: "tc-quiet".to_string(),
-                        tool: "RoutineNoUpdate".to_string(),
-                        input_summary: "all green".to_string(),
-                        detail: r#"{"reason":"all green"}"#.to_string(),
+                        tool: "RoutineFinish".to_string(),
+                        input_summary: "quiet: all green".to_string(),
+                        detail: r#"{"outcome":"quiet","reason":"all green"}"#.to_string(),
                     });
                     sim_manager2.handle_core_event(&Event::ToolCallEnd {
                         session_id: session_id.clone(),
                         item_id: "tc-quiet".to_string(),
-                        output: r#"{"status":"quiet","reason":"all green"}"#.to_string(),
+                        output: r#"{"outcome":"quiet","reason":"all green"}"#.to_string(),
                         is_error: false,
                         stopped: false,
                         edit: None,
@@ -783,14 +816,14 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                     sim_manager3.handle_core_event(&Event::ToolCallBegin {
                         session_id: session_id.clone(),
                         item_id: "tc-fail".to_string(),
-                        tool: "RoutineReportFailure".to_string(),
-                        input_summary: "API 503".to_string(),
-                        detail: r#"{"reason":"API 503","details":"upstream unavailable"}"#.to_string(),
+                        tool: "RoutineFinish".to_string(),
+                        input_summary: "failed: API 503".to_string(),
+                        detail: r#"{"outcome":"failed","reason":"API 503","details":"upstream unavailable"}"#.to_string(),
                     });
                     sim_manager3.handle_core_event(&Event::ToolCallEnd {
                         session_id: session_id.clone(),
                         item_id: "tc-fail".to_string(),
-                        output: r#"{"status":"failed","reason":"API 503","details":"upstream unavailable"}"#.to_string(),
+                        output: r#"{"outcome":"failed","reason":"API 503","details":"upstream unavailable"}"#.to_string(),
                         is_error: false,
                         stopped: false,
                         edit: None,
