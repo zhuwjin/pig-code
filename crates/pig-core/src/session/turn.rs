@@ -2739,6 +2739,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let mut session = Session::create(
             meta,
@@ -2931,6 +2933,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let mut session = Session::create(
             meta,
@@ -3031,6 +3035,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let empty_session = Session::create(
             empty_meta,
@@ -3115,6 +3121,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let mut session = Session::create(
             meta,
@@ -3441,6 +3449,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let mut session = Session::create(
             meta,

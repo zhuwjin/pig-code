@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pig_protocol::{GitFileChange, ManagedWorktree, WorktreeMergeResult, WorktreeStatus};
+use pig_protocol::{
+    GitDiffNote, GitFileChange, ManagedWorktree, WorktreeFileDiff, WorktreeMergeResult,
+    WorktreeStatus,
+};
 
 use crate::NoConsoleExt as _;
 
@@ -36,13 +39,13 @@ fn git_cmd(cwd: &Path, disable_hooks: bool) -> Command {
     cmd
 }
 
-fn run_git_read(cwd: &Path, args: &[&str]) -> Result<String, String> {
+fn run_git_read_bytes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = git_cmd(cwd, true)
         .args(args)
         .output()
         .map_err(|error| format!("failed to spawn git: {error}"))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(output.stdout)
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         Err(if stderr.is_empty() {
@@ -51,6 +54,10 @@ fn run_git_read(cwd: &Path, args: &[&str]) -> Result<String, String> {
             stderr
         })
     }
+}
+
+fn run_git_read(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    run_git_read_bytes(cwd, args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn run_git_write(cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -631,6 +638,182 @@ pub fn prepare_task_worktree(
     })
 }
 
+const MAX_INLINE_DIFF_FILE_BYTES: usize = 512 * 1024;
+const MAX_FALLBACK_PATCH_BYTES: usize = 200 * 1024;
+
+fn validate_worktree_rel_path(raw: &str) -> Result<(String, PathBuf), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("File path must not be empty.".to_string());
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let mut rel = PathBuf::new();
+    for component in Path::new(&normalized).components() {
+        match component {
+            std::path::Component::Normal(seg) => rel.push(seg),
+            _ => {
+                return Err(format!(
+                    "Invalid worktree file path `{raw}`: must be a relative path inside the worktree."
+                ));
+            }
+        }
+    }
+    if rel.as_os_str().is_empty() {
+        return Err("File path must not be empty.".to_string());
+    }
+    Ok((normalized, rel))
+}
+
+fn looks_binary(bytes: &[u8]) -> bool {
+    let sample_len = bytes.len().min(8192);
+    bytes[..sample_len].contains(&0)
+}
+
+fn find_rename_source(wt: &ManagedWorktree, git_rel_path: &str) -> Option<String> {
+    let out = run_git_read(
+        &wt.worktree_path,
+        &["diff", "--name-status", "--find-renames", &wt.base_sha],
+    )
+    .ok()?;
+    for line in out.lines() {
+        let mut parts = line.split('\t');
+        let code = parts.next()?.trim();
+        if !code.starts_with('R') && !code.starts_with('C') {
+            continue;
+        }
+        let old_path = parts.next()?.trim();
+        let new_path = parts.next()?.trim();
+        if new_path == git_rel_path && !old_path.is_empty() {
+            return Some(old_path.to_string());
+        }
+    }
+    None
+}
+
+fn truncate_patch_utf8(patch: String) -> (String, Option<GitDiffNote>) {
+    if patch.len() <= MAX_FALLBACK_PATCH_BYTES {
+        return (patch, None);
+    }
+    let mut end = MAX_FALLBACK_PATCH_BYTES;
+    while end > 0 && !patch.is_char_boundary(end) {
+        end -= 1;
+    }
+    (patch[..end].to_string(), Some(GitDiffNote::Truncated))
+}
+
+/// Read the diff payload for a single file inside a [`ManagedWorktree`] relative
+/// to its `base_sha` (covering committed, staged, unstaged, and untracked edits).
+pub fn read_worktree_file_diff(
+    wt: &ManagedWorktree,
+    rel_path: &str,
+) -> Result<WorktreeFileDiff, String> {
+    if !wt.worktree_path.is_dir() {
+        return Err(format!(
+            "Worktree directory no longer exists: {}",
+            wt.worktree_path.display()
+        ));
+    }
+    let (git_rel_path, local_rel) = validate_worktree_rel_path(rel_path)?;
+
+    let old_spec = format!("{}:{}", wt.base_sha, git_rel_path);
+    let old_bytes = match run_git_read_bytes(&wt.worktree_path, &["show", &old_spec]) {
+        Ok(bytes) => Some(bytes),
+        Err(_) => find_rename_source(wt, &git_rel_path)
+            .and_then(|old_path| {
+                let renamed_spec = format!("{}:{}", wt.base_sha, old_path);
+                run_git_read_bytes(&wt.worktree_path, &["show", &renamed_spec]).ok()
+            }),
+    };
+
+    let full_path = wt.worktree_path.join(&local_rel);
+    let mut new_too_large = false;
+    let new_bytes = match std::fs::metadata(&full_path) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() as usize > MAX_INLINE_DIFF_FILE_BYTES {
+                new_too_large = true;
+                None
+            } else {
+                Some(std::fs::read(&full_path).map_err(|error| {
+                    format!("Failed to read `{}`: {error}", full_path.display())
+                })?)
+            }
+        }
+        Ok(_) => None,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(format!(
+                "Failed to inspect `{}`: {err}",
+                full_path.display()
+            ));
+        }
+    };
+
+    let old_too_large = old_bytes
+        .as_ref()
+        .map(|b| b.len() > MAX_INLINE_DIFF_FILE_BYTES)
+        .unwrap_or(false);
+
+    if old_bytes.as_deref().is_some_and(looks_binary)
+        || new_bytes.as_deref().is_some_and(looks_binary)
+    {
+        return Ok(WorktreeFileDiff {
+            path: git_rel_path,
+            old_content: None,
+            new_content: None,
+            diff: String::new(),
+            note: Some(GitDiffNote::Binary),
+        });
+    }
+
+    if old_too_large || new_too_large {
+        let patch = run_git_read(
+            &wt.worktree_path,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                &wt.base_sha,
+                "--",
+                &git_rel_path,
+            ],
+        )
+        .unwrap_or_default();
+        if patch.trim().is_empty() {
+            return Ok(WorktreeFileDiff {
+                path: git_rel_path,
+                old_content: None,
+                new_content: None,
+                diff: String::new(),
+                note: Some(GitDiffNote::TooLarge),
+            });
+        }
+        let (diff, note) = truncate_patch_utf8(patch);
+        return Ok(WorktreeFileDiff {
+            path: git_rel_path,
+            old_content: None,
+            new_content: None,
+            diff,
+            note: note.or(Some(GitDiffNote::Truncated)),
+        });
+    }
+
+    let old_content = old_bytes
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let new_content = new_bytes
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+
+    Ok(WorktreeFileDiff {
+        path: git_rel_path,
+        old_content: Some(old_content),
+        new_content: Some(new_content),
+        diff: String::new(),
+        note: None,
+    })
+}
+
 /// Remove a managed worktree directory ONLY when it has no uncommitted changes,
 /// while always retaining its Git branch (so commits stay available for PRs or reopening).
 /// Returns `Ok(true)` if the worktree directory was removed (or already absent),
@@ -852,6 +1035,54 @@ mod tests {
 
         discard_worktree(&downstream.worktree, true).expect("discard #8");
         discard_worktree(&reopened.worktree, true).expect("discard #7");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_worktree_file_diff_handles_modified_added_deleted_binary_and_invalid_paths() {
+        let (root, repo, data) = init_temp_repo("file-diff");
+        let wt = create_worktree(&data, &repo, Some("diff-review"), None, None, None)
+            .expect("create worktree");
+
+        // Modified tracked file (committed + dirty edit combined against base_sha).
+        std::fs::write(wt.worktree_path.join("README.md"), "initial\nupdated line\n")
+            .expect("modify readme");
+        let modified = read_worktree_file_diff(&wt, "README.md").expect("modified diff");
+        assert_eq!(modified.path, "README.md");
+        assert_eq!(modified.old_content.as_deref(), Some("initial\n"));
+        assert_eq!(
+            modified.new_content.as_deref(),
+            Some("initial\nupdated line\n")
+        );
+        assert!(modified.note.is_none());
+
+        // Untracked new file.
+        std::fs::create_dir_all(wt.worktree_path.join("src")).expect("mkdir src");
+        std::fs::write(wt.worktree_path.join("src/new.rs"), "pub fn hi() {}\n")
+            .expect("write new file");
+        let added = read_worktree_file_diff(&wt, "src/new.rs").expect("added diff");
+        assert_eq!(added.old_content.as_deref(), Some(""));
+        assert_eq!(added.new_content.as_deref(), Some("pub fn hi() {}\n"));
+        assert!(added.note.is_none());
+
+        // Binary file.
+        std::fs::write(wt.worktree_path.join("blob.bin"), [0u8, 1, 2, 3]).expect("write bin");
+        let binary = read_worktree_file_diff(&wt, "blob.bin").expect("binary diff");
+        assert_eq!(binary.note, Some(GitDiffNote::Binary));
+        assert!(binary.old_content.is_none());
+        assert!(binary.new_content.is_none());
+
+        // Deleted file.
+        std::fs::remove_file(wt.worktree_path.join("README.md")).expect("delete readme");
+        let deleted = read_worktree_file_diff(&wt, "README.md").expect("deleted diff");
+        assert_eq!(deleted.old_content.as_deref(), Some("initial\n"));
+        assert_eq!(deleted.new_content.as_deref(), Some(""));
+
+        // Path traversal rejected.
+        assert!(read_worktree_file_diff(&wt, "../repo/README.md").is_err());
+        assert!(read_worktree_file_diff(&wt, "").is_err());
+
+        discard_worktree(&wt, true).expect("discard worktree");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

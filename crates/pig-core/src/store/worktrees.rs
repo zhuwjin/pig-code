@@ -125,6 +125,19 @@ impl Store {
             .flatten()
     }
 
+    /// Resolve a managed worktree matching `path` exactly or as a parent directory
+    /// (covers monorepo subdirectory worktree sessions as well as root worktree sessions).
+    pub fn find_worktree_for_path(&self, path: &Path) -> Option<ManagedWorktree> {
+        if let Some(exact) = self.get_worktree_by_path(path) {
+            return Some(exact);
+        }
+        let normalized = pig_utils::paths::normalize_workspace_path(path);
+        self.list_worktrees(None).into_iter().find(|wt| {
+            let wt_norm = pig_utils::paths::normalize_workspace_path(&wt.worktree_path);
+            normalized == wt_norm || normalized.starts_with(&wt_norm)
+        })
+    }
+
     pub fn delete_worktree(&self, id: &str) -> Result<bool, String> {
         let rows = self
             .conn

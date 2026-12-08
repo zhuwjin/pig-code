@@ -84,6 +84,7 @@ import {
   TodoItem,
   ToolItem,
   TurnState,
+  WorktreeFileDiff,
   WorktreeMergeResult,
   WorktreeStatus,
   errorMessage,
@@ -101,7 +102,7 @@ import {
   compactNotificationBody,
   notificationIdForTarget,
 } from "./notifications";
-import { workspaceIdentityKey } from "./ui-context";
+import { normalizeWorkspacePathKey, sessionWorkspacePath, workspaceIdentityKey } from "./ui-context";
 
 export interface UnreadRoutineAlert {
   routineId: string;
@@ -140,6 +141,7 @@ export class AgentStore {
   readonly worktreeNotice = signal("");
   readonly worktreeError = signal("");
   readonly taskWorktrees = signal<Record<string, WorktreeStatus | null>>({});
+  readonly taskWorktreeDiffs = signal<Record<string, WorktreeFileDiff>>({});
   readonly taskWorktreeBusy = signal<string | null>(null);
   readonly taskWorktreeNotice = signal("");
   readonly taskWorktreeError = signal("");
@@ -963,13 +965,62 @@ export class AgentStore {
     return total;
   }
 
+  displayWorkspacePath(cwd: string, remoteDeviceId: string | null = null): string {
+    if (!cwd || remoteDeviceId) return cwd;
+    const target = normalizeWorkspacePathKey(cwd, null);
+    if (!target) return cwd;
+    const isUnder = (candidate: string, root: string) =>
+      candidate === root || candidate.startsWith(`${root}\\`) || candidate.startsWith(`${root}/`);
+    for (const session of this.sessions()) {
+      if (!session.worktree_repo_root || session.remote_device_id) continue;
+      const sessionKey = normalizeWorkspacePathKey(session.cwd, null);
+      if (sessionKey && isUnder(target, sessionKey)) {
+        return session.worktree_repo_root;
+      }
+    }
+    for (const entry of this.worktrees()) {
+      const wtKey = normalizeWorkspacePathKey(entry.worktree.worktree_path, null);
+      if (wtKey && isUnder(target, wtKey)) {
+        return entry.worktree.repo_root;
+      }
+    }
+    for (const entry of Object.values(this.taskWorktrees())) {
+      if (!entry) continue;
+      const wtKey = normalizeWorkspacePathKey(entry.worktree.worktree_path, null);
+      if (wtKey && isUnder(target, wtKey)) {
+        return entry.worktree.repo_root;
+      }
+    }
+    return cwd;
+  }
+
+  /**
+   * Returns the user-chosen active project workspace path (from the active project
+   * session or explicit hero selection), or empty string when none has been chosen yet.
+   * Deliberately avoids falling back to the daemon's startup directory.
+   */
+  activeWorkspacePath(): string {
+    const sid = this.current();
+    if (sid) {
+      const session = this.sessions().find((s) => s.id === sid);
+      if (session && !session.global && !session.bot_id && session.cwd && session.cwd !== ".") {
+        return sessionWorkspacePath(session);
+      }
+    }
+    const hero = this.heroCwd();
+    if (hero && hero !== ".") {
+      return this.displayWorkspacePath(hero, this.heroRemoteDeviceId());
+    }
+    return "";
+  }
+
   workspacePendingAttention(cwd: string, remoteDeviceId: string | null = null): number {
     const targetKey = workspaceIdentityKey(cwd, remoteDeviceId);
     if (!targetKey) return 0;
     let total = 0;
     for (const session of this.sessions()) {
       if (session.bot_id || session.global) continue;
-      if (workspaceIdentityKey(session.cwd, session.remote_device_id ?? null) === targetKey) {
+      if (workspaceIdentityKey(sessionWorkspacePath(session), session.remote_device_id ?? null) === targetKey) {
         total += this.sessionPendingAttention(session.id);
       }
     }
@@ -982,7 +1033,7 @@ export class AgentStore {
     let total = 0;
     for (const session of this.sessions()) {
       if (session.bot_id || session.global) continue;
-      if (workspaceIdentityKey(session.cwd, session.remote_device_id ?? null) === targetKey) {
+      if (workspaceIdentityKey(sessionWorkspacePath(session), session.remote_device_id ?? null) === targetKey) {
         total += this.sessionUnreadCount(session.id);
       }
     }
@@ -1709,10 +1760,42 @@ export class AgentStore {
     try {
       const status = (await this.agent.getTaskWorktreeStatus(taskId)) as WorktreeStatus | null;
       this.taskWorktrees.update((all) => ({ ...all, [taskId]: status ?? null }));
+      this.clearTaskWorktreeDiffs(taskId);
       return status ?? null;
     } catch {
       return this.taskWorktrees()[taskId] ?? null;
     }
+  }
+
+  clearTaskWorktreeDiffs(taskId: string): void {
+    const prefix = `${taskId}:`;
+    this.taskWorktreeDiffs.update((all) => {
+      let changed = false;
+      const next: Record<string, WorktreeFileDiff> = {};
+      for (const [k, v] of Object.entries(all)) {
+        if (k.startsWith(prefix)) {
+          changed = true;
+        } else {
+          next[k] = v;
+        }
+      }
+      return changed ? next : all;
+    });
+  }
+
+  async loadTaskWorktreeDiff(
+    taskId: string,
+    path: string,
+    force = false,
+  ): Promise<WorktreeFileDiff> {
+    const key = `${taskId}:${path}`;
+    if (!force) {
+      const cached = this.taskWorktreeDiffs()[key];
+      if (cached) return cached;
+    }
+    const diff = (await this.agent.getTaskWorktreeDiff(taskId, path)) as WorktreeFileDiff;
+    this.taskWorktreeDiffs.update((all) => ({ ...all, [key]: diff }));
+    return diff;
   }
 
   async prepareTaskWorktree(task: Task, repoPath?: string): Promise<TaskWorktreePrepareResult> {

@@ -183,7 +183,13 @@ pub async fn handle_rpc(
                 .await
                 .map_err(|error| error.to_string())?
             } else {
-                let requested = requested.unwrap_or_else(|| ctx.cwd.clone());
+                let requested = requested.unwrap_or_else(|| {
+                    std::env::var_os("USERPROFILE")
+                        .or_else(|| std::env::var_os("HOME"))
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_dir())
+                        .unwrap_or_else(|| ctx.cwd.clone())
+                });
                 tokio::task::spawn_blocking(move || list_directory(&requested, include_files))
                     .await
                     .map_err(|error| error.to_string())?
@@ -1007,6 +1013,12 @@ pub async fn handle_rpc(
             let task_id = required_str(&params, "task_id")?.to_string();
             let status = ctx.team.get_task_worktree_status(task_id).await?;
             serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "task.worktree_diff" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let diff = ctx.team.get_task_worktree_diff(task_id, path).await?;
+            serde_json::to_value(diff).map_err(|error| error.to_string())
         }
         "task.review_accept" => {
             let task_id = required_str(&params, "task_id")?.to_string();

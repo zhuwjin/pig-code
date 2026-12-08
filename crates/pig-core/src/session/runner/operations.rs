@@ -82,42 +82,56 @@ impl Manager {
         };
         *id_counter += 1;
         let id = format!("s{}-{}", now_secs(), id_counter);
-        let cwd = if worktree && !global && remote_device_id.is_none() && !cwd.as_os_str().is_empty() {
-            match crate::worktree::create_worktree(
-                &data_dir,
-                &cwd,
-                Some(&id),
-                None,
-                Some(&id),
-                resolved_bot_id.as_deref(),
-            ) {
-                Ok(wt) => {
-                    let _ = store.lock().expect("store lock").insert_worktree(&wt);
-                    wt.worktree_path
+        let (cwd, worktree_repo_root, worktree_branch) =
+            if worktree && !global && remote_device_id.is_none() && !cwd.as_os_str().is_empty() {
+                match crate::worktree::create_worktree(
+                    &data_dir,
+                    &cwd,
+                    Some(&id),
+                    None,
+                    Some(&id),
+                    resolved_bot_id.as_deref(),
+                ) {
+                    Ok(wt) => {
+                        let _ = store.lock().expect("store lock").insert_worktree(&wt);
+                        (wt.worktree_path, Some(wt.repo_root), Some(wt.branch))
+                    }
+                    Err(detail) => {
+                        emit(
+                            &event_tx,
+                            Event::Error {
+                                session_id: None,
+                                error: CoreError::Internal { detail },
+                                fatal: false,
+                            },
+                        );
+                        return;
+                    }
                 }
-                Err(detail) => {
-                    emit(
-                        &event_tx,
-                        Event::Error {
-                            session_id: None,
-                            error: CoreError::Internal { detail },
-                            fatal: false,
-                        },
-                    );
-                    return;
+            } else if !global && remote_device_id.is_none() && !cwd.as_os_str().is_empty() {
+                let matched_wt = store
+                    .lock()
+                    .expect("store lock")
+                    .find_worktree_for_path(&cwd);
+                match matched_wt {
+                    Some(wt) => (cwd, Some(wt.repo_root), Some(wt.branch)),
+                    None => (cwd, None, None),
                 }
-            }
-        } else {
-            cwd
-        };
+            } else {
+                (cwd, None, None)
+            };
         // New-session defaults = the workspace's most recently active session; fields passed explicitly by the UI or the Bot take priority over the seed
         let seed = if global {
             None
         } else {
-            store
-                .lock()
-                .expect("store lock")
+            let guard = store.lock().expect("store lock");
+            guard
                 .latest_active_in_workspace_for(&cwd, remote_device_id.as_deref())
+                .or_else(|| {
+                    worktree_repo_root.as_ref().and_then(|root| {
+                        guard.latest_active_in_workspace_for(root, remote_device_id.as_deref())
+                    })
+                })
         };
         let mut meta = SessionMeta {
             id: id.clone(),
@@ -149,6 +163,8 @@ impl Manager {
             channel_id: channel_id
                 .map(|c| c.trim().to_string())
                 .filter(|c| !c.is_empty()),
+            worktree_repo_root,
+            worktree_branch,
         };
         // UI left the reasoning level unset and the model config has a default -> adopt the default tier
         // (written into meta; SessionConfigured syncs it back to the UI's level chip)

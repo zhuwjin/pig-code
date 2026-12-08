@@ -88,10 +88,13 @@ fn build_request(
     } else {
         NetworkAction::Deny
     };
-    // The parent's environment, passed verbatim. `None` would let the backend
-    // substitute its own default block, which is not what a model command sees;
-    // an empty list is rejected by the Windows process container.
-    let env: Vec<String> = env
+    // The parent's environment, passed verbatim (plus sandbox-only Git overrides
+    // when `~/.config` is denied so `git` does not spam `Permission denied`
+    // probing `$HOME/.config/git/{ignore,attributes}`). `None` would let the
+    // backend substitute its own default block, which is not what a model
+    // command sees; an empty list is rejected by the Windows process container.
+    let effective_env = apply_sandbox_git_env(plan, env);
+    let env: Vec<String> = effective_env
         .iter()
         .map(|(key, value)| format!("{key}={value}"))
         .collect();
@@ -159,6 +162,58 @@ fn normalize_policy(policy: ContainerPolicy) -> Result<ContainerPolicy, String> 
     mxc_sdk::mxc_common::filesystem_object::normalize_object_conflicts(&policy, &mut logger)
         .map_err(|error| format!("the sandbox policy could not be normalized: {error}"))?
         .map_or(Ok(policy), Ok)
+}
+
+fn user_config_git_denied(plan: &LaunchPlan) -> bool {
+    let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    else {
+        return false;
+    };
+    let git_config_dir = PathBuf::from(profile).join(".config").join("git");
+    plan.denied_paths
+        .iter()
+        .any(|denied| super::super::model::within(&git_config_dir, denied))
+}
+
+/// When the sandbox denies `~/.config`, tell Git via `GIT_CONFIG_COUNT` to skip
+/// probing `$XDG_CONFIG_HOME/git/{ignore,attributes}` (empty value disables the
+/// default probe per git-config(1)) while keeping `~/.gitconfig` intact.
+fn apply_sandbox_git_env(
+    plan: &LaunchPlan,
+    env: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut out = env.clone();
+    if !user_config_git_denied(plan) {
+        return out;
+    }
+    let count_key = out
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
+        .cloned();
+    let mut cfg_count: usize = count_key
+        .as_deref()
+        .and_then(|k| out.get(k))
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let existing_keys: Vec<String> = (0..cfg_count)
+        .filter_map(|idx| {
+            let needle = format!("GIT_CONFIG_KEY_{idx}");
+            out.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&needle))
+                .map(|(_, v)| v.to_ascii_lowercase())
+        })
+        .collect();
+    for key in ["core.excludesFile", "core.attributesFile"] {
+        if existing_keys.iter().any(|k| k == &key.to_ascii_lowercase()) {
+            continue;
+        }
+        out.insert(format!("GIT_CONFIG_KEY_{cfg_count}"), key.to_string());
+        out.insert(format!("GIT_CONFIG_VALUE_{cfg_count}"), String::new());
+        cfg_count += 1;
+    }
+    let final_count_key = count_key.unwrap_or_else(|| "GIT_CONFIG_COUNT".to_string());
+    out.insert(final_count_key, cfg_count.to_string());
+    out
 }
 
 fn launch_with_process_security_environment(request: &ExecutionRequest) -> Result<i32, String> {
@@ -336,5 +391,45 @@ mod tests {
         assert!(request.policy.readwrite_paths.is_empty());
         assert!(!request.policy.readonly_paths.is_empty());
         assert!(!request.policy.denied_paths.is_empty());
+    }
+
+    #[test]
+    fn silences_git_xdg_probes_when_user_config_is_denied() {
+        let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        else {
+            return;
+        };
+        let dot_config = PathBuf::from(profile).join(".config");
+        let plan = LaunchPlan {
+            program: "cmd.exe".into(),
+            args: vec!["/C".into(), "exit 0".into()],
+            working_directory: std::env::temp_dir(),
+            readwrite_paths: Vec::new(),
+            readonly_paths: Vec::new(),
+            platform_read_paths: Vec::new(),
+            optional_read_paths: Vec::new(),
+            denied_paths: vec![dot_config],
+            metadata_readonly_paths: Vec::new(),
+            network_allow: false,
+        };
+        let mut base = BTreeMap::new();
+        base.insert("GIT_CONFIG_COUNT".to_string(), "1".to_string());
+        base.insert("GIT_CONFIG_KEY_0".to_string(), "user.name".to_string());
+        base.insert("GIT_CONFIG_VALUE_0".to_string(), "Tester".to_string());
+
+        let env = apply_sandbox_git_env(&plan, &base);
+        assert_eq!(env.get("GIT_CONFIG_COUNT").map(String::as_str), Some("3"));
+        assert_eq!(env.get("GIT_CONFIG_KEY_0").map(String::as_str), Some("user.name"));
+        assert_eq!(env.get("GIT_CONFIG_KEY_1").map(String::as_str), Some("core.excludesFile"));
+        assert_eq!(env.get("GIT_CONFIG_VALUE_1").map(String::as_str), Some(""));
+        assert_eq!(env.get("GIT_CONFIG_KEY_2").map(String::as_str), Some("core.attributesFile"));
+        assert_eq!(env.get("GIT_CONFIG_VALUE_2").map(String::as_str), Some(""));
+
+        // When `~/.config` is NOT denied, env is untouched.
+        let open_plan = LaunchPlan {
+            denied_paths: Vec::new(),
+            ..plan
+        };
+        assert_eq!(apply_sandbox_git_env(&open_plan, &base), base);
     }
 }

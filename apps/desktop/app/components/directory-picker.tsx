@@ -22,7 +22,7 @@ export function DirectoryPicker(props: UiContext & {
 }) {
   const listing = signal<DirectoryListing | null>(null);
   const targetRemoteDeviceId = signal<string | null>(props.initialRemoteDeviceId ?? null);
-  const pathInput = signal(props.initialPath || (props.initialRemoteDeviceId ? "" : props.store.cwd()));
+  const pathInput = signal(props.initialPath || (props.initialRemoteDeviceId ? "" : props.store.activeWorkspacePath()));
   const loading = signal(false);
   const error = signal("");
   let loadSeq = 0;
@@ -47,15 +47,16 @@ export function DirectoryPicker(props: UiContext & {
     void props.store.refreshRemoteDevices();
     const initialRemote = props.initialRemoteDeviceId ?? null;
     targetRemoteDeviceId.set(initialRemote);
-    navigate(props.initialPath || (initialRemote ? null : props.store.cwd()), initialRemote);
+    navigate(props.initialPath || (initialRemote ? null : (props.store.activeWorkspacePath() || null)), initialRemote);
   });
 
   const switchTarget = (nextRemoteId: string | null) => {
     if (targetRemoteDeviceId() === nextRemoteId && listing()) return;
     targetRemoteDeviceId.set(nextRemoteId);
     listing.set(null);
-    pathInput.set(nextRemoteId ? "" : props.store.cwd());
-    navigate(nextRemoteId ? null : props.store.cwd(), nextRemoteId);
+    const localDefault = props.store.activeWorkspacePath();
+    pathInput.set(nextRemoteId ? "" : localDefault);
+    navigate(nextRemoteId ? null : (localDefault || null), nextRemoteId);
   };
 
   const currentPath = () => listing()?.path ?? pathInput().trim();
@@ -155,7 +156,7 @@ export function DirectoryPicker(props: UiContext & {
           <Button
             testID="directory-picker-go"
             disabled={loading() || !pathInput().trim()}
-            class="h-8 rounded-(--radius) border border-border px-3 hover:bg-accent disabled:opacity-40"
+            class="h-8 shrink-0 items-center justify-center rounded-(--radius) border border-border px-3 hover:bg-accent disabled:opacity-40"
             onPress={() => {
               const target = pathInput().trim();
               if (target) navigate(target);

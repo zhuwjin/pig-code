@@ -339,9 +339,11 @@ pub fn sandbox_escalation(arguments: &str) -> Result<Option<SandboxEscalation>, 
     let args: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
     let requested = args["sandbox_permissions"]
         .as_str()
-        .unwrap_or("use_default");
-    match requested {
-        "use_default" | "" => Ok(None),
+        .unwrap_or("use_default")
+        .trim()
+        .to_ascii_lowercase();
+    match requested.as_str() {
+        "use_default" | "" | "null" | "none" => Ok(None),
         "with_additional_permissions" => {
             let roots: Vec<std::path::PathBuf> =
                 args["additional_permissions"]["file_system"]["write"]
@@ -1178,6 +1180,19 @@ mod sandbox_escalation_tests {
         .to_string();
         let error = sandbox_escalation(&conflicting).unwrap_err();
         assert!(error.contains("drop `additional_permissions`"), "{error}");
+    }
+
+    #[test]
+    fn sandbox_escalation_treats_string_null_and_none_as_default() {
+        for value in ["null", "NULL", "none", "  ", "use_default"] {
+            let raw = serde_json::json!({ "sandbox_permissions": value }).to_string();
+            assert!(
+                sandbox_escalation(&raw)
+                    .expect("valid default spelling")
+                    .is_none(),
+                "expected `{value}` to resolve to default sandbox"
+            );
+        }
     }
 }
 

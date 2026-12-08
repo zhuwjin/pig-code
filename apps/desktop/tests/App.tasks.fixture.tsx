@@ -301,7 +301,45 @@ const worktreeState: Record<string, import("../app/protocol").WorktreeStatus | n
     dirty_files: 1,
     diff_files: [
       { path: "apps/web/login.tsx", additions: 42, deletions: 11, status: "M" },
+      { path: "apps/web/login.css", additions: 14, deletions: 2, status: "A" },
     ],
+  },
+};
+
+const worktreeFileDiffs: Record<string, import("../app/protocol").WorktreeFileDiff> = {
+  "apps/web/login.tsx": {
+    path: "apps/web/login.tsx",
+    old_content: [
+      "export function LoginForm() {",
+      "  return (",
+      "    <div className=\"login-box\">",
+      "      <h1>Sign in</h1>",
+      "      <button>Login</button>",
+      "    </div>",
+      "  );",
+      "}",
+      "",
+    ].join("\n"),
+    new_content: [
+      "export function LoginForm() {",
+      "  return (",
+      "    <div className=\"login-box flex-col gap-4\">",
+      "      <h1>Welcome back</h1>",
+      "      <button className=\"primary-btn\">Sign in</button>",
+      "    </div>",
+      "  );",
+      "}",
+      "",
+    ].join("\n"),
+    diff: "",
+    note: null,
+  },
+  "apps/web/login.css": {
+    path: "apps/web/login.css",
+    old_content: "",
+    new_content: ".login-box {\n  display: flex;\n  padding: 24px;\n}\n",
+    diff: "",
+    note: null,
   },
 };
 
@@ -309,6 +347,18 @@ store.loadTaskWorktreeStatus = async (taskId: string) => {
   const status = worktreeState[taskId] ?? null;
   store.taskWorktrees.update((all) => ({ ...all, [taskId]: status }));
   return status;
+};
+
+store.loadTaskWorktreeDiff = async (taskId: string, path: string) => {
+  const diff = worktreeFileDiffs[path] ?? {
+    path,
+    old_content: "",
+    new_content: "",
+    diff: "",
+    note: null,
+  };
+  store.taskWorktreeDiffs.update((all) => ({ ...all, [`${taskId}:${path}`]: diff }));
+  return diff;
 };
 
 store.mergeTaskWorktree = async (task) => {

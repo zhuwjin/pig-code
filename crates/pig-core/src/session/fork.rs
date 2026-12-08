@@ -86,6 +86,8 @@ pub fn fork_session(
         global: src_meta.global,
         remote_device_id: src_meta.remote_device_id.clone(),
         channel_id: None,
+        worktree_repo_root: src_meta.worktree_repo_root.clone(),
+        worktree_branch: src_meta.worktree_branch.clone(),
     };
     let mut rollout = Rollout::create(sessions_dir, &meta)?;
     for record in &kept {

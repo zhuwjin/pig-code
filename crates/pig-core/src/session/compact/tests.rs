@@ -1311,6 +1311,8 @@ async fn marker_append_failure_keeps_the_live_history_and_reports() {
         global: false,
         remote_device_id: None,
         channel_id: None,
+        worktree_repo_root: None,
+        worktree_branch: None,
     };
     let mut session = Session::create(
         meta,

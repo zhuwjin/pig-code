@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::GitFileChange;
+use crate::{GitDiffNote, GitFileChange};
 
 /// One daemon-managed Git worktree created under `{data_dir}/worktrees/...`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,25 @@ pub struct WorktreeMergeResult {
     pub target_branch: String,
     pub removed_worktree: bool,
     pub summary: String,
+}
+
+/// Single-file diff payload inside a [`ManagedWorktree`] relative to its `base_sha`.
+///
+/// For normal text files within the inline size budget, `old_content` and `new_content`
+/// are populated so the UI can render full-context diffs with real 1-based line numbers
+/// and expandable unchanged sections. For oversized files, `diff` carries a truncated
+/// unified diff fallback and `note` explains the limitation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeFileDiff {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_content: Option<String>,
+    #[serde(default)]
+    pub diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<GitDiffNote>,
 }
 
 #[cfg(test)]

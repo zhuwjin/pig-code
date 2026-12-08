@@ -24,7 +24,7 @@ async function openApp() {
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.waitFor("text:mock-model", { timeout: 10000 });
   return app;
 }

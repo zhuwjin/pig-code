@@ -8,6 +8,42 @@ import {
   sessionTitleScroll,
   workspaceSessionLimit,
 } from "../app/components/sidebar";
+import { AgentStore } from "../app/store";
+import { sessionWorkspacePath } from "../app/ui-context";
+
+test("maps managed worktree sessions back to their parent repository workspace", () => {
+  const repoRoot = "D:\\Code\\RustProjects\\kimi-code-hud-rs";
+  const worktreeDir = "C:\\Users\\jin\\.pigcode\\worktrees\\kimi-code-hud-rs\\task-1";
+  const store = new AgentStore(true);
+  store.sessions.set([
+    {
+      id: "s-wt",
+      title: "Worktree task",
+      cwd: worktreeDir,
+      worktree_repo_root: repoRoot,
+      worktree_branch: "pig/task-1",
+      created_at: 1,
+      updated_at: 2,
+      pinned: false,
+      archived: false,
+    },
+    {
+      id: "s-main",
+      title: "Main session",
+      cwd: repoRoot,
+      created_at: 1,
+      updated_at: 1,
+      pinned: false,
+      archived: false,
+    },
+  ]);
+
+  expect(sessionWorkspacePath(store.sessions()[0]!)).toBe(repoRoot);
+  expect(sessionWorkspacePath(store.sessions()[1]!)).toBe(repoRoot);
+  expect(store.displayWorkspacePath(worktreeDir, null)).toBe(repoRoot);
+  expect(store.displayWorkspacePath(`${worktreeDir}\\crates\\hud`, null)).toBe(repoRoot);
+  expect(store.displayWorkspacePath(repoRoot, null)).toBe(repoRoot);
+});
 
 test("uses filled geometry for pinned stars", () => {
   expect(ICON_ELEMENTS["star-fill"].every((element) => element.filled)).toBe(true);
@@ -50,7 +86,7 @@ test("mounts show more when workspace sessions grow beyond the first page", asyn
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
   for (let index = 0; index < 6; index++) {
     await app.type("id:composer-input", `session ${index}`);
     await app.press("id:send-button");
@@ -87,7 +123,7 @@ test("expands and collapses the workspace from both disclosure controls", async 
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
 
   await app.type("id:composer-input", "read the mock file");
   await app.press("id:send-button");
@@ -119,7 +155,7 @@ test("renders compact workspace sessions and detailed flat sessions", async () =
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.type("id:composer-input", "read the mock file");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
@@ -144,8 +180,13 @@ test("supports workspace hover actions and the context menu", async () => {
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
 
+  expect(app.count("id:workspace-row")).toBe(0);
+  await app.type("id:composer-input", "seed workspace");
+  await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+  await app.waitFor("id:workspace-row", { timeout: 10000 });
   await app.hover("id:workspace-row");
   expect(app.shows("id:workspace-menu")).toBe(true);
   expect(app.shows("id:workspace-add")).toBe(true);
@@ -190,7 +231,7 @@ test("renames, pins, archives and deletes sessions through row actions", async (
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.type("id:composer-input", "read the mock file");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
@@ -250,7 +291,7 @@ test("shows the trailing fade for overflowing titles without hovering", async ()
     width: 1280,
     height: 800,
   });
-  await app.waitFor("text:workspace", { timeout: 10000 });
+  await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.type("id:composer-input", "read the mock file");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
@@ -276,7 +317,7 @@ test("switches between project mode and bot mode in the sidebar", async () => {
     height: 800,
   });
   await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  expect(app.shows("id:workspace-row")).toBe(true);
+  expect(app.count("id:workspace-row")).toBe(0);
   expect(app.count("id:bot-list")).toBe(0);
   expect(app.count("id:hero-bot")).toBe(0);
 
@@ -295,7 +336,8 @@ test("switches between project mode and bot mode in the sidebar", async () => {
   await app.waitFor("id:bot-list >> text:auto-title selftest", { timeout: 10000 });
 
   await app.press("id:sidebar-mode-project");
-  await app.waitFor("id:workspace-row", { timeout: 10000 });
+  await app.waitFor("id:bot-list", { state: "gone", timeout: 10000 });
+  expect(app.count("id:workspace-row")).toBe(0);
   expect(app.count("id:bot-list")).toBe(0);
   expect(app.count("id:global-sessions")).toBe(0);
 });

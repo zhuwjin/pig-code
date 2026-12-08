@@ -47,3 +47,10 @@ export function workspaceIdentityKey(path: string, remoteDeviceId?: string | nul
   if (!normalizedPath) return "";
   return `${remoteDeviceId || ""}\0${normalizedPath}`;
 }
+
+export function sessionWorkspacePath(session: {
+  cwd: string;
+  worktree_repo_root?: string | null;
+}): string {
+  return session.worktree_repo_root?.trim() || session.cwd;
+}

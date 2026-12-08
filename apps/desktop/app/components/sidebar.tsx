@@ -4,7 +4,7 @@ import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { workspaceIdentityKey, workspaceName } from "../ui-context";
+import { sessionWorkspacePath, workspaceIdentityKey, workspaceName } from "../ui-context";
 import { SidebarBrand } from "./brand";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { BotQuickCreateDialog } from "./bot-quick-create";
@@ -248,17 +248,19 @@ export function Sidebar(props: UiContext & {
     );
     const seen = new Set<string>();
     const list: SidebarWorkspaceGroup[] = [];
-    const currentKey = sidebarWorkspaceKey(store.cwd(), store.remoteDeviceId());
+    const currentDisplayPath = store.displayWorkspacePath(store.cwd(), store.remoteDeviceId());
+    const currentKey = sidebarWorkspaceKey(currentDisplayPath, store.remoteDeviceId());
     const push = (path: string, remoteDeviceId: string | null) => {
       const remote = remoteDeviceId || null;
-      const key = sidebarWorkspaceKey(path, remote);
+      const effectivePath = store.displayWorkspacePath(path, remote);
+      const key = sidebarWorkspaceKey(effectivePath, remote);
       if (!key || seen.has(key)) return;
       seen.add(key);
       const meta = metaByKey.get(key);
       if (meta?.hidden) return;
       list.push({
         key,
-        path: meta?.path ?? path,
+        path: meta?.path ?? effectivePath,
         remoteDeviceId: remote,
         alias: meta?.alias ?? null,
         isCurrent: key === currentKey,
@@ -269,14 +271,8 @@ export function Sidebar(props: UiContext & {
     }
     for (const session of store.sessions()) {
       if (!session.global && !session.bot_id && session.cwd) {
-        push(session.cwd, session.remote_device_id ?? null);
+        push(sessionWorkspacePath(session), session.remote_device_id ?? null);
       }
-    }
-    if (store.cwd() !== "." || list.length === 0) {
-      push(store.cwd(), store.remoteDeviceId());
-    }
-    if (store.localCwd() && store.localCwd() !== ".") {
-      push(store.localCwd(), null);
     }
     return list;
   };
@@ -312,7 +308,7 @@ export function Sidebar(props: UiContext & {
       && !session.channel_id
       && !session.global
       && !session.pinned
-      && sidebarWorkspaceKey(session.cwd, session.remote_device_id ?? null) === group.key
+      && sidebarWorkspaceKey(sessionWorkspacePath(session), session.remote_device_id ?? null) === group.key
     )
     .sort((a, b) => b.updated_at - a.updated_at);
   const flatSessions = () => store.sessions()
@@ -553,7 +549,15 @@ export function Sidebar(props: UiContext & {
                 <If when={!detailed()}>
                   <View class="min-w-0 flex-1 flex-row items-center gap-2">
                     <SessionTitle session={session} selected={() => store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
-                    <View class="flex-row items-center gap-2 group-hover:hidden">
+                    <View class="flex-row items-center gap-1.5 group-hover:hidden">
+                      <If when={Boolean(session().worktree_branch)}>
+                        <Icon
+                          testID={`session-worktree-icon-${session().id}`}
+                          name="git-branch"
+                          size={11}
+                          color={token("muted-foreground")}
+                        />
+                      </If>
                       <SessionTiming store={store} session={session} />
                     </View>
                   </View>
@@ -568,9 +572,9 @@ export function Sidebar(props: UiContext & {
                     </View>
                     <View class="flex-row items-center gap-1">
                       <Icon
-                        name={session().global ? "globe" : session().remote_device_id ? "server" : "folder-closed"}
+                        name={session().global ? "globe" : session().remote_device_id ? "server" : session().worktree_branch ? "git-branch" : "folder-closed"}
                         size={12}
-                        color={session().remote_device_id && !session().global ? token("primary") : token("muted-foreground")}
+                        color={(session().remote_device_id || session().worktree_branch) && !session().global ? token("primary") : token("muted-foreground")}
                       />
                       <Text
                         testID={`session-workspace-${session().id}`}
@@ -580,8 +584,10 @@ export function Sidebar(props: UiContext & {
                         {session().global
                           ? (store.botById(session().bot_id)?.name ?? t("sidebar.global_session"))
                           : (session().remote_device_id && store.remoteDeviceById(session().remote_device_id)
-                            ? `${store.remoteDeviceById(session().remote_device_id)!.name} · ${workspaceName(session().cwd)}`
-                            : workspaceName(session().cwd))}
+                            ? `${store.remoteDeviceById(session().remote_device_id)!.name} · ${workspaceName(sessionWorkspacePath(session()))}`
+                            : session().worktree_branch
+                              ? `${workspaceName(sessionWorkspacePath(session()))} · ${session().worktree_branch}`
+                              : workspaceName(sessionWorkspacePath(session())))}
                       </Text>
                     </View>
                   </View>

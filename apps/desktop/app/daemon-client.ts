@@ -1271,6 +1271,10 @@ export class DaemonAgent {
     return this.rpc<unknown>("task.worktree_status", { task_id: taskId });
   }
 
+  getTaskWorktreeDiff(taskId: string, path: string): Promise<unknown> {
+    return this.rpc<unknown>("task.worktree_diff", { task_id: taskId, path });
+  }
+
   acceptTaskReview(params: {
     task_id: string;
     action: "merge_and_cleanup" | "keep_branch" | "done_only";

@@ -351,6 +351,13 @@ pub struct SessionMeta {
     /// (keeps group chat sessions strictly isolated from 1:1 Bot DM sidebars).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
+    /// Original repository root when this session runs inside a managed Git worktree
+    /// (so sidebars group worktree sessions under their parent project directory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_repo_root: Option<PathBuf>,
+    /// Managed Git worktree branch name (e.g. `pig/task-1`) when running in a worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
 }
 
 /// Todo item of the TodoList tool: session-level state, wholly replaced on write.

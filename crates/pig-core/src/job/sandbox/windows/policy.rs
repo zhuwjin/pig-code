@@ -281,13 +281,17 @@ pub(crate) fn build_plan(request: &LaunchRequest) -> Result<LaunchPlan, String> 
     platform.retain(|path| {
         let key = path_key(path);
         !denied_keys.contains(&key)
-            && !readwrite.iter().any(|granted| path_key(granted) == key)
+            && !readwrite
+                .iter()
+                .any(|granted| super::super::model::within(path, granted))
             && !readonly.iter().any(|granted| path_key(granted) == key)
     });
     optional.retain(|path| {
         let key = path_key(path);
         !denied_keys.contains(&key)
-            && !readwrite.iter().any(|granted| path_key(granted) == key)
+            && !readwrite
+                .iter()
+                .any(|granted| super::super::model::within(path, granted))
             && !readonly.iter().any(|granted| path_key(granted) == key)
     });
 
@@ -872,5 +876,40 @@ mod tests {
         let work = temp_dir("grant-count");
         let plan = build_plan(&request(&work)).expect("plan");
         assert!(plan.granted_paths() >= 1);
+    }
+
+    /// An approved read-write grant on a parent directory (e.g. `~/.cargo`)
+    /// must clear deeper default read-only toolchain roots (e.g.
+    /// `~/.cargo/registry`) so MXC's deepest-entry-wins precedence does not
+    /// re-lock the subdirectory read-only.
+    #[test]
+    fn parent_readwrite_grant_clears_nested_optional_toolchain_read_roots() {
+        let Some(home) = user_profile() else {
+            return;
+        };
+        let cargo = home.join(".cargo");
+        let registry = cargo.join("registry");
+        if !registry.is_dir() {
+            return;
+        }
+        let work = temp_dir("cargo-parent-rw");
+        let mut req = request(&work);
+        req.entries = vec![
+            crate::job::sandbox::SandboxEntry::read_root(),
+            crate::job::sandbox::SandboxEntry::write(work.clone()),
+            crate::job::sandbox::SandboxEntry::write(cargo.clone()),
+        ];
+
+        let plan = build_plan(&req).expect("plan");
+        let registry_key = path_key(&normalize_root(&registry));
+        let readonly_keys: Vec<String> = plan
+            .all_readonly_paths()
+            .iter()
+            .map(|p| path_key(p))
+            .collect();
+        assert!(
+            !readonly_keys.contains(&registry_key),
+            "deeper optional read root `.cargo/registry` must not shadow parent readwrite grant `.cargo`: {readonly_keys:?}"
+        );
     }
 }

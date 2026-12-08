@@ -97,7 +97,9 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 bot_id TEXT,
                 global INTEGER NOT NULL DEFAULT 0,
                 remote_device_id TEXT,
-                channel_id TEXT
+                channel_id TEXT,
+                worktree_repo_root TEXT,
+                worktree_branch TEXT
             );
             CREATE TABLE IF NOT EXISTS workspaces (
                 path TEXT NOT NULL,
@@ -322,17 +324,23 @@ impl Store {
             global: row.get::<_, i64>(14)? != 0,
             remote_device_id: row.get(15)?,
             channel_id: row.get(16)?,
+            worktree_repo_root: row.get::<_, Option<String>>(17)?.map(PathBuf::from),
+            worktree_branch: row.get(18)?,
         })
     }
 
-    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id";
+    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch";
 
     pub fn upsert_session(&self, meta: &SessionMeta) {
         let permissions_raw =
             serde_json::to_string(&meta.permissions).unwrap_or_else(|_| "{}".to_string());
+        let wt_repo_root = meta
+            .worktree_repo_root
+            .as_ref()
+            .map(|p| p.display().to_string());
         let result = self.conn.execute(
-            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 title_custom = excluded.title_custom,
@@ -349,7 +357,9 @@ impl Store {
                 bot_id = excluded.bot_id,
                 global = excluded.global,
                 remote_device_id = excluded.remote_device_id,
-                channel_id = excluded.channel_id",
+                channel_id = excluded.channel_id,
+                worktree_repo_root = excluded.worktree_repo_root,
+                worktree_branch = excluded.worktree_branch",
             params![
                 meta.id,
                 meta.title,
@@ -368,6 +378,8 @@ impl Store {
                 meta.global,
                 meta.remote_device_id,
                 meta.channel_id,
+                wt_repo_root,
+                meta.worktree_branch,
             ],
         );
         // Write failures must not be silent (a missing column once dropped whole batches of new sessions): at least log at error level
@@ -585,6 +597,16 @@ impl Store {
     }
 
     pub fn add_workspace_for(&self, path: &Path, remote_device_id: Option<&str>) {
+        // Managed Git worktrees belong to their parent repository in the workspace sidebar,
+        // never as separate top-level workspace folders.
+        let effective_path = if remote_device_id.is_none() {
+            self.find_worktree_for_path(path)
+                .map(|wt| wt.repo_root)
+                .unwrap_or_else(|| path.to_path_buf())
+        } else {
+            path.to_path_buf()
+        };
+        let path = effective_path.as_path();
         match self.workspace(path, remote_device_id) {
             Some(meta) if meta.hidden => {
                 self.put_workspace(&WorkspaceMeta {
@@ -900,6 +922,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         store.upsert_session(&meta);
         store.record_api_usage(&crate::api_usage::ApiUsageRecord {
@@ -963,6 +987,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         store.upsert_session(&meta);
         assert!(!store.get_session("s1").unwrap().title_custom);
@@ -1184,5 +1210,59 @@ mod tests {
         assert!(err.contains("newer than supported version"), "{err}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worktree_sessions_group_under_parent_repo() {
+        let (_dir, store) = open_test_store("wt-group");
+        let repo_root = PathBuf::from("D:/Code/kimi-code-hud-rs");
+        let wt_path = PathBuf::from("C:/Users/jin/.pigcode/worktrees/kimi-code-hud-rs/task-1");
+        let wt = pig_protocol::ManagedWorktree {
+            id: "wt-task-1".to_string(),
+            repo_root: repo_root.clone(),
+            repo_name: "kimi-code-hud-rs".to_string(),
+            worktree_path: wt_path.clone(),
+            branch: "pig/task-1".to_string(),
+            base_branch: "main".to_string(),
+            base_sha: "abc1234".to_string(),
+            created_at_ms: 1,
+            session_id: Some("s-wt".to_string()),
+            bot_id: None,
+        };
+        store.insert_worktree(&wt).expect("insert worktree");
+
+        // Adding the worktree path as a workspace maps to its parent repo_root.
+        store.add_workspace(&wt_path);
+        let ws = store.workspaces();
+        assert_eq!(ws.len(), 1);
+        assert_eq!(ws[0].path, repo_root);
+
+        // Worktree metadata persists on SessionMeta even after the worktree row is deleted.
+        let meta = SessionMeta {
+            id: "s-wt".to_string(),
+            title: "Worktree task".to_string(),
+            title_custom: false,
+            cwd: wt_path,
+            created_at: 1,
+            updated_at: 10,
+            pinned: false,
+            archived: false,
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: Default::default(),
+            plan_enabled: false,
+            bot_id: None,
+            global: false,
+            remote_device_id: None,
+            channel_id: None,
+            worktree_repo_root: Some(repo_root.clone()),
+            worktree_branch: Some("pig/task-1".to_string()),
+        };
+        store.upsert_session(&meta);
+        let _ = store.delete_worktree("wt-task-1");
+        let after_cleanup = store.get_session("s-wt").expect("get worktree session");
+        assert_eq!(after_cleanup.worktree_repo_root, Some(repo_root));
+        assert_eq!(after_cleanup.worktree_branch.as_deref(), Some("pig/task-1"));
     }
 }

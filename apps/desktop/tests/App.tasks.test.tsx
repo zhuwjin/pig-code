@@ -71,6 +71,34 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   expect(app.shows("id:task-detail-subtask-task-sub")).toBe(true);
   expect(app.shows("id:task-comment-cmt-1")).toBe(true);
 
+  // 4b. Inline Worktree Diff Review: expand changed file diff, switch layout, queue notes across 2 files, and send batch back to executing session!
+  await app.press("id:task-wt-file-apps/web/login.tsx");
+  await app.waitFor("id:task-worktree-diff-viewer", { timeout: 5000 });
+  await app.press("id:task-wt-layout-toggle");
+  expect(app.texts().some((t) => t.includes("双栏"))).toBe(true);
+  await app.press("id:task-wt-layout-toggle");
+  await app.press("id:task-wt-add-file-note");
+  await app.waitFor("id:task-wt-note-composer", { timeout: 5000 });
+  await app.type("id:task-wt-note-input", "Please check Safari button padding");
+  await app.press("id:task-wt-note-add");
+  await app.waitFor("id:task-worktree-review-tray", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("已暂存 1 条审阅批注"))).toBe(true);
+
+  await app.press("id:task-wt-file-apps/web/login.css");
+  await app.press("id:task-wt-add-file-note");
+  await app.waitFor("id:task-wt-note-composer", { timeout: 5000 });
+  await app.type("id:task-wt-note-input", "Use theme spacing token instead of 24px");
+  await app.press("id:task-wt-note-add");
+  expect(app.texts().some((t) => t.includes("已暂存 2 条审阅批注"))).toBe(true);
+
+  await app.press("id:task-wt-review-send");
+  await app.waitFor("id:task-worktree-review-tray", { state: "gone", timeout: 5000 });
+  await app.waitFor("id:task-comment-sent-banner", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("Please check Safari button padding"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Use theme spacing token instead of 24px"))).toBe(true);
+  await app.press("id:task-wt-diff-close");
+  await app.waitFor("id:task-worktree-diff-viewer", { state: "gone", timeout: 5000 });
+
   // Inline edit description & save.
   await app.press("id:task-detail-edit-desc-btn");
   await app.waitFor("id:task-detail-desc-input", { timeout: 5000 });
@@ -104,9 +132,9 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.press("id:task-detail-status-in_review");
   await app.waitFor("id:task-comment-status-menu", { timeout: 5000 });
 
-  // Manual decoupled worktree merge from Worktree card (does not force status change).
-  await app.press("id:task-worktree-merge");
-  await app.waitFor("id:task-worktree-notice", { timeout: 5000 });
+  // Merge & discard buttons are intentionally omitted so agents handle Git merges safely.
+  expect(app.count("id:task-worktree-merge")).toBe(0);
+  expect(app.count("id:task-worktree-discard")).toBe(0);
 
   // Select Done from dropdown + comment -> clicking primary submit applies Done directly WITHOUT waking the session!
   await app.type("id:task-comment-input", "确认收工");

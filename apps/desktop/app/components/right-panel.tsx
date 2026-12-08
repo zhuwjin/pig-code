@@ -170,7 +170,6 @@ function ChangesContent(props: UiContext) {
               <Each of={store.worktrees()} key={(entry) => entry.worktree.id}>
                 {(entry) => {
                   const wt = () => entry().worktree;
-                  const busy = () => store.worktreeBusy() === wt().id;
                   return (
                     <View
                       testID={`worktree-card-${wt().id}`}
@@ -190,26 +189,9 @@ function ChangesContent(props: UiContext) {
                           dirty: entry().dirty_files,
                         })}
                       </Text>
-                      <View class="flex-row items-center gap-1.5 pt-0.5">
-                        <Button
-                          testID={`worktree-merge-${wt().id}`}
-                          disabled={busy() || !entry().exists}
-                          class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
-                          onPress={() => void store.mergeWorktree(wt().id)}
-                        >
-                          <Text class="text-xs font-medium text-primary-foreground">
-                            {t("right_panel.worktree.merge")}
-                          </Text>
-                        </Button>
-                        <Button
-                          testID={`worktree-discard-${wt().id}`}
-                          disabled={busy()}
-                          class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
-                          onPress={() => void store.discardWorktree(wt().id)}
-                        >
-                          <Text class="text-xs text-muted-foreground">{t("right_panel.worktree.discard")}</Text>
-                        </Button>
-                      </View>
+                      <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground/80">
+                        {wt().worktree_path}
+                      </Text>
                     </View>
                   );
                 }}

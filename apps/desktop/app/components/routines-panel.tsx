@@ -229,7 +229,7 @@ export function RoutineEditorDialog(props: UiContext & {
       reasoningLevel.set(routine.reasoning_level ?? null);
       selectedTeamChannelId.set(routine.team_channel_id ?? fixed?.teamChannelId ?? null);
       selectedBotId.set(routine.bot_id ?? null);
-      targetWorkspaceCwd.set(routine.cwd ?? fixed?.cwd ?? store.cwd() ?? "");
+      targetWorkspaceCwd.set(routine.cwd ?? fixed?.cwd ?? store.activeWorkspacePath());
       if (routine.team_channel_id) targetScopeKind.set("team");
       else if (routine.bot_id) targetScopeKind.set("bot");
       else targetScopeKind.set("project");
@@ -246,7 +246,7 @@ export function RoutineEditorDialog(props: UiContext & {
       reasoningLevel.set(null);
       selectedTeamChannelId.set(fixed?.teamChannelId ?? null);
       selectedBotId.set(fixed?.teamChannelId ? null : (fixed?.botId ?? null));
-      targetWorkspaceCwd.set(fixed?.cwd ?? store.cwd() ?? "");
+      targetWorkspaceCwd.set(fixed?.cwd ?? store.activeWorkspacePath());
       if (fixed?.teamChannelId) targetScopeKind.set("team");
       else if (fixed?.botId) targetScopeKind.set("bot");
       else targetScopeKind.set("project");
@@ -391,7 +391,7 @@ export function RoutineEditorDialog(props: UiContext & {
         ? (existing?.cwd ?? fixed.cwd ?? null)
         : fixed.botId
           ? (existing?.cwd ?? null)
-          : (fixed.cwd ?? store.cwd());
+          : (fixed.cwd ?? (store.activeWorkspacePath() || null));
     } else {
       const kind = targetScopeKind();
       if (kind === "team") {
@@ -403,7 +403,7 @@ export function RoutineEditorDialog(props: UiContext & {
         resolvedTeamChannelId = selectedTeamChannelId();
         resolvedCwd = existing?.cwd ?? null;
       } else {
-        resolvedCwd = targetWorkspaceCwd().trim() || store.cwd() || null;
+        resolvedCwd = targetWorkspaceCwd().trim() || store.activeWorkspacePath() || null;
         resolvedTeamChannelId = selectedTeamChannelId();
       }
       if (resolvedTeamChannelId && existing?.team_channel_id === resolvedTeamChannelId) {

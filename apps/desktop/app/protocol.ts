@@ -129,6 +129,8 @@ export interface SessionMeta {
   global?: boolean;
   remote_device_id?: string | null;
   channel_id?: string | null;
+  worktree_repo_root?: string | null;
+  worktree_branch?: string | null;
 }
 
 export interface WorkspaceMeta {
@@ -202,6 +204,14 @@ export interface WorktreeMergeResult {
   target_branch: string;
   removed_worktree: boolean;
   summary: string;
+}
+
+export interface WorktreeFileDiff {
+  path: string;
+  old_content?: string | null;
+  new_content?: string | null;
+  diff: string;
+  note?: "Truncated" | "TooLarge" | "Binary" | null;
 }
 
 export interface PendingImage {

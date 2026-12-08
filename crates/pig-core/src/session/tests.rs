@@ -476,6 +476,8 @@ impl TrustFixture {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let (task_tx, _) = async_channel::bounded(1024);
         Session::create(

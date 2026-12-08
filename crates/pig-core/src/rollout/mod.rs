@@ -1735,6 +1735,8 @@ mod tests {
             global: false,
             remote_device_id: None,
             channel_id: None,
+            worktree_repo_root: None,
+            worktree_branch: None,
         };
         let mut rollout = Rollout::create_with_limit(&dir, &meta, 2048).expect("create");
         rollout

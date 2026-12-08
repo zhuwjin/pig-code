@@ -24,6 +24,7 @@ import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
 import { Segmented } from "./segmented";
 import { TaskMarkdownBody, TaskMarkdownEditor } from "./task-markdown-editor";
+import { TaskWorktreeDiffSection } from "./task-worktree-diff";
 import {
   ALL_TASK_STATUSES,
   nextTaskStatus,
@@ -316,6 +317,37 @@ function TeamTaskDetailView(props: UiContext & {
     }
   };
 
+  const submitDiffReviewFeedback = async (markdown: string) => {
+    const current = props.task();
+    detailError.set("");
+    commentSentBanner.set(null);
+    try {
+      await store.addTaskComment(current.task_id, markdown, [], false);
+      if (canWakeSession() && isWorkableStatus(current.status)) {
+        const latestTask = store.allTasks().find((item) => item.task_id === current.task_id) ?? current;
+        const wakeRes = await store.sendCommentToTaskSession(latestTask, markdown, []);
+        if (wakeRes.sent) {
+          if (wakeRes.mode === "session" && wakeRes.sessionId) {
+            const label = store.sessions().find((s) => s.id === wakeRes.sessionId)?.title?.trim() || wakeRes.sessionId;
+            commentSentBanner.set({
+              text: wakeRes.steered
+                ? t("task.comment.steered_session", { session: label })
+                : t("task.comment.sent_to_session", { session: label }),
+              sessionId: wakeRes.sessionId,
+            });
+          } else if (wakeRes.mode === "channel") {
+            commentSentBanner.set({
+              text: t("task.comment.sent_to_channel", { channel: channel()?.name || current.channel_id }),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      detailError.set(errorMessage(err));
+      throw err;
+    }
+  };
+
   const toggleDependency = (depId: string) => {
     const current = props.task().depends_on ?? [];
     const next = current.includes(depId)
@@ -493,138 +525,16 @@ function TeamTaskDetailView(props: UiContext & {
             </If>
           </View>
 
-          {/* Worktree & Diff Review Panel */}
+          {/* Worktree & Inline Diff Review Panel */}
           <If when={hasWorktreeMode() || store.taskWorktreeNotice().length > 0 || store.taskWorktreeError().length > 0}>
-            <View testID="task-detail-worktree-card" class="gap-2.5 rounded-xl border border-border/80 bg-card p-4">
-              <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <View class="flex-row items-center gap-2">
-                  <Icon name="git-branch" size={14} color={token("primary")} />
-                  <Text class="text-xs font-semibold text-foreground">
-                    {t("task.worktree.card_title")}
-                  </Text>
-                  <If when={worktreeStatus() !== null}>
-                    <Text class="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary">
-                      {worktreeStatus()!.worktree.branch}
-                    </Text>
-                    <Text class="font-mono text-[10px] text-muted-foreground">
-                      {`← ${worktreeStatus()!.worktree.base_branch}`}
-                    </Text>
-                  </If>
-                </View>
-
-                <View class="flex-row items-center gap-1.5">
-                  <If when={worktreeStatus() !== null}>
-                    <Button
-                      testID="task-worktree-refresh"
-                      disabled={worktreeBusy()}
-                      class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-muted disabled:opacity-40"
-                      onPress={() => void store.loadTaskWorktreeStatus(props.task().task_id)}
-                    >
-                      <Icon name="refresh-cw" size={10} color={token("muted-foreground")} />
-                      <Text class="text-[11px] text-foreground">{t("task.worktree.refresh")}</Text>
-                    </Button>
-                  </If>
-                  <If when={Boolean(props.task().active_session_id) && worktreeStatus() !== null}>
-                    <Button
-                      testID="task-worktree-open-diff"
-                      class="flex-row items-center gap-1 rounded-(--radius) border border-primary/40 bg-primary/10 px-2.5 py-1 hover:bg-primary/20"
-                      onPress={() => store.openTaskDiffReview(props.task())}
-                    >
-                      <Icon name="file-diff" size={11} color={token("primary")} />
-                      <Text class="text-[11px] font-medium text-primary">
-                        {t("task.worktree.open_diff")}
-                      </Text>
-                    </Button>
-                  </If>
-                  <If when={worktreeStatus() !== null && worktreeStatus()!.exists}>
-                    <Button
-                      testID="task-worktree-merge"
-                      disabled={worktreeBusy()}
-                      class="flex-row items-center gap-1 rounded-(--radius) border border-success/45 bg-success/10 px-2.5 py-1 hover:bg-success/20 disabled:opacity-40"
-                      onPress={() => void store.mergeTaskWorktree(props.task())}
-                    >
-                      <Icon name="git-merge" size={11} color={token("success")} />
-                      <Text class="text-[11px] font-medium text-success">
-                        {t("task.worktree.merge_btn")}
-                      </Text>
-                    </Button>
-                    <Button
-                      testID="task-worktree-discard"
-                      disabled={worktreeBusy()}
-                      class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1 hover:bg-destructive/10 disabled:opacity-40"
-                      onPress={() => void store.discardTaskWorktree(props.task(), true)}
-                    >
-                      <Icon name="trash" size={10} color={token("destructive")} />
-                      <Text class="text-[11px] text-destructive">
-                        {t("task.worktree.discard")}
-                      </Text>
-                    </Button>
-                  </If>
-                </View>
-              </View>
-
-              <If when={store.taskWorktreeNotice().length > 0}>
-                <View testID="task-worktree-notice" class="rounded-lg border border-success/35 bg-success/10 px-3 py-1.5">
-                  <Text class="text-xs text-success">{store.taskWorktreeNotice()}</Text>
-                </View>
-              </If>
-
-              <If when={store.taskWorktreeError().length > 0}>
-                <View testID="task-worktree-error" class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5">
-                  <Text class="text-xs text-destructive">{store.taskWorktreeError()}</Text>
-                </View>
-              </If>
-
-              <If when={worktreeStatus() === null && props.task().execution_mode === "worktree"}>
-                <Text class="text-xs text-muted-foreground">
-                  {t("task.worktree.pending_hint")}
-                </Text>
-              </If>
-
-              <If when={worktreeStatus() !== null}>
-                <View class="gap-2">
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <Text class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
-                      {t("task.worktree.commits_ahead", { count: worktreeStatus()!.commits_ahead })}
-                    </Text>
-                    <Text class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground">
-                      {t("task.worktree.dirty_files", { count: worktreeStatus()!.dirty_files })}
-                    </Text>
-                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground">
-                      {worktreeStatus()!.worktree.worktree_path}
-                    </Text>
-                  </View>
-
-                  <If when={worktreeStatus()!.diff_files.length > 0}>
-                    <View class="gap-1 rounded-lg border border-border/60 bg-background/70 p-2">
-                      <Each of={worktreeStatus()!.diff_files.slice(0, 12)} key={(f) => f.path}>
-                        {(file) => (
-                          <View class="flex-row items-center gap-2 py-0.5">
-                            <Text class="w-4 shrink-0 text-center font-mono text-[10px] font-semibold text-primary">
-                              {file().status}
-                            </Text>
-                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-[11px] text-foreground">
-                              {file().path}
-                            </Text>
-                            <Text class="shrink-0 font-mono text-[10px] text-success">
-                              {`+${file().additions}`}
-                            </Text>
-                            <Text class="shrink-0 font-mono text-[10px] text-destructive">
-                              {`-${file().deletions}`}
-                            </Text>
-                          </View>
-                        )}
-                      </Each>
-                      <If when={worktreeStatus()!.diff_files.length > 12}>
-                        <Text class="pt-1 text-[10px] text-muted-foreground">
-                          {t("task.worktree.more_files", { count: worktreeStatus()!.diff_files.length - 12 })}
-                        </Text>
-                      </If>
-                    </View>
-                  </If>
-                </View>
-              </If>
-            </View>
+            <TaskWorktreeDiffSection
+              {...props}
+              task={props.task}
+              worktreeStatus={worktreeStatus}
+              worktreeBusy={worktreeBusy}
+              canWakeSession={() => canWakeSession() && isWorkableStatus(props.task().status)}
+              onSubmitReviewFeedback={submitDiffReviewFeedback}
+            />
           </If>
 
           {/* Subtasks Section (if any) */}
@@ -1693,7 +1603,19 @@ export function TasksWorkspace(props: UiContext) {
 
         {/* Kanban Board View */}
         <If when={viewMode() === "board"}>
-          <Scroll horizontal testID="tasks-kanban-board" class="min-h-0 flex-1" contentClass="flex-row gap-3 p-4">
+          <Scroll
+            horizontal
+            testID="tasks-kanban-board"
+            scrollbar={{
+              mode: "always",
+              horizontal: {
+                class: "absolute inset-x-0 bottom-0 h-3.5 items-end px-4 pb-1",
+                thumbClass: "h-1.5 rounded-full bg-muted-foreground/50 hover:h-2 hover:bg-muted-foreground/75 active:h-2 active:bg-muted-foreground/90",
+              },
+            }}
+            class="min-h-0 flex-1"
+            contentClass="flex-row gap-3 px-4 pt-4 pb-5"
+          >
             <Each of={BOARD_COLUMNS} key={(col) => col}>
               {(col) => {
                 const colTasks = () => tasksForColumn(col());

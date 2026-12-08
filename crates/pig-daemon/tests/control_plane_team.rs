@@ -1695,6 +1695,22 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
     assert_eq!(status1.commits_ahead, 1);
     assert!(status1.diff_files.iter().any(|f| f.path == "feature_a.txt"));
 
+    let diff1 = manager
+        .get_task_worktree_diff("wt-t1".to_string(), "feature_a.txt".to_string())
+        .await
+        .expect("diff wt-t1 feature_a.txt");
+    assert_eq!(diff1.path, "feature_a.txt");
+    assert_eq!(diff1.old_content.as_deref(), Some(""));
+    assert_eq!(diff1.new_content.as_deref(), Some("hello A\n"));
+    assert!(diff1.note.is_none());
+    assert!(
+        manager
+            .get_task_worktree_diff("wt-t1".to_string(), "../escape.txt".to_string())
+            .await
+            .is_err(),
+        "path traversal in task.worktree_diff must be rejected"
+    );
+
     // Move #1 to in_review with an optional status note (not yet merged into main).
     let mut t1_review = serde_json::from_value::<Task>(prep1["task"].clone()).expect("t1 task");
     t1_review.status = TaskStatus::InReview;

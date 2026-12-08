@@ -852,6 +852,31 @@ impl TeamManager {
         .map_err(|error| error.to_string())?
     }
 
+    /// Read the single-file diff payload inside a task's managed worktree relative to `base_sha`.
+    pub async fn get_task_worktree_diff(
+        &self,
+        task_id: String,
+        path: String,
+    ) -> Result<pig_protocol::WorktreeFileDiff, String> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || -> Result<pig_protocol::WorktreeFileDiff, String> {
+            let store = Store::open(&data_dir)?;
+            let task = store
+                .get_task(&task_id)
+                .ok_or_else(|| format!("task `{task_id}` not found"))?;
+            let wt_id = task
+                .worktree_id
+                .as_deref()
+                .ok_or_else(|| format!("task `{task_id}` does not have an active worktree"))?;
+            let wt = store
+                .get_worktree(wt_id)
+                .ok_or_else(|| format!("worktree `{wt_id}` not found"))?;
+            pig_core::worktree::read_worktree_file_diff(&wt, &path)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
     /// Accept a task in review: optionally merge and clean up its worktree, or mark done while
     /// keeping the branch (safely removing only a clean worktree directory).
     pub async fn accept_task_review(

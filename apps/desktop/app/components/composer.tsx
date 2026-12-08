@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { composerImage } from "../media";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { workspaceIdentityKey, workspaceName } from "../ui-context";
+import { sessionWorkspacePath, workspaceIdentityKey, workspaceName } from "../ui-context";
 import { ApprovalCard } from "./approval-card";
 import { ComposerAux } from "./composer-aux";
 import { ModelPicker, PermissionPicker, SlashCandidates } from "./composer-popups";
@@ -58,12 +58,8 @@ function WorkspaceSelector(props: UiContext) {
     }
     for (const session of props.store.sessions()) {
       if (!session.global && !session.bot_id && session.cwd) {
-        push(session.cwd, session.remote_device_id ?? null);
+        push(sessionWorkspacePath(session), session.remote_device_id ?? null);
       }
-    }
-    push(props.store.cwd(), props.store.remoteDeviceId());
-    if (props.store.localCwd()) {
-      push(props.store.localCwd(), null);
     }
     if (selected()) push(selected()!, selectedRemoteId());
     return list;
@@ -236,7 +232,7 @@ function WorkspaceSelector(props: UiContext) {
       <If when={pickerOpen()}>
         <DirectoryPicker
           {...props}
-          initialPath={pickerRemoteDeviceId() === selectedRemoteId() ? (selected() ?? (pickerRemoteDeviceId() ? null : props.store.cwd())) : null}
+          initialPath={pickerRemoteDeviceId() === selectedRemoteId() ? (selected() ?? (pickerRemoteDeviceId() ? null : (props.store.activeWorkspacePath() || null))) : null}
           initialRemoteDeviceId={pickerRemoteDeviceId()}
           onSelect={(path, remoteDeviceId) => {
             props.store.selectHeroWorkspace(path, remoteDeviceId ?? null);

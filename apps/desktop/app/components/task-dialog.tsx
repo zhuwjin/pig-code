@@ -22,7 +22,7 @@ import type {
   TaskStatus,
 } from "../protocol";
 import { errorMessage } from "../protocol";
-import type { UiContext } from "../ui-context";
+import { sessionWorkspacePath, type UiContext } from "../ui-context";
 import { BotAvatar } from "./bot-avatar";
 import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
@@ -511,9 +511,14 @@ export function TaskDialog(props: UiContext & {
       list.push(cleaned);
     };
     push(workspaceCwd());
-    push(store.localCwd() || store.cwd());
+    push(store.activeWorkspacePath());
     for (const ws of store.workspaces()) {
       if (!ws.hidden && !ws.remote_device_id) push(ws.path);
+    }
+    for (const session of store.sessions()) {
+      if (!session.global && !session.bot_id && !session.remote_device_id && session.cwd) {
+        push(sessionWorkspacePath(session));
+      }
     }
     return list.slice(0, 8);
   };
@@ -532,13 +537,13 @@ export function TaskDialog(props: UiContext & {
       ? props.defaultChannelId
       : store.activeTeamChannelId()
         || (filterVal !== "all" && filterVal !== "standalone" ? filterVal : "");
-    const rawCurrentCwd = store.localCwd() || store.cwd();
+    const activeCwd = store.activeWorkspacePath();
     const fallbackCwd = props.defaultWorkspaceCwd !== undefined && props.defaultWorkspaceCwd !== null
       ? props.defaultWorkspaceCwd
       : store.tasksWorkspaceCwdFilter() !== "all"
         ? store.tasksWorkspaceCwdFilter()
-        : (!fallbackChannel && store.workMode() === "project" && rawCurrentCwd && rawCurrentCwd !== "."
-          ? rawCurrentCwd
+        : (!fallbackChannel && store.workMode() === "project" && activeCwd
+          ? activeCwd
           : "");
     if (editing) {
       title.set(editing.title);
