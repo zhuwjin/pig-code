@@ -1115,6 +1115,10 @@
       "sent_by_agent": "Sent from background (Agent)",
       "duration": "took {duration}"
     },
+    "task_source": {
+      "dispatch": "Dispatched from task {ref} · {title}",
+      "comment": "From task {ref} · {title}"
+    },
     "retry": {
       "rate_limit": "Rate limited",
       "server": "Server error",
@@ -1503,7 +1507,7 @@
         "status": "Status",
         "no_deps": "No prerequisites",
         "dispatch_now": "Dispatch to run",
-        "handoff_now": "Hand off & re-run",
+        "handoff_now": "Run in new session",
         "execution_session": "Execution session",
         "open_session": "Open execution session",
         "open_review": "Review",
@@ -1532,6 +1536,7 @@
         "card_title": "Isolated Git Worktree",
         "refresh": "Refresh",
         "open_diff": "Inspect Diff & Session",
+        "merge_btn": "Merge to main",
         "discard": "Discard",
         "pending_hint": "A dedicated Git worktree branch (pig/task-#N) will be prepared automatically when you dispatch this task.",
         "commits_ahead": "{count} commits ahead",
@@ -1553,13 +1558,36 @@
         "send_back_prompt": "Review feedback for task {ref} ({title}) — please address these changes in the current workspace/worktree and move back to in_review when ready:",
         "merged_notice": "Merged `{branch}` into `{target}` and cleaned up worktree.",
         "kept_branch_notice": "Marked done. Git branch retained.",
-        "kept_dirty_notice": "Marked done. Worktree had uncommitted edits so both directory and branch were kept."
+        "kept_dirty_notice": "Marked done. Worktree had uncommitted edits so both directory and branch were kept.",
+        "send_back_continue": "Request changes & continue",
+        "comment_and_approve": "Comment & approve",
+        "comment_placeholder": "Write review feedback or Ctrl+V screenshots/logs to request changes, or leave a comment..."
       },
       "system": {
         "claimed_by_session": "Claimed by session \"{session}\"",
         "claimed_by_bot": "Claimed by {bot} in session \"{session}\"",
         "accepted_keep_branch": "Accepted as done. Clean worktree removed; branch `{branch}` retained.",
-        "accepted_done": "Accepted as done."
+        "accepted_done": "Accepted as done.",
+        "status_changed": "Status changed: {from} → {to}",
+        "status_changed_note": "Status changed: {from} → {to} — {note}",
+        "status_note": "Status note ({status}): {note}",
+        "assignee_changed": "Assignee changed to {target}"
+      },
+      "comment": {
+        "send_to_session": "Send to execution session",
+        "submit_and_continue": "Comment & continue",
+        "status_action_btn": "Change status",
+        "status_group_close": "Close task as",
+        "set_status_only": "Set as {status}",
+        "comment_and_set_status": "Comment & set {status}",
+        "reopen_only": "Reopen task",
+        "comment_and_reopen": "Comment & reopen",
+        "wake_prompt": "New comment on task {ref} ({title}) — please review and continue in this session:",
+        "sent_to_session": "Sent to session \"{session}\" to continue.",
+        "steered_session": "Injected into running session \"{session}\".",
+        "sent_to_channel": "Posted to channel \"{channel}\".",
+        "view_session": "Open session",
+        "current_badge": "Current"
       },
       "filter": {
         "all": "All"

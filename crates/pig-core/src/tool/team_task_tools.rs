@@ -71,6 +71,17 @@ fn parse_status(raw: &str) -> Result<TeamTaskStatus, String> {
     }
 }
 
+fn status_slug(status: TeamTaskStatus) -> &'static str {
+    match status {
+        TeamTaskStatus::Todo => "todo",
+        TeamTaskStatus::InProgress => "in_progress",
+        TeamTaskStatus::InReview => "in_review",
+        TeamTaskStatus::Blocked => "blocked",
+        TeamTaskStatus::Done => "done",
+        TeamTaskStatus::Cancelled => "cancelled",
+    }
+}
+
 fn parse_execution_mode(raw: &str) -> Result<TeamTaskExecutionMode, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "local" => Ok(TeamTaskExecutionMode::Local),
@@ -512,6 +523,10 @@ impl Tool for TeamTaskUpdateTool {
                         "base_branch": {
                             "type": "string",
                             "description": "Optional base git branch/ref for worktree mode, or empty string to clear."
+                        },
+                        "status_note": {
+                            "type": "string",
+                            "description": "Optional short note/reason recorded alongside a status change in the task activity timeline."
                         }
                     },
                     "required": ["task"],
@@ -533,6 +548,8 @@ impl Tool for TeamTaskUpdateTool {
             let explicit_channel = args.get("channel_id").and_then(Value::as_str);
             let store = Store::open(&self.0.data_dir)?;
             let mut task = resolve_task_for_scope(&store, &self.0, explicit_channel, &task_ref)?;
+            let prev_status = task.status;
+            let prev_assignee = task.assignee_bot_id.clone();
             let task_channel_id = task.channel_id.clone();
             let before = store.list_team_tasks(&task_channel_id);
 
@@ -597,10 +614,12 @@ impl Tool for TeamTaskUpdateTool {
                 let clean = raw_base.trim().to_string();
                 task.base_branch = (!clean.is_empty()).then_some(clean);
             }
+            let explicit_status_note = opt_str(&args, "status_note");
             let now = now_ms();
             task.updated_at_ms = now;
 
-            let saved = store.upsert_team_task(&task)?;
+            let mut saved = store.upsert_team_task(&task)?;
+            let mut added_system_entry = false;
             if claimed_now {
                 let claim_note = match self.0.bot_id.as_deref() {
                     Some(b) => format!("Claimed by @{b} (session `{}`)", self.0.session_id),
@@ -621,6 +640,91 @@ impl Tool for TeamTaskUpdateTool {
                     attachments: Vec::new(),
                     created_at_ms: now,
                 });
+                added_system_entry = true;
+            }
+            if prev_status != saved.status {
+                let note = explicit_status_note.or_else(|| {
+                    if args.get("result_summary").is_some() {
+                        saved
+                            .result_summary
+                            .as_deref()
+                            .map(|s| s.chars().take(240).collect::<String>())
+                    } else {
+                        None
+                    }
+                });
+                let content = match note.as_deref() {
+                    Some(n) if !n.is_empty() => format!(
+                        "Status changed: {} -> {} — {n}",
+                        status_slug(prev_status),
+                        status_slug(saved.status)
+                    ),
+                    _ => format!(
+                        "Status changed: {} -> {}",
+                        status_slug(prev_status),
+                        status_slug(saved.status)
+                    ),
+                };
+                let _ = store.add_team_task_comment(&TeamTaskComment {
+                    comment_id: format!(
+                        "tcmt_{now:x}_{:x}_{:x}",
+                        std::process::id(),
+                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                    ),
+                    task_id: saved.task_id.clone(),
+                    channel_id: saved.channel_id.clone(),
+                    author_kind: TeamSenderKind::System,
+                    author_id: "system".to_string(),
+                    author_name: "System".to_string(),
+                    content,
+                    attachments: Vec::new(),
+                    created_at_ms: now.saturating_add(1),
+                });
+                added_system_entry = true;
+            } else if let Some(note) = explicit_status_note.as_deref() {
+                let _ = store.add_team_task_comment(&TeamTaskComment {
+                    comment_id: format!(
+                        "tcmt_{now:x}_{:x}_{:x}",
+                        std::process::id(),
+                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                    ),
+                    task_id: saved.task_id.clone(),
+                    channel_id: saved.channel_id.clone(),
+                    author_kind: TeamSenderKind::System,
+                    author_id: "system".to_string(),
+                    author_name: "System".to_string(),
+                    content: format!("Status note ({}): {note}", status_slug(saved.status)),
+                    attachments: Vec::new(),
+                    created_at_ms: now.saturating_add(1),
+                });
+                added_system_entry = true;
+            }
+            if prev_assignee != saved.assignee_bot_id {
+                let target = match saved.assignee_bot_id.as_deref() {
+                    Some(b) if !b.trim().is_empty() => format!("@{b}"),
+                    _ => "default".to_string(),
+                };
+                let _ = store.add_team_task_comment(&TeamTaskComment {
+                    comment_id: format!(
+                        "tcmt_{now:x}_{:x}_{:x}",
+                        std::process::id(),
+                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                    ),
+                    task_id: saved.task_id.clone(),
+                    channel_id: saved.channel_id.clone(),
+                    author_kind: TeamSenderKind::System,
+                    author_id: "system".to_string(),
+                    author_name: "System".to_string(),
+                    content: format!("Assignee changed: {target}"),
+                    attachments: Vec::new(),
+                    created_at_ms: now.saturating_add(2),
+                });
+                added_system_entry = true;
+            }
+            if added_system_entry
+                && let Some(refreshed) = store.get_team_task(&saved.task_id)
+            {
+                saved = refreshed;
             }
             let after = store.list_team_tasks(&task_channel_id);
             let unlocked: Vec<Value> = newly_unlocked_team_tasks(&before, &after, &saved.task_id)

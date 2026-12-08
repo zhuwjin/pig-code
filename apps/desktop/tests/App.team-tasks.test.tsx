@@ -79,22 +79,46 @@ test("Standalone Tasks Workspace supports Kanban, List, full Create Task dialog,
   await app.waitFor("id:task-detail-desc-input", { state: "gone", timeout: 5000 });
   expect(app.texts().some((t) => t.includes("+ dark mode polish"))).toBe(true);
 
-  // Post a new comment mentioning @pig-architect.
+  // Post a new comment mentioning @pig-architect (single status selector + single primary submit button).
+  expect(app.shows("id:task-comment-status-menu")).toBe(true);
+  expect(app.shows("id:task-comment-wake-toggle")).toBe(true);
   await app.press("id:task-comment-mention-assignee");
   await app.type("id:task-comment-input", "Looks ready, shipping today!");
   await app.press("id:task-comment-submit");
-  await app.waitFor("text:Looks ready, shipping today!", { timeout: 5000 }).catch(() => {});
+  await app.waitFor("id:task-comment-sent-banner", { timeout: 5000 });
   expect(app.texts().some((t) => t.includes("Looks ready, shipping today!"))).toBe(true);
 
-  // Approve InReview task #1 from detail metadata sidebar -> opens Review Acceptance dialog with Merge & Keep Branch options!
-  await app.press("id:task-detail-approve");
-  await app.waitFor("id:task-review-accept-dialog", { timeout: 5000 });
-  expect(app.shows("id:task-review-option-merge")).toBe(true);
-  expect(app.shows("id:task-review-option-keep-branch")).toBe(true);
-  await app.press("id:task-review-confirm-accept");
-  await app.waitFor("id:task-review-accept-dialog", { state: "gone", timeout: 5000 });
-  await app.waitFor("id:task-detail-approve", { state: "gone", timeout: 5000 });
-  expect(app.shows("id:task-worktree-notice")).toBe(true);
+  // Select Blocked in dropdown (stages it without mutating), then click the single primary submit button -> applies both!
+  await app.press("id:task-comment-wake-toggle");
+  await app.type("id:task-comment-input", "等待 Safari 回归确认");
+  await app.press("id:task-comment-status-menu");
+  await app.waitFor("id:task-comment-status-opt-blocked", { timeout: 5000 });
+  await app.press("id:task-comment-status-opt-blocked");
+  // Confirm selecting Blocked only stages the status and does NOT mutate until submit is clicked!
+  expect(app.texts().some((t) => t.includes("状态变更：进行中 → 阻塞"))).toBe(false);
+  expect(app.texts().some((t) => t.includes("评论并设为「阻塞」"))).toBe(true);
+  await app.press("id:task-comment-submit");
+  await app.waitFor("text:状态变更：进行中 → 阻塞", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("等待 Safari 回归确认"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("状态变更：进行中 → 阻塞 —"))).toBe(false);
+  await app.press("id:task-detail-status-in_review");
+  await app.waitFor("id:task-comment-status-menu", { timeout: 5000 });
+
+  // Manual decoupled worktree merge from Worktree card (does not force status change).
+  await app.press("id:task-worktree-merge");
+  await app.waitFor("id:task-worktree-notice", { timeout: 5000 });
+
+  // Select Done from dropdown + comment -> clicking primary submit applies Done directly WITHOUT waking the session!
+  await app.type("id:task-comment-input", "确认收工");
+  await app.press("id:task-comment-status-menu");
+  await app.waitFor("id:task-comment-status-opt-done", { timeout: 5000 });
+  await app.press("id:task-comment-status-opt-done");
+  expect(app.texts().some((t) => t.includes("评论并设为「已完成」"))).toBe(true);
+  await app.press("id:task-comment-submit");
+  await app.waitFor("text:状态变更：待验收 → 已完成", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("确认收工"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("状态变更：待验收 → 已完成 —"))).toBe(false);
+  expect(app.shows("id:task-comment-wake-toggle")).toBe(false);
 
   // Return back to task list cleanly and test single-active handoff guard on running project task.
   await app.press("id:task-detail-back");

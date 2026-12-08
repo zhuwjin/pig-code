@@ -1115,6 +1115,10 @@
       "sent_by_agent": "由后台发送（Agent）",
       "duration": "耗时 {duration}"
     },
+    "task_source": {
+      "dispatch": "派发自任务 {ref} · {title}",
+      "comment": "来自任务 {ref} · {title}"
+    },
     "retry": {
       "rate_limit": "请求受限",
       "server": "服务错误",
@@ -1503,7 +1507,7 @@
         "status": "状态",
         "no_deps": "无前置依赖",
         "dispatch_now": "立即派发执行",
-        "handoff_now": "交接并重新执行",
+        "handoff_now": "新会话重新执行",
         "execution_session": "关联执行会话",
         "open_session": "查看执行会话",
         "open_review": "查看验收",
@@ -1532,6 +1536,7 @@
         "card_title": "独立 Git Worktree",
         "refresh": "刷新",
         "open_diff": "查看 Diff 与会话",
+        "merge_btn": "合并到主分支",
         "discard": "丢弃",
         "pending_hint": "点击「派发执行」后，将自动为本任务创建独立的 Git Worktree 分支（pig/task-#N）。",
         "commits_ahead": "领先 {count} 次提交",
@@ -1553,13 +1558,36 @@
         "send_back_prompt": "任务 {ref}（{title}）验收打回修改意见，请继续在原工作区 / Worktree 中修改并在完成后重新置为待验收：",
         "merged_notice": "已将 `{branch}` 合并至 `{target}` 并清理 Worktree。",
         "kept_branch_notice": "已标记完成，并保留 Git 分支。",
-        "kept_dirty_notice": "已标记完成。因 Worktree 存在未提交改动，已安全保留目录与分支。"
+        "kept_dirty_notice": "已标记完成。因 Worktree 存在未提交改动，已安全保留目录与分支。",
+        "send_back_continue": "打回修改并继续",
+        "comment_and_approve": "评论并通过",
+        "comment_placeholder": "输入打回修改意见（支持 Ctrl+V 粘贴截图/视频/日志），或仅记录评审评论…"
       },
       "system": {
         "claimed_by_session": "已由会话「{session}」认领",
         "claimed_by_bot": "已由 {bot} 在会话「{session}」中认领",
         "accepted_keep_branch": "已验收完成，临时 Worktree 已清理，保留分支 `{branch}`。",
-        "accepted_done": "已验收完成。"
+        "accepted_done": "已验收完成。",
+        "status_changed": "状态变更：{from} → {to}",
+        "status_changed_note": "状态变更：{from} → {to} — {note}",
+        "status_note": "状态说明（{status}）：{note}",
+        "assignee_changed": "执行者变更为：{target}"
+      },
+      "comment": {
+        "send_to_session": "发送给执行会话",
+        "submit_and_continue": "评论并继续执行",
+        "status_action_btn": "变更状态",
+        "status_group_close": "结束任务为",
+        "set_status_only": "设为「{status}」",
+        "comment_and_set_status": "评论并设为「{status}」",
+        "reopen_only": "重新打开",
+        "comment_and_reopen": "评论并重开",
+        "wake_prompt": "任务 {ref}（{title}）有新评论，请在当前会话中继续处理：",
+        "sent_to_session": "已发送给会话「{session}」继续执行。",
+        "steered_session": "已实时注入运行中的会话「{session}」。",
+        "sent_to_channel": "已发送至频道「{channel}」。",
+        "view_session": "查看会话",
+        "current_badge": "当前"
       },
       "filter": {
         "all": "全部"

@@ -532,7 +532,15 @@ impl TeamManager {
         .map_err(|error| error.to_string())?
     }
 
-    pub async fn upsert_task(&self, mut task: TeamTask) -> Result<TeamTask, String> {
+    pub async fn upsert_task(&self, task: TeamTask) -> Result<TeamTask, String> {
+        self.upsert_task_with_note(task, None).await
+    }
+
+    pub async fn upsert_task_with_note(
+        &self,
+        mut task: TeamTask,
+        status_note: Option<String>,
+    ) -> Result<TeamTask, String> {
         let now = now_ms();
         if task.task_id.trim().is_empty() {
             task.task_id = format!("task_{}", uuid::Uuid::new_v4().simple());
@@ -541,12 +549,108 @@ impl TeamManager {
             task.created_at_ms = now;
         }
         task.updated_at_ms = now;
+        let clean_note = status_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let data_dir = self.data_dir.clone();
         let (saved, unlocked) = tokio::task::spawn_blocking(
             move || -> Result<(TeamTask, Vec<TeamTask>), String> {
                 let store = Store::open(&data_dir)?;
+                let previous = store.get_team_task(&task.task_id);
                 let before = store.list_team_tasks(&task.channel_id);
-                let saved = store.upsert_team_task(&task)?;
+                let mut saved = store.upsert_team_task(&task)?;
+
+                let mut added_system_entry = false;
+                if let Some(prev) = previous {
+                    // Eta-style safe worktree release on Done: remove directory ONLY if clean,
+                    // always retaining the Git branch (never auto-merging).
+                    if prev.status != pig_protocol::TeamTaskStatus::Done
+                        && saved.status == pig_protocol::TeamTaskStatus::Done
+                        && let Some(wt_id) = saved.worktree_id.clone()
+                        && let Some(wt) = store.get_worktree(&wt_id)
+                        && pig_core::worktree::cleanup_clean_worktree(&wt).unwrap_or(false)
+                    {
+                        let _ = store.delete_worktree(&wt_id);
+                        saved.worktree_id = None;
+                        let _ = store.upsert_team_task(&saved);
+                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                            comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                            task_id: saved.task_id.clone(),
+                            channel_id: saved.channel_id.clone(),
+                            author_kind: TeamSenderKind::System,
+                            author_id: "system".to_string(),
+                            author_name: "System".to_string(),
+                            content: format!(
+                                "Accepted as done. Clean worktree removed; branch `{}` retained.",
+                                wt.branch
+                            ),
+                            attachments: Vec::new(),
+                            created_at_ms: now.saturating_add(2),
+                        });
+                        added_system_entry = true;
+                    }
+                    if prev.status != saved.status {
+                        let from_slug = team_task_status_label(prev.status);
+                        let to_slug = team_task_status_label(saved.status);
+                        let content = match clean_note.as_deref() {
+                            Some(note) => format!("Status changed: {from_slug} -> {to_slug} — {note}"),
+                            None => format!("Status changed: {from_slug} -> {to_slug}"),
+                        };
+                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                            comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                            task_id: saved.task_id.clone(),
+                            channel_id: saved.channel_id.clone(),
+                            author_kind: TeamSenderKind::System,
+                            author_id: "system".to_string(),
+                            author_name: "System".to_string(),
+                            content,
+                            attachments: Vec::new(),
+                            created_at_ms: now,
+                        });
+                        added_system_entry = true;
+                    } else if let Some(note) = clean_note.as_deref() {
+                        let cur_slug = team_task_status_label(saved.status);
+                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                            comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                            task_id: saved.task_id.clone(),
+                            channel_id: saved.channel_id.clone(),
+                            author_kind: TeamSenderKind::System,
+                            author_id: "system".to_string(),
+                            author_name: "System".to_string(),
+                            content: format!("Status note ({cur_slug}): {note}"),
+                            attachments: Vec::new(),
+                            created_at_ms: now,
+                        });
+                        added_system_entry = true;
+                    }
+
+                    if prev.assignee_bot_id != saved.assignee_bot_id {
+                        let target = match saved.assignee_bot_id.as_deref() {
+                            Some(bot_id) if !bot_id.trim().is_empty() => format!("@{bot_id}"),
+                            _ => "default".to_string(),
+                        };
+                        let _ = store.add_team_task_comment(&pig_protocol::TeamTaskComment {
+                            comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                            task_id: saved.task_id.clone(),
+                            channel_id: saved.channel_id.clone(),
+                            author_kind: TeamSenderKind::System,
+                            author_id: "system".to_string(),
+                            author_name: "System".to_string(),
+                            content: format!("Assignee changed: {target}"),
+                            attachments: Vec::new(),
+                            created_at_ms: now.saturating_add(1),
+                        });
+                        added_system_entry = true;
+                    }
+                }
+
+                if added_system_entry
+                    && let Some(refreshed) = store.get_team_task(&saved.task_id)
+                {
+                    saved = refreshed;
+                }
                 let after = store.list_team_tasks(&saved.channel_id);
                 let unlocked =
                     pig_core::store::newly_unlocked_team_tasks(&before, &after, &saved.task_id);

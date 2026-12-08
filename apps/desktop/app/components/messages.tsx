@@ -35,6 +35,7 @@ import {
   formatDuration,
   formatTokens,
   mentionSegments,
+  parseTaskMessageEnvelope,
   resolveActiveUserRow,
   taskStatusLabel,
   turnDurationMs,
@@ -67,11 +68,13 @@ export type MessageProps = UiContext & {
 
 function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   const item = () => props.item();
-  const long = () => userMessageIsLong(item().text);
+  const taskMsg = () => parseTaskMessageEnvelope(item().text);
+  const displayText = () => taskMsg()?.content ?? item().text;
+  const long = () => userMessageIsLong(displayText());
   const open = () => props.store.isExpanded(`user-${item().id}`);
   const copied = () => props.store.copiedItems()[`user-copy-${item().id}`] ?? false;
-  const segments = () => mentionSegments(item().text, item().files, item().imageNums.length);
-  const unmatched = () => item().files.filter((file) => !item().text.includes(`@${file}`));
+  const segments = () => mentionSegments(displayText(), item().files, item().imageNums.length);
+  const unmatched = () => item().files.filter((file) => !displayText().includes(`@${file}`));
   const canRecall = () => {
     const id = props.store.current();
     if (!id || props.store.running()[id]) return false;
@@ -79,6 +82,26 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   };
   return (
     <View class="group items-end gap-1 px-1">
+      <If when={taskMsg() !== null}>
+        <Button
+          testID={`user-task-source-${taskMsg()!.taskId}`}
+          class="flex-row items-center gap-1 rounded px-1 py-0.5 hover:bg-accent"
+          onPress={() => {
+            void props.store.openTasksWorkspace();
+            props.store.openTaskDetail(taskMsg()!.taskId);
+          }}
+        >
+          <Icon name="list-checks" size={12} color={token("primary")} />
+          <Text class="text-xs text-muted-foreground">
+            {t(
+              taskMsg()!.kind === "dispatch"
+                ? "messages.task_source.dispatch"
+                : "messages.task_source.comment",
+              { ref: taskMsg()!.ref, title: taskMsg()!.title },
+            )}
+          </Text>
+        </Button>
+      </If>
       <If when={unmatched().length > 0}>
         <View class="max-w-[80%] flex-row flex-wrap justify-end gap-1">
           <Each of={unmatched()} key={(path) => path}>
@@ -183,7 +206,7 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
           accessibilityLabel={t("messages.copy_user")}
           class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
           onPress={() => {
-            void Clipboard.writeText(item().text).then(() => props.store.markCopied(`user-copy-${item().id}`));
+            void Clipboard.writeText(displayText()).then(() => props.store.markCopied(`user-copy-${item().id}`));
           }}
         >
           <Icon name={copied() ? "check" : "copy"} size={12} color={token(copied() ? "success" : "muted-foreground")} />

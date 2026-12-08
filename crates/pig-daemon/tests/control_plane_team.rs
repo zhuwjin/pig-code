@@ -503,9 +503,11 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
         .list_task_comments("t2".to_string())
         .await
         .expect("list comments");
-    assert_eq!(comments.len(), 1);
-    assert_eq!(comments[0].comment_id, comment.comment_id);
-    assert_eq!(comments[0].attachments.len(), 1);
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0].author_kind, TeamSenderKind::System);
+    assert!(comments[0].content.contains("Status changed: in_progress -> in_review"));
+    assert_eq!(comments[1].comment_id, comment.comment_id);
+    assert_eq!(comments[1].attachments.len(), 1);
     let refreshed_tasks = manager
         .list_tasks("ch-release".to_string())
         .await
@@ -514,7 +516,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
         .iter()
         .find(|t| t.task_id == "t2")
         .expect("t2 exists");
-    assert_eq!(refreshed_t2.comment_count, 1);
+    assert_eq!(refreshed_t2.comment_count, 2);
 
     // Verify standalone / project-mode task (channel_id = "", workspace_cwd = Some, active_session_id = Some).
     let project_task = manager
@@ -1389,7 +1391,7 @@ enabled = true
 
 [[providers.models]]
 id = "mock-model"
-context_window = 32768
+context_window = 128000
 max_output_tokens = 4096
 "#
     );
@@ -1468,7 +1470,7 @@ max_output_tokens = 4096
         "expected live TeamStream frames with captured steps, got: {stream_frames:?}"
     );
 
-    assert_eq!(outcome.bot_messages.len(), 1);
+    assert_eq!(outcome.bot_messages.len(), 1, "unexpected outcome: {outcome:?}");
     let bot_msg = &outcome.bot_messages[0];
     assert!(
         bot_msg.content.contains("Checked README"),
@@ -1693,10 +1695,23 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
     assert_eq!(status1.commits_ahead, 1);
     assert!(status1.diff_files.iter().any(|f| f.path == "feature_a.txt"));
 
-    // Move #1 to in_review (not yet merged into main).
+    // Move #1 to in_review with an optional status note (not yet merged into main).
     let mut t1_review = serde_json::from_value::<TeamTask>(prep1["task"].clone()).expect("t1 task");
     t1_review.status = TeamTaskStatus::InReview;
-    manager.upsert_task(t1_review).await.expect("mark #1 in_review");
+    manager
+        .upsert_task_with_note(t1_review, Some("Self-tested locally".to_string()))
+        .await
+        .expect("mark #1 in_review");
+    let status_comments = manager
+        .list_task_comments("wt-t1".to_string())
+        .await
+        .expect("list status change comments");
+    assert!(
+        status_comments
+            .iter()
+            .any(|c| c.content == "Status changed: todo -> in_review — Self-tested locally"),
+        "expected status change system entry with note, got: {status_comments:?}"
+    );
 
     // 2. Create task #2 depending on #1; prepare_task_worktree must derive base branch = pig/task-1.
     let t2 = manager

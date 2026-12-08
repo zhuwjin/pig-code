@@ -204,8 +204,9 @@ store.loadAllTeamTasks = async () => {
   syncTasksToStore();
   return [...tasksState];
 };
-store.upsertTeamTask = async (task: TeamTask) => {
+store.upsertTeamTask = async (task: TeamTask, statusNote?: string) => {
   const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
+  const prev = idx >= 0 ? tasksState[idx]! : null;
   let nextTask = { ...task };
   if (idx >= 0) {
     tasksState[idx] = nextTask;
@@ -214,6 +215,15 @@ store.upsertTeamTask = async (task: TeamTask) => {
     const maxNum = chTasks.reduce((m, t) => Math.max(m, t.number ?? 0), 0);
     nextTask = { ...nextTask, number: maxNum + 1 };
     tasksState.push(nextTask);
+  }
+  const cleanNote = statusNote?.trim() || "";
+  if (prev && prev.status !== nextTask.status) {
+    const content = cleanNote
+      ? `Status changed: ${prev.status} -> ${nextTask.status} — ${cleanNote}`
+      : `Status changed: ${prev.status} -> ${nextTask.status}`;
+    await store.addTeamTaskComment(nextTask.task_id, content, [], false, "system");
+  } else if (prev && cleanNote) {
+    await store.addTeamTaskComment(nextTask.task_id, `Status note (${nextTask.status}): ${cleanNote}`, [], false, "system");
   }
   syncTasksToStore();
   return nextTask;
@@ -299,6 +309,24 @@ store.loadTaskWorktreeStatus = async (taskId: string) => {
   const status = worktreeState[taskId] ?? null;
   store.taskWorktrees.update((all) => ({ ...all, [taskId]: status }));
   return status;
+};
+
+store.mergeTaskWorktree = async (task) => {
+  worktreeState[task.task_id] = null;
+  store.taskWorktrees.update((all) => ({ ...all, [task.task_id]: null }));
+  await store.upsertTeamTask({
+    ...task,
+    worktree_id: null,
+    updated_at_ms: Date.now(),
+  });
+  store.taskWorktreeNotice.set("已将 `pig/task-1` 合并至 `main` 并清理 Worktree。");
+  return {
+    id: "wt-epic",
+    merged_branch: "pig/task-1",
+    target_branch: "main",
+    removed_worktree: true,
+    summary: "Merged pig/task-1 into main",
+  };
 };
 
 store.acceptTeamTaskReview = async (task, action) => {

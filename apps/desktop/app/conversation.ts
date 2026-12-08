@@ -838,3 +838,94 @@ export function streamingDiffRows(tool: string, detail: string): StreamingDiffRo
   }
   return [];
 }
+
+export type TaskMessageKind = "dispatch" | "comment";
+
+export interface ParsedTaskMessageEnvelope {
+  kind: TaskMessageKind;
+  taskId: string;
+  ref: string;
+  title: string;
+  content: string;
+  context: string;
+}
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\r?\n/g, " ");
+}
+
+function unescapeXmlAttr(value: string): string {
+  return value
+    .replace(/&quot;/g, "\"")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Wrap a task dispatch or task comment sent to an execution session in a lightweight
+ * XML envelope matching Pig Code's `<notification>` convention: models receive the full
+ * `<task-context>` instructions while `UserRow` renders a clean source header + `<content>`.
+ */
+export function formatTaskMessageEnvelope(input: {
+  kind: TaskMessageKind;
+  taskId: string;
+  ref: string;
+  title: string;
+  content: string;
+  context?: string;
+}): string {
+  const openTag = `<task-message kind="${escapeXmlAttr(input.kind)}" task_id="${escapeXmlAttr(input.taskId)}" ref="${escapeXmlAttr(input.ref)}" title="${escapeXmlAttr(input.title)}">`;
+  const parts = [
+    openTag,
+    `<content>\n${input.content.trim()}\n</content>`,
+  ];
+  const ctx = input.context?.trim();
+  if (ctx) {
+    parts.push(`<task-context>\n${ctx}\n</task-context>`);
+  }
+  parts.push("</task-message>");
+  return parts.join("\n");
+}
+
+/**
+ * Parse a `<task-message ...>` envelope produced by `formatTaskMessageEnvelope`.
+ * Returns `null` for normal user chat messages.
+ */
+export function parseTaskMessageEnvelope(raw: string): ParsedTaskMessageEnvelope | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("<task-message ") || !trimmed.endsWith("</task-message>")) {
+    return null;
+  }
+  const openEnd = trimmed.indexOf(">");
+  if (openEnd < 0) return null;
+  const header = trimmed.slice("<task-message ".length, openEnd);
+  const attrs: Record<string, string> = {};
+  const attrRe = /([a-z_]+)="([^"]*)"/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrRe.exec(header)) !== null) {
+    attrs[match[1]!] = unescapeXmlAttr(match[2]!);
+  }
+  const taskId = attrs.task_id?.trim() ?? "";
+  if (!taskId) return null;
+  const kind: TaskMessageKind = attrs.kind === "dispatch" ? "dispatch" : "comment";
+  const ref = attrs.ref?.trim() || `#?`;
+  const title = attrs.title?.trim() || taskId;
+  const inner = trimmed.slice(openEnd + 1, trimmed.length - "</task-message>".length);
+  const contentMatch = /<content>\r?\n?([\s\S]*?)\r?\n?<\/content>/.exec(inner);
+  if (!contentMatch) return null;
+  const contextMatch = /<task-context>\r?\n?([\s\S]*?)\r?\n?<\/task-context>/.exec(inner);
+  return {
+    kind,
+    taskId,
+    ref,
+    title,
+    content: contentMatch[1]!.trim(),
+    context: contextMatch ? contextMatch[1]!.trim() : "",
+  };
+}

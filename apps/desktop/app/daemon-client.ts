@@ -1176,8 +1176,11 @@ export class DaemonAgent {
     return this.rpc<unknown[]>("team.task.list_all", {});
   }
 
-  upsertTeamTask(task: Record<string, unknown>): Promise<unknown> {
-    return this.rpc<unknown>("team.task.upsert", { task });
+  upsertTeamTask(task: Record<string, unknown>, statusNote?: string): Promise<unknown> {
+    return this.rpc<unknown>("team.task.upsert", {
+      task,
+      ...(statusNote?.trim() ? { status_note: statusNote.trim() } : {}),
+    });
   }
 
   deleteTeamTask(taskId: string): Promise<boolean> {

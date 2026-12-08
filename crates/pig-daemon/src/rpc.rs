@@ -880,10 +880,14 @@ pub async fn handle_rpc(
             serde_json::to_value(tasks).map_err(|error| error.to_string())
         }
         "team.task.upsert" => {
+            let status_note = params
+                .get("status_note")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let value = params.get("task").cloned().unwrap_or(params);
             let task: pig_protocol::TeamTask = serde_json::from_value(value)
                 .map_err(|error| format!("invalid team task payload: {error}"))?;
-            let saved = ctx.team.upsert_task(task).await?;
+            let saved = ctx.team.upsert_task_with_note(task, status_note).await?;
             serde_json::to_value(saved).map_err(|error| error.to_string())
         }
         "team.task.delete" => {
