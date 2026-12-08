@@ -48,6 +48,7 @@ fn status_str(status: RoutineRunStatus) -> &'static str {
         RoutineRunStatus::Running => "running",
         RoutineRunStatus::Succeeded => "succeeded",
         RoutineRunStatus::Quiet => "quiet",
+        RoutineRunStatus::SkippedPrecheck => "skipped_precheck",
         RoutineRunStatus::Failed => "failed",
         RoutineRunStatus::TimedOut => "timed_out",
         RoutineRunStatus::Cancelled => "cancelled",
@@ -55,13 +56,24 @@ fn status_str(status: RoutineRunStatus) -> &'static str {
 }
 
 impl Store {
-    /// List persisted routines filtered optionally by `bot_id` and/or `cwd`.
+    /// List persisted routines filtered optionally by `bot_id`, `cwd`, and/or `team_channel_id`.
     /// When `project_only` is true and `cwd` is `Some`, returns only standalone
-    /// Project-mode routines (`bot_id IS NULL`) bound to that workspace.
+    /// Project-mode routines (`bot_id IS NULL` and `team_channel_id IS NULL`) bound to that workspace.
     pub fn list_routines(
         &self,
         bot_id: Option<&str>,
         cwd: Option<&str>,
+        project_only: bool,
+    ) -> Vec<Routine> {
+        self.list_routines_filtered(bot_id, cwd, None, project_only)
+    }
+
+    /// List persisted routines filtered optionally by `bot_id`, `cwd`, `team_channel_id`, and `project_only`.
+    pub fn list_routines_filtered(
+        &self,
+        bot_id: Option<&str>,
+        cwd: Option<&str>,
+        team_channel_id: Option<&str>,
         project_only: bool,
     ) -> Vec<Routine> {
         let mut stmt = match self.conn.prepare(
@@ -77,7 +89,12 @@ impl Store {
         rows.filter_map(Result::ok)
             .filter_map(|json| serde_json::from_str::<Routine>(&json).ok())
             .filter(|routine| {
-                if project_only && routine.bot_id.is_some() {
+                if project_only && (routine.bot_id.is_some() || routine.team_channel_id.is_some()) {
+                    return false;
+                }
+                if let Some(target_channel) = team_channel_id
+                    && routine.team_channel_id.as_deref() != Some(target_channel)
+                {
                     return false;
                 }
                 if let Some(target_bot) = bot_id

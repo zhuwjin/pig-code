@@ -66,6 +66,7 @@ export type RoutineRunStatus =
   | "running"
   | "succeeded"
   | "quiet"
+  | "skipped_precheck"
   | "failed"
   | "timed_out"
   | "cancelled";
@@ -76,9 +77,15 @@ export interface Routine {
   prompt: string;
   bot_id?: string | null;
   cwd?: string | null;
+  team_channel_id?: string | null;
+  team_thread_id?: string | null;
   target_session_id?: string | null;
   schedule: RoutineSchedule;
   channel: RoutineChannel;
+  precheck_command?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  reasoning_level?: string | null;
   quiet_when_no_update: boolean;
   approval_timeout_secs: number;
   expires_at_ms?: number | null;
@@ -100,6 +107,8 @@ export interface RoutineRun {
   quiet: boolean;
   summary: string;
   error?: string | null;
+  precheck_exit_code?: number | null;
+  delivered_message_id?: string | null;
   started_at_ms: number;
   ended_at_ms?: number | null;
 }

@@ -1074,7 +1074,12 @@ export class DaemonAgent {
     return this.rpc<boolean>("bot.memory.delete", { bot_id: botId, path });
   }
 
-  listRoutines(params: { bot_id?: string | null; cwd?: string | null; project_only?: boolean }): Promise<unknown[]> {
+  listRoutines(params: {
+    bot_id?: string | null;
+    cwd?: string | null;
+    team_channel_id?: string | null;
+    project_only?: boolean;
+  }): Promise<unknown[]> {
     return this.rpc<unknown[]>("routine.list", params);
   }
 

@@ -486,8 +486,8 @@ export function RemoteDevicesSettings(props: UiContext) {
             </Button>
           </View>
 
-          <Scroll class="-mr-3 max-h-[500px] pr-3">
-            <View class="gap-4">
+          <Scroll class="-mr-5 max-h-[500px] pr-5">
+            <View class="gap-4 pr-1">
               {/* Type selector + Host discovery dropdown */}
               <View class="flex-row items-center justify-between gap-2">
                 <View class="flex-row items-center rounded-lg border border-border bg-muted/30 p-0.5">

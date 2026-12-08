@@ -70,6 +70,8 @@ impl SessionGateSnapshot {
         // Root-only stateless tools reach the generic executor through the
         // extra channel (all_root is schema-side only)
         extra.push(Box::new(tool::SendMessageTool));
+        extra.push(Box::new(tool::RoutineNoUpdateTool));
+        extra.push(Box::new(tool::RoutineReportFailureTool));
         if let Some(scope) = self.memory_scope.clone() {
             extra.extend(tool::memory_tools(scope));
         }

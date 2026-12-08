@@ -191,6 +191,24 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.press("id:right-panel-toggle");
   await app.waitFor("id:team-task-board", { timeout: 10000 });
 
+  // 6b. Team Channel Routines tab: create routine with precheck command and run now -> posts into channel.
+  await app.press("id:team-panel-tabs-routines");
+  await app.waitFor("id:team-routines-panel", { timeout: 10000 });
+  await app.waitFor("频道例行任务", { timeout: 10000 });
+  await app.press("id:routines-create");
+  await app.waitFor("id:routine-editor", { timeout: 10000 });
+  await app.type("id:routine-name-input", "Release Readiness Check");
+  await app.type("id:routine-prompt-input", "Check release status.");
+  await app.type("id:routine-precheck-input", "exit 1");
+  await app.press("id:routine-save");
+  await app.waitFor("id:routine-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("Release Readiness Check", { timeout: 10000 });
+  await app.waitFor("前置检查", { timeout: 10000 });
+  await app.press("text:立即试运行");
+  await app.waitFor("成功 · manual", { timeout: 20000 });
+  await app.waitFor("已投递到频道", { timeout: 10000 });
+  await app.waitFor("[Routine: Release Readiness Check]", { timeout: 10000 });
+
   // 7. Switching back to a single Bot switches the global RightPanel to that Bot's Inspector cleanly.
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:team-workspace", { state: "gone", timeout: 10000 });

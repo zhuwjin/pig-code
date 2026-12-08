@@ -184,7 +184,7 @@ export class AgentStore {
   readonly teamAssignments = signal<Record<string, Assignment[]>>({});
   readonly assignmentEvents = signal<Record<string, AssignmentEvent[]>>({});
   readonly teamHighlightMessageId = signal<string | null>(null);
-  readonly teamPanelTab = signal<"board" | "activity" | "memory">("board");
+  readonly teamPanelTab = signal<"board" | "activity" | "routines" | "memory">("board");
   readonly botInspectorTab = signal<"profile" | "capabilities" | "memory" | "routines">("profile");
   readonly memoryTargetFile = signal<{ owner: string; file: string; nonce: number } | null>(null);
   readonly teamError = signal("");
@@ -647,7 +647,7 @@ export class AgentStore {
 
   openTeamPanel(
     channelId: string,
-    tab?: "board" | "activity" | "memory",
+    tab?: "board" | "activity" | "routines" | "memory",
     memoryFile?: string,
   ): void {
     if (tab) {
@@ -657,6 +657,8 @@ export class AgentStore {
       void this.inspectTeamMemory(channelId);
     } else if (tab === "activity") {
       void this.loadTeamAssignments(channelId);
+    } else if (tab === "routines") {
+      void this.loadRoutines({ teamChannelId: channelId });
     }
     if (memoryFile) {
       this.memoryTargetFile.set({ owner: `team:${channelId}`, file: memoryFile, nonce: Date.now() + Math.random() });
@@ -727,20 +729,37 @@ export class AgentStore {
     return deleted;
   }
 
-  private routineScopeKey(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): string {
+  private routineScopeKey(params: {
+    botId?: string | null;
+    cwd?: string | null;
+    teamChannelId?: string | null;
+    projectOnly?: boolean;
+  }): string {
+    if (params.teamChannelId) return `team:${params.teamChannelId}`;
     if (params.botId) return `bot:${params.botId}`;
     return `project:${params.cwd ?? this.cwd()}`;
   }
 
-  routinesForScope(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): Routine[] {
+  routinesForScope(params: {
+    botId?: string | null;
+    cwd?: string | null;
+    teamChannelId?: string | null;
+    projectOnly?: boolean;
+  }): Routine[] {
     return this.routines()[this.routineScopeKey(params)] ?? [];
   }
 
-  async loadRoutines(params: { botId?: string | null; cwd?: string | null; projectOnly?: boolean }): Promise<Routine[]> {
+  async loadRoutines(params: {
+    botId?: string | null;
+    cwd?: string | null;
+    teamChannelId?: string | null;
+    projectOnly?: boolean;
+  }): Promise<Routine[]> {
     const key = this.routineScopeKey(params);
     const list = await this.agent.listRoutines({
-      bot_id: params.botId ?? null,
-      cwd: params.botId ? null : (params.cwd ?? this.cwd()),
+      bot_id: params.teamChannelId ? null : (params.botId ?? null),
+      cwd: params.teamChannelId || params.botId ? null : (params.cwd ?? this.cwd()),
+      team_channel_id: params.teamChannelId ?? null,
       project_only: Boolean(params.projectOnly),
     }) as Routine[];
     this.routines.update((all) => ({ ...all, [key]: list }));
@@ -749,17 +768,20 @@ export class AgentStore {
 
   async upsertRoutine(
     routine: Routine,
-    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<Routine> {
     const saved = await this.agent.upsertRoutine(routine as unknown as Record<string, unknown>) as Routine;
     await this.loadRoutines(scope);
+    if (saved.team_channel_id && scope.teamChannelId !== saved.team_channel_id) {
+      void this.loadRoutines({ teamChannelId: saved.team_channel_id });
+    }
     return saved;
   }
 
   async toggleRoutine(
     routineId: string,
     enabled: boolean,
-    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<Routine> {
     const saved = await this.agent.toggleRoutine(routineId, enabled) as Routine;
     await this.loadRoutines(scope);
@@ -768,7 +790,7 @@ export class AgentStore {
 
   async deleteRoutine(
     routineId: string,
-    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<boolean> {
     const deleted = await this.agent.deleteRoutine(routineId);
     await this.loadRoutines(scope);
@@ -783,7 +805,7 @@ export class AgentStore {
 
   async runRoutineNow(
     routineId: string,
-    scope: { botId?: string | null; cwd?: string | null; projectOnly?: boolean },
+    scope: { botId?: string | null; cwd?: string | null; teamChannelId?: string | null; projectOnly?: boolean },
   ): Promise<RoutineRun> {
     this.routineRunning.update((all) => ({ ...all, [routineId]: true }));
     try {
@@ -1039,8 +1061,9 @@ export class AgentStore {
     batch(() => {
       this.routineRunning.update((all) => ({ ...all, [routine.routine_id]: false }));
       const scopeKeys = new Set<string>();
+      if (routine.team_channel_id) scopeKeys.add(`team:${routine.team_channel_id}`);
       if (routine.bot_id) scopeKeys.add(`bot:${routine.bot_id}`);
-      else if (routine.cwd) scopeKeys.add(`project:${routine.cwd}`);
+      else if (routine.cwd && !routine.team_channel_id) scopeKeys.add(`project:${routine.cwd}`);
       this.routines.update((all) => {
         let changed = false;
         const next = { ...all };
@@ -1064,11 +1087,14 @@ export class AgentStore {
         return { ...all, [routine.routine_id]: deduped };
       });
 
-      if (run.status === "quiet" || run.quiet) return;
+      if (run.status === "quiet" || run.status === "skipped_precheck" || run.quiet) return;
 
-      const viewingInChat = routine.channel === "in_chat"
+      const viewingTeamChannel = Boolean(routine.team_channel_id)
+        && this.appForeground()
+        && this.activeTeamChannelId() === routine.team_channel_id;
+      const viewingInChat = viewingTeamChannel || (routine.channel === "in_chat"
         && Boolean(run.session_id)
-        && this.isActivelyViewingSession(run.session_id!);
+        && this.isActivelyViewingSession(run.session_id!));
       if (!viewingInChat) {
         this.unreadRoutines.update((all) => {
           const prev = all[routine.routine_id];

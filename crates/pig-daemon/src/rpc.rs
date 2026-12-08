@@ -611,11 +611,18 @@ pub async fn handle_rpc(
                 .get("cwd")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let team_channel_id = params
+                .get("team_channel_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let project_only = params
                 .get("project_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let list = ctx.routines.list(bot_id, cwd, project_only).await?;
+            let list = ctx
+                .routines
+                .list_filtered(bot_id, cwd, team_channel_id, project_only)
+                .await?;
             serde_json::to_value(list).map_err(|error| error.to_string())
         }
         "routine.upsert" => {

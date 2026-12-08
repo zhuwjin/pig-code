@@ -674,25 +674,26 @@ export function TeamTaskDialog(props: UiContext & {
           if (!open) props.onClose();
         }}
         testID="team-task-dialog"
-        class="mx-auto mt-[40px] w-[700px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[40px] w-[700px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
       >
-        <Scroll style={{ maxHeight: 620 }} contentClass="gap-4">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2">
-              <Icon name="list-checks" size={16} color={token("primary")} />
-              <Text class="text-base font-semibold text-foreground">
-                {props.editingTask ? t("team.task.dialog.edit_title") : t("team.task.dialog.create_title")}
-              </Text>
-            </View>
-            <Button
-              testID="task-dialog-close"
-              accessibilityLabel={t("common.close")}
-              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
-              onPress={props.onClose}
-            >
-              <Icon name="x" size={14} color={token("muted-foreground")} />
-            </Button>
+        <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+          <View class="flex-row items-center gap-2">
+            <Icon name="list-checks" size={16} color={token("primary")} />
+            <Text class="text-base font-semibold text-foreground">
+              {props.editingTask ? t("team.task.dialog.edit_title") : t("team.task.dialog.create_title")}
+            </Text>
           </View>
+          <Button
+            testID="task-dialog-close"
+            accessibilityLabel={t("common.close")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+            onPress={props.onClose}
+          >
+            <Icon name="x" size={14} color={token("muted-foreground")} />
+          </Button>
+        </View>
+
+        <Scroll style={{ maxHeight: 540 }} contentClass="gap-4 px-5 py-4">
 
           <View class="gap-1.5">
             <Text class="text-xs font-medium text-foreground">{t("team.task.dialog.title_label")}</Text>
@@ -1027,27 +1028,27 @@ export function TeamTaskDialog(props: UiContext & {
               <Text class="text-xs text-destructive">{error()}</Text>
             </View>
           </If>
-
-          <View class="flex-row items-center justify-end gap-2 pt-1">
-            <Button
-              testID="task-dialog-cancel"
-              class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
-              onPress={props.onClose}
-            >
-              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
-            </Button>
-            <Button
-              testID="task-dialog-submit"
-              disabled={submitting() || title().trim().length === 0}
-              class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
-              onPress={() => void handleSubmit()}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">
-                {props.editingTask ? t("settings.bots.save") : t("team.task.dialog.submit")}
-              </Text>
-            </Button>
-          </View>
         </Scroll>
+
+        <View class="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+          <Button
+            testID="task-dialog-cancel"
+            class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
+            onPress={props.onClose}
+          >
+            <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+          </Button>
+          <Button
+            testID="task-dialog-submit"
+            disabled={submitting() || title().trim().length === 0}
+            class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
+            onPress={() => void handleSubmit()}
+          >
+            <Text class="text-xs font-medium text-primary-foreground">
+              {props.editingTask ? t("settings.bots.save") : t("team.task.dialog.submit")}
+            </Text>
+          </Button>
+        </View>
       </Dialog>
 
       <If when={workspacePickerOpen()}>

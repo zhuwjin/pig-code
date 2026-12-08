@@ -204,6 +204,7 @@ mod fetch;
 mod worktree;
 mod media;
 mod memory_tools;
+mod routine_tools;
 mod team_task_tools;
 mod misc;
 mod patch;
@@ -221,6 +222,7 @@ pub(crate) use write::atomic_write;
 pub(crate) use fetch::*;
 pub(crate) use media::*;
 pub(crate) use memory_tools::*;
+pub use routine_tools::{RoutineNoUpdateTool, RoutineReportFailureTool};
 pub(crate) use team_task_tools::*;
 pub(crate) use misc::*;
 pub(crate) use paths::*;
@@ -604,6 +606,8 @@ pub fn all_root_with_summary(
     tools.push(Box::new(AgentTool::from_summary(profiles_summary)));
     tools.push(Box::new(AgentSwarmTool::from_summary(profiles_summary)));
     tools.push(Box::new(SendMessageTool));
+    tools.push(Box::new(RoutineNoUpdateTool));
+    tools.push(Box::new(RoutineReportFailureTool));
     tools.push(Box::new(SkillTool::new(cwd, plugins)));
     tools
 }
@@ -845,6 +849,16 @@ pub fn summarize(call: &ToolCall) -> String {
                 .unwrap_or("?");
             format!("{task} comment")
         }
+        "RoutineNoUpdate" => args["reason"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.chars().take(60).collect())
+            .unwrap_or_else(|| "no update".to_string()),
+        "RoutineReportFailure" => args["reason"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.chars().take(60).collect())
+            .unwrap_or_else(|| "routine failure".to_string()),
         "Skill" => args["skill"].as_str().unwrap_or("?").to_string(),
         "TaskList" => "list background tasks".to_string(),
         "TaskOutput" | "TaskStop" => args["task_id"].as_str().unwrap_or("?").to_string(),

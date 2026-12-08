@@ -121,23 +121,24 @@ export function BotQuickCreateDialog(props: UiContext & {
         backdropClass="bg-popover/85"
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="bot-quick-create-dialog"
-        class="mx-auto mt-[56px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[56px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
       >
-        <Scroll style={{ maxHeight: 620 }} contentClass="gap-4">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2">
-              <Icon name="bot" size={16} color={token("primary")} />
-              <Text class="text-base font-semibold text-foreground">{t("bot.quick_create.title")}</Text>
-            </View>
-            <Button
-              testID="bot-quick-create-close"
-              accessibilityLabel={t("common.cancel")}
-              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
-              onPress={close}
-            >
-              <Icon name="x" size={14} color={token("muted-foreground")} />
-            </Button>
+        <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+          <View class="flex-row items-center gap-2">
+            <Icon name="bot" size={16} color={token("primary")} />
+            <Text class="text-base font-semibold text-foreground">{t("bot.quick_create.title")}</Text>
           </View>
+          <Button
+            testID="bot-quick-create-close"
+            accessibilityLabel={t("common.cancel")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+            onPress={close}
+          >
+            <Icon name="x" size={14} color={token("muted-foreground")} />
+          </Button>
+        </View>
+
+        <Scroll style={{ maxHeight: 540 }} contentClass="gap-4 px-5 py-4">
           <Text class="text-xs text-muted-foreground">{t("bot.quick_create.subtitle")}</Text>
           <BotAvatarPicker
             compact
@@ -186,23 +187,24 @@ export function BotQuickCreateDialog(props: UiContext & {
               </Each>
             </View>
           </View>
-          <View class="flex-row items-center justify-end gap-2 pt-1">
-            <Button
-              testID="bot-quick-cancel"
-              class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent"
-              onPress={close}
-            >
-              <Text class="text-sm text-foreground">{t("common.cancel")}</Text>
-            </Button>
-            <Button
-              testID="bot-quick-create-submit"
-              class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90"
-              onPress={submit}
-            >
-              <Text class="text-sm font-medium text-primary-foreground">{t("bot.quick_create.submit")}</Text>
-            </Button>
-          </View>
         </Scroll>
+
+        <View class="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+          <Button
+            testID="bot-quick-cancel"
+            class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent"
+            onPress={close}
+          >
+            <Text class="text-sm text-foreground">{t("common.cancel")}</Text>
+          </Button>
+          <Button
+            testID="bot-quick-create-submit"
+            class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90"
+            onPress={submit}
+          >
+            <Text class="text-sm font-medium text-primary-foreground">{t("bot.quick_create.submit")}</Text>
+          </Button>
+        </View>
       </Dialog>
     </If>
   );

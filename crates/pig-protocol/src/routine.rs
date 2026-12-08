@@ -33,31 +33,53 @@ pub enum RoutineRunStatus {
     Running,
     Succeeded,
     Quiet,
+    SkippedPrecheck,
     Failed,
     TimedOut,
     Cancelled,
 }
 
-/// Persistent scheduled or event-driven routine owned by a Bot, a Project workspace, or both.
+/// Persistent scheduled or event-driven routine owned by a Bot, a Project workspace,
+/// a Team Channel, or a combination of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
     pub routine_id: String,
     pub name: String,
     pub prompt: String,
-    /// Bound persistent Bot ID, or `None` for a standalone Project-mode routine.
+    /// Bound persistent Bot ID, or `None` for a standalone Project/Team routine.
     #[serde(default)]
     pub bot_id: Option<String>,
     /// Bound workspace directory, or `None` for a workspace-free global Bot routine.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// Optional Team Channel ID to bind this routine and deliver non-quiet results into.
+    #[serde(default)]
+    pub team_channel_id: Option<String>,
+    /// Optional Team Thread ID within `team_channel_id` for result delivery.
+    #[serde(default)]
+    pub team_thread_id: Option<String>,
     /// Optional target session ID for `InChat` execution or result delivery.
     #[serde(default)]
     pub target_session_id: Option<String>,
     pub schedule: RoutineSchedule,
     #[serde(default)]
     pub channel: RoutineChannel,
-    /// When true, a routine that replies with the quiet sentinel (`[ROUTINE_NO_UPDATE]`)
-    /// completes silently without producing unread badges or polluting main chat.
+    /// Optional local shell command executed before scheduled/webhook runs.
+    /// Exit code 0 proceeds to invoke the model; non-zero or timeout records
+    /// `SkippedPrecheck` with zero LLM tokens consumed. Bypassed on manual `run_now`.
+    #[serde(default)]
+    pub precheck_command: Option<String>,
+    /// Optional per-routine provider override (e.g. a cheaper model for frequent checks).
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    /// Optional per-routine model override.
+    #[serde(default)]
+    pub model_id: Option<String>,
+    /// Optional per-routine reasoning effort override.
+    #[serde(default)]
+    pub reasoning_level: Option<String>,
+    /// When true, a routine that calls `RoutineNoUpdate` (or replies with `[ROUTINE_NO_UPDATE]`)
+    /// completes silently without producing unread badges or polluting main chat / team channels.
     #[serde(default = "default_quiet")]
     pub quiet_when_no_update: bool,
     /// Maximum seconds an unattended routine waits for human approval before auto-denying
@@ -111,6 +133,12 @@ pub struct RoutineRun {
     pub summary: String,
     #[serde(default)]
     pub error: Option<String>,
+    /// Exit code returned by `precheck_command` when precheck ran.
+    #[serde(default)]
+    pub precheck_exit_code: Option<i32>,
+    /// Team Channel message ID created when this run was delivered to a Team Channel.
+    #[serde(default)]
+    pub delivered_message_id: Option<String>,
     pub started_at_ms: u64,
     #[serde(default)]
     pub ended_at_ms: Option<u64>,

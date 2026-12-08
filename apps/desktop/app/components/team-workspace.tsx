@@ -44,6 +44,7 @@ import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
+import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
 import { TeamProcessFold } from "./team-process";
 import { TeamTaskDialog } from "./team-task-dialog";
@@ -1334,6 +1335,8 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
       void store.inspectTeamMemory(id);
     } else if (panelTab() === "activity") {
       void store.loadTeamAssignments(id);
+    } else if (panelTab() === "routines") {
+      void store.loadRoutines({ teamChannelId: id });
     }
   });
 
@@ -1862,10 +1865,12 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
               store.teamPanelTab.set(next);
               if (next === "memory") void store.inspectTeamMemory(props.channelId);
               else if (next === "activity") void store.loadTeamAssignments(props.channelId);
+              else if (next === "routines") void store.loadRoutines({ teamChannelId: props.channelId });
             }}
             options={[
               { value: "board", label: t("team.panel.tab.board") },
               { value: "activity", label: t("team.panel.tab.activity") },
+              { value: "routines", label: t("team.panel.tab.routines") },
               { value: "memory", label: t("team.panel.tab.memory") },
             ]}
           />
@@ -2280,6 +2285,17 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
           </View>
         </If>
 
+        <If when={panelTab() === "routines"}>
+          <View testID="team-routines-panel" class="min-h-0 flex-1">
+            <RoutinesPanel
+              {...props}
+              teamChannelId={props.channelId}
+              teamThreadId={threadId()}
+              cwd={channel()?.workspaces?.[0]?.cwd ?? null}
+            />
+          </View>
+        </If>
+
         <If when={panelTab() === "memory"}>
           <View testID="team-memory-panel" class="min-h-0 flex-1 gap-2 p-3">
             <If when={memoryInspection() !== null}>
@@ -2531,23 +2547,24 @@ export function TeamSettingsDialog(props: UiContext & {
         backdropClass="bg-popover/85"
         onOpenChange={({ open }) => { if (!open) props.onClose(); }}
         testID="team-settings-dialog"
-        class="mx-auto mt-[64px] w-[520px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[64px] w-[520px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
       >
-        <Scroll style={{ maxHeight: 560 }} contentClass="gap-4">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2">
-              <Icon name="sliders-horizontal" size={16} color={token("primary")} />
-              <Text class="text-base font-semibold text-foreground">{t("team.settings.title")}</Text>
-            </View>
-            <Button
-              testID="team-settings-close"
-              accessibilityLabel={t("common.close")}
-              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
-              onPress={props.onClose}
-            >
-              <Icon name="x" size={14} color={token("muted-foreground")} />
-            </Button>
+        <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+          <View class="flex-row items-center gap-2">
+            <Icon name="sliders-horizontal" size={16} color={token("primary")} />
+            <Text class="text-base font-semibold text-foreground">{t("team.settings.title")}</Text>
           </View>
+          <Button
+            testID="team-settings-close"
+            accessibilityLabel={t("common.close")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+            onPress={props.onClose}
+          >
+            <Icon name="x" size={14} color={token("muted-foreground")} />
+          </Button>
+        </View>
+
+        <Scroll style={{ maxHeight: 480 }} contentClass="gap-4 px-5 py-4">
 
           <View class="gap-1.5">
             <Text class="text-xs font-medium text-foreground">{t("team.create.name_label")}</Text>
@@ -2678,34 +2695,34 @@ export function TeamSettingsDialog(props: UiContext & {
           <If when={error() !== ""}>
             <Text class="text-xs text-destructive">{error()}</Text>
           </If>
-
-          <View class="flex-row items-center justify-between gap-2 pt-1">
-            <Button
-              testID="team-settings-delete"
-              class="flex-row items-center gap-1.5 rounded-(--radius) border border-destructive/40 px-3 py-1.5 hover:bg-destructive/10"
-              onPress={() => void removeChannel()}
-            >
-              <Icon name="trash" size={12} color={token("destructive")} />
-              <Text class="text-xs text-destructive">{t("team.channel.delete")}</Text>
-            </Button>
-            <View class="flex-row items-center gap-2">
-              <Button
-                testID="team-settings-cancel"
-                class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
-                onPress={props.onClose}
-              >
-                <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
-              </Button>
-              <Button
-                testID="team-settings-save"
-                class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
-                onPress={() => void save()}
-              >
-                <Text class="text-xs font-medium text-primary-foreground">{t("common.save")}</Text>
-              </Button>
-            </View>
-          </View>
         </Scroll>
+
+        <View class="flex-row items-center justify-between gap-2 border-t border-border px-5 py-3.5">
+          <Button
+            testID="team-settings-delete"
+            class="flex-row items-center gap-1.5 rounded-(--radius) border border-destructive/40 px-3 py-1.5 hover:bg-destructive/10"
+            onPress={() => void removeChannel()}
+          >
+            <Icon name="trash" size={12} color={token("destructive")} />
+            <Text class="text-xs text-destructive">{t("team.channel.delete")}</Text>
+          </Button>
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="team-settings-cancel"
+              class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
+              onPress={props.onClose}
+            >
+              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+            </Button>
+            <Button
+              testID="team-settings-save"
+              class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
+              onPress={() => void save()}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">{t("common.save")}</Text>
+            </Button>
+          </View>
+        </View>
       </Dialog>
 
       <If when={pickerOpen()}>
@@ -2844,23 +2861,24 @@ export function TeamCreateDialog(props: UiContext & {
         backdropClass="bg-popover/85"
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="team-create-dialog"
-        class="mx-auto mt-[84px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover p-5 shadow-xl"
+        class="mx-auto mt-[64px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
       >
-        <View class="gap-4">
-          <View class="flex-row items-center justify-between gap-2">
-            <View class="flex-row items-center gap-2">
-              <Icon name="users" size={16} color={token("primary")} />
-              <Text class="text-base font-semibold text-foreground">{t("team.create.title")}</Text>
-            </View>
-            <Button
-              testID="team-create-close"
-              accessibilityLabel={t("common.cancel")}
-              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
-              onPress={close}
-            >
-              <Icon name="x" size={14} color={token("muted-foreground")} />
-            </Button>
+        <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+          <View class="flex-row items-center gap-2">
+            <Icon name="users" size={16} color={token("primary")} />
+            <Text class="text-base font-semibold text-foreground">{t("team.create.title")}</Text>
           </View>
+          <Button
+            testID="team-create-close"
+            accessibilityLabel={t("common.cancel")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent"
+            onPress={close}
+          >
+            <Icon name="x" size={14} color={token("muted-foreground")} />
+          </Button>
+        </View>
+
+        <Scroll style={{ maxHeight: 500 }} contentClass="gap-4 px-5 py-4">
           <Text class="text-xs text-muted-foreground">{t("team.create.subtitle")}</Text>
 
           <View class="gap-1.5">
@@ -2959,23 +2977,23 @@ export function TeamCreateDialog(props: UiContext & {
           <If when={error() !== ""}>
             <Text class="text-xs text-destructive">{error()}</Text>
           </If>
+        </Scroll>
 
-          <View class="flex-row justify-end gap-2">
-            <Button
-              testID="team-create-cancel"
-              class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
-              onPress={close}
-            >
-              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
-            </Button>
-            <Button
-              testID="team-create-submit"
-              class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
-              onPress={() => void submit()}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">{t("team.create.submit")}</Text>
-            </Button>
-          </View>
+        <View class="flex-row justify-end gap-2 border-t border-border px-5 py-3.5">
+          <Button
+            testID="team-create-cancel"
+            class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-muted"
+            onPress={close}
+          >
+            <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+          </Button>
+          <Button
+            testID="team-create-submit"
+            class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90"
+            onPress={() => void submit()}
+          >
+            <Text class="text-xs font-medium text-primary-foreground">{t("team.create.submit")}</Text>
+          </Button>
         </View>
       </Dialog>
       <If when={pickerOpen()}>

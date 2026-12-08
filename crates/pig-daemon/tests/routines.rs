@@ -68,11 +68,17 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
             prompt: "Check CI status.".to_string(),
             bot_id: Some("pig-coder".to_string()),
             cwd: None,
+            team_channel_id: None,
+            team_thread_id: None,
             target_session_id: None,
             schedule: RoutineSchedule::Cron {
                 expression: "*/30 * * * *".to_string(),
             },
             channel: RoutineChannel::Alongside,
+            precheck_command: None,
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
             quiet_when_no_update: true,
             approval_timeout_secs: 2,
             expires_at_ms: None,
@@ -157,9 +163,15 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
             prompt: "Run risky cleanup.".to_string(),
             bot_id: None,
             cwd: Some(root.display().to_string()),
+            team_channel_id: None,
+            team_thread_id: None,
             target_session_id: None,
             schedule: RoutineSchedule::Interval { every_secs: 60 },
             channel: RoutineChannel::Alongside,
+            precheck_command: None,
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
             quiet_when_no_update: true,
             approval_timeout_secs: 1,
             expires_at_ms: None,
@@ -481,6 +493,347 @@ max_output_tokens = 8192
             .expect("check dedup after restart"),
         "webhook delivery_id deduplication must survive daemon restart"
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn routine_phase3_structured_tools_precheck_model_override_and_team_delivery() {
+    let root = temp_root("pig-routine-phase3");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+
+    // Seed a Team Channel so routine delivery and channel-scoped listing work end-to-end.
+    {
+        let store = Store::open(&data_dir).expect("store");
+        store
+            .upsert_team_channel(&pig_protocol::TeamChannel {
+                channel_id: "ch-ops".to_string(),
+                name: "Ops".to_string(),
+                description: "Ops monitoring".to_string(),
+                member_bot_ids: vec!["pig-coder".to_string()],
+                lead_bot_id: Some("pig-coder".to_string()),
+                workspaces: vec![pig_protocol::TeamWorkspaceBinding {
+                    device_id: None,
+                    cwd: root.display().to_string(),
+                }],
+                shared_memory_scope: "ops".to_string(),
+                max_mention_hops: 2,
+                max_turns_per_trigger: 4,
+                created_at_ms: 1000,
+                updated_at_ms: 1000,
+            })
+            .expect("seed channel");
+    }
+
+    let (ops_tx, ops_rx) = async_channel::unbounded::<Op>();
+    let broadcasts = std::sync::Arc::new(std::sync::Mutex::new(Vec::<DaemonMessage>::new()));
+    let broadcasts_clone = broadcasts.clone();
+    let manager = RoutineManager::new(data_dir.clone(), ops_tx).with_broadcast(
+        std::sync::Arc::new(move |msg| {
+            broadcasts_clone
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(msg);
+        }),
+    );
+
+    // 1. Zero-token precheck gate: failing precheck on webhook skips without creating a session.
+    let failing_cmd = if cfg!(windows) {
+        "exit /b 1".to_string()
+    } else {
+        "exit 1".to_string()
+    };
+    manager
+        .upsert(Routine {
+            routine_id: "rt-precheck".to_string(),
+            name: "Precheck Watcher".to_string(),
+            prompt: "Inspect repo changes.".to_string(),
+            bot_id: None,
+            cwd: Some(root.display().to_string()),
+            team_channel_id: Some("ch-ops".to_string()),
+            team_thread_id: None,
+            target_session_id: None,
+            schedule: RoutineSchedule::Webhook {
+                secret_token: "whsec_precheck_1234".to_string(),
+            },
+            channel: RoutineChannel::Alongside,
+            precheck_command: Some(failing_cmd),
+            provider_id: Some("fast-provider".to_string()),
+            model_id: Some("fast-model".to_string()),
+            reasoning_level: Some("low".to_string()),
+            quiet_when_no_update: true,
+            approval_timeout_secs: 60,
+            expires_at_ms: None,
+            enabled: true,
+            next_run_at_ms: None,
+            last_run_at_ms: None,
+            last_status: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("upsert precheck routine");
+
+    let skipped = manager
+        .trigger_webhook(
+            "rt-precheck".to_string(),
+            "whsec_precheck_1234".to_string(),
+            "deliv-skip-1".to_string(),
+            None,
+        )
+        .await
+        .expect("webhook precheck skip");
+    let skipped_run = skipped.run.expect("run record");
+    assert_eq!(skipped_run.status, RoutineRunStatus::SkippedPrecheck);
+    assert!(skipped_run.quiet);
+    assert_eq!(skipped_run.precheck_exit_code, Some(1));
+    assert!(skipped_run.session_id.is_none());
+    assert!(ops_rx.try_recv().is_err(), "precheck skip must consume zero LLM turns");
+
+    // Team channel scoped listing returns the channel routine and excludes it from project_only.
+    let channel_routines = manager
+        .list_filtered(None, None, Some("ch-ops".to_string()), false)
+        .await
+        .expect("list channel routines");
+    assert_eq!(channel_routines.len(), 1);
+    let project_only = manager
+        .list_filtered(None, Some(root.display().to_string()), None, true)
+        .await
+        .expect("list project_only");
+    assert!(project_only.is_empty());
+
+    // 2. Manual run_now bypasses precheck, passes model/reasoning/channel_id into NewSession,
+    //    and delivers non-quiet output into the bound Team Channel.
+    let sim_manager = manager.clone();
+    let sim_rx = ops_rx.clone();
+    let sim_delivery = tokio::spawn(async move {
+        let mut saw_override = false;
+        while let Ok(op) = sim_rx.recv().await {
+            match op {
+                Op::NewSession {
+                    provider_id,
+                    model_id,
+                    reasoning_level,
+                    channel_id,
+                    ..
+                } => {
+                    assert_eq!(provider_id.as_deref(), Some("fast-provider"));
+                    assert_eq!(model_id.as_deref(), Some("fast-model"));
+                    assert_eq!(reasoning_level.as_deref(), Some("low"));
+                    assert_eq!(channel_id.as_deref(), Some("ch-ops"));
+                    saw_override = true;
+                    sim_manager.handle_core_event(&Event::SessionConfigured {
+                        session_id: "sess-team-1".to_string(),
+                        cwd: PathBuf::new(),
+                        model: "fast-model".to_string(),
+                        provider_name: "Fast".to_string(),
+                        provider_id,
+                        model_id,
+                        reasoning_level,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id: Some("pig-coder".to_string()),
+                        global: false,
+                        remote_device_id: None,
+                        channel_id,
+                    });
+                }
+                Op::SendMessage { session_id, .. } => {
+                    sim_manager.handle_core_event(&Event::TextDone {
+                        session_id: session_id.clone(),
+                        item_id: "txt-1".to_string(),
+                        full_text: "2 failing integration tests detected on main.".to_string(),
+                    });
+                    sim_manager.handle_core_event(&Event::TurnComplete {
+                        session_id,
+                        duration_ms: 42,
+                        stats: None,
+                        finish_reason: None,
+                        run: None,
+                    });
+                }
+                Op::UpdateSessionMeta {
+                    session_id,
+                    archived: Some(true),
+                    ..
+                } if session_id == "sess-team-1" => break,
+                _ => {}
+            }
+        }
+        saw_override
+    });
+
+    let delivered_run = manager
+        .run_now("rt-precheck".to_string())
+        .await
+        .expect("manual run bypasses precheck");
+    assert!(sim_delivery.await.expect("sim delivery"));
+    assert_eq!(delivered_run.status, RoutineRunStatus::Succeeded);
+    assert!(delivered_run.delivered_message_id.is_some());
+
+    {
+        let store = Store::open(&data_dir).expect("store");
+        let msgs = store.list_team_messages_in_thread("ch-ops", None, 10);
+        assert_eq!(msgs.len(), 1);
+        assert!(msgs[0].content.contains("Precheck Watcher"));
+        assert!(msgs[0].content.contains("2 failing integration tests"));
+    }
+
+    // 3. Structured RoutineNoUpdate tool -> Quiet status (no new Team Channel spam).
+    let sim_manager2 = manager.clone();
+    let sim_rx2 = ops_rx.clone();
+    let sim_quiet_tool = tokio::spawn(async move {
+        while let Ok(op) = sim_rx2.recv().await {
+            match op {
+                Op::NewSession { .. } => {
+                    sim_manager2.handle_core_event(&Event::SessionConfigured {
+                        session_id: "sess-quiet-tool".to_string(),
+                        cwd: PathBuf::new(),
+                        model: "fast-model".to_string(),
+                        provider_name: "Fast".to_string(),
+                        provider_id: None,
+                        model_id: None,
+                        reasoning_level: None,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id: Some("pig-coder".to_string()),
+                        global: false,
+                        remote_device_id: None,
+                        channel_id: Some("ch-ops".to_string()),
+                    });
+                }
+                Op::SendMessage { session_id, content, .. } => {
+                    // Verify previous run handoff context was injected!
+                    assert!(content.contains("<previous-routine-run>"));
+                    assert!(content.contains("2 failing integration tests"));
+                    sim_manager2.handle_core_event(&Event::ToolCallBegin {
+                        session_id: session_id.clone(),
+                        item_id: "tc-quiet".to_string(),
+                        tool: "RoutineNoUpdate".to_string(),
+                        input_summary: "all green".to_string(),
+                        detail: r#"{"reason":"all green"}"#.to_string(),
+                    });
+                    sim_manager2.handle_core_event(&Event::ToolCallEnd {
+                        session_id: session_id.clone(),
+                        item_id: "tc-quiet".to_string(),
+                        output: r#"{"status":"quiet","reason":"all green"}"#.to_string(),
+                        is_error: false,
+                        stopped: false,
+                        edit: None,
+                        image_nums: Vec::new(),
+                    });
+                    sim_manager2.handle_core_event(&Event::TextDone {
+                        session_id: session_id.clone(),
+                        item_id: "txt-2".to_string(),
+                        full_text: "Everything looks healthy today.".to_string(),
+                    });
+                    sim_manager2.handle_core_event(&Event::TurnComplete {
+                        session_id,
+                        duration_ms: 15,
+                        stats: None,
+                        finish_reason: None,
+                        run: None,
+                    });
+                }
+                Op::UpdateSessionMeta {
+                    session_id,
+                    archived: Some(true),
+                    ..
+                } if session_id == "sess-quiet-tool" => break,
+                _ => {}
+            }
+        }
+    });
+
+    let quiet_tool_run = manager
+        .run_now("rt-precheck".to_string())
+        .await
+        .expect("quiet tool run");
+    sim_quiet_tool.await.expect("sim quiet tool");
+    assert_eq!(quiet_tool_run.status, RoutineRunStatus::Quiet);
+    assert!(quiet_tool_run.quiet);
+    assert_eq!(quiet_tool_run.summary, "all green");
+    assert!(quiet_tool_run.delivered_message_id.is_none());
+
+    // 4. Structured RoutineReportFailure tool -> Failed status + delivered failure notice.
+    let sim_manager3 = manager.clone();
+    let sim_rx3 = ops_rx.clone();
+    let sim_fail_tool = tokio::spawn(async move {
+        while let Ok(op) = sim_rx3.recv().await {
+            match op {
+                Op::NewSession { .. } => {
+                    sim_manager3.handle_core_event(&Event::SessionConfigured {
+                        session_id: "sess-fail-tool".to_string(),
+                        cwd: PathBuf::new(),
+                        model: "fast-model".to_string(),
+                        provider_name: "Fast".to_string(),
+                        provider_id: None,
+                        model_id: None,
+                        reasoning_level: None,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id: Some("pig-coder".to_string()),
+                        global: false,
+                        remote_device_id: None,
+                        channel_id: Some("ch-ops".to_string()),
+                    });
+                }
+                Op::SendMessage { session_id, .. } => {
+                    sim_manager3.handle_core_event(&Event::ToolCallBegin {
+                        session_id: session_id.clone(),
+                        item_id: "tc-fail".to_string(),
+                        tool: "RoutineReportFailure".to_string(),
+                        input_summary: "API 503".to_string(),
+                        detail: r#"{"reason":"API 503","details":"upstream unavailable"}"#.to_string(),
+                    });
+                    sim_manager3.handle_core_event(&Event::ToolCallEnd {
+                        session_id: session_id.clone(),
+                        item_id: "tc-fail".to_string(),
+                        output: r#"{"status":"failed","reason":"API 503","details":"upstream unavailable"}"#.to_string(),
+                        is_error: false,
+                        stopped: false,
+                        edit: None,
+                        image_nums: Vec::new(),
+                    });
+                    sim_manager3.handle_core_event(&Event::TurnComplete {
+                        session_id,
+                        duration_ms: 10,
+                        stats: None,
+                        finish_reason: None,
+                        run: None,
+                    });
+                }
+                Op::UpdateSessionMeta {
+                    session_id,
+                    archived: Some(true),
+                    ..
+                } if session_id == "sess-fail-tool" => break,
+                _ => {}
+            }
+        }
+    });
+
+    let fail_tool_run = manager
+        .run_now("rt-precheck".to_string())
+        .await
+        .expect("fail tool run");
+    sim_fail_tool.await.expect("sim fail tool");
+    assert_eq!(fail_tool_run.status, RoutineRunStatus::Failed);
+    assert_eq!(
+        fail_tool_run.error.as_deref(),
+        Some("API 503: upstream unavailable")
+    );
+    assert!(fail_tool_run.delivered_message_id.is_some());
+
+    {
+        let store = Store::open(&data_dir).expect("store");
+        let msgs = store.list_team_messages_in_thread("ch-ops", None, 10);
+        // Only the Succeeded run and the Failed run should have posted — Quiet & SkippedPrecheck stayed silent.
+        assert_eq!(msgs.len(), 2);
+        assert!(msgs[1].content.contains("Routine Failed: Precheck Watcher"));
+        assert!(msgs[1].content.contains("API 503"));
+    }
 
     let _ = std::fs::remove_dir_all(&root);
 }
