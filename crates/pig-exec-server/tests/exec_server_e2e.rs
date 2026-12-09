@@ -85,7 +85,7 @@ async fn real_pig_exec_server_drives_full_tool_suite_diff_revert_git_and_trust_i
 
     // 1. WorkspaceTrust isolation: trusting ("local", workspace) MUST NOT admit ("exec-server:e2e-stdio", workspace).
     let mut cfg = AppConfig::default();
-    cfg.hooks.trusted_projects.push(
+    cfg.security.trusted_projects.push(
         workspace
             .canonicalize()
             .unwrap_or_else(|_| workspace.clone())

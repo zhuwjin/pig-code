@@ -878,7 +878,7 @@ mod tests {
         );
 
         let mut config = pig_protocol::AppConfig::default();
-        config.hooks.trusted_projects = vec![
+        config.security.trusted_projects = vec![
             tmp.0
                 .canonicalize()
                 .expect("canonical workspace")
@@ -950,7 +950,7 @@ mod tests {
         assert!(untrusted.contains("No subagent found"), "{untrusted}");
 
         let mut config = pig_protocol::AppConfig::default();
-        config.hooks.trusted_projects = vec![
+        config.security.trusted_projects = vec![
             tmp.0
                 .canonicalize()
                 .expect("canonical workspace")

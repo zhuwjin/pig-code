@@ -84,6 +84,7 @@
     "nav": {
       "models": "模型设置",
       "bots": "Bot 管理",
+      "skills": "技能",
       "appearance": "外观",
       "plugins": "插件管理",
       "marketplace": "插件市场",
@@ -135,6 +136,77 @@
         "browser_desc": "允许驱动独立无头浏览器（CDP）浏览动态页面、点击交互与截图。",
         "subagents": "子 Agent 委托",
         "subagents_desc": "允许派生子 Agent 协助处理任务。"
+      }
+    },
+    "skills": {
+      "title": "技能",
+      "description": "查看 Agent 可用的技能，并维护用户级或受信任项目的 SKILL.md 文件。",
+      "create": "新建技能",
+      "refresh": "刷新",
+      "scope": {
+        "user": "用户",
+        "project": "项目"
+      },
+      "workspace": "切换项目",
+      "select_workspace": "选择项目…",
+      "search": "搜索技能…",
+      "count": {
+        "one": "{count} 个技能",
+        "other": "{count} 个技能"
+      },
+      "source": {
+        "user": "用户",
+        "project": "项目",
+        "plugin": "插件"
+      },
+      "override": "覆盖用户技能",
+      "no_frontmatter": "无 Frontmatter",
+      "no_description": "未提供描述。",
+      "when_to_use": "适用场景：{value}",
+      "toggle": "启用或停用{name}",
+      "plugin_managed": "由 {name} 提供",
+      "view": "查看",
+      "loading": "正在加载技能…",
+      "load_failed": "技能加载失败，请尝试刷新。",
+      "no_matches": "没有符合搜索条件的技能。",
+      "untrusted": {
+        "title": "此工作区尚未受信任",
+        "description": "信任此工作区后才能查看或修改其中的项目技能。用户技能和插件技能仍可在“用户”视图中使用。",
+        "empty": "信任此工作区后才会显示其中的项目技能。"
+      },
+      "no_workspaces": {
+        "title": "没有可用项目",
+        "description": "当前没有可切换的项目工作区。"
+      },
+      "empty": {
+        "title": "还没有技能",
+        "description": "创建 SKILL.md 文件，为 Agent 提供可复用的操作说明。"
+      },
+      "delete": {
+        "title": "删除{name}？",
+        "description": "将删除{name}及其整个技能目录，此操作无法撤销。"
+      },
+      "editor": {
+        "create_title": "新建技能",
+        "edit_title": "编辑技能",
+        "view_title": "技能详情",
+        "default_markdown": "---\nname: new-skill\ndescription: 描述这个技能的用途\nwhen_to_use: 在符合这个技能用途的任务中使用\n---\n\n# 操作说明\n\n描述执行步骤、约束和预期输出。\n",
+        "directory": "技能目录",
+        "directory_placeholder": "my-skill",
+        "directory_hint": "使用 1–64 个小写字母、数字或连字符。已有目录不能在此处重命名。",
+        "markdown_placeholder": "---\nname: my-skill\ndescription: 这个技能的用途\n---\n\n操作说明…",
+        "markdown_hint": "请包含 name 和 description 的 YAML Frontmatter。文件最大 100 KiB，修改将在后续 Agent 回合生效。",
+        "saving": "正在保存…",
+        "read_only": "插件技能为只读",
+        "plugin_note": "此技能由 {name} 提供。请在插件包中维护其文件；你仍可在此处启用或停用它。",
+        "content_unavailable": "无法读取 SKILL.md 内容，但仍可查看元数据并切换启用状态。"
+      },
+      "error": {
+        "concurrent": "另一项技能修改仍在进行，请等待完成。",
+        "timeout": "pig-daemon 未及时响应，请更新或重启 pig-daemon 后重试。",
+        "dir_name": "技能目录需使用 1–64 个小写字母、数字或连字符。",
+        "markdown_required": "SKILL.md 不能为空。",
+        "markdown_too_large": "SKILL.md 不能超过 100 KiB。"
       }
     },
     "remote_devices": {
@@ -1140,12 +1212,12 @@
     "retry_now": "立即重试",
     "working_for": "正在工作 ",
     "hook_running": "正在运行 Hook · {event}（{label}）",
-    "hooks_untrusted": {
-      "one": "{path} 中有 {count} 个项目 Hook 尚未信任",
-      "other": "{path} 中有 {count} 个项目 Hook 尚未信任"
+    "trust_project": {
+      "title": "信任此项目？",
+      "description": "{path} 尚未受信任。信任后，项目级 Hooks、技能、MCP 服务和其他配置将可供 Agent 使用。只信任你确认内容安全的项目。",
+      "confirm": "信任项目",
+      "not_now": "暂不信任"
     },
-    "trust": "信任",
-    "ignore": "忽略",
     "latest": "最新消息",
     "jump_turn": "跳转到回合 {index}",
     "no_text_reply": "暂无文字回复",

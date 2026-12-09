@@ -14,7 +14,7 @@ mod shell_hooks {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use pig_protocol::{ApprovalDecision, Event, ExecMode, HookRunState, Op};
+    use pig_protocol::{ApprovalDecision, CoreError, Event, ExecMode, HookRunState, MessageDelivery, Op};
     use pig_provider::mock;
 
     /// The fixtures below are POSIX scripts; Windows runs them through Git Bash
@@ -491,7 +491,7 @@ credential_dirs = []
                 break config;
             }
         };
-        config.hooks.trusted_projects.clear();
+        config.security.trusted_projects.clear();
         fixture
             .agent
             .ops
@@ -1211,5 +1211,80 @@ matcher = "Write"
             !std::path::Path::new(&recorded).exists(),
             "the transcript file is cleaned up after the run: {recorded}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_untrusted_project_rejects_messages_until_the_workspace_is_trusted() {
+        let fixture = start_with("send-trust-gate", |_| String::new()).await;
+        fixture
+            .agent
+            .ops
+            .send(Op::SendMessage {
+                session_id: fixture.session_id.clone(),
+                content: "must not run".into(),
+                files: vec![],
+                images: vec![],
+                permissions: ExecMode::Auto.permissions(),
+                delivery: MessageDelivery::Queue,
+            })
+            .await
+            .expect("send gated message");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut rejected = false;
+        let mut started = false;
+        while !rejected {
+            assert!(Instant::now() < deadline, "the trust rejection did not arrive");
+            let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), fixture.agent.events.recv()).await else {
+                continue;
+            };
+            started |= matches!(&event, Event::TurnStarted { .. });
+            rejected = matches!(
+                &event,
+                Event::Error {
+                    error,
+                    fatal: false,
+                    ..
+                } if matches!(error.semantic_error(), CoreError::PluginPermission { .. })
+            );
+        }
+        assert!(!started, "an untrusted message must not start a model turn");
+
+        fixture
+            .agent
+            .ops
+            .send(Op::TrustWorkspace {
+                workspace: fixture.dir.clone(),
+            })
+            .await
+            .expect("trust workspace");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "the trust snapshot did not arrive");
+            let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), fixture.agent.events.recv()).await else {
+                continue;
+            };
+            if matches!(event, Event::ConfigSnapshot { .. }) {
+                break;
+            }
+        }
+        let events = fixture.turn("allowed after trust", ExecMode::Auto).await;
+        assert!(
+            events.iter().any(|event| matches!(event, Event::TurnComplete { .. })),
+            "the explicitly trusted workspace can send: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_untrusted_project_still_requests_trust_on_open() {
+        let fixture = start_with("empty-untrusted-project", |_| String::new()).await;
+        assert!(
+            fixture
+                .prelim_events
+                .iter()
+                .any(|event| matches!(event, Event::ProjectHooksPending { count: 0, .. })),
+            "opening an untrusted project must request a decision even without project files: {:?}",
+            fixture.prelim_events
+        );
+        fixture.agent.close().await.expect("close agent");
     }
 }

@@ -1,12 +1,13 @@
 import { expect, open, test } from "nsh/test";
 
-async function openApp() {
-  const app = await open("./App.selftest.tsx", {
+async function openApp(reducedMotion = false, untrusted = false) {
+  const app = await open(untrusted ? "./App.untrusted-selftest.tsx" : "./App.selftest.tsx", {
     network: "live",
     platform: "macos",
     locale: "zh-CN",
     width: 1440,
     height: 900,
+    reducedMotion,
   });
   await app.waitFor("text:mock-model", { timeout: 10000 });
   return app;
@@ -275,3 +276,167 @@ test("configures browser automation defaults in developer settings", async () =>
 
   await app.press("id:developer-browser-mode-headless");
 });
+
+
+test("views and maintains user skills with project trust boundaries", async () => {
+  const app = await openApp(false, true);
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-skills");
+  await app.press("id:settings-skills");
+  await app.waitFor("id:skills-settings");
+  expect(app.texts()).toContain("技能");
+
+  await app.press("id:skills-create");
+  await app.waitFor("id:skill-editor");
+  expect(app.accessibility("id:skill-editor")?.role).toBe("dialog");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:skill-editor", { state: "gone" });
+  await app.press("id:skills-create");
+  await app.waitFor("id:skill-editor");
+  await app.type("id:skill-directory", "Invalid Directory");
+  await app.press("id:skill-editor-save");
+  await app.waitFor("id:skill-form-error");
+  expect(app.texts()).toContain("技能目录需使用 1–64 个小写字母、数字或连字符。");
+  await app.clear("id:skill-directory");
+  await app.type("id:skill-directory", "settings-test-skill");
+  await app.clear("id:skill-markdown");
+  await app.type(
+    "id:skill-markdown",
+    "---\nname: settings-test-skill\ndescription: Settings page test skill\nwhen_to_use: During settings tests\n---\n\nFirst body.\n",
+  );
+  await app.press("id:skill-editor-save");
+  await app.waitFor("id:skill-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:skill-card-settings-test-skill");
+  expect(app.texts()).toContain("Settings page test skill");
+  expect(app.texts()).toContain("适用场景：During settings tests");
+  expect(app.accessibility("id:skill-toggle-settings-test-skill")?.label).toBe("启用或停用settings-test-skill");
+
+  await app.type("id:skills-search", "no-such-skill");
+  await app.waitFor("id:skills-no-matches");
+  await app.clear("id:skills-search");
+  await app.waitFor("id:skill-card-settings-test-skill");
+
+  await app.press("id:skill-open-settings-test-skill");
+  await app.waitFor("id:skill-editor");
+  expect(app.enabled("id:skill-directory")).toBe(false);
+  await app.clear("id:skill-markdown");
+  await app.type(
+    "id:skill-markdown",
+    "---\nname: settings-test-skill\ndescription: Updated settings skill\n---\n\nUpdated body.\n",
+  );
+  await app.press("id:skill-editor-save");
+  await app.waitFor("id:skill-editor", { state: "gone", timeout: 10000 });
+  await app.waitFor("Updated settings skill");
+
+  await app.press("id:skill-toggle-settings-test-skill");
+  await app.waitUntil(
+    () => app.accessibility("id:skill-toggle-settings-test-skill")?.checked === "false",
+    { timeout: 10000 },
+  );
+  await app.press("id:skill-toggle-settings-test-skill");
+  await app.waitUntil(
+    () => app.accessibility("id:skill-toggle-settings-test-skill")?.checked === "true",
+    { timeout: 10000 },
+  );
+
+  await app.press("id:settings-back");
+  await app.waitFor("id:composer-input");
+  await app.type("id:composer-input", "seed project workspace");
+  await app.press("id:send-button");
+  await app.waitFor("id:workspace-row");
+  await app.waitFor("id:project-trust-dialog", { timeout: 10000 });
+  await app.waitUntil(() => app.value("id:composer-input") === "seed project workspace", { timeout: 10000 });
+  expect(app.accessibility("id:project-trust-dialog")?.role).toBe("dialog");
+  expect(app.texts()).toContain("信任此项目？");
+  expect(app.dialogs().length).toBe(0);
+  await app.press("role:button[暂不信任]");
+  await app.waitFor("id:project-trust-dialog", { state: "gone" });
+  expect(app.value("id:composer-input")).toBe("seed project workspace");
+  expect(app.texts()).not.toContain("Conclusion: MOCK_REPLY_OK");
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-skills");
+  await app.press("id:settings-skills");
+  await app.press("id:skills-scope-project");
+  await app.waitFor("id:skills-untrusted", { timeout: 10000 });
+  await app.press("id:skills-workspace-trigger");
+  expect(app.count("text:workspace")).toBe(2);
+  expect(app.count("text:选择其他项目…")).toBe(0);
+  await app.press("id:skills-workspace-trigger");
+  expect(app.enabled("id:skills-create")).toBe(false);
+  expect(app.enabled("id:skill-toggle-settings-test-skill")).toBe(false);
+  await app.press("id:skill-open-settings-test-skill");
+  await app.waitFor("id:skill-editor");
+  expect(app.count("id:skill-editor-save")).toBe(0);
+  await app.press("id:skill-editor-close");
+  await app.waitFor("id:skill-editor", { state: "gone" });
+  await app.press("id:skills-scope-user");
+  await app.waitFor("id:skill-card-settings-test-skill");
+
+  app.onDialog((dialog) => {
+    expect(dialog.title).toBe("删除settings-test-skill？");
+    expect(dialog.buttons).toContain("删除");
+    return "删除";
+  });
+  await app.press("id:skill-delete-settings-test-skill");
+  await app.waitFor("id:skill-card-settings-test-skill", { state: "gone", timeout: 10000 });
+}, 90000);
+
+
+test("skills settings works with reduced motion and a narrower viewport", async () => {
+  const app = await openApp(true);
+  await app.press("id:settings-open");
+  await app.press("id:settings-skills");
+  await app.waitFor("id:skills-settings");
+  await app.press("id:skills-create");
+  await app.waitFor("id:skill-editor");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:skill-editor", { state: "gone" });
+
+  await app.press("id:skills-create");
+  await app.waitFor("id:skill-editor");
+  await app.type("id:skill-directory", "reduced-motion-skill");
+  await app.press("id:skill-editor-save");
+  await app.waitFor("id:skill-card-reduced-motion-skill", { timeout: 10000 });
+  await app.setViewport(1100, 760);
+  await app.waitFor("id:skill-toggle-reduced-motion-skill");
+  await app.press("id:skill-toggle-reduced-motion-skill");
+  await app.waitUntil(
+    () => app.accessibility("id:skill-toggle-reduced-motion-skill")?.checked === "false",
+    { timeout: 10000 },
+  );
+  await app.press("id:skill-open-reduced-motion-skill");
+  await app.waitFor("id:skill-editor");
+  await app.press("id:skill-editor-close");
+  await app.waitFor("id:skill-editor", { state: "gone" });
+
+  app.onDialog(() => "删除");
+  await app.press("id:skill-delete-reduced-motion-skill");
+  await app.waitFor("id:skill-card-reduced-motion-skill", { state: "gone", timeout: 10000 });
+});
+
+
+test("prompts for workspace trust and applies the approved decision", async () => {
+  const app = await openApp(false, true);
+  await app.type("id:composer-input", "trust this workspace");
+  await app.press("id:send-button");
+  await app.waitFor("id:workspace-row");
+  await app.waitFor("id:project-trust-dialog", { timeout: 10000 });
+  await app.waitUntil(() => app.value("id:composer-input") === "trust this workspace", { timeout: 10000 });
+  expect(app.texts().some((text) => text.includes("项目级 Hooks、技能、MCP 服务和其他配置"))).toBe(true);
+  expect(app.dialogs().length).toBe(0);
+  expect(app.texts()).not.toContain("Conclusion: MOCK_REPLY_OK");
+  await app.press("role:button[信任项目]");
+  await app.waitFor("id:project-trust-dialog", { state: "gone" });
+  expect(app.value("id:composer-input")).toBe("trust this workspace");
+  await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-skills");
+  await app.press("id:settings-skills");
+  await app.waitFor("id:skills-settings", { timeout: 10000 });
+  await app.press("id:skills-scope-project");
+  await app.waitUntil(() => app.enabled("id:skills-create"), { timeout: 10000 });
+  expect(app.count("id:skills-untrusted")).toBe(0);
+  expect(app.dialogs().length).toBe(0);
+}, 90000);

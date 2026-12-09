@@ -361,6 +361,47 @@ impl Manager {
             );
             return;
         };
+        let global = store
+            .lock()
+            .expect("store lock")
+            .get_session(&session_id)
+            .is_some_and(|meta| meta.global);
+        let pending_trust = if entry.remote_device_id.is_some() || global {
+            None
+        } else if let Some(session) = entry.session.as_ref() {
+            session.pending_project_trust()
+        } else if entry
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| !runtime.trust().admits(&entry.cwd))
+        {
+            Some((entry.cwd.display().to_string(), 0))
+        } else {
+            None
+        };
+        if let Some((path, count)) = pending_trust {
+            emit(
+                &event_tx,
+                Event::ProjectHooksPending {
+                    session_id: session_id.clone(),
+                    path,
+                    count,
+                },
+            );
+            emit(
+                &event_tx,
+                Event::Error {
+                    session_id: Some(session_id),
+                    error: CoreError::PluginPermission {
+                        detail:
+                            "workspace is not trusted; trust the project before sending messages"
+                                .into(),
+                    },
+                    fatal: false,
+                },
+            );
+            return;
+        }
         // Record the latest permissions: notification-only turns use them (queued case included)
         entry.last_permissions = permissions;
         if let Some(id) = &message_id {

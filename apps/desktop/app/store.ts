@@ -49,6 +49,10 @@ import {
   PluginMarketplacePreview,
   PluginMarketplaceSource,
   PluginRuntimeState,
+  PluginScope,
+  PluginServiceSnapshot,
+  PluginSkillInfo,
+  SkillAction,
   PlatformSandboxStatus,
   ProcessSample,
   ProjectHooksNotice,
@@ -90,6 +94,8 @@ import {
   WorktreeStatus,
   errorMessage,
   eventKind,
+  skillActionScope,
+  skillScopeKey,
 } from "./protocol";
 import { oppositeDelivery, parseSlashCommand, permissionsForMode } from "./commands";
 import { composerImage, updateImageMentionsAfterRemoval } from "./media";
@@ -119,6 +125,7 @@ export interface UnreadRoutineAlert {
 let generatedId = 0;
 
 const EMPTY_QUEUE: QueueState = { pending: [], steer: [], paused: null, held: null };
+const SKILL_REQUEST_TIMEOUT_MS = 15000;
 
 type PendingSubmission = {
   text: string;
@@ -126,6 +133,22 @@ type PendingSubmission = {
   images: PendingImage[];
   delivery: MessageDelivery;
   taskForBinding?: Task;
+};
+
+type PendingSkillQuery = {
+  key: string;
+  revision: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (snapshot: PluginServiceSnapshot | null) => void;
+};
+
+type PendingSkillAction = {
+  key: string;
+  revision: number;
+  rollback?: { path: string; enabled: boolean };
+  timer: ReturnType<typeof setTimeout>;
+  resolve: () => void;
+  reject: (error: Error) => void;
 };
 
 export class AgentStore {
@@ -265,6 +288,15 @@ export class AgentStore {
   readonly pluginNavigation = signal<string | null>(null);
   readonly pluginLogs = signal<Record<string, unknown[]>>({});
   readonly pluginThemes = signal<PluginThemeDefinition[]>([]);
+  readonly skillSnapshots = signal<Record<string, PluginServiceSnapshot>>({});
+  readonly skillLoading = signal<Record<string, boolean>>({});
+  readonly skillErrors = signal<Record<string, string>>({});
+  readonly skillMutations = signal<Record<string, boolean>>({});
+  private readonly skillQueries = new Map<string, PendingSkillQuery>();
+  private readonly skillLatestQueries = new Map<string, string>();
+  private readonly skillActions = new Map<string, PendingSkillAction>();
+  private readonly skillRevisions = new Map<string, number>();
+  private skillRequestSeq = 0;
   readonly fontFamilies = signal<string[]>([]);
   readonly sandboxStatusState = signal<PlatformSandboxStatus | null>(null);
   readonly themeError = signal("");
@@ -303,8 +335,8 @@ export class AgentStore {
   private isSnapshotBatch = false;
   private readonly notifiedRequests = new Set<string>();
 
-  constructor(selftest = false) {
-    this.agent = new DaemonAgent(null, selftest);
+  constructor(selftest = false, selftestUntrusted = false) {
+    this.agent = new DaemonAgent(null, selftest, selftestUntrusted);
     this.notifications = new DesktopNotificationBridge(!selftest);
     this.cwd = signal(this.agent.cwd);
     if (this.agent.cwd && this.agent.cwd !== ".") this.localCwd.set(this.agent.cwd);
@@ -2642,6 +2674,10 @@ export class AgentStore {
     if (sessionId && (this.questions()[sessionId] || (this.approvals()[sessionId] ?? []).length > 0)) {
       return;
     }
+    if (sessionId && this.projectTrustRequired()) {
+      this.requestProjectTrust();
+      return;
+    }
     const running = sessionId ? (this.running()[sessionId] ?? false) : false;
     const slash = parseSlashCommand(text);
     if (slash?.name === "/plan") {
@@ -3138,13 +3174,40 @@ export class AgentStore {
     this.command({ RetryNow: { session_id: sessionId } }, sessionId);
   }
 
-  trustProjectHooks(): void {
-    const sessionId = this.current();
+  trustWorkspace(path: string): void {
+    this.command({ TrustWorkspace: { workspace: path } });
+  }
+
+  private projectTrustRequired(): boolean {
+    const config = this.config();
+    if (!config) return false;
+    const session = this.sessions().find((item) => item.id === this.current());
+    if (session?.global || this.heroGlobal()) return false;
+    const remoteDeviceId = session?.remote_device_id ?? this.heroRemoteDeviceId() ?? this.remoteDeviceId();
+    if (remoteDeviceId) return false;
+    const path = this.activeWorkspacePath() || this.cwd();
+    if (!path || path === ".") return false;
+    const key = normalizeWorkspacePathKey(path, null);
+    return !(config.security?.trusted_projects ?? []).some((entry) =>
+      normalizeWorkspacePathKey(entry, null) === key
+    );
+  }
+
+  private requestProjectTrust(): void {
+    const path = this.activeWorkspacePath() || this.cwd();
+    if (!path || path === ".") return;
+    const key = this.current() ?? `workspace:${path}`;
+    this.projectHooks.update((all) => ({
+      ...all,
+      [key]: { path, count: 0 },
+    }));
+  }
+
+  trustProjectHooks(sessionId = this.current()): void {
     if (sessionId) this.command({ TrustProjectHooks: { session_id: sessionId } }, sessionId);
   }
 
-  dismissProjectHooks(): void {
-    const sessionId = this.current();
+  dismissProjectHooks(sessionId = this.current()): void {
     if (sessionId) this.projectHooks.update((all) => ({ ...all, [sessionId]: null }));
   }
 
@@ -3375,6 +3438,207 @@ export class AgentStore {
     void this.agent.syncPlugins().catch((error) => {
       this.globalError.set(errorMessage(error));
     });
+  }
+
+  skillSnapshot(scope: PluginScope): PluginServiceSnapshot | null {
+    return this.skillSnapshots()[skillScopeKey(scope)] ?? null;
+  }
+
+  skillIsLoading(scope: PluginScope): boolean {
+    return this.skillLoading()[skillScopeKey(scope)] ?? false;
+  }
+
+  skillError(scope: PluginScope): string {
+    return this.skillErrors()[skillScopeKey(scope)] ?? "";
+  }
+
+  skillMutating(scope: PluginScope): boolean {
+    return this.skillMutations()[skillScopeKey(scope)] ?? false;
+  }
+
+  refreshSkills(scope: PluginScope): Promise<PluginServiceSnapshot | null> {
+    const key = skillScopeKey(scope);
+    const requestId = `skills-query-${++this.skillRequestSeq}`;
+    const revision = this.skillRevisions.get(key) ?? 0;
+    this.skillLoading.update((all) => ({ ...all, [key]: true }));
+    this.skillErrors.update((all) => ({ ...all, [key]: "" }));
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.skillQueries.delete(requestId)) return;
+        if (this.skillLatestQueries.get(key) === requestId) {
+          this.skillLatestQueries.delete(key);
+          this.skillLoading.update((all) => ({ ...all, [key]: false }));
+          this.skillErrors.update((all) => ({ ...all, [key]: t("settings.skills.error.timeout") }));
+        }
+        resolve(null);
+      }, SKILL_REQUEST_TIMEOUT_MS);
+      this.skillQueries.set(requestId, { key, revision, timer, resolve });
+      this.skillLatestQueries.set(key, requestId);
+      const sent = this.command({
+        QuerySkills: {
+          request_id: requestId,
+          scope,
+          session_id: null,
+        },
+      });
+      if (!sent) {
+        clearTimeout(timer);
+        this.skillQueries.delete(requestId);
+        this.skillLatestQueries.delete(key);
+        this.skillLoading.update((all) => ({ ...all, [key]: false }));
+        this.skillErrors.update((all) => ({ ...all, [key]: t("store.agent_unavailable") }));
+        resolve(null);
+      }
+    });
+  }
+
+  saveSkill(scope: PluginScope, dirName: string, markdown: string, create: boolean): Promise<void> {
+    return this.manageSkill({
+      kind: create ? "create" : "update",
+      data: { scope, dir_name: dirName, markdown },
+    });
+  }
+
+  deleteSkill(scope: PluginScope, dirName: string): Promise<void> {
+    return this.manageSkill({ kind: "delete", data: { scope, dir_name: dirName } });
+  }
+
+  setSkillEnabled(skill: PluginSkillInfo, scope: PluginScope, enabled: boolean): Promise<void> {
+    const key = skillScopeKey(scope);
+    if (this.skillMutations()[key]) {
+      return Promise.reject(new Error(t("settings.skills.error.concurrent")));
+    }
+    this.skillSnapshots.update((all) => {
+      const snapshot = all[key];
+      if (!snapshot) return all;
+      return {
+        ...all,
+        [key]: {
+          ...snapshot,
+          skills: {
+            ...snapshot.skills,
+            skills: snapshot.skills.skills.map((item) =>
+              item.path === skill.path ? { ...item, enabled } : item
+            ),
+          },
+        },
+      };
+    });
+    return this.manageSkill(
+      { kind: "set_enabled", data: { scope, path: skill.path, enabled } },
+      { path: skill.path, enabled: skill.enabled },
+    );
+  }
+
+  private manageSkill(action: SkillAction, rollback?: { path: string; enabled: boolean }): Promise<void> {
+    const scope = skillActionScope(action);
+    const key = skillScopeKey(scope);
+    if (this.skillMutations()[key]) {
+      return Promise.reject(new Error(t("settings.skills.error.concurrent")));
+    }
+    const revision = (this.skillRevisions.get(key) ?? 0) + 1;
+    this.skillRevisions.set(key, revision);
+    this.skillMutations.update((all) => ({ ...all, [key]: true }));
+    this.skillErrors.update((all) => ({ ...all, [key]: "" }));
+    const requestId = `skills-action-${++this.skillRequestSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const pending = this.skillActions.get(requestId);
+        if (!pending) return;
+        this.skillActions.delete(requestId);
+        this.skillMutations.update((all) => ({ ...all, [key]: false }));
+        if (rollback) this.rollbackSkillEnable(key, revision, rollback);
+        const error = new Error(t("settings.skills.error.timeout"));
+        this.skillErrors.update((all) => ({ ...all, [key]: error.message }));
+        reject(error);
+      }, SKILL_REQUEST_TIMEOUT_MS);
+      this.skillActions.set(requestId, { key, revision, rollback, timer, resolve, reject });
+      const sent = this.command({ ManageSkill: { request_id: requestId, action } });
+      if (!sent) {
+        clearTimeout(timer);
+        this.skillActions.delete(requestId);
+        this.skillMutations.update((all) => ({ ...all, [key]: false }));
+        if (rollback) this.rollbackSkillEnable(key, revision, rollback);
+        const error = new Error(t("store.agent_unavailable"));
+        this.skillErrors.update((all) => ({ ...all, [key]: error.message }));
+        reject(error);
+      }
+    });
+  }
+
+  private rollbackSkillEnable(
+    key: string,
+    revision: number,
+    rollback: { path: string; enabled: boolean },
+  ): void {
+    if (this.skillRevisions.get(key) !== revision) return;
+    this.skillSnapshots.update((all) => {
+      const snapshot = all[key];
+      if (!snapshot) return all;
+      return {
+        ...all,
+        [key]: {
+          ...snapshot,
+          skills: {
+            ...snapshot.skills,
+            skills: snapshot.skills.skills.map((item) =>
+              item.path === rollback.path ? { ...item, enabled: rollback.enabled } : item
+            ),
+          },
+        },
+      };
+    });
+  }
+
+  private resolveSkillQuery(data: Payload): void {
+    const requestId = data.request_id as string;
+    const pending = this.skillQueries.get(requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.skillQueries.delete(requestId);
+    if (this.skillLatestQueries.get(pending.key) !== requestId) {
+      pending.resolve(this.skillSnapshots()[pending.key] ?? null);
+      return;
+    }
+    this.skillLatestQueries.delete(pending.key);
+    this.skillLoading.update((all) => ({ ...all, [pending.key]: false }));
+    const outcome = data.result as { Ok?: PluginServiceSnapshot; Err?: unknown };
+    if (outcome && typeof outcome === "object" && "Err" in outcome) {
+      if ((this.skillRevisions.get(pending.key) ?? 0) === pending.revision) {
+        this.skillErrors.update((all) => ({ ...all, [pending.key]: errorMessage(outcome.Err) }));
+      }
+      pending.resolve(null);
+      return;
+    }
+    const snapshot = outcome?.Ok ?? null;
+    if (snapshot && (this.skillRevisions.get(pending.key) ?? 0) === pending.revision) {
+      this.skillSnapshots.update((all) => ({ ...all, [pending.key]: snapshot }));
+      this.skillErrors.update((all) => ({ ...all, [pending.key]: "" }));
+    }
+    pending.resolve(snapshot);
+  }
+
+  private resolveSkillAction(data: Payload): void {
+    const requestId = data.request_id as string;
+    const pending = this.skillActions.get(requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.skillActions.delete(requestId);
+    this.skillMutations.update((all) => ({ ...all, [pending.key]: false }));
+    const outcome = data.result as { Ok?: PluginServiceSnapshot; Err?: unknown };
+    if (outcome && typeof outcome === "object" && "Err" in outcome) {
+      if (pending.rollback) this.rollbackSkillEnable(pending.key, pending.revision, pending.rollback);
+      const error = new Error(errorMessage(outcome.Err));
+      this.skillErrors.update((all) => ({ ...all, [pending.key]: error.message }));
+      pending.reject(error);
+      return;
+    }
+    const snapshot = outcome?.Ok;
+    if (snapshot && (this.skillRevisions.get(pending.key) ?? 0) === pending.revision) {
+      this.skillSnapshots.update((all) => ({ ...all, [pending.key]: snapshot }));
+    }
+    this.skillErrors.update((all) => ({ ...all, [pending.key]: "" }));
+    pending.resolve();
   }
 
   async installPlugin(packagePath: string, rootPath: string): Promise<void> {
@@ -3920,7 +4184,12 @@ export class AgentStore {
         );
         const pending = this.pendingSubmission;
         this.pendingSubmission = null;
-        if (pending) {
+        if (pending && this.projectTrustRequired()) {
+          this.draft.set(pending.text);
+          this.draftFiles.set([...pending.files]);
+          this.draftImages.set(pending.images.map((image) => composerImage(image)));
+          this.requestProjectTrust();
+        } else if (pending) {
           if (pending.taskForBinding && sessionId) {
             void this.upsertTask({
               ...pending.taskForBinding,
@@ -3973,6 +4242,12 @@ export class AgentStore {
         void this.loadPluginThemes(packages);
         break;
       }
+      case "SkillsSnapshot":
+        this.resolveSkillQuery(data);
+        break;
+      case "SkillActionResult":
+        this.resolveSkillAction(data);
+        break;
       case "PluginActionResult": {
         const result = data.result as {
           request_id: string;

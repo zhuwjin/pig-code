@@ -1565,7 +1565,7 @@ async fn project_rule_tier_is_offered_and_applied_live() {
         .replace('\\', "\\\\");
     let mut raw = std::fs::read_to_string(&config_path).unwrap();
     raw.push_str(&format!(
-        "\n[hooks]\ntrusted_projects = [\"{canonical}\"]\n"
+        "\n[security]\ntrusted_projects = [\"{canonical}\"]\n"
     ));
     std::fs::write(&config_path, raw).unwrap();
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
@@ -1707,7 +1707,7 @@ async fn project_rule_tier_is_offered_and_applied_live() {
 
 /// The same persisted project rule must NOT skip approval while the workspace
 /// is untrusted: project allow rules are admitted only by the explicit trust
-/// decision (`[hooks] trusted_projects`), never by writing the file itself.
+/// decision (`[security] trusted_projects`), never by writing the file itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_rule_requires_workspace_trust() {
     let (config_path, dir, data_dir) = setup("project-rule-untrusted");

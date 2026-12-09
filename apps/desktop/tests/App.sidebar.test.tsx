@@ -87,6 +87,7 @@ test("mounts show more when workspace sessions grow beyond the first page", asyn
     height: 800,
   });
   await app.waitFor("id:composer-input", { timeout: 10000 });
+  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : null);
   for (let index = 0; index < 6; index++) {
     await app.type("id:composer-input", `session ${index}`);
     await app.press("id:send-button");

@@ -4,7 +4,7 @@ import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
-import { sessionWorkspacePath, workspaceIdentityKey, workspaceName } from "../ui-context";
+import { sessionWorkspacePath, workspaceIdentityKey, workspaceName, workspaceOptions } from "../ui-context";
 import { SidebarBrand } from "./brand";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { BotQuickCreateDialog } from "./bot-quick-create";
@@ -240,42 +240,13 @@ export function Sidebar(props: UiContext & {
   const isBotMode = () => store.workMode() === "bot";
   const activeBotId = () => store.activeBot()?.bot_id ?? store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
 
-  const workspaceGroups = (): SidebarWorkspaceGroup[] => {
-    const metaByKey = new Map(
-      store.workspaces()
-        .map((w) => [sidebarWorkspaceKey(w.path, w.remote_device_id ?? null), w] as const)
-        .filter(([key]) => Boolean(key)),
-    );
-    const seen = new Set<string>();
-    const list: SidebarWorkspaceGroup[] = [];
-    const currentDisplayPath = store.displayWorkspacePath(store.cwd(), store.remoteDeviceId());
-    const currentKey = sidebarWorkspaceKey(currentDisplayPath, store.remoteDeviceId());
-    const push = (path: string, remoteDeviceId: string | null) => {
-      const remote = remoteDeviceId || null;
-      const effectivePath = store.displayWorkspacePath(path, remote);
-      const key = sidebarWorkspaceKey(effectivePath, remote);
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      const meta = metaByKey.get(key);
-      if (meta?.hidden) return;
-      list.push({
-        key,
-        path: meta?.path ?? effectivePath,
-        remoteDeviceId: remote,
-        alias: meta?.alias ?? null,
-        isCurrent: key === currentKey,
-      });
-    };
-    for (const w of store.workspaces()) {
-      push(w.path, w.remote_device_id ?? null);
-    }
-    for (const session of store.sessions()) {
-      if (!session.global && !session.bot_id && session.cwd) {
-        push(sessionWorkspacePath(session), session.remote_device_id ?? null);
-      }
-    }
-    return list;
-  };
+  const workspaceGroups = (): SidebarWorkspaceGroup[] => workspaceOptions(store).map((workspace) => ({
+    key: workspace.key,
+    path: workspace.path,
+    remoteDeviceId: workspace.remoteDeviceId,
+    alias: workspace.alias,
+    isCurrent: workspace.current,
+  }));
 
   const startWorkspaceRename = (group: SidebarWorkspaceGroup, value: string) => {
     renaming.set({ kind: "workspace", id: group.path, remoteDeviceId: group.remoteDeviceId, key: group.key });

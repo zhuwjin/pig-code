@@ -56,7 +56,7 @@ impl RuntimeConfig {
     }
 
     /// Build from an already loaded config snapshot, deciding trust from its
-    /// `[hooks] trusted_projects` list and reading the project sandbox layer.
+    /// `[security] trusted_projects` list and reading the project sandbox layer.
     /// The snapshot is used as the effective provider/model source as passed:
     /// for trusted project overrides, pass the layered snapshot from
     /// [`Self::load`] (this constructor does not re-read `config.toml`).

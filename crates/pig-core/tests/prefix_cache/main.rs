@@ -339,7 +339,7 @@ async fn assert_environment_restart(format: Format) {
         .replace('\\', "\\\\");
     let mut config = std::fs::read_to_string(&fixture.config_path).unwrap();
     config.push_str(&format!(
-        "\n[hooks]\ntrusted_projects = [\"{canonical}\"]\n"
+        "\n[security]\ntrusted_projects = [\"{canonical}\"]\n"
     ));
     std::fs::write(&fixture.config_path, config).unwrap();
 

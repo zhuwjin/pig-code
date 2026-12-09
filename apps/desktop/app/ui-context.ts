@@ -54,3 +54,51 @@ export function sessionWorkspacePath(session: {
 }): string {
   return session.worktree_repo_root?.trim() || session.cwd;
 }
+
+export interface WorkspaceOption {
+  key: string;
+  path: string;
+  remoteDeviceId: string | null;
+  alias: string | null;
+  name: string;
+  current: boolean;
+}
+
+export function workspaceOptions(store: AgentStore): WorkspaceOption[] {
+  const metaByKey = new Map(
+    store.workspaces()
+      .map((workspace) => [workspaceIdentityKey(workspace.path, workspace.remote_device_id), workspace] as const)
+      .filter(([key]) => Boolean(key)),
+  );
+  const seen = new Set<string>();
+  const options: WorkspaceOption[] = [];
+  const currentPath = store.displayWorkspacePath(store.cwd(), store.remoteDeviceId());
+  const currentKey = workspaceIdentityKey(currentPath, store.remoteDeviceId());
+  const push = (path: string, remoteDeviceId: string | null) => {
+    const remote = remoteDeviceId || null;
+    const effectivePath = store.displayWorkspacePath(path, remote);
+    const key = workspaceIdentityKey(effectivePath, remote);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const meta = metaByKey.get(key);
+    if (meta?.hidden) return;
+    const workspacePath = meta?.path ?? effectivePath;
+    options.push({
+      key,
+      path: workspacePath,
+      remoteDeviceId: remote,
+      alias: meta?.alias ?? null,
+      name: meta?.alias ?? workspaceName(workspacePath),
+      current: key === currentKey,
+    });
+  };
+  for (const workspace of store.workspaces()) {
+    push(workspace.path, workspace.remote_device_id ?? null);
+  }
+  for (const session of store.sessions()) {
+    if (!session.global && !session.bot_id && session.cwd) {
+      push(sessionWorkspacePath(session), session.remote_device_id ?? null);
+    }
+  }
+  return options;
+}

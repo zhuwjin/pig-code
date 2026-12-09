@@ -1,6 +1,6 @@
 use pig_protocol::{
     CoreError, PluginAction, PluginActionResult, PluginGitReadRequest, PluginPackageSource,
-    PluginScope, PluginWorkspaceFileReadRequest,
+    PluginScope, PluginWorkspaceFileReadRequest, SkillAction,
 };
 
 use super::{Manager, emit};
@@ -262,6 +262,122 @@ impl Manager {
                 result,
             },
         );
+    }
+
+    pub(super) fn query_skills(
+        &mut self,
+        event_tx: async_channel::Sender<pig_protocol::Event>,
+        request_id: String,
+        scope: PluginScope,
+        session_id: Option<String>,
+    ) {
+        let result = self
+            .validate_host_skill_scope(&scope, false)
+            .and_then(|()| self.plugin_services(scope, session_id));
+        emit(
+            &event_tx,
+            pig_protocol::Event::SkillsSnapshot { request_id, result },
+        );
+    }
+
+    pub(super) fn manage_skill(
+        &mut self,
+        event_tx: async_channel::Sender<pig_protocol::Event>,
+        request_id: String,
+        action: SkillAction,
+    ) {
+        let scope = match &action {
+            SkillAction::Create { scope, .. }
+            | SkillAction::Update { scope, .. }
+            | SkillAction::Delete { scope, .. }
+            | SkillAction::SetEnabled { scope, .. } => scope.clone(),
+        };
+        let result = self
+            .validate_host_skill_scope(&scope, true)
+            .and_then(|()| {
+                let action = match action {
+                    SkillAction::Create {
+                        scope,
+                        dir_name,
+                        markdown,
+                    } => PluginAction::CreateSkill {
+                        scope,
+                        dir_name,
+                        markdown,
+                    },
+                    SkillAction::Update {
+                        scope,
+                        dir_name,
+                        markdown,
+                    } => PluginAction::UpdateSkill {
+                        scope,
+                        dir_name,
+                        markdown,
+                    },
+                    SkillAction::Delete { scope, dir_name } => {
+                        PluginAction::DeleteSkill { scope, dir_name }
+                    }
+                    SkillAction::SetEnabled { path, enabled, .. } => {
+                        PluginAction::SetSkillEnabled { path, enabled }
+                    }
+                };
+                self.execute_plugin_action("", "", action, None, &event_tx)
+            })
+            .and_then(|_| {
+                self.refresh_session_plugin_surfaces();
+                self.plugin_services(scope, None)
+            });
+        emit(
+            &event_tx,
+            pig_protocol::Event::SkillActionResult { request_id, result },
+        );
+    }
+
+    fn validate_host_skill_scope(
+        &self,
+        scope: &PluginScope,
+        require_trust: bool,
+    ) -> Result<(), CoreError> {
+        let PluginScope::Project { workspace } = scope else {
+            return Ok(());
+        };
+        if !workspace.is_absolute() {
+            return Err(CoreError::PluginPermission {
+                detail: "project skills require an absolute workspace".into(),
+            });
+        }
+        let known_from_history = {
+            let store = self.store.lock().expect("store lock");
+            store
+                .workspaces()
+                .into_iter()
+                .any(|entry| entry.path == *workspace)
+                || store.sorted_sessions().into_iter().any(|session| {
+                    !session.global
+                        && session.bot_id.is_none()
+                        && session
+                            .worktree_repo_root
+                            .as_deref()
+                            .unwrap_or(&session.cwd)
+                            == workspace
+                })
+        };
+        let known =
+            known_from_history || self.sessions.values().any(|entry| entry.cwd == *workspace);
+        if !known {
+            return Err(CoreError::PluginPermission {
+                detail: "project skills require a known workspace".into(),
+            });
+        }
+        if require_trust
+            && !crate::config::WorkspaceTrust::for_config(self.config.as_ref(), workspace)
+                .admits(workspace)
+        {
+            return Err(CoreError::PluginPermission {
+                detail: "the project workspace is not trusted".into(),
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn plugin_git_read(

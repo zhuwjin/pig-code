@@ -420,6 +420,20 @@ impl Manager {
                         channel_id: meta.channel_id.clone(),
                     },
                 );
+                if let Some(session) = sessions
+                    .get(&session_id)
+                    .and_then(|entry| entry.session.as_ref())
+                    && let Some((path, count)) = session.pending_project_trust()
+                {
+                    emit(
+                        &event_tx,
+                        Event::ProjectHooksPending {
+                            session_id: session_id.clone(),
+                            path,
+                            count,
+                        },
+                    );
+                }
                 // Switching back to an already-open session: re-emit panel snapshots so the UI resets its panels
                 if let Some(entry) = sessions.get(&session_id) {
                     let items = entry.state.todos.lock().expect("todos lock").clone();

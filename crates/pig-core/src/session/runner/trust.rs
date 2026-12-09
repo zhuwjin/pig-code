@@ -24,8 +24,8 @@ pub(super) fn persist_workspace_trust(
     let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let key = canonical.display().to_string();
     let mut candidate = live_config.clone();
-    if !candidate.hooks.trusted_projects.contains(&key) {
-        candidate.hooks.trusted_projects.push(key);
+    if !candidate.security.trusted_projects.contains(&key) {
+        candidate.security.trusted_projects.push(key);
     }
     crate::config::save(config_path, &candidate)?;
     // Load the exact saved file before adopting it in memory: a reload failure

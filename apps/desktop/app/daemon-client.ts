@@ -358,6 +358,7 @@ function processCwdOption(): { cwd?: string } {
 
 export class DaemonAgent {
   private readonly selftest: boolean;
+  private readonly selftestUntrusted: boolean;
   private cwdValue = ".";
   private target: DaemonTarget = { kind: "local" };
   private targetGeneration = 0;
@@ -384,8 +385,9 @@ export class DaemonAgent {
   private readonly bufferedEventBatches: string[] = [];
   private readonly bufferedPluginEvents: string[] = [];
 
-  constructor(_cwd: string | null = null, selftest = false) {
+  constructor(_cwd: string | null = null, selftest = false, selftestUntrusted = false) {
     this.selftest = selftest;
+    this.selftestUntrusted = selftestUntrusted;
     activeClient = this;
   }
 
@@ -531,7 +533,8 @@ export class DaemonAgent {
       });
     }
     if (this.selftest) {
-      const endpoint = await this.spawnAndReadEndpoint(["--selftest"]);
+      const flag = this.selftestUntrusted ? "--selftest-untrusted" : "--selftest";
+      const endpoint = await this.spawnAndReadEndpoint([flag]);
       return this.openSocket(endpoint);
     }
     // 1. Read ~/.pigcode/daemon/endpoint.json directly so Desktop can attach to

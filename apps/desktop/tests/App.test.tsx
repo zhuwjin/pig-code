@@ -228,6 +228,7 @@ test("runs a real shell in the terminal panel", async () => {
 
 test("answers dangerous command approvals", async () => {
   const app = await openApp();
+  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : null);
   await app.type("id:composer-input", "DANGER_SCENARIO");
   await app.press("id:send-button");
   await app.waitFor("需要批准：ExecCommand", { timeout: 20000 });

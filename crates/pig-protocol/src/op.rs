@@ -404,11 +404,17 @@ pub enum Op {
         server_name: String,
     },
     /// Trust the current workspace's project hooks (.pigcode/hooks.toml): the
-    /// canonical root is persisted into hooks.trusted_projects and the live
+    /// canonical root is persisted into security.trusted_projects and the live
     /// session's project hooks become active from the next event on; replies
     /// with Event::ProjectHooksTrusted
     TrustProjectHooks {
         session_id: String,
+    },
+    /// Trust a local workspace path before a session has been created. This
+    /// persists the decision and refreshes matching live sessions without
+    /// creating a session or sending a message.
+    TrustWorkspace {
+        workspace: PathBuf,
     },
     SyncPlugins {
         packages: Vec<PluginPackageSource>,
@@ -437,6 +443,15 @@ pub enum Op {
     RefreshPluginMarketplace,
     InstallMarketplacePlugin {
         package: PluginMarketplacePackage,
+    },
+    QuerySkills {
+        request_id: String,
+        scope: PluginScope,
+        session_id: Option<String>,
+    },
+    ManageSkill {
+        request_id: String,
+        action: SkillAction,
     },
     QueryPlugin {
         request_id: String,

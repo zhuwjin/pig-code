@@ -12,7 +12,8 @@ use std::time::Duration;
 use common::{recv_until, setup};
 use pig_protocol::{
     CoreError, Event, MessageDelivery, Op, PluginAction, PluginGitReadRequest, PluginPackageSource,
-    PluginSessionAction, PluginSource, PluginWorkspaceFileReadRequest,
+    PluginScope, PluginServiceSnapshot, PluginSessionAction, PluginSource,
+    PluginWorkspaceFileReadRequest, SkillAction,
 };
 
 const PACKAGE_ID: &str = "test.sessions";
@@ -243,6 +244,17 @@ async fn a_plugin_creates_sends_waits_and_interrupts_a_session() {
         event,
         Event::SessionConfigured { permissions, .. } if permissions == &pig_protocol::PermissionSettings::default()
     )));
+    agent
+        .ops
+        .send(Op::TrustWorkspace {
+            workspace: dir.clone(),
+        })
+        .await
+        .expect("trust plugin session workspace");
+    recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(event, Event::ConfigSnapshot { .. })
+    })
+    .await;
 
     action(
         &agent,
@@ -676,7 +688,7 @@ async fn project_plugins_cannot_cross_workspace_boundaries() {
     let config = std::fs::read_to_string(&config_path).expect("base config");
     std::fs::write(
         &config_path,
-        format!("{config}\n[hooks]\ntrusted_projects=[\"{trusted}\"]\n"),
+        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
     )
     .expect("trust project workspace");
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
@@ -762,4 +774,302 @@ async fn project_plugins_cannot_cross_workspace_boundaries() {
 
     agent.ops.send(Op::Shutdown).await.expect("shutdown agent");
     let _ = std::fs::remove_dir_all(other);
+}
+
+async fn host_skill_action(
+    agent: &pig_core::AgentHandle,
+    request_id: &str,
+    action: SkillAction,
+) -> Result<PluginServiceSnapshot, CoreError> {
+    agent
+        .ops
+        .send(Op::ManageSkill {
+            request_id: request_id.to_owned(),
+            action,
+        })
+        .await
+        .expect("manage skill");
+    let events = recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            Event::SkillActionResult { request_id: current, .. } if current == request_id
+        )
+    })
+    .await;
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            Event::SkillActionResult {
+                request_id: current,
+                result,
+            } if current == request_id => Some(result),
+            _ => None,
+        })
+        .expect("skill action result")
+}
+
+async fn host_skill_snapshot(
+    agent: &pig_core::AgentHandle,
+    request_id: &str,
+    scope: PluginScope,
+) -> Result<PluginServiceSnapshot, CoreError> {
+    agent
+        .ops
+        .send(Op::QuerySkills {
+            request_id: request_id.to_owned(),
+            scope,
+            session_id: None,
+        })
+        .await
+        .expect("query skills");
+    let events = recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            Event::SkillsSnapshot { request_id: current, .. } if current == request_id
+        )
+    })
+    .await;
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            Event::SkillsSnapshot {
+                request_id: current,
+                result,
+            } if current == request_id => Some(result),
+            _ => None,
+        })
+        .expect("skills snapshot")
+}
+
+#[tokio::test]
+async fn host_skill_actions_round_trip_without_plugin_authority() {
+    let (config_path, dir, data_dir) = setup("host-skill-actions");
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir, data_dir.clone());
+    let markdown = "---\nname: host-demo\ndescription: First version\n---\n\nBody\n";
+    let snapshot = host_skill_action(
+        &agent,
+        "host-create",
+        SkillAction::Create {
+            scope: PluginScope::User,
+            dir_name: "host-demo".into(),
+            markdown: markdown.into(),
+        },
+    )
+    .await
+    .expect("create user skill");
+    let skill = snapshot.skills.skills.first().expect("created skill");
+    assert_eq!(skill.name, "host-demo");
+    assert!(skill.enabled);
+    assert_eq!(skill.markdown.as_deref(), Some(markdown));
+    let path = skill.path.clone();
+
+    let snapshot = host_skill_snapshot(&agent, "host-query", PluginScope::User)
+        .await
+        .expect("query user skills");
+    assert_eq!(snapshot.skills.skills.len(), 1);
+
+    let snapshot = host_skill_action(
+        &agent,
+        "host-disable",
+        SkillAction::SetEnabled {
+            scope: PluginScope::User,
+            path: path.clone(),
+            enabled: false,
+        },
+    )
+    .await
+    .expect("disable user skill");
+    assert!(!snapshot.skills.skills[0].enabled);
+
+    let updated = "---\nname: host-demo\ndescription: Updated version\n---\n\nUpdated body\n";
+    let snapshot = host_skill_action(
+        &agent,
+        "host-update",
+        SkillAction::Update {
+            scope: PluginScope::User,
+            dir_name: "host-demo".into(),
+            markdown: updated.into(),
+        },
+    )
+    .await
+    .expect("update user skill");
+    assert_eq!(snapshot.skills.skills[0].description, "Updated version");
+    assert_eq!(snapshot.skills.skills[0].markdown.as_deref(), Some(updated));
+
+    let snapshot = host_skill_action(
+        &agent,
+        "host-delete",
+        SkillAction::Delete {
+            scope: PluginScope::User,
+            dir_name: "host-demo".into(),
+        },
+    )
+    .await
+    .expect("delete user skill");
+    assert!(snapshot.skills.skills.is_empty());
+    assert!(!path.exists());
+
+    agent.ops.send(Op::Shutdown).await.expect("shutdown agent");
+}
+
+#[tokio::test]
+async fn host_project_skills_are_hidden_and_read_only_without_trust() {
+    let (config_path, dir, data_dir) = setup("host-project-skill-trust");
+    let skill_dir = dir.join(".pigcode/skills/project-secret");
+    std::fs::create_dir_all(&skill_dir).expect("project skill directory");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: project-secret\ndescription: Hidden until trusted\n---\nSecret body\n",
+    )
+    .expect("project skill");
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
+    let _session = common::new_session(&agent, dir.clone()).await;
+
+    let snapshot = host_skill_snapshot(
+        &agent,
+        "host-untrusted-query",
+        PluginScope::Project {
+            workspace: dir.clone(),
+        },
+    )
+    .await
+    .expect("query untrusted project");
+    assert_eq!(snapshot.skills.project_trusted, Some(false));
+    assert!(snapshot.skills.skills.is_empty());
+
+    let result = host_skill_action(
+        &agent,
+        "host-untrusted-create",
+        SkillAction::Create {
+            scope: PluginScope::Project {
+                workspace: dir.clone(),
+            },
+            dir_name: "not-allowed".into(),
+            markdown: "---\nname: not-allowed\n---\nBody\n".into(),
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(CoreError::PluginPermission { .. })));
+    assert!(!dir.join(".pigcode/skills/not-allowed").exists());
+
+    agent.ops.send(Op::Shutdown).await.expect("shutdown agent");
+}
+
+#[tokio::test]
+async fn host_project_skill_actions_work_for_registered_trusted_workspaces() {
+    let (config_path, dir, data_dir) = setup("host-project-skill-actions");
+    let trusted = dir
+        .canonicalize()
+        .expect("canonical workspace")
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let config = std::fs::read_to_string(&config_path).expect("base config");
+    std::fs::write(
+        &config_path,
+        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
+    )
+    .expect("trust project workspace");
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
+    let _session = common::new_session(&agent, dir.clone()).await;
+    let scope = PluginScope::Project {
+        workspace: dir.clone(),
+    };
+
+    let snapshot = host_skill_action(
+        &agent,
+        "host-project-create",
+        SkillAction::Create {
+            scope: scope.clone(),
+            dir_name: "project-demo".into(),
+            markdown: "---\nname: project-demo\ndescription: Project skill\n---\nProject body\n"
+                .into(),
+        },
+    )
+    .await
+    .expect("create trusted project skill");
+    assert_eq!(snapshot.skills.project_trusted, Some(true));
+    let skill = snapshot
+        .skills
+        .skills
+        .iter()
+        .find(|skill| skill.name == "project-demo")
+        .expect("project skill");
+    assert!(matches!(skill.scope, PluginScope::Project { .. }));
+    assert!(dir.join(".pigcode/skills/project-demo/SKILL.md").exists());
+
+    let snapshot = host_skill_action(
+        &agent,
+        "host-project-delete",
+        SkillAction::Delete {
+            scope,
+            dir_name: "project-demo".into(),
+        },
+    )
+    .await
+    .expect("delete trusted project skill");
+    assert!(
+        !snapshot
+            .skills
+            .skills
+            .iter()
+            .any(|skill| skill.name == "project-demo")
+    );
+
+    agent.ops.send(Op::Shutdown).await.expect("shutdown agent");
+}
+
+#[tokio::test]
+async fn host_project_skill_queries_accept_persisted_session_workspaces() {
+    let (config_path, dir, data_dir) = setup("host-project-session-workspace");
+    let trusted = dir
+        .canonicalize()
+        .expect("canonical workspace")
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let config = std::fs::read_to_string(&config_path).expect("base config");
+    std::fs::write(
+        &config_path,
+        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
+    )
+    .expect("trust project workspace");
+    let agent = pig_core::spawn_agent_with_data_dir(
+        Some(config_path.clone()),
+        dir.clone(),
+        data_dir.clone(),
+    );
+    let _session = common::new_session(&agent, dir.clone()).await;
+    let scope = PluginScope::Project {
+        workspace: dir.clone(),
+    };
+    host_skill_action(
+        &agent,
+        "host-session-workspace-create",
+        SkillAction::Create {
+            scope: scope.clone(),
+            dir_name: "session-workspace-skill".into(),
+            markdown: "---\nname: session-workspace-skill\ndescription: Persisted session workspace\n---\nBody\n"
+                .into(),
+        },
+    )
+    .await
+    .expect("create project skill");
+    agent.close().await.expect("close first agent");
+
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir, data_dir);
+    let snapshot = host_skill_snapshot(&agent, "host-session-workspace-query", scope)
+        .await
+        .expect("query persisted session workspace");
+    assert!(snapshot.workspaces.is_empty());
+    assert_eq!(snapshot.skills.project_trusted, Some(true));
+    assert!(
+        snapshot
+            .skills
+            .skills
+            .iter()
+            .any(|skill| skill.name == "session-workspace-skill")
+    );
+
+    agent.close().await.expect("close second agent");
 }

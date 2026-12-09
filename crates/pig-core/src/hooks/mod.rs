@@ -145,6 +145,7 @@ impl HookSet {
 
     pub fn load(cwd: &Path, app_config: Option<&AppConfig>) -> Self {
         let user = app_config.map(|c| c.hooks.clone()).unwrap_or_default();
+        let security = app_config.map(|c| c.security.clone()).unwrap_or_default();
         let mut set = Self {
             enabled: user.enabled,
             timeout_ms: user.timeout_ms.clamp(1, MAX_HOOK_TIMEOUT_MS),
@@ -177,7 +178,7 @@ impl HookSet {
         match toml::from_str::<ProjectHooksFile>(&text) {
             Ok(file) => {
                 let canonical = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-                set.project_trusted = user
+                set.project_trusted = security
                     .trusted_projects
                     .iter()
                     .any(|trusted| Path::new(trusted) == canonical);
@@ -886,7 +887,7 @@ enabled = false
         );
 
         // Persisted trust list admits the project file at load time
-        config.hooks.trusted_projects = vec![dir.canonicalize().unwrap().display().to_string()];
+        config.security.trusted_projects = vec![dir.canonicalize().unwrap().display().to_string()];
         let set = HookSet::load(&dir, Some(&config));
         assert!(set.pending_project().is_none());
         assert_eq!(set.runnable(HookEvent::Stop).len(), 1);

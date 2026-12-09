@@ -13,7 +13,7 @@ pub const LOCAL_ENV_ID: &str = "local";
 /// to the decision, so a trust token minted for one workspace or environment
 /// (`local`) cannot be reused to admit another workspace's or remote
 /// environment's `.pigcode` files (`docker:...`, `ssh:...`, `exec-server:...`).
-/// The decision source is `[hooks] trusted_projects` — the same list that
+/// The decision source is `[security] trusted_projects` — the same list that
 /// admits project hooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTrust {
@@ -49,7 +49,7 @@ impl WorkspaceTrust {
         }
     }
 
-    /// Decide from a typed config snapshot (`[hooks] trusted_projects`) for a local workspace.
+    /// Decide from a typed config snapshot (`[security] trusted_projects`) for a local workspace.
     /// A missing snapshot is untrusted.
     pub fn for_config(config: Option<&AppConfig>, workspace: &Path) -> Self {
         let trusted = config.is_some_and(|config| config_trusts_workspace(config, workspace));
@@ -58,7 +58,7 @@ impl WorkspaceTrust {
 
     /// Decide from a typed config snapshot for a specific execution environment.
     /// Remote environments require an explicit `{env_id}:{workspace}` entry in
-    /// `[hooks] trusted_projects` and NEVER inherit local-path trust.
+    /// `[security] trusted_projects` and NEVER inherit local-path trust.
     pub fn for_config_in_env(
         config: Option<&AppConfig>,
         env_id: &str,
@@ -116,14 +116,14 @@ pub(super) fn canonical_workspace(workspace: &Path) -> PathBuf {
         .unwrap_or_else(|_| workspace.to_path_buf())
 }
 
-/// Whether a typed config trusts `workspace`: the `[hooks] trusted_projects`
+/// Whether a typed config trusts `workspace`: the `[security] trusted_projects`
 /// list, compared canonically. One trust per workspace admits the project's
 /// hooks, MCP servers, agent profiles, skills, permission rules and
 /// `.pigcode/config.toml` layer, as in Codex.
 pub fn config_trusts_workspace(config: &AppConfig, workspace: &Path) -> bool {
     let workspace = canonical_workspace(workspace);
     config
-        .hooks
+        .security
         .trusted_projects
         .iter()
         .any(|entry| Path::new(entry) == workspace)
@@ -141,7 +141,7 @@ pub fn config_trusts_workspace_in_env(
     }
     let expected = format!("{env_id}:{}", workspace.display());
     config
-        .hooks
+        .security
         .trusted_projects
         .iter()
         .any(|entry| entry == &expected)
@@ -152,11 +152,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_hook_trust_entries_are_not_read() {
+        let path = std::env::temp_dir().join("legacy-hook-trust");
+        let config: AppConfig = toml::from_str(&format!(
+            "providers = []\ndefault_provider = \"\"\ndefault_model = \"\"\n[hooks]\ntrusted_projects = [{:?}]\n",
+            path.display().to_string()
+        ))
+        .expect("legacy hook config parses");
+        assert!(config.security.trusted_projects.is_empty());
+        assert!(!WorkspaceTrust::for_config(Some(&config), &path).admits(&path));
+    }
+
+    #[test]
     fn local_trust_never_admits_remote_environment_for_same_path() {
         let path = Path::new("/srv/demo");
         let mut config = AppConfig::default();
         config
-            .hooks
+            .security
             .trusted_projects
             .push(canonical_workspace(path).display().to_string());
 
@@ -171,7 +183,7 @@ mod tests {
         assert!(!remote_trust.admits_in_env("docker:dev", path));
 
         config
-            .hooks
+            .security
             .trusted_projects
             .push(format!("docker:dev:{}", path.display()));
         let explicit_remote = WorkspaceTrust::for_config_in_env(Some(&config), "docker:dev", path);

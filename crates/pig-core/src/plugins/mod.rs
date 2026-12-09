@@ -1134,6 +1134,28 @@ Plugin body
             shared.path.display()
         );
         assert!(shared.description.contains("User skill"));
+
+        let service_snapshot = super::services::snapshot(
+            &plugins.lock().expect("plugin registry lock"),
+            PluginScope::User,
+            Vec::new(),
+            None,
+            &crate::config::WorkspaceTrust::untrusted(&temp.0),
+        );
+        let displayed = service_snapshot
+            .skills
+            .skills
+            .iter()
+            .find(|skill| skill.name == "shared")
+            .expect("displayed skill");
+        assert_eq!(displayed.description, "User skill");
+        assert_eq!(displayed.package, None);
+        assert!(
+            displayed
+                .markdown
+                .as_deref()
+                .is_some_and(|body| body.contains("User body"))
+        );
     }
 
     #[test]

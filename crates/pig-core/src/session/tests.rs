@@ -432,7 +432,7 @@ impl TrustFixture {
         let body = if trusted {
             let canonical = self.workspace.canonicalize().expect("canonical workspace");
             format!(
-                "[hooks]\nenabled = true\ntrusted_projects = [{:?}]\n",
+                "[hooks]\nenabled = true\n[security]\ntrusted_projects = [{:?}]\n",
                 canonical.display().to_string()
             )
         } else {

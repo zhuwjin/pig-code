@@ -304,11 +304,11 @@ impl Session {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = layer;
     }
 
-    /// The single workspace-trust entry point for the session banner: every
-    /// project-authored surface this decision would admit, not only hooks.
+    /// The single workspace-trust entry point for the first-open confirmation:
+    /// every project-authored surface this decision would admit, not only hooks.
     /// Returns the canonical workspace and how many items await the decision.
     pub(crate) fn pending_project_trust(&self) -> Option<(String, usize)> {
-        if self.trust.admits(&self.agent.cwd) {
+        if self.global || self.trust.admits(&self.agent.cwd) {
             return None;
         }
         let project_dir = self.agent.cwd.join(".pigcode");
@@ -331,7 +331,7 @@ impl Session {
                 count += 1;
             }
         }
-        (count > 0).then(|| (self.agent.cwd.display().to_string(), count))
+        Some((self.agent.cwd.display().to_string(), count))
     }
 
     /// Hook run context bound to this session (turn-side hook chains)

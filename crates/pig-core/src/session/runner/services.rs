@@ -1256,6 +1256,65 @@ impl Manager {
             },
         );
     }
+    pub(super) fn trust_workspace(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        workspace: std::path::PathBuf,
+    ) {
+        if !workspace.is_absolute() {
+            emit(
+                &event_tx,
+                Event::Error {
+                    session_id: None,
+                    error: CoreError::PluginPermission {
+                        detail: "workspace trust requires an absolute path".into(),
+                    },
+                    fatal: false,
+                },
+            );
+            return;
+        }
+        let runtime = match persist_workspace_trust(
+            &mut self.config,
+            &self.config_path,
+            &workspace,
+            self.credentials.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: None,
+                        error,
+                        fatal: false,
+                    },
+                );
+                return;
+            }
+        };
+        if let Some(config) = self.config.as_ref() {
+            install_sandbox_settings(config);
+        }
+        for entry in self
+            .sessions
+            .values_mut()
+            .filter(|entry| entry.cwd == workspace)
+        {
+            entry.runtime = Some(runtime.clone());
+            entry.mcp_status = None;
+            if let Some(session) = entry.session.as_mut() {
+                session.apply_trust(Some(runtime.clone()));
+            }
+        }
+        emit(
+            &event_tx,
+            Event::ConfigSnapshot {
+                config: self.config.clone().unwrap_or_default(),
+            },
+        );
+    }
+
     pub(super) fn trust_project_hooks(
         &mut self,
         event_tx: async_channel::Sender<Event>,
