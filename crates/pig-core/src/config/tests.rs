@@ -45,7 +45,7 @@ mod layering_tests {
             self.trusted_user_with_top("", body)
         }
 
-        /// Like [`Self::trusted_user`], but `top` is written before `[hooks]`
+        /// Like [`Self::trusted_user`], but `top` is written before `[security]`
         /// so it stays a top-level key (TOML keys after a table header belong
         /// to that table).
         fn trusted_user_with_top(&self, top: &str, body: &str) -> String {
@@ -56,7 +56,7 @@ mod layering_tests {
                 .display()
                 .to_string();
             format!(
-                "{top}[hooks]\ntrusted_projects = [{workspace:?}]\n{body}",
+                "{top}[security]\ntrusted_projects = [{workspace:?}]\n{body}",
                 workspace = workspace
             )
         }
@@ -296,15 +296,15 @@ mod layering_tests {
             .display()
             .to_string();
         fixture.write_user(&format!(
-            "[hooks]\nenabled = false\ntrusted_projects = [{workspace:?}]\n"
+            "[hooks]\nenabled = false\n[security]\ntrusted_projects = [{workspace:?}]\n"
         ));
         fixture.write_project(&format!(
-            "[hooks]\nenabled = true\ntrusted_projects = [{other:?}]\n"
+            "[hooks]\nenabled = true\n[security]\ntrusted_projects = [{other:?}]\n"
         ));
         let config = load(&fixture);
         assert!(!config.hooks.enabled, "the user's master switch wins");
         assert_eq!(
-            config.hooks.trusted_projects,
+            config.security.trusted_projects,
             vec![workspace],
             "a project cannot widen the trust list"
         );

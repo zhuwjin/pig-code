@@ -99,19 +99,47 @@ pub fn outside_dir(name: &str) -> PathBuf {
 }
 
 #[allow(dead_code)]
+pub fn with_trusted_workspace(workspace: &Path, config: &str) -> String {
+    let canonical = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    format!(
+        "{config}\n[security]\ntrusted_projects = [{:?}]\n",
+        canonical.to_string_lossy()
+    )
+}
+
+#[allow(dead_code)]
 pub fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let port = mock::start_mock_server();
     setup_on(name, port)
+}
+
+#[allow(dead_code)]
+pub fn setup_untrusted(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let port = mock::start_mock_server();
+    setup_on_inner(name, port, false)
 }
 
 /// The `setup` workspace pointed at a mock server the test started itself
 /// (one carrying a request log, a header log or a stall observer).
 #[allow(dead_code)]
 pub fn setup_on(name: &str, port: u16) -> (PathBuf, PathBuf, PathBuf) {
+    setup_on_inner(name, port, true)
+}
+
+fn setup_on_inner(name: &str, port: u16, trusted: bool) -> (PathBuf, PathBuf, PathBuf) {
     let dir = test_dir(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+    let trust_section = if trusted {
+        let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        format!(
+            "[security]\ntrusted_projects = [{:?}]\n\n",
+            canonical.to_string_lossy()
+        )
+    } else {
+        String::new()
+    };
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
@@ -119,7 +147,7 @@ pub fn setup_on(name: &str, port: u16) -> (PathBuf, PathBuf, PathBuf) {
             r#"default_provider = "mock"
 default_model = "mock-model"
 
-[[providers]]
+{trust_section}[[providers]]
 id = "mock"
 name = "Mock Provider"
 base_url = "http://127.0.0.1:{port}/v1"
@@ -150,34 +178,7 @@ pub fn setup_with_log(
     std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) {
     let (port, log) = mock::start_mock_server_with_log();
-    let dir = test_dir(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
-    let config_path = dir.join("config.toml");
-    std::fs::write(
-        &config_path,
-        format!(
-            r#"default_provider = "mock"
-default_model = "mock-model"
-
-[[providers]]
-id = "mock"
-name = "Mock Provider"
-base_url = "http://127.0.0.1:{port}/v1"
-api_key = "mock-key"
-api_format = "OpenAiChat"
-enabled = true
-
-[[providers.models]]
-id = "mock-model"
-context_window = 128000
-max_output_tokens = 8192
-"#
-        ),
-    )
-    .unwrap();
-    let data_dir = dir.join("data");
+    let (config_path, dir, data_dir) = setup_on_inner(name, port, true);
     (config_path, dir, data_dir, log)
 }
 

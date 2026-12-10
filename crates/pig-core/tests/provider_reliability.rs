@@ -98,7 +98,11 @@ async fn assert_native_reasoning_replay(format: ApiFormat, label: &str) {
     let (port, log) = mock::start_mock_server_with_log();
     let dir = workspace(label);
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(port, format)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &config(port, format)),
+    )
+    .unwrap();
     let data_dir = dir.join("data");
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
@@ -174,7 +178,11 @@ async fn responses_tool_only_replay_preserves_call_id_after_restart() {
     let (port, log) = mock::start_mock_server_with_log();
     let dir = workspace("tool-only");
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(port, ApiFormat::OpenAiResponses)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &config(port, ApiFormat::OpenAiResponses)),
+    )
+    .unwrap();
     let data_dir = dir.join("data");
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
@@ -214,7 +222,11 @@ async fn empty_length_replay_starts_assistant_before_warning() {
     let port = mock::start_mock_server();
     let dir = workspace("empty-length");
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(port, ApiFormat::OpenAiResponses)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &config(port, ApiFormat::OpenAiResponses)),
+    )
+    .unwrap();
     let data_dir = dir.join("data");
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
@@ -258,7 +270,11 @@ async fn assert_incomplete_finish(
     let port = mock::start_mock_server();
     let dir = workspace(label);
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(port, format)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &config(port, format)),
+    )
+    .unwrap();
     let data_dir = dir.join("data");
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
@@ -350,7 +366,11 @@ async fn assert_protocol_failure(format: ApiFormat, trigger: &str, expected: &st
     let port = mock::start_mock_server();
     let dir = workspace(label);
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(port, format)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &config(port, format)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -436,8 +456,10 @@ async fn assert_sources_roundtrip(
     };
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -467,6 +489,7 @@ id = "chat-model"
 context_window = 128000
 max_output_tokens = 8192
 "#
+            ),
         ),
     )
     .unwrap();

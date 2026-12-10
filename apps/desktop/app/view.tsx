@@ -4,7 +4,7 @@ import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
 import { ThemeStore } from "./theme";
-import { appLocale, setLanguagePreference } from "./i18n";
+import { appLocale, setLanguagePreference, t } from "./i18n";
 import type { UiContext } from "./ui-context";
 import { Sidebar } from "./components/sidebar";
 import { TitleBar } from "./components/title-bar";
@@ -15,6 +15,7 @@ import { SearchPopup } from "./components/search-popup";
 import { FpsMeter } from "./components/fps-meter";
 import { TITLE_BAR_HEIGHT, WindowControls, WindowResizeEdges } from "./components/window-controls";
 import { SettingsPage, type SettingsPageId } from "./components/settings/settings-page";
+import { ConfirmDialog } from "./ui/dialog";
 
 function ThemeBackground(props: UiContext) {
   const background = () => props.themeStore.background();
@@ -132,6 +133,27 @@ function App(props: UiContext) {
   const settingsVisible = signal(false);
   const settingsPage = signal<SettingsPageId>("models");
   const searchVisible = signal(false);
+  const projectTrust = () => {
+    const hooks = store.projectHooks();
+    const channelId = store.activeTeamChannelId();
+    if (channelId) {
+      for (const [sessionId, notice] of Object.entries(hooks)) {
+        if (notice && store.sessionChannelId(sessionId) === channelId) {
+          return { sessionId, notice };
+        }
+      }
+      return null;
+    }
+    const currentId = store.current();
+    if (currentId) {
+      const notice = hooks[currentId];
+      return notice ? { sessionId: currentId, notice } : null;
+    }
+    const activePath = store.projectTrustTargetPath();
+    const workspaceKey = activePath ? `workspace:${activePath}` : "";
+    const notice = workspaceKey ? hooks[workspaceKey] : null;
+    return notice ? { sessionId: workspaceKey, notice } : null;
+  };
   const panelsAnimating = () => sidebarAnimating() || rightAnimating();
   const rightExpanded = () => rightMaximized() && rightVisible() && !settingsVisible();
   const toggleSidebar = (visible: boolean) => {
@@ -328,6 +350,22 @@ function App(props: UiContext) {
           onNavigate={() => settingsVisible.set(false)}
         />
       </If>
+      <If when={projectTrust()}>
+        {(prompt) => (
+          <ConfirmDialog
+            testID="project-trust-dialog"
+            title={t("messages.trust_project.title")}
+            description={t("messages.trust_project.description", { path: prompt().notice.path })}
+            cancelLabel={t("messages.trust_project.not_now")}
+            confirmLabel={t("messages.trust_project.confirm")}
+            onCancel={() => store.dismissProjectHooks(prompt().sessionId)}
+            onConfirm={() => {
+              store.trustWorkspace(prompt().notice.path);
+              store.dismissProjectHooksForPath(prompt().notice.path);
+            }}
+          />
+        )}
+      </If>
       <If when={store.config()?.developer?.show_fps}>
         <FpsMeter sample={() => store.processSample()} />
       </If>
@@ -337,9 +375,9 @@ function App(props: UiContext) {
   );
 }
 
-export function mountApp(selftest = false): void {
+export function mountApp(selftest = false, selftestUntrusted = false): void {
   const themeStore = new ThemeStore();
-  const store = new AgentStore(selftest);
+  const store = new AgentStore(selftest, selftestUntrusted);
   mount(() => {
     currentWindow().set({
       title: "Pig Code",

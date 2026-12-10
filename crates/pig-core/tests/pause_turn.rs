@@ -47,13 +47,18 @@ fn setup_window(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+    let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config_window(
-            &format!("http://127.0.0.1:{port}/v1"),
-            context_window,
-            max_output_tokens,
+        format!(
+            "{}\n[security]\ntrusted_projects = [{:?}]\n",
+            config_window(
+                &format!("http://127.0.0.1:{port}/v1"),
+                context_window,
+                max_output_tokens,
+            ),
+            canonical.to_string_lossy()
         ),
     )
     .unwrap();
@@ -609,8 +614,10 @@ async fn subagent_pause_continues_and_returns_a_result() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -640,6 +647,7 @@ context_window = 128000
 max_output_tokens = 8192
 cap_web_search = true
 "#
+            ),
         ),
     )
     .unwrap();
@@ -719,8 +727,10 @@ async fn subagent_pause_limit_returns_an_error_result() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -750,6 +760,7 @@ context_window = 128000
 max_output_tokens = 8192
 cap_web_search = true
 "#
+            ),
         ),
     )
     .unwrap();

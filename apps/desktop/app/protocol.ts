@@ -714,6 +714,56 @@ export interface PluginCommand {
   enabled: boolean;
 }
 
+export type PluginScope = "user" | { project: { workspace: string } };
+
+export interface PluginSkillInfo {
+  name: string;
+  dir_name: string;
+  path: string;
+  description: string;
+  when_to_use?: string | null;
+  scope: PluginScope;
+  package?: string | null;
+  enabled: boolean;
+  overrides_user: boolean;
+  has_frontmatter: boolean;
+  markdown?: string | null;
+}
+
+export interface PluginSkillsSnapshot {
+  user_path: string;
+  project_path?: string | null;
+  project_trusted?: boolean | null;
+  skills: PluginSkillInfo[];
+}
+
+export interface PluginWorkspace {
+  path: string;
+  name: string;
+  current: boolean;
+}
+
+export interface PluginServiceSnapshot {
+  generation: number;
+  locale: string;
+  scope: PluginScope;
+  workspaces: PluginWorkspace[];
+  skills: PluginSkillsSnapshot;
+}
+
+export type SkillAction =
+  | { kind: "create" | "update"; data: { scope: PluginScope; dir_name: string; markdown: string } }
+  | { kind: "delete"; data: { scope: PluginScope; dir_name: string } }
+  | { kind: "set_enabled"; data: { scope: PluginScope; path: string; enabled: boolean } };
+
+export function skillScopeKey(scope: PluginScope): string {
+  return scope === "user" ? "user" : `project:${scope.project.workspace}`;
+}
+
+export function skillActionScope(action: SkillAction): PluginScope {
+  return action.data.scope;
+}
+
 export type PluginMessageKind = "lifecycle.hello" | "lifecycle.start" | "lifecycle.ready" | "lifecycle.health" | "lifecycle.stop" | "lifecycle.failed" | "contribution.register" | "contribution.remove" | "service.request" | "service.response" | "service.event" | "tools.call" | "tools.select" | "tools.result" | "log.event" | "host.action" | "runtime";
 export type PluginStream = "lifecycle" | "events" | "contributions" | "tools" | "services" | "logs";
 export type PluginService = "storage_read" | "storage_write" | "config_read" | "config_write" | "http_request" | "credential_set" | "credential_clear" | "session_read" | "workspace_read" | "navigation_open" | "composer_submit" | "resource_read" | "locale_read" | "git_status" | "git_diff" | "git_log" | "git_show" | "git_branches" | "workspace_file_read";
@@ -762,6 +812,10 @@ export interface SandboxConfig {
   [key: string]: unknown;
 }
 
+export interface SecurityConfig {
+  trusted_projects?: string[];
+}
+
 export interface PlatformSandboxStatus {
   enabled: boolean;
   supported: boolean;
@@ -794,6 +848,7 @@ export interface AppConfig {
   theme_mode?: "system" | "light" | "dark" | null;
   hero_effect?: HeroEffectId | null;
   sandbox?: SandboxConfig;
+  security?: SecurityConfig;
   browser?: BrowserConfig;
   developer?: DeveloperConfig;
   [key: string]: unknown;

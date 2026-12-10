@@ -60,12 +60,16 @@ async fn empty_completion_retried_once() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+    let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
         format!(
             r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -79,7 +83,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+            trusted = canonical.to_string_lossy()
         ),
     )
     .unwrap();

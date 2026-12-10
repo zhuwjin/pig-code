@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pig_protocol::{AppConfig, CoreError};
 
 use super::project::ProjectSandboxLayer;
-use super::trust::{WorkspaceTrust, canonical_workspace};
+use super::trust::{WorkspaceTrust, same_local_workspace};
 
 /// A workspace's own layer, next to the other project files
 /// (`.pigcode/hooks.toml`, `.pigcode/mcp.json`, `.pigcode/permissions.toml`).
@@ -163,14 +163,14 @@ pub fn load(path: &std::path::Path) -> Result<AppConfig, CoreError> {
 ///
 /// A project layer is arbitrary TOML written by whoever authored the
 /// repository, so it is admitted by the same trust decision that admits project
-/// hooks (`[hooks] trusted_projects`), and until that decision is made the
+/// hooks (`[security] trusted_projects`), and until that decision is made the
 /// workspace runs on the user's own configuration. A layer that cannot be read
 /// or parsed is skipped with a warning rather than failing the session: the
 /// user-level rules are the more restrictive side, so continuing without the
 /// project's additions is the safe direction (the same call
 /// `.pigcode/permissions.toml` already makes).
 ///
-/// The project `[sandbox]`, `[windows]` and `[hooks]` tables are **not** merged
+/// The project `[sandbox]`, `[windows]`, `[security]` and `[hooks]` tables are **not** merged
 /// into the returned config. Their workspace-scoped security forms are exposed
 /// separately by [`ProjectSandboxLayer`], where they can only add restrictions;
 /// letting the ordinary layer merge replace `sandbox.deny_read`, a user's
@@ -200,6 +200,14 @@ pub(super) struct LayeredParts {
 }
 
 pub(super) fn load_layered_parts(path: &Path, workspace: &Path) -> Result<LayeredParts, CoreError> {
+    load_layered_parts_with_trust_root(path, workspace, None)
+}
+
+pub(super) fn load_layered_parts_with_trust_root(
+    path: &Path,
+    workspace: &Path,
+    trust_root: Option<&Path>,
+) -> Result<LayeredParts, CoreError> {
     // Every layer is merged over the built-in defaults, so a layer only has to
     // name the keys it changes (Codex's `ConfigToml` behaves the same way).
     let mut merged = toml::Value::try_from(AppConfig::default())
@@ -211,8 +219,11 @@ pub(super) fn load_layered_parts(path: &Path, workspace: &Path) -> Result<Layere
         merge_toml(&mut merged, &user);
     }
     // The trust decision comes from the layers below the project layer: a
-    // repository cannot admit itself.
-    let trust = WorkspaceTrust::new(workspace, is_trusted_workspace(&merged, workspace));
+    // repository cannot admit itself. Managed worktrees inherit trust from
+    // their parent repository root when present.
+    let trusted = is_trusted_workspace(&merged, workspace)
+        || trust_root.is_some_and(|root| is_trusted_workspace(&merged, root));
+    let trust = WorkspaceTrust::new(workspace, trusted);
     let project_path = trust.root().join(PROJECT_CONFIG);
     let mut project_sandbox = ProjectSandboxLayer::default();
     if trust.is_trusted() {
@@ -221,12 +232,13 @@ pub(super) fn load_layered_parts(path: &Path, workspace: &Path) -> Result<Layere
             if let Some(table) = project.as_table_mut() {
                 // Security overlays are applied add-only through the layer;
                 // ordinary merging would replace the user's values. The hooks
-                // table is stripped too: its master switch and trust list are
-                // user-level decisions, and project hook entries live in
+                // table is stripped too: its master switch is a user-level
+                // decision, and project hook entries live in
                 // `.pigcode/hooks.toml`, gated separately.
                 table.remove("sandbox");
                 table.remove("windows");
                 table.remove("hooks");
+                table.remove("security");
                 // Providers carry the endpoint and the credential: a project
                 // may select an existing user provider/model, never inject or
                 // replace a provider array.
@@ -281,20 +293,19 @@ pub(super) fn read_layer(path: Option<&Path>) -> Option<toml::Value> {
     }
 }
 
-/// Whether `workspace` is in the `[hooks] trusted_projects` list of the merged
+/// Whether `workspace` is in the `[security] trusted_projects` list of the merged
 /// layers below the project layer. Paths are compared canonically, exactly as
 /// the hook runner admits a project's hooks.toml.
 pub fn is_trusted_workspace(base: &toml::Value, workspace: &Path) -> bool {
     let Some(trusted) = base
-        .get("hooks")
-        .and_then(|hooks| hooks.get("trusted_projects"))
+        .get("security")
+        .and_then(|security| security.get("trusted_projects"))
         .and_then(toml::Value::as_array)
     else {
         return false;
     };
-    let workspace = canonical_workspace(workspace);
     trusted
         .iter()
         .filter_map(toml::Value::as_str)
-        .any(|entry| Path::new(entry) == workspace)
+        .any(|entry| same_local_workspace(Path::new(entry), workspace))
 }

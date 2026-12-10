@@ -115,6 +115,7 @@ impl Session {
             notification_delivery_failure: None,
             notification_reconcile_required: false,
             store: parent.store.clone(),
+            worktree_repo_root: None,
             data_dir: parent.data_dir.clone(),
             git_snapshot: parent.git_snapshot.clone(),
             agents_prompt: String::new(),

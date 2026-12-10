@@ -103,12 +103,28 @@ fn daemonize_and_print(
     }
 }
 
-fn setup_selftest_dir() -> Result<(TempDirGuard, DaemonConfig), String> {
+fn canonical_display_path(path: &Path) -> PathBuf {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    if let Some(raw) = canonical.to_str() {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    canonical
+}
+
+fn setup_selftest_dir(untrusted: bool) -> Result<(TempDirGuard, DaemonConfig), String> {
     let root = std::env::temp_dir().join(format!(
         "pig-daemon-selftest-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
+    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let root = canonical_display_path(&root);
     let workspace = root.join("workspace");
     let data_dir = root.join("data");
     std::fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
@@ -119,6 +135,18 @@ fn setup_selftest_dir() -> Result<(TempDirGuard, DaemonConfig), String> {
     )
     .map_err(|error| error.to_string())?;
     let port = pig_provider::mock::start_mock_server();
+    if untrusted {
+        let store = pig_core::store::Store::open(&data_dir)?;
+        store.add_workspace(&workspace);
+    }
+    let trust_config = if untrusted {
+        String::new()
+    } else {
+        format!(
+            "[security]\ntrusted_projects = [{:?}]\n",
+            workspace.display().to_string()
+        )
+    };
     let config_path = root.join("config.toml");
     std::fs::write(
         &config_path,
@@ -141,6 +169,7 @@ max_output_tokens = 8192
 input_image = true
 reasoning_levels = ["low", "high"]
 default_reasoning_level = "low"
+{trust_config}
 "#
         ),
     )
@@ -168,6 +197,7 @@ fn print_help() {
            --discover              Print running daemon endpoint JSON or exit 1\n  \
            --print-endpoint        Print endpoint JSON on startup\n  \
            --selftest              Start isolated self-test daemon with mock provider\n  \
+           --selftest-untrusted    Start a self-test daemon without workspace trust\n  \
            -h, --help              Show this help message\n\n\
          RELAY SUBCOMMANDS:\n  \
            pig-daemon relay pair <RELAY_URL> [--name <DEVICE_NAME>] [--data-dir <PATH>]\n  \
@@ -395,6 +425,7 @@ async fn main() {
     let mut discover = false;
     let mut print_endpoint = false;
     let mut selftest_flag = false;
+    let mut selftest_untrusted = false;
     for argument in raw_args {
         if let Some(path) = argument.strip_prefix("--data-dir=") {
             config.data_dir = PathBuf::from(path);
@@ -408,13 +439,14 @@ async fn main() {
             discover = true;
         } else if argument == "--print-endpoint" {
             print_endpoint = true;
-        } else if argument == "--selftest" {
+        } else if argument == "--selftest" || argument == "--selftest-untrusted" {
             selftest_flag = true;
+            selftest_untrusted = argument == "--selftest-untrusted";
             print_endpoint = true;
         }
     }
     let _selftest_guard = if selftest_flag && config.data_dir.as_os_str().is_empty() {
-        match setup_selftest_dir() {
+        match setup_selftest_dir(selftest_untrusted) {
             Ok((guard, selftest_config)) => {
                 config = selftest_config;
                 Some(guard)

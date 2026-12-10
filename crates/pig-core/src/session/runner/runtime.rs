@@ -17,14 +17,35 @@ pub(super) fn layered_runtime(
     credentials: Arc<crate::credentials::CredentialManager>,
     plugins: &crate::plugins::SharedPluginRegistry,
 ) -> Option<Arc<crate::config::RuntimeConfig>> {
-    let runtime = match crate::config::RuntimeConfig::load(config_path, cwd, credentials.clone()) {
+    layered_runtime_with_trust_root(config, config_path, cwd, None, credentials, plugins)
+}
+
+pub(super) fn layered_runtime_with_trust_root(
+    config: Option<&AppConfig>,
+    config_path: &std::path::Path,
+    cwd: &std::path::Path,
+    trust_root: Option<&std::path::Path>,
+    credentials: Arc<crate::credentials::CredentialManager>,
+    plugins: &crate::plugins::SharedPluginRegistry,
+) -> Option<Arc<crate::config::RuntimeConfig>> {
+    let runtime = match crate::config::RuntimeConfig::load_with_trust_root(
+        config_path,
+        cwd,
+        trust_root,
+        credentials.clone(),
+    ) {
         Ok(runtime) => runtime,
         Err(error) => {
             tracing::warn!(
                 "failed to load the layered config for {}: {error:?}",
                 cwd.display()
             );
-            crate::config::RuntimeConfig::from_snapshot(config.cloned()?, cwd, credentials)
+            crate::config::RuntimeConfig::from_snapshot_with_trust_root(
+                config.cloned()?,
+                cwd,
+                trust_root,
+                credentials,
+            )
         }
     };
     Some(Arc::new(with_plugin_providers(runtime, plugins)))

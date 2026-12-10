@@ -67,6 +67,8 @@ pub(super) struct SessionEntry {
     pub(super) state: crate::job::SessionToolState,
     /// Workspace root (usable while the Session is inside a turn future)
     pub(super) cwd: PathBuf,
+    /// Parent repository root when this session runs inside a managed Git worktree.
+    pub(super) worktree_repo_root: Option<PathBuf>,
     /// Optional remote device ID hosting this session.
     pub(super) remote_device_id: Option<String>,
     /// Effective layered runtime config for this workspace (trusted project

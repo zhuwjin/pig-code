@@ -278,6 +278,8 @@ pub struct Session {
     pub(crate) global: bool,
     /// Optional Team Channel ID when this session belongs to a multi-Bot channel.
     pub(crate) channel_id: Option<String>,
+    /// Parent repository root when this session runs inside a managed Git worktree.
+    pub(crate) worktree_repo_root: Option<PathBuf>,
     /// Optional shared Team Channel memory scope (`memories/shared/{scope}/`).
     pub(crate) shared_memory_scope: Option<String>,
     /// Late-bound host control-plane provider (exposed ONLY when `bot.capabilities.control_plane`).

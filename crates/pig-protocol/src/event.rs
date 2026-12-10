@@ -856,9 +856,9 @@ pub enum Event {
         /// Sanitized block reason (state == Blocked on blocking events)
         reason: Option<String>,
     },
-    /// Project hooks (.pigcode/hooks.toml) exist but the workspace is not
-    /// trusted yet: they stay skipped (fail-closed) until
-    /// Op::TrustProjectHooks; emitted once per session when hooks are enabled
+    /// The workspace is not trusted yet: project-authored hooks, skills, MCP
+    /// servers, profiles and configuration stay inactive (fail-closed) until
+    /// Op::TrustProjectHooks; emitted whenever an untrusted project session is opened
     ProjectHooksPending {
         session_id: String,
         /// Workspace root path (banner display + trust key)
@@ -889,6 +889,14 @@ pub enum Event {
         request_id: String,
         package: String,
         digest: String,
+        result: Result<PluginServiceSnapshot, CoreError>,
+    },
+    SkillsSnapshot {
+        request_id: String,
+        result: Result<PluginServiceSnapshot, CoreError>,
+    },
+    SkillActionResult {
+        request_id: String,
         result: Result<PluginServiceSnapshot, CoreError>,
     },
     /// A narrow, value-shaped plugin service result (Git reads, workspace file
@@ -1026,6 +1034,8 @@ impl Event {
             | Self::PluginMarketplaceCatalog { .. }
             | Self::PluginMarketplaceInstall { .. }
             | Self::PluginServices { .. }
+            | Self::SkillsSnapshot { .. }
+            | Self::SkillActionResult { .. }
             | Self::PluginServiceValue { .. }
             | Self::PluginActionResult { .. }
             | Self::PluginToolCall { .. }

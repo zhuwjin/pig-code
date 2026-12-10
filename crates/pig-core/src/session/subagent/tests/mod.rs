@@ -157,6 +157,7 @@ pub(super) fn make_child_session(
         notification_delivery_failure: None,
         notification_reconcile_required: false,
         store,
+        worktree_repo_root: None,
         data_dir: cwd.clone(),
         git_snapshot: None,
         agents_prompt: String::new(),

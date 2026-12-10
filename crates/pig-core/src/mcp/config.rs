@@ -6,7 +6,7 @@
 //! legacy HTTP+SSE) is not yet supported; it is logged and skipped.
 //! `"disabled": true` disables an entry: kept through parsing, filtered after merging (same-name override), excluded from connecting.
 //! User-level `<data_dir>/mcp.json` is the base; project-level `<workspace>/.pigcode/mcp.json` overrides same-name entries
-//! **only when the workspace is trusted** (the same `[hooks] trusted_projects` decision that admits hooks, project
+//! **only when the workspace is trusted** (the same `[security] trusted_projects` decision that admits hooks, project
 //! config and permission rules). [`load`] is fail-closed (user level only); the runtime passes a
 //! [`WorkspaceTrust`] to [`load_with_trust`].
 

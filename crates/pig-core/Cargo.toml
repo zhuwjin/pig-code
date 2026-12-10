@@ -145,6 +145,10 @@ name = "early_tools"
 path = "tests/early_tools.rs"
 
 [[test]]
+name = "hooks"
+path = "tests/hooks.rs"
+
+[[test]]
 name = "prefix_cache"
 path = "tests/prefix_cache/main.rs"
 

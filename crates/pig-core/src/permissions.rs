@@ -3,7 +3,7 @@
 //! `.pigcode/permissions.toml`.
 //!
 //! The project level is repository-authored content. Its `allow` rules are
-//! admitted only when the workspace is trusted (`[hooks] trusted_projects`, the
+//! admitted only when the workspace is trusted (`[security] trusted_projects`, the
 //! same decision that admits hooks and the project config layer); an untrusted
 //! workspace contributes its `deny` rules only. That keeps a cloned repository
 //! from skipping approval prompts on its own.

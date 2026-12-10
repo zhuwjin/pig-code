@@ -84,6 +84,7 @@
     "nav": {
       "models": "Models",
       "bots": "Bots",
+      "skills": "Skills",
       "appearance": "Appearance",
       "plugins": "Plugins",
       "marketplace": "Marketplace",
@@ -135,6 +136,78 @@
         "browser_desc": "Allow controlling an isolated headless browser (CDP) to inspect pages, click, type, and take screenshots.",
         "subagents": "Subagents",
         "subagents_desc": "Allow delegating work to child subagents."
+      }
+    },
+    "skills": {
+      "title": "Skills",
+      "description": "Inspect skills available to the agent and maintain user or trusted-project SKILL.md files.",
+      "create": "New skill",
+      "refresh": "Refresh",
+      "scope": {
+        "user": "User",
+        "project": "Project"
+      },
+      "workspace": "Switch project",
+      "select_workspace": "Choose project…",
+      "search": "Search skills…",
+      "count": {
+        "one": "{count} skill",
+        "other": "{count} skills"
+      },
+      "source": {
+        "user": "User",
+        "project": "Project",
+        "plugin": "Plugin"
+      },
+      "override": "Overrides user skill",
+      "no_frontmatter": "No frontmatter",
+      "no_description": "No description provided.",
+      "when_to_use": "When to use: {value}",
+      "toggle": "Enable or disable {name}",
+      "plugin_managed": "Provided by {name}",
+      "view": "View",
+      "loading": "Loading skills…",
+      "load_failed": "Couldn’t load skills. Try refreshing.",
+      "no_matches": "No skills match your search.",
+      "untrusted": {
+        "title": "This workspace is not trusted",
+        "description": "Trust this workspace before viewing or changing its project skills. User and plugin skills remain available in the User view.",
+        "empty": "No project skills are shown until this workspace is trusted.",
+        "action": "Trust workspace"
+      },
+      "no_workspaces": {
+        "title": "No projects available",
+        "description": "There are no project workspaces to switch between."
+      },
+      "empty": {
+        "title": "No skills yet",
+        "description": "Create a SKILL.md file to give the agent reusable instructions."
+      },
+      "delete": {
+        "title": "Delete {name}?",
+        "description": "Delete {name} and its entire skill directory? This cannot be undone."
+      },
+      "editor": {
+        "create_title": "New skill",
+        "edit_title": "Edit skill",
+        "view_title": "Skill details",
+        "default_markdown": "---\nname: new-skill\ndescription: Describe what this skill helps with\nwhen_to_use: Use when the task matches this skill\n---\n\n# Instructions\n\nDescribe the steps, constraints and expected output.\n",
+        "directory": "Skill directory",
+        "directory_placeholder": "my-skill",
+        "directory_hint": "Use 1–64 lowercase letters, digits or dashes. Existing directories cannot be renamed here.",
+        "markdown_placeholder": "---\nname: my-skill\ndescription: What this skill does\n---\n\nInstructions…",
+        "markdown_hint": "Include YAML frontmatter with name and description. Maximum 100 KiB; changes apply to subsequent agent turns.",
+        "saving": "Saving…",
+        "read_only": "Read-only plugin skill",
+        "plugin_note": "This skill is provided by {name}. Manage its files from the plugin package; you can still enable or disable it here.",
+        "content_unavailable": "The SKILL.md content is unavailable. Its metadata and enable switch are still available."
+      },
+      "error": {
+        "concurrent": "Another skill change is still in progress. Wait for it to finish.",
+        "timeout": "pig-daemon didn’t respond in time. Update or restart pig-daemon, then try again.",
+        "dir_name": "Use 1–64 lowercase letters, digits or dashes for the skill directory.",
+        "markdown_required": "SKILL.md cannot be empty.",
+        "markdown_too_large": "SKILL.md must be at most 100 KiB."
       }
     },
     "remote_devices": {
@@ -1140,12 +1213,12 @@
     "retry_now": "Retry now",
     "working_for": "Working for ",
     "hook_running": "Running hook · {event} ({label})",
-    "hooks_untrusted": {
-      "one": "{count} project hook in {path} is not trusted",
-      "other": "{count} project hooks in {path} are not trusted"
+    "trust_project": {
+      "title": "Trust this project?",
+      "description": "{path} is not trusted yet. Project hooks, skills, MCP servers and other project configuration will become available to the agent after you trust it. Only trust projects whose content you know is safe.",
+      "confirm": "Trust project",
+      "not_now": "Not now"
     },
-    "trust": "Trust",
-    "ignore": "Ignore",
     "latest": "Latest messages",
     "jump_turn": "Jump to turn {index}",
     "no_text_reply": "No text reply",

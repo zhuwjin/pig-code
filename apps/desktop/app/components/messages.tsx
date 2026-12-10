@@ -757,7 +757,6 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
   const turn = () => props.store.currentTurns().findLast((candidate) => candidate.status === "running");
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
-  const notice = () => id() ? props.store.projectHooks()[id()!] : null;
   const fallbackStarted = new WeakMap<object, number>();
   effect(() => {
     const intervalMs = retry() ? 250 : 1000;
@@ -810,21 +809,6 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
             <View class="flex-row items-center gap-2">
               <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
               <Text class="text-xs text-muted-foreground">{t("messages.hook_running", { event: value().event, label: value().label })}</Text>
-            </View>
-          )}
-        </If>
-        <If when={notice()}>
-          {(value) => (
-            <View class="flex-row items-center gap-2 rounded-lg border border-border bg-muted px-3 py-2">
-              <Text class="min-w-0 flex-1 text-xs text-foreground">
-                {tCount("messages.hooks_untrusted", value().count, { path: value().path })}
-              </Text>
-              <Button testID="hooks-trust" class="rounded-full border border-border px-2 py-0.5" onPress={() => props.store.trustProjectHooks()}>
-                <Text class="text-xs text-foreground">{t("messages.trust")}</Text>
-              </Button>
-              <Button testID="hooks-dismiss" class="px-1" onPress={() => props.store.dismissProjectHooks()}>
-                <Text class="text-xs text-muted-foreground">{t("messages.ignore")}</Text>
-              </Button>
             </View>
           )}
         </If>

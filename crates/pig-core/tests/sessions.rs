@@ -542,12 +542,16 @@ async fn agents_md_injected() {
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(data_dir.join("AGENTS.md"), "GLOBAL_RULE_X1: global rule").unwrap();
     std::fs::write(cwd.join("AGENTS.md"), "WORKSPACE_RULE_Y2: workspace rule").unwrap();
+    let trusted_cwd = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
     let config_path = cwd.join("config.toml");
     std::fs::write(
         &config_path,
         format!(
             r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -561,7 +565,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+            trusted = trusted_cwd.to_string_lossy()
         ),
     )
     .unwrap();

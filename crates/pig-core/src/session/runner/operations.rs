@@ -2,7 +2,7 @@ use super::*;
 
 use super::entry::{SessionEntry, model_label, resolve_entry};
 use super::queue::{queue_snapshot, steer_snapshot, stop_session_jobs_until_idle};
-use super::runtime::layered_runtime;
+use super::runtime::{layered_runtime, layered_runtime_with_trust_root};
 
 use crate::session::{estimate, meta_to_selection, restore_pending, restored_queue_seq};
 
@@ -173,10 +173,11 @@ impl Manager {
         } else {
             &meta.cwd
         };
-        let session_runtime = layered_runtime(
+        let session_runtime = layered_runtime_with_trust_root(
             config.as_ref(),
             &config_path,
             runtime_cwd,
+            meta.worktree_repo_root.as_deref(),
             self.credentials.clone(),
             &self.plugins,
         );
@@ -245,6 +246,7 @@ impl Manager {
                         plugin_dispatcher,
                         state,
                         cwd: meta.cwd.clone(),
+                        worktree_repo_root: meta.worktree_repo_root.clone(),
                         remote_device_id: meta.remote_device_id.clone(),
                         runtime: entry_runtime,
                         cancel: None,
@@ -420,6 +422,20 @@ impl Manager {
                         channel_id: meta.channel_id.clone(),
                     },
                 );
+                if let Some(session) = sessions
+                    .get(&session_id)
+                    .and_then(|entry| entry.session.as_ref())
+                    && let Some((path, count)) = session.pending_project_trust()
+                {
+                    emit(
+                        &event_tx,
+                        Event::ProjectHooksPending {
+                            session_id: session_id.clone(),
+                            path,
+                            count,
+                        },
+                    );
+                }
                 // Switching back to an already-open session: re-emit panel snapshots so the UI resets its panels
                 if let Some(entry) = sessions.get(&session_id) {
                     let items = entry.state.todos.lock().expect("todos lock").clone();
@@ -544,10 +560,13 @@ impl Manager {
         } else {
             &resume_cwd
         };
-        let session_runtime = layered_runtime(
+        let session_runtime = layered_runtime_with_trust_root(
             config.as_ref(),
             &config_path,
             runtime_cwd,
+            resume_meta
+                .as_ref()
+                .and_then(|meta| meta.worktree_repo_root.as_deref()),
             self.credentials.clone(),
             &self.plugins,
         );
@@ -585,6 +604,7 @@ impl Manager {
                         plugin_dispatcher,
                         state,
                         cwd: cwd.clone(),
+                        worktree_repo_root: meta.as_ref().and_then(|m| m.worktree_repo_root.clone()),
                         remote_device_id: meta.as_ref().and_then(|m| m.remote_device_id.clone()),
                         runtime: entry_runtime,
                         cancel: None,
@@ -965,6 +985,7 @@ impl Manager {
         );
         if let Some(entry) = self.sessions.get_mut(&session_id) {
             entry.cwd = meta.cwd.clone();
+            entry.worktree_repo_root = meta.worktree_repo_root.clone();
             entry.remote_device_id = meta.remote_device_id.clone();
             entry.runtime = session_runtime.clone();
             entry.mcp_status = None;

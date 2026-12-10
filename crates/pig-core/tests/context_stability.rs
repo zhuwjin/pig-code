@@ -83,7 +83,7 @@ id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
 
-[hooks]
+[security]
 trusted_projects = ["{canonical_ws}"]
 "#
         ),

@@ -991,7 +991,33 @@ pub struct PluginSkillInfo {
 pub struct PluginSkillsSnapshot {
     pub user_path: PathBuf,
     pub project_path: Option<PathBuf>,
+    #[serde(default)]
+    pub project_trusted: Option<bool>,
     pub skills: Vec<PluginSkillInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "data")]
+pub enum SkillAction {
+    Create {
+        scope: PluginScope,
+        dir_name: String,
+        markdown: String,
+    },
+    Update {
+        scope: PluginScope,
+        dir_name: String,
+        markdown: String,
+    },
+    Delete {
+        scope: PluginScope,
+        dir_name: String,
+    },
+    SetEnabled {
+        scope: PluginScope,
+        path: PathBuf,
+        enabled: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

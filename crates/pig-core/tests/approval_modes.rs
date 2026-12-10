@@ -1557,17 +1557,6 @@ async fn project_rule_tier_is_offered_and_applied_live() {
     // project `allow` rules are admitted only by the real workspace-trust
     // decision (the same one that admits project hooks).
     let (config_path, dir, data_dir) = setup("project-rule");
-    let canonical = dir
-        .canonicalize()
-        .unwrap_or_else(|_| dir.clone())
-        .display()
-        .to_string()
-        .replace('\\', "\\\\");
-    let mut raw = std::fs::read_to_string(&config_path).unwrap();
-    raw.push_str(&format!(
-        "\n[hooks]\ntrusted_projects = [\"{canonical}\"]\n"
-    ));
-    std::fs::write(&config_path, raw).unwrap();
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
     let events = agent.events.clone();
     let session_id = new_session(&agent, dir.clone()).await;
@@ -1707,10 +1696,16 @@ async fn project_rule_tier_is_offered_and_applied_live() {
 
 /// The same persisted project rule must NOT skip approval while the workspace
 /// is untrusted: project allow rules are admitted only by the explicit trust
-/// decision (`[hooks] trusted_projects`), never by writing the file itself.
+/// decision (`[security] trusted_projects`), never by writing the file itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_rule_requires_workspace_trust() {
-    let (config_path, dir, data_dir) = setup("project-rule-untrusted");
+    let (config_path, dir, data_dir) = common::setup_untrusted("project-rule-untrusted");
+    std::fs::create_dir_all(dir.join(".pigcode")).unwrap();
+    std::fs::write(
+        dir.join(".pigcode/permissions.toml"),
+        format!("allow = [\"Write({})\"]\n", mock::PROJECT_RULE_FILE),
+    )
+    .unwrap();
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
     let events = agent.events.clone();
     let session_id = new_session(&agent, dir.clone()).await;
@@ -1735,111 +1730,29 @@ async fn project_rule_requires_workspace_trust() {
         .await
         .unwrap();
 
-    let mut approvals = 0u32;
-    let mut collected = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        assert!(Instant::now() < deadline, "first turn timed out");
+    let mut rejected = false;
+    let mut started = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rejected {
+        assert!(Instant::now() < deadline, "untrusted send was not rejected");
         let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await
         else {
             continue;
         };
-        if let Event::ApprovalRequested {
-            request_id,
-            available_decisions,
-            ..
-        } = &event
-        {
-            approvals += 1;
-            assert!(
-                !available_decisions.contains(&ApprovalDecision::ApprovedForProject),
-                "an untrusted workspace must not offer a durable project rule: \
-                 {available_decisions:?}"
-            );
-            // A legacy client that still answers with the project tier gets a
-            // one-shot approval: no rule is written, so the second write asks
-            // again.
-            agent
-                .ops
-                .send(Op::ApprovalReply {
-                    request_id: request_id.clone(),
-                    decision: ApprovalDecision::ApprovedForProject,
-                    feedback: None,
-                })
-                .await
-                .unwrap();
-        }
-        let done = matches!(
-            event,
-            Event::TurnComplete { .. } | Event::TurnAborted { .. }
+        started |= matches!(event, Event::TurnStarted { .. });
+        rejected = matches!(
+            &event,
+            Event::Error {
+                error,
+                fatal: false,
+                ..
+            } if matches!(error.semantic_error(), CoreError::PluginPermission { .. })
         );
-        collected.push(event);
-        if done {
-            break;
-        }
     }
-    assert_eq!(
-        approvals, 2,
-        "neither write gains a durable rule: {collected:#?}"
-    );
+    assert!(!started, "an untrusted workspace must not start a turn");
     assert!(
-        !dir.join(".pigcode/permissions.toml").exists(),
-        "an untrusted workspace never pretends to persist a project rule"
-    );
-
-    // Same workspace, no trust entry: nothing was saved, so the dialog must
-    // still appear for the writes in a later session.
-    let second = new_session(&agent, dir.clone()).await;
-    agent
-        .ops
-        .send(Op::SetPermissions {
-            session_id: second.clone(),
-            permissions: ExecMode::ReadOnly.permissions(),
-        })
-        .await
-        .unwrap();
-    agent
-        .ops
-        .send(Op::SendMessage {
-            session_id: second,
-            content: format!("{} start", mock::PROJECT_RULE_TRIGGER),
-            files: vec![],
-            images: vec![],
-            permissions: ExecMode::ReadOnly.permissions(),
-            delivery: pig_protocol::MessageDelivery::Queue,
-        })
-        .await
-        .unwrap();
-    let mut dialogs = 0u32;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        assert!(Instant::now() < deadline, "second turn timed out");
-        let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await
-        else {
-            continue;
-        };
-        if let Event::ApprovalRequested { request_id, .. } = &event {
-            dialogs += 1;
-            agent
-                .ops
-                .send(Op::ApprovalReply {
-                    request_id: request_id.clone(),
-                    decision: ApprovalDecision::Allow,
-                    feedback: None,
-                })
-                .await
-                .unwrap();
-        }
-        if matches!(
-            event,
-            Event::TurnComplete { .. } | Event::TurnAborted { .. }
-        ) {
-            break;
-        }
-    }
-    assert_eq!(
-        dialogs, 2,
-        "an untrusted workspace must keep asking for both writes despite its project allow rule"
+        !dir.join(mock::PROJECT_RULE_FILE).exists(),
+        "an untrusted project allow rule must not let writes run"
     );
     agent.shutdown();
 }
@@ -1849,7 +1762,7 @@ async fn project_rule_requires_workspace_trust() {
 /// allow rules must not skip their dialog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_trust_save_does_not_activate_project_surfaces() {
-    let (config_path, dir, data_dir) = setup("trust-save-failure");
+    let (config_path, dir, data_dir) = common::setup_untrusted("trust-save-failure");
     std::fs::create_dir_all(dir.join(".pigcode")).unwrap();
     std::fs::write(
         dir.join(".pigcode/permissions.toml"),
@@ -1906,7 +1819,8 @@ async fn a_failed_trust_save_does_not_activate_project_surfaces() {
     assert!(save_failed, "the failed trust save must be surfaced");
     assert!(!trusted, "a failed save must not activate trust");
 
-    // The pre-existing project allow rule must still be inert.
+    // The workspace stays untrusted: SendMessage is still rejected and the
+    // project allow rule stays inert.
     agent
         .ops
         .send(Op::SendMessage {
@@ -1919,40 +1833,26 @@ async fn a_failed_trust_save_does_not_activate_project_surfaces() {
         })
         .await
         .unwrap();
-    let mut dialogs = 0u32;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        assert!(Instant::now() < deadline, "turn timed out");
+    let mut rejected = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rejected {
+        assert!(Instant::now() < deadline, "untrusted send was not rejected");
         let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await
         else {
             continue;
         };
-        if let Event::ApprovalRequested { request_id, .. } = &event {
-            dialogs += 1;
-            agent
-                .ops
-                .send(Op::ApprovalReply {
-                    request_id: request_id.clone(),
-                    decision: ApprovalDecision::Allow,
-                    feedback: None,
-                })
-                .await
-                .unwrap();
-        }
         if matches!(event, Event::ProjectHooksTrusted { .. }) {
             trusted = true;
         }
-        if matches!(
-            event,
-            Event::TurnComplete { .. } | Event::TurnAborted { .. }
-        ) {
-            break;
-        }
+        rejected = matches!(
+            &event,
+            Event::Error {
+                error,
+                fatal: false,
+                ..
+            } if matches!(error.semantic_error(), CoreError::PluginPermission { .. })
+        );
     }
-    assert_eq!(
-        dialogs, 2,
-        "a project allow rule must stay inert after a failed trust save"
-    );
     assert!(!trusted, "trust must not be activated later in the session");
     agent.shutdown();
 }

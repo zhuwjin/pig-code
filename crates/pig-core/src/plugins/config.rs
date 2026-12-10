@@ -754,7 +754,7 @@ mod tests {
         );
         write(&registry, Some(&app), "caller", "mode", "user".into()).expect("user write");
         let mut trusted = app.clone();
-        trusted.hooks.trusted_projects = vec![
+        trusted.security.trusted_projects = vec![
             workspace
                 .canonicalize()
                 .unwrap_or_else(|_| workspace.clone())

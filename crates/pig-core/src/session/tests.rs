@@ -432,7 +432,7 @@ impl TrustFixture {
         let body = if trusted {
             let canonical = self.workspace.canonicalize().expect("canonical workspace");
             format!(
-                "[hooks]\nenabled = true\ntrusted_projects = [{:?}]\n",
+                "[hooks]\nenabled = true\n[security]\ntrusted_projects = [{:?}]\n",
                 canonical.display().to_string()
             )
         } else {
@@ -948,6 +948,47 @@ fn cancelled_run_commits_execution_receipt_before_returning() {
             .execution_receipt("s1", "request-1")
             .expect("receipt lookup")
     );
+    drop(session);
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[test]
+fn pending_project_trust_exempts_global_bot_and_remote_and_reports_worktree_root() {
+    let fixture = TrustFixture::new("pending-trust-rules");
+    let mut session = fixture.create(None);
+    assert!(session.pending_project_trust().is_some());
+
+    // Worktree sessions report their repository root instead of the ephemeral worktree path.
+    let repo_root = fixture.dir.join("repo-root");
+    session.worktree_repo_root = Some(repo_root.clone());
+    assert_eq!(
+        session.pending_project_trust().map(|(path, _)| path),
+        Some(repo_root.display().to_string())
+    );
+    session.worktree_repo_root = None;
+
+    // Global sessions never require project trust.
+    session.global = true;
+    assert!(session.pending_project_trust().is_none());
+    session.global = false;
+
+    // Managed Bot private workspaces never require project trust.
+    let bot_ws = crate::bots::bot_workspace_dir(&session.data_dir, "pig-coder");
+    std::fs::create_dir_all(&bot_ws).expect("bot workspace");
+    let original_cwd = std::mem::replace(&mut session.agent.cwd, bot_ws);
+    assert!(session.pending_project_trust().is_none());
+    session.agent.cwd = original_cwd;
+
+    // Non-local (remote) execution environments never emit local project trust prompts.
+    session.state.env = crate::job::ExecutionEnvironment::custom(
+        crate::job::EnvironmentKind::Remote {
+            label: "remote-test".into(),
+        },
+        std::sync::Arc::new(crate::job::LocalFileSystem),
+        std::sync::Arc::new(crate::job::LocalProcessService),
+    );
+    assert!(session.pending_project_trust().is_none());
+
     drop(session);
     let _ = std::fs::remove_dir_all(&fixture.dir);
 }

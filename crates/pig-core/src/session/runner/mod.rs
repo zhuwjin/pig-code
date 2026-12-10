@@ -423,6 +423,7 @@ impl Manager {
                 server_name,
             } => self.clear_mcp_oauth(event_tx, session_id, server_name),
             Op::TrustProjectHooks { session_id } => self.trust_project_hooks(event_tx, session_id),
+            Op::TrustWorkspace { workspace } => self.trust_workspace(event_tx, workspace),
             Op::SyncPlugins { packages } => self.sync_plugins(event_tx, packages),
             Op::SetPluginEnabled {
                 package,
@@ -456,6 +457,14 @@ impl Manager {
             Op::RefreshPluginMarketplace => self.refresh_plugin_marketplace(event_tx),
             Op::InstallMarketplacePlugin { package } => {
                 self.install_marketplace_plugin(event_tx, package)
+            }
+            Op::QuerySkills {
+                request_id,
+                scope,
+                session_id,
+            } => self.query_skills(event_tx, request_id, scope, session_id),
+            Op::ManageSkill { request_id, action } => {
+                self.manage_skill(event_tx, request_id, action)
             }
             Op::QueryPlugin {
                 request_id,
@@ -938,7 +947,7 @@ mod trust_persist_tests {
             config
                 .as_ref()
                 .expect("snapshot kept")
-                .hooks
+                .security
                 .trusted_projects
                 .is_empty(),
             "the failed decision must not be applied in memory"
@@ -970,7 +979,7 @@ mod trust_persist_tests {
             config
                 .as_ref()
                 .expect("snapshot")
-                .hooks
+                .security
                 .trusted_projects
                 .iter()
                 .any(|entry| Path::new(entry) == canonical),
@@ -979,7 +988,7 @@ mod trust_persist_tests {
         let loaded = crate::config::load(&config_path).expect("reload the saved config");
         assert!(
             loaded
-                .hooks
+                .security
                 .trusted_projects
                 .iter()
                 .any(|entry| Path::new(entry) == canonical),

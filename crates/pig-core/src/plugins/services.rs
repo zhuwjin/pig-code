@@ -78,16 +78,7 @@ fn skills_snapshot(
     let user_path = skills::user_root(data_dir);
     let project_path = workspace.map(skills::project_root);
     let disabled = skills::load_disabled_map(data_dir);
-    let mut rows = discover(&user_path, PluginScope::User, &disabled);
-    if let (Some(root), Some(workspace)) = (&project_path, workspace) {
-        rows.extend(discover(
-            root,
-            PluginScope::Project {
-                workspace: workspace.to_path_buf(),
-            },
-            &disabled,
-        ));
-    }
+    let mut rows = Vec::new();
     if let Ok(packages) = enabled_packages(registry, trust) {
         for package in packages {
             for contribution in package.contributions.skills {
@@ -106,6 +97,18 @@ fn skills_snapshot(
                 );
             }
         }
+    }
+    rows.extend(discover(&user_path, PluginScope::User, &disabled));
+    if let (Some(root), Some(workspace)) = (&project_path, workspace)
+        && trust.admits(workspace)
+    {
+        rows.extend(discover(
+            root,
+            PluginScope::Project {
+                workspace: workspace.to_path_buf(),
+            },
+            &disabled,
+        ));
     }
     let mut merged = Vec::new();
     for mut skill in rows {
@@ -128,6 +131,7 @@ fn skills_snapshot(
     PluginSkillsSnapshot {
         user_path,
         project_path,
+        project_trusted: workspace.map(|workspace| trust.admits(workspace)),
         skills: merged,
     }
 }
@@ -511,6 +515,9 @@ pub fn set_skill_enabled(
     roots.extend(
         workspaces
             .iter()
+            .filter(|workspace| {
+                crate::config::WorkspaceTrust::for_config(config, workspace).admits(workspace)
+            })
             .map(|workspace| skills::project_root(workspace)),
     );
     {

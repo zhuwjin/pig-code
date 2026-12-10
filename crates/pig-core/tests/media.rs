@@ -356,7 +356,7 @@ context_window = 128000
 max_output_tokens = 8192
 {input_image_line}"#
     );
-    std::fs::write(&config_path, config).unwrap();
+    std::fs::write(&config_path, common::with_trusted_workspace(&dir, &config)).unwrap();
     let data_dir = dir.join("data");
     (config_path, dir, data_dir, log)
 }
@@ -654,7 +654,7 @@ context_window = 128000
 max_output_tokens = 8192
 {input_image_line}"#
     );
-    std::fs::write(&config_path, config).unwrap();
+    std::fs::write(&config_path, common::with_trusted_workspace(&dir, &config)).unwrap();
     let data_dir = dir.join("data");
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir.clone());
@@ -991,8 +991,10 @@ fn setup_paste_pair(
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -1013,6 +1015,7 @@ id = "other-model"
 context_window = 128000
 max_output_tokens = 8192
 {other}"#
+            ),
         ),
     )
     .unwrap();
@@ -1358,7 +1361,7 @@ fn setup_pdf(
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        pdf_config(port, format, input_image, input_pdf),
+        common::with_trusted_workspace(&dir, &pdf_config(port, format, input_image, input_pdf)),
     )
     .unwrap();
     let data_dir = dir.join("data");
@@ -1883,8 +1886,10 @@ async fn pdf_reprojects_across_live_model_capability_switches() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "pdf-model"
 
 [[providers]]
@@ -1906,6 +1911,7 @@ id = "text-model"
 context_window = 128000
 max_output_tokens = 8192
 "#
+            ),
         ),
     )
     .unwrap();
@@ -2013,8 +2019,10 @@ async fn pdf_window_fallback_is_repriced_after_a_model_switch() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "wide-model"
 
 [[providers]]
@@ -2037,6 +2045,7 @@ context_window = 64000
 max_output_tokens = 8192
 input_pdf = true
 "#
+            ),
         ),
     )
     .unwrap();
@@ -2193,8 +2202,10 @@ async fn manual_compact_reprojects_documents_after_a_model_switch() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "pdf-model"
 
 [[providers]]
@@ -2216,6 +2227,7 @@ id = "text-model"
 context_window = 128000
 max_output_tokens = 8192
 "#
+            ),
         ),
     )
     .unwrap();

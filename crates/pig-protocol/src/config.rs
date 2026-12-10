@@ -520,6 +520,9 @@ pub struct AppConfig {
     /// Subagent delegation limits.
     #[serde(default)]
     pub agents: AgentsConfig,
+    /// Workspace trust and project-content admission (see SecurityConfig).
+    #[serde(default)]
+    pub security: SecurityConfig,
     /// Lifecycle hooks (see HooksConfig); disabled/empty by default
     #[serde(default)]
     pub hooks: HooksConfig,
@@ -917,6 +920,17 @@ pub enum HookSource {
     Plugin { package: String, digest: String },
 }
 
+/// Workspace trust and project-content admission. The trust list lives under
+/// `[security]` in ~/.pigcode/config.toml and is shared by project hooks,
+/// skills, MCP servers, agent profiles and the project configuration layer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// Canonical workspace root paths whose project-authored content has been
+    /// trusted through the first-use confirmation dialog.
+    #[serde(default)]
+    pub trusted_projects: Vec<String>,
+}
+
 /// Lifecycle hooks configuration (Claude Code-compatible stdin/exit-code
 /// contract). User level lives under `[hooks]` in ~/.pigcode/config.toml; the
 /// project file `.pigcode/hooks.toml` uses the same `[hooks]` root shape and
@@ -934,10 +948,6 @@ pub struct HooksConfig {
     /// Per-stream stdout/stderr capture cap in bytes
     #[serde(default = "default_hook_max_output_bytes")]
     pub max_output_bytes: usize,
-    /// Canonical workspace root paths whose .pigcode/hooks.toml has been
-    /// trusted through the first-use confirmation dialog
-    #[serde(default)]
-    pub trusted_projects: Vec<String>,
     #[serde(default)]
     pub session_start: Vec<HookEntry>,
     #[serde(default)]
@@ -968,7 +978,6 @@ impl Default for HooksConfig {
             enabled: false,
             timeout_ms: default_hook_timeout_ms(),
             max_output_bytes: default_hook_max_output_bytes(),
-            trusted_projects: Vec::new(),
             session_start: Vec::new(),
             user_prompt_submit: Vec::new(),
             pre_tool_use: Vec::new(),
