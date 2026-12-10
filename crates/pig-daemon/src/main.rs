@@ -113,6 +113,8 @@ fn setup_selftest_dir(untrusted: bool) -> Result<(TempDirGuard, DaemonConfig), S
     let data_dir = root.join("data");
     std::fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    let workspace = workspace.canonicalize().unwrap_or(workspace);
     std::fs::write(
         workspace.join(pig_provider::mock::MOCK_FILE_NAME),
         pig_provider::mock::MOCK_FILE_CONTENT,

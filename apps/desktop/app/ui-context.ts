@@ -39,7 +39,11 @@ export function normalizeWorkspacePathKey(path: string, remoteDeviceId?: string 
     }
   }
   const collapsed = trimmed.replace(/\/+/g, "/");
-  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+  const stripped = collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+  if (!remoteDeviceId) {
+    return stripped.replace(/^\/private\/(var|tmp|etc)(?=\/|$)/, "/$1");
+  }
+  return stripped;
 }
 
 export function workspaceIdentityKey(path: string, remoteDeviceId?: string | null): string {

@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { normalizeWorkspacePathKey } from "../app/ui-context";
 
 async function openApp(reducedMotion = false, untrusted = false) {
   const app = await open(untrusted ? "./App.untrusted-selftest.tsx" : "./App.selftest.tsx", {
@@ -443,3 +444,26 @@ test("prompts for workspace trust and applies the approved decision", async () =
   expect(app.count("id:skills-untrusted")).toBe(0);
   expect(app.dialogs().length).toBe(0);
 }, 90000);
+
+test("normalizes macOS /private symlink aliases for local workspace trust matching", () => {
+  expect(normalizeWorkspacePathKey("/private/var/folders/ab/workspace/", null)).toBe(
+    normalizeWorkspacePathKey("/var/folders/ab/workspace", null),
+  );
+  expect(normalizeWorkspacePathKey("/private/tmp/demo", null)).toBe("/tmp/demo");
+  expect(normalizeWorkspacePathKey("/private/var/folders/ab/workspace", "remote-1")).toBe(
+    "/private/var/folders/ab/workspace",
+  );
+});
+
+test("bot private workspace chats do not prompt to trust an untrusted startup project", async () => {
+  const app = await openApp(false, true);
+  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:bot-thread-main", { timeout: 10000 });
+  await app.type("id:composer-input", "bot trust exemption check");
+  await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+  expect(app.count("id:project-trust-dialog")).toBe(0);
+}, 60000);

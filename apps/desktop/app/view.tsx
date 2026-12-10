@@ -149,7 +149,7 @@ function App(props: UiContext) {
       const notice = hooks[currentId];
       return notice ? { sessionId: currentId, notice } : null;
     }
-    const activePath = store.activeWorkspacePath() || store.cwd();
+    const activePath = store.projectTrustTargetPath();
     const workspaceKey = activePath ? `workspace:${activePath}` : "";
     const notice = workspaceKey ? hooks[workspaceKey] : null;
     return notice ? { sessionId: workspaceKey, notice } : null;

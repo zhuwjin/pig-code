@@ -3193,22 +3193,38 @@ export class AgentStore {
     return /[\\/]workspaces[\\/](bots[\\/][^\\/]+|shared)$/i.test(normalized);
   }
 
-  private projectTrustRequired(): boolean {
-    const config = this.config();
-    if (!config) return false;
+  projectTrustTargetPath(): string | null {
     const session = this.sessions().find((item) => item.id === this.current());
-    if (session ? session.global : this.heroGlobal()) return false;
-    const remoteDeviceId = session?.remote_device_id ?? this.heroRemoteDeviceId() ?? this.remoteDeviceId();
-    if (remoteDeviceId) return false;
+    if (session) {
+      if (session.global || session.remote_device_id) return null;
+      const path = sessionWorkspacePath(session);
+      if (!path || path === ".") return null;
+      if (session.bot_id && this.isManagedBotWorkspace(path)) return null;
+      return path;
+    }
+    if (this.heroGlobal()) return null;
+    const remoteDeviceId = this.heroRemoteDeviceId() ?? this.remoteDeviceId();
+    if (remoteDeviceId) return null;
+    if (this.workMode() === "bot" || this.heroBotId()) {
+      const heroPath = this.heroCwd();
+      if (!heroPath || heroPath === "." || this.isManagedBotWorkspace(heroPath)) return null;
+      return this.displayWorkspacePath(heroPath, null);
+    }
     const path = this.activeWorkspacePath() || this.cwd();
-    if (!path || path === ".") return false;
-    if (session?.bot_id && this.isManagedBotWorkspace(path)) return false;
+    if (!path || path === ".") return null;
+    return path;
+  }
+
+  private projectTrustRequired(): boolean {
+    if (!this.config()) return false;
+    const path = this.projectTrustTargetPath();
+    if (!path) return false;
     return !this.isWorkspaceTrusted(path);
   }
 
   private requestProjectTrust(): void {
-    const path = this.activeWorkspacePath() || this.cwd();
-    if (!path || path === ".") return;
+    const path = this.projectTrustTargetPath();
+    if (!path) return;
     const key = this.current() ?? `workspace:${path}`;
     this.projectHooks.update((all) => ({
       ...all,
