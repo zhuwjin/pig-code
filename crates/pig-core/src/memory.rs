@@ -1050,7 +1050,7 @@ pub fn apply_bot_memory_files(
             .and_then(|mtime| mtime.duration_since(UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis() as u64)
             .unwrap_or(0);
-        if target.exists() && local_mtime > file.updated_at_ms {
+        if target.exists() && local_mtime >= file.updated_at_ms {
             continue;
         }
         if file.deleted {

@@ -132,6 +132,22 @@ struct RelayInner {
     connected: bool,
     last_error: Option<String>,
     generation: u64,
+    /// Per-(bot_id, path) last synced `(content_hash, updated_at_ms)` so rapid edits within
+    /// a coarse filesystem mtime tick (e.g. Windows NTFS 15.6 ms resolution) advance monotonically.
+    memory_watermarks: std::collections::HashMap<(String, String), (u64, u64)>,
+}
+
+fn memory_content_hash(deleted: bool, content: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |h: &mut u64, byte: u8| {
+        *h ^= u64::from(byte);
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    mix(&mut hash, u8::from(deleted));
+    for byte in content.as_bytes() {
+        mix(&mut hash, *byte);
+    }
+    hash
 }
 
 #[derive(Clone)]
@@ -140,6 +156,7 @@ pub struct RelayManager {
     default_cwd: PathBuf,
     http: reqwest::Client,
     inner: Arc<Mutex<RelayInner>>,
+    bot_sync_lock: Arc<tokio::sync::Mutex<()>>,
     notify: Arc<Notify>,
     state: Arc<Mutex<SharedState>>,
     agent: Arc<AgentHandle>,
@@ -171,7 +188,9 @@ impl RelayManager {
                 connected: false,
                 last_error: None,
                 generation: 1,
+                memory_watermarks: std::collections::HashMap::new(),
             })),
+            bot_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             notify: Arc::new(Notify::new()),
             state,
             agent,
@@ -466,27 +485,51 @@ impl RelayManager {
     /// Synchronize persistent Bots and Bot personal long-term memories with `pig-relay`
     /// for the signed-in account. Workspace code, workspace memory, and API keys are never sent.
     pub async fn sync_bots(&self) -> Result<BotSyncPayload, String> {
+        let _sync_guard = self.bot_sync_lock.lock().await;
         let creds = self.require_credentials()?;
         let data_dir = self.data_dir.clone();
-        let local_payload = tokio::task::spawn_blocking(move || -> Result<BotSyncPayload, String> {
-            let store = pig_core::store::Store::open(&data_dir)?;
-            let bots = store.list_bots();
-            let deletions = store.bot_deletions();
-            let mut memories = std::collections::BTreeMap::new();
-            for bot in &bots {
-                let files = pig_core::memory::collect_bot_memory_files(&data_dir, &bot.bot_id);
-                if !files.is_empty() {
-                    memories.insert(bot.bot_id.clone(), files);
+        let mut local_payload =
+            tokio::task::spawn_blocking(move || -> Result<BotSyncPayload, String> {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let bots = store.list_bots();
+                let deletions = store.bot_deletions();
+                let mut memories = std::collections::BTreeMap::new();
+                for bot in &bots {
+                    let files = pig_core::memory::collect_bot_memory_files(&data_dir, &bot.bot_id);
+                    if !files.is_empty() {
+                        memories.insert(bot.bot_id.clone(), files);
+                    }
+                }
+                Ok(BotSyncPayload {
+                    bots,
+                    deletions,
+                    memories,
+                })
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+
+        {
+            let inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (bot_id, files) in &mut local_payload.memories {
+                for file in files {
+                    let hash = memory_content_hash(file.deleted, &file.content);
+                    if let Some(&(prev_hash, prev_ts)) = inner
+                        .memory_watermarks
+                        .get(&(bot_id.clone(), file.path.clone()))
+                    {
+                        if hash == prev_hash {
+                            file.updated_at_ms = file.updated_at_ms.max(prev_ts);
+                        } else if file.updated_at_ms <= prev_ts {
+                            file.updated_at_ms = prev_ts.saturating_add(1);
+                        }
+                    }
                 }
             }
-            Ok(BotSyncPayload {
-                bots,
-                deletions,
-                memories,
-            })
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+        }
 
         let resp = self
             .http
@@ -510,6 +553,22 @@ impl RelayManager {
         })
         .await
         .map_err(|error| error.to_string())??;
+
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (bot_id, files) in &merged.memories {
+                for file in files {
+                    let hash = memory_content_hash(file.deleted, &file.content);
+                    inner.memory_watermarks.insert(
+                        (bot_id.clone(), file.path.clone()),
+                        (hash, file.updated_at_ms),
+                    );
+                }
+            }
+        }
 
         let _ = self.agent.ops.send(Op::ListBots).await;
         Ok(merged)

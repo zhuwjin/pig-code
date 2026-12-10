@@ -31,7 +31,7 @@ test("bot contact main thread, side thread switching, and right bot inspector wi
 
   // 2. Branch a side thread from the TitleBar and switch back to Main.
   await app.press("id:bot-new-side-thread");
-  await app.waitFor("id:bot-thread-main", { timeout: 10000 });
+  await app.waitFor("id:title-bot-tabs >> text:副线程", { timeout: 10000 });
   await app.press("id:bot-thread-main");
   await app.waitFor("main thread check", { timeout: 10000 });
 
