@@ -59,6 +59,7 @@ import {
   RoutineRun,
   RoutineRunStatus,
   SandboxConfig,
+  TaskDispatchResult,
   TaskReviewAcceptAction,
   TaskReviewAcceptResult,
   TaskWorktreePrepareResult,
@@ -91,7 +92,6 @@ import {
   eventKind,
 } from "./protocol";
 import { oppositeDelivery, parseSlashCommand, permissionsForMode } from "./commands";
-import { formatTaskMessageEnvelope } from "./conversation";
 import { composerImage, updateImageMentionsAfterRemoval } from "./media";
 import { PluginThemeDefinition } from "./themes";
 import { PluginSequencer, pluginInstance, validatePluginEnvelope } from "./plugins/runtime";
@@ -1473,9 +1473,7 @@ export class AgentStore {
   }
 
   isTaskRunning(task: Task): boolean {
-    if (task.active_session_id && this.running()[task.active_session_id]) return true;
-    if (task.channel_id && this.isTeamChannelRunning(task.channel_id)) return true;
-    return false;
+    return Boolean(task.active_session_id && this.running()[task.active_session_id]);
   }
 
   async dispatchTask(
@@ -1486,264 +1484,61 @@ export class AgentStore {
       resumeExistingSession?: boolean;
       feedbackNote?: string;
     },
-  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string; error?: string }> {
+  ): Promise<{ dispatched: boolean; conflict?: boolean; activeLabel?: string; sessionId?: string; error?: string }> {
     this.taskWorktreeError.set("");
-    const prevSessionRunning = Boolean(task.active_session_id && this.running()[task.active_session_id]);
-    const prevChannelRunning = Boolean(task.channel_id && this.isTeamChannelRunning(task.channel_id));
+    const fallbackRepo = !task.channel_id && !task.workspace_cwd?.trim() && !task.assignee_bot_id
+      ? (this.localCwd() || this.cwd() || "")
+      : "";
+    try {
+      const res = (await this.agent.dispatchTask({
+        task_id: task.task_id,
+        force_handoff: Boolean(options?.forceHandoff),
+        resume_existing_session: Boolean(options?.resumeExistingSession),
+        ...(options?.feedbackNote?.trim() ? { feedback_note: options.feedbackNote.trim() } : {}),
+        ...(fallbackRepo ? { repo_path: fallbackRepo } : {}),
+        permissions: this.configuration().permissions,
+      })) as TaskDispatchResult;
 
-    if ((prevSessionRunning || prevChannelRunning) && !options?.forceHandoff) {
-      const activeLabel = prevSessionRunning
-        ? (this.sessions().find((s) => s.id === task.active_session_id)?.title || task.active_session_id || "")
-        : (this.teamChannels().find((c) => c.channel_id === task.channel_id)?.name || task.channel_id);
-      return { dispatched: false, conflict: true, activeLabel };
-    }
-
-    if (options?.forceHandoff) {
-      if (prevSessionRunning && task.active_session_id) {
-        this.command({ Interrupt: { session_id: task.active_session_id } }, task.active_session_id);
-      }
-      if (prevChannelRunning && task.channel_id) {
-        await this.stopTeamChannel(task.channel_id, task.thread_id ?? null);
-      }
-    }
-
-    const targetChannel = task.channel_id
-      ? (this.teamChannels().find((c) => c.channel_id === task.channel_id) ?? null)
-      : null;
-    const assigneeBotInitial = task.assignee_bot_id ? this.botById(task.assignee_bot_id) : null;
-
-    let workingTask = task;
-    let preparedWorktree: TaskWorktreePrepareResult | null = null;
-    if (task.execution_mode === "worktree") {
-      const repoCandidate = task.workspace_cwd?.trim()
-        || targetChannel?.workspaces?.[0]?.cwd?.trim()
-        || (!assigneeBotInitial ? (this.localCwd() || this.cwd() || "") : "");
-      try {
-        preparedWorktree = await this.prepareTaskWorktree(task, repoCandidate || undefined);
-        workingTask = preparedWorktree.task;
-      } catch (error) {
-        const msg = errorMessage(error);
+      if (!res.dispatched) {
+        if (res.conflict) {
+          const activeLabel = res.active_label?.trim()
+            || (res.active_session_id
+              ? (this.sessions().find((s) => s.id === res.active_session_id)?.title || res.active_session_id)
+              : "");
+          return { dispatched: false, conflict: true, activeLabel };
+        }
+        const msg = res.error || t("task.dispatch_failed");
         this.taskWorktreeError.set(msg);
         return { dispatched: false, error: msg };
       }
-    }
 
-    const recentComments = (await this.loadTaskComments(workingTask.task_id)).slice(-5);
-    const ref = workingTask.number && workingTask.number > 0 ? `#${workingTask.number}` : `[task:${workingTask.task_id}]`;
-    const parts: string[] = [];
-
-    if (options?.feedbackNote?.trim()) {
-      const header = targetChannel
-        ? (() => {
-            const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
-            return `${targetBotId ? `@${targetBotId} ` : ""}${t("task.review.send_back_prompt", { ref, title: workingTask.title })}`;
-          })()
-        : t("task.review.send_back_prompt", { ref, title: workingTask.title });
-      parts.push(header);
-      parts.push(options.feedbackNote.trim());
-    } else if (targetChannel) {
-      const targetBotId = workingTask.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null;
-      const prefix = targetBotId ? `@${targetBotId} ` : "";
-      parts.push(`${prefix}${t("task.dispatch_prompt", { ref, title: workingTask.title })}`);
-    } else {
-      parts.push(t("task.dispatch_prompt", { ref, title: workingTask.title }));
-    }
-
-    if (!options?.feedbackNote?.trim() && workingTask.description.trim()) {
-      parts.push(workingTask.description.trim());
-    }
-    if (!options?.feedbackNote?.trim() && workingTask.result_summary?.trim()) {
-      parts.push(`${t("task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
-    }
-    if (preparedWorktree) {
-      const baseInfo = preparedWorktree.derived_base
-        ? ` (branched from prerequisite \`${preparedWorktree.derived_base}\`)`
-        : ` (base: \`${preparedWorktree.status.worktree.base_branch}\`)`;
-      parts.push(
-        `Isolated Git Worktree: branch \`${preparedWorktree.status.worktree.branch}\`${baseInfo}\nWorking directory: \`${preparedWorktree.cwd}\``,
-      );
-    }
-    if (!options?.feedbackNote?.trim() && recentComments.length > 0) {
-      const contextLines = recentComments
-        .filter((c) => c.content.trim().length > 0)
-        .map((c) => `- [${c.author_name}]: ${c.content.trim().slice(0, 240)}`);
-      if (contextLines.length > 0) {
-        parts.push(`Recent task notes:\n${contextLines.join("\n")}`);
+      if (res.worktree_status) {
+        this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: res.worktree_status ?? null }));
       }
+      await this.loadAllTasks();
+      void this.loadTaskComments(task.task_id);
+      void this.refreshWorktrees();
+
+      // Standalone (non-channel) tasks open their execution session directly;
+      // channel-linked tasks execute silently in the background without hijacking navigation.
+      if (!task.channel_id && res.session_id) {
+        this.autoOpen = false;
+        this.activeTeamChannelId.set(null);
+        this.tasksWorkspaceOpen.set(false);
+        this.routinesWorkspaceOpen.set(false);
+        this.globalError.set("");
+        this.openSession(res.session_id);
+      }
+
+      return {
+        dispatched: true,
+        ...(res.session_id ? { sessionId: res.session_id } : {}),
+      };
+    } catch (error) {
+      const msg = errorMessage(error);
+      this.taskWorktreeError.set(msg);
+      return { dispatched: false, error: msg };
     }
-    if (!options?.feedbackNote?.trim() && (workingTask.attachments?.length ?? 0) > 0) {
-      const attLines = workingTask.attachments!.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
-      parts.push(`Attachments:\n${attLines.join("\n")}`);
-    }
-    if (!targetChannel) {
-      parts.push(
-        `When you finish or hit a blocker, call TaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment to leave notes on the task board.`,
-      );
-    }
-    const channelPrompt = parts.join("\n\n");
-    const sessionPrompt = targetChannel
-      ? channelPrompt
-      : (() => {
-          const isFeedback = Boolean(options?.feedbackNote?.trim());
-          const visibleBody = isFeedback
-            ? options!.feedbackNote!.trim()
-            : (workingTask.description.trim() || workingTask.title);
-          const ctxParts: string[] = [
-            isFeedback
-              ? t("task.review.send_back_prompt", { ref, title: workingTask.title })
-              : t("task.dispatch_prompt", { ref, title: workingTask.title }),
-          ];
-          if (!isFeedback && workingTask.result_summary?.trim()) {
-            ctxParts.push(`${t("task.detail.result_summary")}: ${workingTask.result_summary.trim()}`);
-          }
-          if (preparedWorktree) {
-            const baseInfo = preparedWorktree.derived_base
-              ? ` (branched from prerequisite \`${preparedWorktree.derived_base}\`)`
-              : ` (base: \`${preparedWorktree.status.worktree.base_branch}\`)`;
-            ctxParts.push(
-              `Isolated Git Worktree: branch \`${preparedWorktree.status.worktree.branch}\`${baseInfo}\nWorking directory: \`${preparedWorktree.cwd}\``,
-            );
-          }
-          if (!isFeedback && recentComments.length > 0) {
-            const contextLines = recentComments
-              .filter((c) => c.content.trim().length > 0)
-              .map((c) => `- [${c.author_name}]: ${c.content.trim().slice(0, 240)}`);
-            if (contextLines.length > 0) {
-              ctxParts.push(`Recent task notes:\n${contextLines.join("\n")}`);
-            }
-          }
-          if (!isFeedback && (workingTask.attachments?.length ?? 0) > 0) {
-            const attLines = workingTask.attachments!.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
-            ctxParts.push(`Attachments:\n${attLines.join("\n")}`);
-          }
-          ctxParts.push(
-            `When you finish or hit a blocker, call TaskUpdate (task="${workingTask.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment to leave notes on the task board.`,
-          );
-          return formatTaskMessageEnvelope({
-            kind: isFeedback ? "comment" : "dispatch",
-            taskId: workingTask.task_id,
-            ref,
-            title: workingTask.title,
-            content: visibleBody,
-            context: ctxParts.join("\n\n"),
-          });
-        })();
-    const prompt = targetChannel ? channelPrompt : sessionPrompt;
-
-    const nextTask: Task = {
-      ...workingTask,
-      status: workingTask.status === "done" || workingTask.status === "cancelled" ? workingTask.status : "in_progress",
-      updated_at_ms: Date.now(),
-    };
-    const saved = await this.upsertTask(nextTask);
-
-    if (targetChannel) {
-      const targetBotId = saved.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || "";
-      const handoffNote = preparedWorktree
-        ? t("task.handoff.to_channel_worktree", {
-            channel: targetChannel.name,
-            target: targetBotId ? `@${targetBotId}` : t("task.unassigned"),
-            branch: preparedWorktree.status.worktree.branch,
-          })
-        : t("task.handoff.to_channel", {
-            channel: targetChannel.name,
-            target: targetBotId ? `@${targetBotId}` : t("task.unassigned"),
-          });
-      void this.addTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
-      await this.sendTeamMessage(targetChannel.channel_id, prompt, {
-        threadId: options?.threadId ?? saved.thread_id ?? null,
-      });
-      return { dispatched: true };
-    }
-
-    // Resume existing session directly when sending back review feedback (preserves full context & worktree).
-    const existingSession = options?.resumeExistingSession && saved.active_session_id
-      ? (this.sessions().find((s) => s.id === saved.active_session_id) ?? null)
-      : null;
-    if (existingSession) {
-      this.activeTeamChannelId.set(null);
-      this.tasksWorkspaceOpen.set(false);
-      this.routinesWorkspaceOpen.set(false);
-      this.openSession(existingSession.id);
-      this.command({
-        SendMessage: {
-          session_id: existingSession.id,
-          content: prompt,
-          files: [],
-          images: [],
-          permissions: this.configuration().permissions,
-          delivery: "queue",
-        },
-      }, existingSession.id);
-      return { dispatched: true };
-    }
-
-    // Standalone Bot or Project Mode session dispatch.
-    const assigneeBot = saved.assignee_bot_id ? this.botById(saved.assignee_bot_id) : null;
-    const targetCwd = preparedWorktree?.cwd
-      || saved.workspace_cwd?.trim()
-      || (assigneeBot ? "" : (this.localCwd() || this.cwd() || ""));
-    const handoffNote = preparedWorktree
-      ? t("task.handoff.worktree", {
-          target: assigneeBot ? assigneeBot.name : t("task.assignee_project_default"),
-          branch: preparedWorktree.status.worktree.branch,
-        })
-      : assigneeBot
-        ? t("task.handoff.to_bot", {
-            bot: assigneeBot.name,
-            workspace: targetCwd || t("task.workspace_default"),
-          })
-        : t("task.handoff.to_project", {
-            workspace: targetCwd || t("task.workspace_default"),
-          });
-    void this.addTaskComment(saved.task_id, handoffNote, [], false, "system").catch(() => {});
-
-    this.autoOpen = false;
-    this.activeTeamChannelId.set(null);
-    this.tasksWorkspaceOpen.set(false);
-    this.routinesWorkspaceOpen.set(false);
-    this.globalError.set("");
-    const configuration = this.configuration();
-
-    if (assigneeBot) {
-      this.workMode.set("bot");
-      this.desiredBotId = assigneeBot.bot_id;
-      this.heroBotId.set(assigneeBot.bot_id);
-      this.heroCwd.set(targetCwd || null);
-      this.heroGlobal.set(false);
-      this.applyBotHeroDefaults(assigneeBot.bot_id);
-    } else {
-      this.workMode.set("project");
-      this.desiredBotId = null;
-      this.heroBotId.set(null);
-      this.heroCwd.set(targetCwd || null);
-      this.heroGlobal.set(!targetCwd);
-    }
-
-    const botCfg = this.configuration();
-    this.current.set(null);
-    this.currentTitle.set(`${ref} ${saved.title}`);
-    this.currentModel.set("");
-    this.pendingSubmission = {
-      text: prompt,
-      files: [],
-      images: [],
-      delivery: "queue",
-      taskForBinding: saved,
-    };
-    this.command({
-      NewSession: {
-        cwd: targetCwd,
-        provider_id: assigneeBot?.provider_id ?? botCfg.providerId ?? configuration.providerId,
-        model_id: assigneeBot?.model_id ?? botCfg.modelId ?? configuration.modelId,
-        reasoning_level: assigneeBot?.reasoning_level ?? botCfg.reasoningLevel ?? configuration.reasoningLevel,
-        permissions: configuration.permissions,
-        plan_enabled: configuration.planEnabled,
-        ...(assigneeBot ? { bot_id: assigneeBot.bot_id } : {}),
-        global: !assigneeBot && !targetCwd,
-      },
-    });
-    return { dispatched: true };
   }
 
   openTaskDetail(taskId: string | null): void {
@@ -1971,115 +1766,38 @@ export class AgentStore {
   ): Promise<{ sent: boolean; mode?: "session" | "channel"; sessionId?: string; steered?: boolean }> {
     const trimmed = content.trim();
     if (!trimmed && attachments.length === 0) return { sent: false };
-    const ref = task.number && task.number > 0 ? `#${task.number}` : `[task:${task.task_id}]`;
-    const parts: string[] = [];
-    const targetChannel = task.channel_id
-      ? (this.teamChannels().find((c) => c.channel_id === task.channel_id) ?? null)
-      : null;
-
-    const isReviewSendBack = task.status === "in_review" && !options?.keepStatus;
-    const headerPrompt = isReviewSendBack
-      ? t("task.review.send_back_prompt", { ref, title: task.title })
-      : t("task.comment.wake_prompt", { ref, title: task.title });
-
-    if (targetChannel) {
-      const hasMention = /@[\w-]+/.test(trimmed);
-      const targetBotId = !hasMention
-        ? (task.assignee_bot_id || targetChannel.lead_bot_id || targetChannel.member_bot_ids[0] || null)
-        : null;
-      const prefix = targetBotId ? `@${targetBotId} ` : "";
-      parts.push(`${prefix}${headerPrompt}`);
-    } else {
-      parts.push(headerPrompt);
-    }
-
-    if (trimmed) {
-      parts.push(trimmed);
-    }
-    if (attachments.length > 0) {
-      const attLines = attachments.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
-      parts.push(`Attachments:\n${attLines.join("\n")}`);
-    }
-    if (!targetChannel) {
-      parts.push(
-        `When you finish or hit a blocker, call TaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment.`,
-      );
-    }
-    const channelPrompt = parts.join("\n\n");
-    const sessionPrompt = targetChannel
-      ? channelPrompt
-      : (() => {
-          const visibleBody = trimmed || attachments.map((a) => a.name).join(", ");
-          const ctxParts: string[] = [headerPrompt];
-          if (attachments.length > 0) {
-            const attLines = attachments.map((a) => `- ${a.name} (${a.mime}): \`${a.path}\``);
-            ctxParts.push(`Attachments:\n${attLines.join("\n")}`);
-          }
-          ctxParts.push(
-            `When you finish or hit a blocker, call TaskUpdate (task="${task.task_id}", status="in_review" or "blocked", result_summary="...") and optionally TaskComment.`,
-          );
-          return formatTaskMessageEnvelope({
-            kind: "comment",
-            taskId: task.task_id,
-            ref,
-            title: task.title,
-            content: visibleBody,
-            context: ctxParts.join("\n\n"),
-          });
-        })();
-    const prompt = targetChannel ? channelPrompt : sessionPrompt;
-
-    const sid = task.active_session_id;
-    const existingSession = !targetChannel && sid
-      ? (this.sessions().find((s) => s.id === sid) ?? null)
-      : null;
-    if (existingSession) {
-      const isRunningNow = Boolean(this.running()[existingSession.id]);
-      const delivery: MessageDelivery = isRunningNow ? "steer" : "queue";
-      if (
-        !options?.keepStatus
-        && (task.status === "todo" || task.status === "in_review" || task.status === "blocked")
-      ) {
-        await this.upsertTask({
-          ...task,
-          status: "in_progress",
-          updated_at_ms: Date.now(),
-        });
+    const feedbackNote = trimmed || attachments.map((a) => a.name).join(", ");
+    const fallbackRepo = !task.channel_id && !task.workspace_cwd?.trim() && !task.assignee_bot_id
+      ? (this.localCwd() || this.cwd() || "")
+      : "";
+    try {
+      const res = (await this.agent.dispatchTask({
+        task_id: task.task_id,
+        feedback_note: feedbackNote,
+        attachments,
+        resume_existing_session: true,
+        steer_if_running: true,
+        keep_status: Boolean(options?.keepStatus),
+        ...(fallbackRepo ? { repo_path: fallbackRepo } : {}),
+        permissions: this.configuration().permissions,
+      })) as TaskDispatchResult;
+      if (!res.dispatched) {
+        return { sent: false };
       }
-      this.command(
-        {
-          SendMessage: {
-            session_id: existingSession.id,
-            content: prompt,
-            files: [],
-            images: [],
-            permissions: this.configuration().permissions,
-            delivery,
-          },
-        },
-        existingSession.id,
-      );
-      return { sent: true, mode: "session", sessionId: existingSession.id, steered: isRunningNow };
-    }
-
-    if (targetChannel) {
-      if (
-        !options?.keepStatus
-        && (task.status === "todo" || task.status === "in_review" || task.status === "blocked")
-      ) {
-        await this.upsertTask({
-          ...task,
-          status: "in_progress",
-          updated_at_ms: Date.now(),
-        });
+      if (res.worktree_status) {
+        this.taskWorktrees.update((all) => ({ ...all, [task.task_id]: res.worktree_status ?? null }));
       }
-      await this.sendTeamMessage(targetChannel.channel_id, prompt, {
-        threadId: task.thread_id ?? null,
-      });
-      return { sent: true, mode: "channel" };
+      await this.loadAllTasks();
+      return {
+        sent: true,
+        mode: "session",
+        ...(res.session_id ? { sessionId: res.session_id } : {}),
+        steered: Boolean(res.steered),
+      };
+    } catch (error) {
+      this.taskWorktreeError.set(errorMessage(error));
+      return { sent: false };
     }
-
-    return { sent: false };
   }
 
   async loadTaskComments(taskId: string): Promise<TaskComment[]> {

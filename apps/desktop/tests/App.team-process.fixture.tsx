@@ -127,6 +127,30 @@ const messages: TeamMessage[] = [
     ],
     created_at_ms: 1700000005000,
   },
+  {
+    message_id: "tmsg-bot-chat-only",
+    channel_id: channel.channel_id,
+    thread_id: null,
+    sender_kind: "bot",
+    sender_id: "pig-architect",
+    sender_name: "Architect",
+    content: "Sounds good, let's proceed with that approach.",
+    mentions: [],
+    reply_to_message_id: null,
+    assignment_id: "asgn-2",
+    hop: 0,
+    duration_ms: 900,
+    steps: [
+      {
+        id: "r-only",
+        kind: "reasoning",
+        detail: "Pure conversational reply with zero tool calls.",
+        status: "done",
+        duration_ms: 400,
+      },
+    ],
+    created_at_ms: 1700000006000,
+  },
 ];
 
 const liveStream: TeamStreamUpdate = {

@@ -32,6 +32,7 @@ import type {
   PendingImage,
   TeamChannel,
   TeamMessage,
+  TeamTaskCardEvent,
   Task,
   TaskStatus,
   TeamWorkspaceBinding,
@@ -41,12 +42,12 @@ import { ApprovalCard } from "./approval-card";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { DirectoryPicker } from "./directory-picker";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
 import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
-import { TeamProcessFold } from "./team-process";
+import { hasVisibleCompletedProcessSteps, TeamProcessFold } from "./team-process";
 import { TaskDialog } from "./task-dialog";
 
 const TASK_STATUS_ORDER: TaskStatus[] = ["todo", "in_progress", "in_review", "done", "blocked"];
@@ -130,6 +131,64 @@ function taskRefLabel(task: Task): string {
 
 function isTaskDependencySatisfied(status: TaskStatus): boolean {
   return status === "in_review" || status === "done";
+}
+
+function teamTaskCardEventLabelKey(event: TeamTaskCardEvent): MessageKey {
+  switch (event) {
+    case "created":
+      return "team.task_card.created";
+    case "in_review":
+      return "team.task_card.in_review";
+    case "blocked":
+      return "team.task_card.blocked";
+    case "done":
+      return "team.task_card.done";
+  }
+}
+
+function teamTaskCardEventIcon(event: TeamTaskCardEvent): IconName {
+  switch (event) {
+    case "created":
+      return "list-todo";
+    case "in_review":
+      return "eye";
+    case "blocked":
+      return "triangle-alert";
+    case "done":
+      return "circle-check";
+  }
+}
+
+function teamTaskCardEventToken(event: TeamTaskCardEvent): "primary" | "warning" | "destructive" | "success" {
+  switch (event) {
+    case "created":
+      return "primary";
+    case "in_review":
+      return "warning";
+    case "blocked":
+      return "destructive";
+    case "done":
+      return "success";
+  }
+}
+
+function deriveTaskTitleFromMessage(content: string): string {
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0) ?? "";
+  let cleaned = firstLine
+    .replace(/^[#>*\-\d.\s]+/, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
+  const withoutMentions = cleaned.replace(/@[\w-]+/g, "").replace(/\s+/g, " ").trim();
+  if (withoutMentions.length > 0) {
+    cleaned = withoutMentions;
+  } else {
+    cleaned = cleaned.replace(/\s+/g, " ").trim();
+  }
+  if (cleaned.length <= 72) return cleaned;
+  return `${cleaned.slice(0, 71).trimEnd()}…`;
 }
 
 function slugifyChannelId(name: string): string {
@@ -287,6 +346,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   const draft = signal("");
   const draftImages = signal<ComposerImage[]>([]);
   const replyTo = signal<TeamMessage | null>(null);
+  const convertTaskMessage = signal<TeamMessage | null>(null);
   const inputFocused = signal(false);
   const editorRevision = signal(0);
   const mentionIndex = signal(0);
@@ -329,6 +389,24 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
       if (store.botById(id)?.capabilities.control_plane) return id;
     }
     return props.channel.member_bot_ids[0] ?? null;
+  };
+
+  const convertTaskDraft = () => {
+    const msg = convertTaskMessage();
+    if (!msg) return null;
+    const memberIds = props.channel.member_bot_ids;
+    let assigneeBotId: string | null = null;
+    if (msg.sender_kind === "bot" && memberIds.includes(msg.sender_id)) {
+      assigneeBotId = msg.sender_id;
+    } else {
+      const mentioned = (msg.mentions ?? []).find((id) => id !== "all" && memberIds.includes(id));
+      assigneeBotId = mentioned ?? effectiveLeadId();
+    }
+    return {
+      title: deriveTaskTitleFromMessage(msg.content),
+      description: msg.content.trim(),
+      assigneeBotId,
+    };
   };
 
   const mention = () => {
@@ -696,6 +774,14 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
               >
                 <Icon name="reply" size={12} color={token("muted-foreground")} />
               </Button>
+              <Button
+                testID={`team-msg-to-task-${msg().message_id}`}
+                accessibilityLabel={t("team.message.to_task")}
+                class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                onPress={() => convertTaskMessage.set(msg())}
+              >
+                <Icon name="list-todo" size={12} color={token("muted-foreground")} />
+              </Button>
             </View>
           </View>
         </If>
@@ -726,7 +812,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
             </View>
             <View class="min-w-0 gap-1 pl-7">
               {renderQuotedHeader(msg())}
-              <If when={(msg().steps?.length ?? 0) > 0}>
+              <If when={hasVisibleCompletedProcessSteps(msg().steps)}>
                 <TeamProcessFold
                   {...props}
                   id={msg().message_id}
@@ -763,6 +849,15 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
                   <Icon name="reply" size={11} color={token("muted-foreground")} />
                   <Text class="text-xs text-muted-foreground">{t("team.message.reply")}</Text>
                 </Button>
+                <Button
+                  testID={`team-msg-to-task-${msg().message_id}`}
+                  accessibilityLabel={t("team.message.to_task")}
+                  class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+                  onPress={() => convertTaskMessage.set(msg())}
+                >
+                  <Icon name="list-todo" size={11} color={token("muted-foreground")} />
+                  <Text class="text-xs text-muted-foreground">{t("team.message.to_task")}</Text>
+                </Button>
                 <If when={msg().created_at_ms > 0}>
                   <Text class="ml-1 text-xs text-muted-foreground">{formatClock(msg().created_at_ms)}</Text>
                 </If>
@@ -772,15 +867,107 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
         </If>
 
         <If when={kind() === "system"}>
-          <View
-            testID={`team-msg-system-${msg().message_id}`}
-            class="mx-auto max-w-xl flex-row items-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-1.5"
-          >
-            <Icon name="info" size={13} color={token("muted-foreground")} />
-            <Text style={{ userSelect: "text" }} class="flex-1 text-xs text-muted-foreground">
-              {msg().content}
-            </Text>
-          </View>
+          <If when={Boolean(msg().task_card)}>
+            {(() => {
+              const card = () => msg().task_card!;
+              const liveTask = () =>
+                (store.tasks()[channelId()] ?? []).find((item) => item.task_id === card().task_id) ?? null;
+              const liveStatus = (): TaskStatus => liveTask()?.status ?? card().status;
+              const liveTitle = () => liveTask()?.title ?? card().title;
+              const liveNumber = () => liveTask()?.number ?? card().number ?? 0;
+              const liveAssigneeId = () => liveTask()?.assignee_bot_id ?? card().assignee_bot_id ?? null;
+              const liveAssignee = () => {
+                const id = liveAssigneeId();
+                if (!id) return null;
+                return store.botById(id) ?? { bot_id: id, name: id, avatar: null };
+              };
+              const liveSummary = () => {
+                const raw = liveTask()?.result_summary?.trim() || card().summary?.trim() || "";
+                return raw;
+              };
+              const isRunning = () => {
+                const task = liveTask();
+                return task ? store.isTaskRunning(task) : false;
+              };
+              return (
+                <Button
+                  testID={`team-task-card-${card().task_id}`}
+                  class="mx-auto w-full max-w-lg gap-2 rounded-xl border border-border bg-card/90 px-3.5 py-2.5 hover:border-primary/40 hover:bg-accent/30"
+                  onPress={() => {
+                    void store.openTasksWorkspace(channelId(), card().task_id);
+                  }}
+                >
+                  <View class="flex-row items-center justify-between gap-2">
+                    <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                      <Icon
+                        name={teamTaskCardEventIcon(card().event)}
+                        size={13}
+                        color={token(teamTaskCardEventToken(card().event))}
+                      />
+                      <Text class="text-xs font-semibold text-foreground">
+                        {t(teamTaskCardEventLabelKey(card().event))}
+                      </Text>
+                      <If when={liveNumber() > 0}>
+                        <Text class="font-mono text-[11px] text-muted-foreground">
+                          {`#${liveNumber()}`}
+                        </Text>
+                      </If>
+                    </View>
+                    <View class="shrink-0 flex-row items-center gap-1.5">
+                      <If when={isRunning()}>
+                        <Icon name="loader-circle" size={11} class="animate-spin" color={token("primary")} />
+                      </If>
+                      <View class={`rounded-full border px-2 py-0.5 ${taskStatusClass(liveStatus())}`}>
+                        <Text class="text-[10px] font-medium">
+                          {t(taskStatusLabelKey(liveStatus()))}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                  <Text style={{ numberOfLines: 2 }} class="text-sm font-medium text-foreground">
+                    {liveTitle()}
+                  </Text>
+                  <If when={liveSummary().length > 0}>
+                    <Text style={{ numberOfLines: 2 }} class="text-xs leading-5 text-muted-foreground">
+                      {liveSummary()}
+                    </Text>
+                  </If>
+                  <View class="flex-row items-center justify-between gap-2 pt-0.5">
+                    <View class="min-w-0 flex-row items-center gap-1.5">
+                      <If when={Boolean(liveAssignee())}>
+                        <BotAvatar bot={liveAssignee()!} size="xs" />
+                        <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
+                          {liveAssignee()!.name}
+                        </Text>
+                      </If>
+                      <If when={!liveAssignee()}>
+                        <Text class="text-[11px] text-muted-foreground">
+                          {t("task.unassigned")}
+                        </Text>
+                      </If>
+                    </View>
+                    <View class="shrink-0 flex-row items-center gap-1">
+                      <Text class="text-[11px] font-medium text-primary">
+                        {t("team.task_card.open_detail")}
+                      </Text>
+                      <Icon name="arrow-up-right" size={11} color={token("primary")} />
+                    </View>
+                  </View>
+                </Button>
+              );
+            })()}
+          </If>
+          <If when={!msg().task_card}>
+            <View
+              testID={`team-msg-system-${msg().message_id}`}
+              class="mx-auto max-w-xl flex-row items-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-1.5"
+            >
+              <Icon name="info" size={13} color={token("muted-foreground")} />
+              <Text style={{ userSelect: "text" }} class="flex-1 text-xs text-muted-foreground">
+                {msg().content}
+              </Text>
+            </View>
+          </If>
         </If>
       </View>
     );
@@ -1266,6 +1453,17 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
         }}
         onClose={() => viewerState.set(null)}
       />
+      <TaskDialog
+        {...props}
+        open={Boolean(convertTaskMessage())}
+        defaultChannelId={channelId()}
+        defaultWorkspaceCwd={props.channel.workspaces?.[0]?.cwd ?? null}
+        defaultTitle={convertTaskDraft()?.title ?? null}
+        defaultDescription={convertTaskDraft()?.description ?? null}
+        defaultAssigneeBotId={convertTaskDraft()?.assigneeBotId ?? null}
+        defaultThreadId={threadId()}
+        onClose={() => convertTaskMessage.set(null)}
+      />
     </View>
   );
 }
@@ -1589,37 +1787,11 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     if (!feedback) return;
     reviewTaskId.set(null);
     reviewFeedback.set("");
-    const targetBotId = task.assignee_bot_id || effectiveLeadId();
-    const prefix = targetBotId ? `@${targetBotId} ` : "";
-    const message = `${prefix}${t("task.review_prompt", {
-      ref: taskRefLabel(task),
-      title: task.title,
-      feedback,
-    })}`;
-    void store.upsertTask({
-      ...task,
-      status: "in_progress",
-      updated_at_ms: Date.now(),
-    });
-    void store.sendTeamMessage(props.channelId, message, { threadId: threadId() });
+    void store.sendBackTeamTask(task, feedback);
   };
 
   const dispatchTask = (task: Task) => {
-    const targetBotId = task.assignee_bot_id || effectiveLeadId();
-    const prefix = targetBotId ? `@${targetBotId} ` : "";
-    const detail = task.description.trim() ? `\n${task.description.trim()}` : "";
-    const message = `${prefix}${t("task.dispatch_prompt", {
-      ref: taskRefLabel(task),
-      title: task.title,
-    })}${detail}`;
-    if (task.status === "todo" || task.status === "blocked") {
-      void store.upsertTask({
-        ...task,
-        status: "in_progress",
-        updated_at_ms: Date.now(),
-      });
-    }
-    void store.sendTeamMessage(props.channelId, message, { threadId: threadId() });
+    void store.dispatchTask(task);
   };
 
   const renderAssignmentRow = (item: () => Assignment) => {

@@ -158,6 +158,10 @@ fn pick_unique_branch(repo_root: &Path, slug: &str) -> String {
     format!("pig/{slug}-{}", crate::bots::now_ms())
 }
 
+fn prune_stale_worktrees(repo_root: &Path) {
+    let _ = run_git_write(repo_root, &["worktree", "prune"]);
+}
+
 /// Create a new daemon-managed Git worktree under `{data_dir}/worktrees/{repo}/{id}`.
 pub fn create_worktree(
     data_dir: &Path,
@@ -216,6 +220,7 @@ pub fn create_worktree(
     let raw_worktree_path = parent_dir.join(&id);
     let worktree_str = raw_worktree_path.to_string_lossy().to_string();
 
+    prune_stale_worktrees(&repo_root);
     if let Err(error) = run_git_write(
         &repo_root,
         &["worktree", "add", "-b", &branch, &worktree_str, &base_sha],
@@ -583,6 +588,7 @@ pub fn prepare_task_worktree(
     let now_ms = crate::bots::now_ms();
     let reused;
 
+    prune_stale_worktrees(&repo_root);
     if raw_worktree_path.is_dir() {
         reused = true;
     } else if branch_exists(&repo_root, &branch) {
@@ -1083,6 +1089,55 @@ mod tests {
         assert!(read_worktree_file_diff(&wt, "").is_err());
 
         discard_worktree(&wt, true).expect("discard worktree");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_task_worktree_recovers_after_manual_directory_deletion() {
+        let (root, repo, data) = init_temp_repo("stale-prune");
+        let first = prepare_task_worktree(
+            &data,
+            &repo,
+            9,
+            "task-stale-9",
+            None,
+            None,
+            Some("sess-a"),
+            Some("pig-coder"),
+        )
+        .expect("prepare initial #9");
+        assert!(first.worktree.worktree_path.is_dir());
+
+        // Simulate deleting ~/.pigcode or removing the worktree directory manually
+        // without running `git worktree remove`, leaving a stale entry in `.git/worktrees/`.
+        std::fs::remove_dir_all(&first.worktree.worktree_path).expect("delete worktree dir");
+        assert!(!first.worktree.worktree_path.exists());
+
+        // Re-preparing with no stored record must prune the stale registration and reattach cleanly.
+        let recreated = prepare_task_worktree(
+            &data,
+            &repo,
+            9,
+            "task-stale-9",
+            None,
+            None,
+            Some("sess-b"),
+            Some("pig-coder"),
+        )
+        .expect("re-prepare #9 after manual dir deletion");
+        assert_eq!(recreated.worktree.branch, "pig/task-9");
+        assert!(recreated.worktree.worktree_path.is_dir());
+
+        // Also test `create_worktree` recovery after manual dir deletion.
+        let ad_hoc = create_worktree(&data, &repo, Some("ad-hoc"), None, None, None)
+            .expect("create ad-hoc worktree");
+        std::fs::remove_dir_all(&ad_hoc.worktree_path).expect("delete ad-hoc dir");
+        let ad_hoc_next = create_worktree(&data, &repo, Some("ad-hoc"), None, None, None)
+            .expect("create second ad-hoc worktree after prune");
+        assert!(ad_hoc_next.worktree_path.is_dir());
+
+        discard_worktree(&recreated.worktree, true).expect("discard #9");
+        discard_worktree(&ad_hoc_next, true).expect("discard ad-hoc");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

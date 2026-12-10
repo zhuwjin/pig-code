@@ -62,6 +62,7 @@ impl Session {
             bot_id: self.bot_id().map(str::to_string),
             session_id: self.event_session_id().to_string(),
             workspace_cwd,
+            control_plane: Some(self.control_plane.clone()),
         })
     }
 

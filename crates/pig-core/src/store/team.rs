@@ -1011,6 +1011,40 @@ impl Store {
         Ok(())
     }
 
+    /// Return true when `session_id` belongs to a Team Channel group-chat member
+    /// session (main room or topic thread), as opposed to a standalone or dedicated
+    /// task execution session.
+    pub fn is_team_member_session(&self, session_id: &str) -> bool {
+        let trimmed = session_id.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let in_thread: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM team_thread_member_sessions WHERE session_id = ?1 LIMIT 1",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if in_thread.is_some() {
+            return true;
+        }
+        let in_legacy: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM team_member_sessions WHERE session_id = ?1 LIMIT 1",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        in_legacy.is_some()
+    }
+
     pub fn get_team_message(&self, message_id: &str) -> Option<TeamMessage> {
         let raw: Option<String> = self
             .conn

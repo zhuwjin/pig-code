@@ -1200,4 +1200,11 @@ impl ControlPlaneProvider for ControlPlaneService {
     fn channel_tasks(&self, channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { self.channel_tasks_json(channel_id).await })
     }
+
+    fn on_task_tool_mutation(
+        &self,
+        mutation: pig_core::control_plane::TaskToolMutation,
+    ) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        Box::pin(async move { self.team.handle_task_tool_mutation(mutation).await })
+    }
 }

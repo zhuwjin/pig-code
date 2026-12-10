@@ -1432,7 +1432,15 @@
     },
     "message": {
       "hop": "Handoff #{hop}",
-      "reply": "Reply"
+      "reply": "Reply",
+      "to_task": "Convert to task"
+    },
+    "task_card": {
+      "created": "Task created",
+      "in_review": "Ready for review",
+      "blocked": "Task blocked",
+      "done": "Task completed",
+      "open_detail": "View task"
     },
     "lead": {
       "badge": "Lead",
@@ -1564,6 +1572,7 @@
     "add": "Add",
     "edit": "Edit task",
     "dispatch": "Dispatch",
+    "dispatch_failed": "Failed to dispatch task.",
     "dispatch_prompt": "Please work on task {ref} \"{title}\".",
     "delete": "Delete task",
     "depends_on": "Prerequisites",

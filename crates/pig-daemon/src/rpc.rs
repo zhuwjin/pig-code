@@ -916,6 +916,65 @@ pub async fn handle_rpc(
             let deleted = ctx.team.delete_task(task_id).await?;
             Ok(Value::Bool(deleted))
         }
+        "task.dispatch" => {
+            let task_id = required_str(&params, "task_id")?.to_string();
+            let force_handoff = params
+                .get("force_handoff")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let resume_existing_session = params
+                .get("resume_existing_session")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let feedback_note = params
+                .get("feedback_note")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let attachments: Vec<pig_protocol::TaskAttachment> = params
+                .get("attachments")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("invalid attachments payload: {error}"))?
+                .unwrap_or_default();
+            let keep_status = params
+                .get("keep_status")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let steer_if_running = params
+                .get("steer_if_running")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let repo_path = params
+                .get("repo_path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let permissions: Option<pig_protocol::PermissionSettings> = params
+                .get("permissions")
+                .cloned()
+                .filter(|v| !v.is_null())
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("invalid permissions payload: {error}"))?;
+            ctx.team
+                .dispatch_task(crate::team::TaskDispatchOptions {
+                    task_id,
+                    force_handoff,
+                    resume_existing_session,
+                    feedback_note,
+                    attachments,
+                    keep_status,
+                    steer_if_running,
+                    repo_path,
+                    fallback_bot_id: None,
+                    permissions,
+                })
+                .await
+        }
         "task.comments.list" => {
             let task_id = required_str(&params, "task_id")?.to_string();
             let comments = ctx.team.list_task_comments(task_id).await?;

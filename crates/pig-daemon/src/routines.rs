@@ -892,6 +892,7 @@ impl RoutineManager {
                 hop: 0,
                 steps: Vec::new(),
                 duration_ms,
+                task_card: None,
                 created_at_ms,
             };
             store.append_team_message(&msg).is_ok()

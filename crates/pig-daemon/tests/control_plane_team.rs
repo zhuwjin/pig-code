@@ -1812,3 +1812,359 @@ async fn task_worktree_lifecycle_derived_base_and_review_acceptance() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn channel_task_dispatch_isolated_session_milestone_cards_and_loop_guard() {
+    let root = temp_root("pig-channel-task-linkage");
+    let data_dir = root.join("data");
+    let repo_dir = root.join("repo");
+    std::fs::create_dir_all(&data_dir).expect("data_dir");
+    std::fs::create_dir_all(&repo_dir).expect("repo_dir");
+
+    let run_git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&repo_dir, &["init"]);
+    run_git(&repo_dir, &["config", "user.name", "Test"]);
+    run_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+    run_git(&repo_dir, &["config", "core.autocrlf", "false"]);
+    std::fs::write(repo_dir.join("README.md"), "base\n").expect("write readme");
+    run_git(&repo_dir, &["add", "."]);
+    run_git(&repo_dir, &["commit", "-m", "initial"]);
+
+    // Seed store with a Bot profile and a Team Channel bound to the Git repo.
+    {
+        let store = Store::open(&data_dir).expect("open store");
+        let bot = pig_protocol::BotProfile {
+            bot_id: "pig-coder".to_string(),
+            name: "Pig Coder".to_string(),
+            description: "Coder".to_string(),
+            avatar: None,
+            system_prompt: String::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            allowed_folders: Vec::new(),
+            capabilities: pig_protocol::BotCapabilities::default(),
+            builtin: false,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        };
+        store.upsert_bot(&bot).expect("upsert bot");
+    }
+
+    let (ops_tx, ops_rx) = async_channel::unbounded::<Op>();
+    let manager = TeamManager::new(data_dir.clone(), ops_tx);
+
+    // Mock core event responder for Op::NewSession / Op::OpenSession / Op::SendMessage.
+    let manager_bg = manager.clone();
+    let data_dir_bg = data_dir.clone();
+    let sent_messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let created_sessions = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, PathBuf)>::new()));
+    let sent_bg = sent_messages.clone();
+    let created_bg = created_sessions.clone();
+    let responder = tokio::spawn(async move {
+        let mut seq = 0u32;
+        while let Ok(op) = ops_rx.recv().await {
+            match op {
+                Op::NewSession {
+                    cwd,
+                    bot_id,
+                    channel_id,
+                    global,
+                    remote_device_id,
+                    ..
+                } => {
+                    seq += 1;
+                    let sid = format!("sess-task-{seq}");
+                    if let Ok(store) = Store::open(&data_dir_bg) {
+                        let meta = pig_protocol::SessionMeta {
+                            id: sid.clone(),
+                            title: String::new(),
+                            title_custom: false,
+                            cwd: cwd.clone(),
+                            created_at: 1,
+                            updated_at: 1,
+                            pinned: false,
+                            archived: false,
+                            provider_id: None,
+                            model_id: None,
+                            reasoning_level: None,
+                            permissions: ExecMode::Auto.permissions(),
+                            plan_enabled: false,
+                            bot_id: bot_id.clone(),
+                            global,
+                            remote_device_id,
+                            channel_id: channel_id.clone(),
+                            worktree_repo_root: None,
+                            worktree_branch: None,
+                        };
+                        let _ = store.upsert_session(&meta);
+                    }
+                    created_bg.lock().unwrap().push((sid.clone(), cwd.clone()));
+                    manager_bg.handle_core_event(&Event::SessionConfigured {
+                        session_id: sid,
+                        cwd,
+                        model: "Mock".to_string(),
+                        provider_name: "Mock".to_string(),
+                        provider_id: Some("mock".to_string()),
+                        model_id: Some("mock".to_string()),
+                        reasoning_level: None,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id,
+                        global,
+                        remote_device_id: None,
+                        channel_id,
+                    });
+                }
+                Op::OpenSession { session_id } => {
+                    manager_bg.handle_core_event(&Event::SessionConfigured {
+                        session_id,
+                        cwd: PathBuf::new(),
+                        model: "Mock".to_string(),
+                        provider_name: "Mock".to_string(),
+                        provider_id: Some("mock".to_string()),
+                        model_id: Some("mock".to_string()),
+                        reasoning_level: None,
+                        permissions: ExecMode::Auto.permissions(),
+                        plan_enabled: false,
+                        bot_id: Some("pig-coder".to_string()),
+                        global: false,
+                        remote_device_id: None,
+                        channel_id: Some("ch-dev".to_string()),
+                    });
+                }
+                Op::SendMessage {
+                    session_id,
+                    content,
+                    ..
+                } => {
+                    sent_bg.lock().unwrap().push((session_id, content));
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let channel = manager
+        .upsert_channel(TeamChannel {
+            channel_id: "ch-dev".to_string(),
+            name: "Dev Channel".to_string(),
+            description: String::new(),
+            member_bot_ids: vec!["pig-coder".to_string()],
+            lead_bot_id: Some("pig-coder".to_string()),
+            workspaces: vec![TeamWorkspaceBinding {
+                device_id: None,
+                cwd: repo_dir.to_string_lossy().to_string(),
+            }],
+            shared_memory_scope: "team-ch-dev".to_string(),
+            max_mention_hops: 2,
+            max_turns_per_trigger: 4,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create channel");
+
+    // 1. Creating a channel task posts a structured `created` milestone card to the channel.
+    let task = manager
+        .upsert_task(Task {
+            task_id: "task-ch-1".to_string(),
+            channel_id: channel.channel_id.clone(),
+            number: 0,
+            title: "Build isolated task dispatch".to_string(),
+            description: "Implement dedicated session execution in worktree".to_string(),
+            assignee_bot_id: Some("pig-coder".to_string()),
+            status: TaskStatus::Todo,
+            result_summary: None,
+            assignment_id: None,
+            depends_on: Vec::new(),
+            parent_task_id: None,
+            thread_id: None,
+            execution_mode: pig_protocol::TaskExecutionMode::Worktree,
+            base_branch: None,
+            worktree_id: None,
+            workspace_cwd: None,
+            active_session_id: None,
+            attachments: Vec::new(),
+            creator_name: Some("User".to_string()),
+            comment_count: 0,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        })
+        .await
+        .expect("create channel task");
+    assert_eq!(task.number, 1);
+
+    let msgs_after_create = manager
+        .list_messages(channel.channel_id.clone(), 20)
+        .await
+        .expect("list messages");
+    assert_eq!(msgs_after_create.len(), 1);
+    let created_card = msgs_after_create[0]
+        .task_card
+        .as_ref()
+        .expect("created milestone card");
+    assert_eq!(created_card.task_id, "task-ch-1");
+    assert_eq!(created_card.event, pig_protocol::TeamTaskCardEvent::Created);
+
+    // 2. Group-chat Bot claims & starts the task via tool mutation -> auto-dispatches isolated worktree session!
+    {
+        let store = Store::open(&data_dir).expect("open store");
+        let mut t = store.get_task("task-ch-1").expect("task exists");
+        t.status = TaskStatus::InProgress;
+        store.upsert_task(&t).expect("mark in_progress");
+    }
+    let dispatch_meta = manager
+        .handle_task_tool_mutation(pig_core::control_plane::TaskToolMutation {
+            task_id: "task-ch-1".to_string(),
+            channel_id: channel.channel_id.clone(),
+            caller_session_id: "sess-group-chat-1".to_string(),
+            caller_bot_id: Some("pig-coder".to_string()),
+            created: false,
+            prev_status: Some(TaskStatus::Todo),
+            new_status: TaskStatus::InProgress,
+            auto_dispatch: true,
+            force_dispatch: false,
+            unlocked_task_ids: Vec::new(),
+        })
+        .await
+        .expect("handle auto-dispatch")
+        .expect("dispatch meta present");
+    assert_eq!(dispatch_meta["dispatched"], true);
+    let exec_sid = dispatch_meta["session_id"]
+        .as_str()
+        .expect("session_id")
+        .to_string();
+    assert_eq!(exec_sid, "sess-task-1");
+    assert_eq!(dispatch_meta["branch"], "pig/task-1");
+    assert!(dispatch_meta["hint"].as_str().unwrap_or("").contains("Do NOT duplicate"));
+
+    // Verify dedicated session cwd points to the task worktree, NOT the primary repo!
+    {
+        let created = created_sessions.lock().unwrap();
+        assert_eq!(created.len(), 1);
+        assert_ne!(created[0].1, repo_dir);
+        assert!(created[0].1.to_string_lossy().contains("task-1"));
+    }
+    // Verify group chat was NOT spammed with the task dispatch prompt!
+    let msgs_after_dispatch = manager
+        .list_messages(channel.channel_id.clone(), 20)
+        .await
+        .expect("list messages after dispatch");
+    assert_eq!(
+        msgs_after_dispatch.len(),
+        1,
+        "dispatching a channel task must not post raw prompt messages into group chat"
+    );
+
+    // 3. Dedicated execution session calls TaskUpdate -> loop guard prevents re-dispatch, and `in_review` posts a milestone card!
+    {
+        let store = Store::open(&data_dir).expect("open store");
+        let mut t = store.get_task("task-ch-1").expect("task exists");
+        t.status = TaskStatus::InReview;
+        t.result_summary = Some("Implemented and tested cleanly.".to_string());
+        store.upsert_task(&t).expect("mark in_review");
+    }
+    let review_meta = manager
+        .handle_task_tool_mutation(pig_core::control_plane::TaskToolMutation {
+            task_id: "task-ch-1".to_string(),
+            channel_id: channel.channel_id.clone(),
+            caller_session_id: exec_sid.clone(),
+            caller_bot_id: Some("pig-coder".to_string()),
+            created: false,
+            prev_status: Some(TaskStatus::InProgress),
+            new_status: TaskStatus::InReview,
+            auto_dispatch: false,
+            force_dispatch: false,
+            unlocked_task_ids: Vec::new(),
+        })
+        .await
+        .expect("handle in_review mutation");
+    assert!(review_meta.is_none());
+    assert_eq!(created_sessions.lock().unwrap().len(), 1);
+
+    let msgs_after_review = manager
+        .list_messages(channel.channel_id.clone(), 20)
+        .await
+        .expect("list messages after review");
+    assert_eq!(msgs_after_review.len(), 2);
+    let review_card = msgs_after_review[1]
+        .task_card
+        .as_ref()
+        .expect("in_review milestone card");
+    assert_eq!(review_card.event, pig_protocol::TeamTaskCardEvent::InReview);
+    assert_eq!(
+        review_card.summary.as_deref(),
+        Some("Implemented and tested cleanly.")
+    );
+
+    // 4. Inline Diff Review feedback routes to the SAME dedicated active_session_id (no new session, no group chat spam).
+    let fb_res = manager
+        .dispatch_task(pig_daemon::team::TaskDispatchOptions {
+            task_id: "task-ch-1".to_string(),
+            force_handoff: false,
+            resume_existing_session: true,
+            feedback_note: Some("Please add edge case test for line 42.".to_string()),
+            attachments: Vec::new(),
+            keep_status: false,
+            steer_if_running: true,
+            repo_path: None,
+            fallback_bot_id: None,
+            permissions: None,
+        })
+        .await
+        .expect("send feedback to task session");
+    assert_eq!(fb_res["dispatched"], true);
+    assert_eq!(fb_res["reused_session"], true);
+    assert_eq!(fb_res["session_id"], exec_sid);
+    assert_eq!(created_sessions.lock().unwrap().len(), 1);
+    for _ in 0..50 {
+        if sent_messages.lock().unwrap().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    {
+        let sent = sent_messages.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1].0, exec_sid);
+        assert!(sent[1].1.contains("Please add edge case test for line 42."));
+        assert!(sent[1].1.contains("kind=\"comment\""));
+    }
+    let msgs_after_feedback = manager
+        .list_messages(channel.channel_id.clone(), 20)
+        .await
+        .expect("list messages after feedback");
+    assert_eq!(msgs_after_feedback.len(), 2);
+
+    // 5. Accepting the task posts a `done` milestone card.
+    manager
+        .accept_task_review("task-ch-1".to_string(), "keep_branch".to_string(), None)
+        .await
+        .expect("accept task review");
+    let msgs_after_done = manager
+        .list_messages(channel.channel_id.clone(), 20)
+        .await
+        .expect("list messages after done");
+    assert_eq!(msgs_after_done.len(), 3);
+    let done_card = msgs_after_done[2]
+        .task_card
+        .as_ref()
+        .expect("done milestone card");
+    assert_eq!(done_card.event, pig_protocol::TeamTaskCardEvent::Done);
+
+    responder.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}

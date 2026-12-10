@@ -16,7 +16,7 @@ use pig_protocol::{
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolEffect};
-use crate::control_plane::BoxFuture;
+use crate::control_plane::{BoxFuture, ControlPlaneHandle, TaskToolMutation};
 use crate::store::{Store, newly_unlocked_tasks, task_unsatisfied_deps};
 
 static TASK_ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -27,7 +27,7 @@ fn next_task_id(now_ms: u64) -> String {
 }
 
 /// Active session binding for structured task-board tools.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct TaskToolScope {
     pub data_dir: PathBuf,
     /// Bound Team Channel ID, or `None` for project/standalone sessions.
@@ -35,6 +35,7 @@ pub struct TaskToolScope {
     pub bot_id: Option<String>,
     pub session_id: String,
     pub workspace_cwd: Option<String>,
+    pub control_plane: Option<ControlPlaneHandle>,
 }
 
 struct TaskListTool(TaskToolScope);
@@ -312,7 +313,7 @@ impl Tool for TaskCreateTool {
             "type": "function",
             "function": {
                 "name": self.name(),
-                "description": "Create a persistent task on the Task Board with automatic `#number`, optional assignee, optional `depends_on` prerequisites (`#N` or `task_id`), optional `parent_task_id`, and optional `claim: true` to bind it to this session. Only use when the user asks to create/track board tasks (use `TodoList` for ephemeral within-turn checklists).",
+                "description": "Create a persistent task on the Task Board with automatic `#number`, optional assignee, optional `depends_on` prerequisites (`#N` or `task_id`), optional `parent_task_id`, and optional `claim: true`. In Team Channels, keep quick Q&A, reading, discussion, or 1-2 read-only commands directly in chat, and proactively create a task (with `status: \"in_progress\"`, `assignee_bot_id`, and `execution_mode: \"worktree\"` for Git repo edits) when work involves: (1) editing repository code files, (2) running builds or tests, (3) deliverables needing human Diff review/acceptance, or (4) multi-round heavy tool work — unless the user explicitly asks to make a small edit directly in chat. Creating a channel task in `in_progress` automatically dispatches a dedicated background execution session so you should NOT duplicate the implementation in group chat. Use `TodoList` for ephemeral within-turn checklists.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -376,7 +377,7 @@ impl Tool for TaskCreateTool {
             let title = opt_str(&args, "title")
                 .ok_or_else(|| "missing required parameter `title`".to_string())?;
             let description = opt_str(&args, "description").unwrap_or_default();
-            let assignee_bot_id = opt_str(&args, "assignee_bot_id");
+            let mut assignee_bot_id = opt_str(&args, "assignee_bot_id");
             let execution_mode = match opt_str(&args, "execution_mode").as_deref() {
                 Some(raw) => parse_execution_mode(raw)?,
                 None => TaskExecutionMode::Local,
@@ -396,61 +397,117 @@ impl Tool for TaskCreateTool {
                 .or_else(|| self.0.channel_id.clone())
                 .unwrap_or_default();
 
-            let store = Store::open(&self.0.data_dir)?;
-            let depends_on = match args.get("depends_on").and_then(Value::as_array) {
-                Some(arr) => resolve_dep_refs(&store, &target_channel_id, arr)?,
-                None => Vec::new(),
-            };
-            let parent_task_id = match opt_str(&args, "parent_task_id") {
-                Some(raw) => {
-                    let parent = store
-                        .resolve_task(&target_channel_id, &raw)
-                        .ok_or_else(|| format!("parent task `{raw}` was not found in scope `{target_channel_id}`"))?;
-                    Some(parent.task_id)
+            let (mut saved, mut all, is_channel_chat_session) = {
+                let store = Store::open(&self.0.data_dir)?;
+                let is_channel_chat = !target_channel_id.is_empty()
+                    && !self.0.session_id.is_empty()
+                    && store.is_team_member_session(&self.0.session_id);
+                if is_channel_chat && claim && assignee_bot_id.is_none() {
+                    assignee_bot_id = self.0.bot_id.clone();
                 }
-                None => None,
+                let depends_on = match args.get("depends_on").and_then(Value::as_array) {
+                    Some(arr) => resolve_dep_refs(&store, &target_channel_id, arr)?,
+                    None => Vec::new(),
+                };
+                let parent_task_id = match opt_str(&args, "parent_task_id") {
+                    Some(raw) => {
+                        let parent = store
+                            .resolve_task(&target_channel_id, &raw)
+                            .ok_or_else(|| format!("parent task `{raw}` was not found in scope `{target_channel_id}`"))?;
+                        Some(parent.task_id)
+                    }
+                    None => None,
+                };
+
+                let now = now_ms();
+                let task = Task {
+                    task_id: next_task_id(now),
+                    channel_id: target_channel_id.clone(),
+                    number: 0,
+                    title,
+                    description,
+                    assignee_bot_id,
+                    status,
+                    result_summary: None,
+                    assignment_id: None,
+                    depends_on,
+                    parent_task_id,
+                    thread_id: None,
+                    execution_mode,
+                    base_branch,
+                    worktree_id: None,
+                    workspace_cwd: if target_channel_id.is_empty() {
+                        self.0.workspace_cwd.clone()
+                    } else {
+                        None
+                    },
+                    // Never bind a group-chat member session as a channel task's dedicated
+                    // execution session; daemon auto-dispatch spawns an isolated session.
+                    active_session_id: if claim && !is_channel_chat && !self.0.session_id.is_empty() {
+                        Some(self.0.session_id.clone())
+                    } else {
+                        None
+                    },
+                    attachments: Vec::new(),
+                    creator_name: self.0.bot_id.clone().or_else(|| Some("Agent".to_string())),
+                    comment_count: 0,
+                    created_at_ms: now,
+                    updated_at_ms: now,
+                };
+                let saved = store.upsert_task(&task)?;
+                let all = store.list_tasks(&target_channel_id);
+                (saved, all, is_channel_chat)
             };
 
-            let now = now_ms();
-            let task = Task {
-                task_id: next_task_id(now),
-                channel_id: target_channel_id.clone(),
-                number: 0,
-                title,
-                description,
-                assignee_bot_id,
-                status,
-                result_summary: None,
-                assignment_id: None,
-                depends_on,
-                parent_task_id,
-                thread_id: None,
-                execution_mode,
-                base_branch,
-                worktree_id: None,
-                workspace_cwd: if target_channel_id.is_empty() {
-                    self.0.workspace_cwd.clone()
-                } else {
-                    None
-                },
-                active_session_id: if claim && !self.0.session_id.is_empty() {
-                    Some(self.0.session_id.clone())
-                } else {
-                    None
-                },
-                attachments: Vec::new(),
-                creator_name: self.0.bot_id.clone().or_else(|| Some("Agent".to_string())),
-                comment_count: 0,
-                created_at_ms: now,
-                updated_at_ms: now,
-            };
-            let saved = store.upsert_task(&task)?;
-            let all = store.list_tasks(&target_channel_id);
-            Ok(format_json(json!({
+            let mut dispatch_meta: Option<Value> = None;
+            if let Some(provider) = self.0.control_plane.as_ref().and_then(ControlPlaneHandle::get) {
+                let auto_dispatch = !target_channel_id.is_empty()
+                    && is_channel_chat_session
+                    && saved.status == TaskStatus::InProgress;
+                match provider
+                    .on_task_tool_mutation(TaskToolMutation {
+                        task_id: saved.task_id.clone(),
+                        channel_id: target_channel_id.clone(),
+                        caller_session_id: self.0.session_id.clone(),
+                        caller_bot_id: self.0.bot_id.clone(),
+                        created: true,
+                        prev_status: None,
+                        new_status: saved.status,
+                        auto_dispatch,
+                        force_dispatch: false,
+                        unlocked_task_ids: Vec::new(),
+                    })
+                    .await
+                {
+                    Ok(meta) => {
+                        dispatch_meta = meta;
+                        if let Ok(store) = Store::open(&self.0.data_dir) {
+                            if let Some(refreshed) = store.get_task(&saved.task_id) {
+                                saved = refreshed;
+                            }
+                            all = store.list_tasks(&target_channel_id);
+                        }
+                    }
+                    Err(err) => {
+                        dispatch_meta = Some(json!({
+                            "dispatched": false,
+                            "error": err,
+                        }));
+                    }
+                }
+            }
+
+            let mut payload = json!({
                 "action": "create",
                 "channel_id": target_channel_id,
                 "task": serialize_task_summary(&saved, &all),
-            })))
+            });
+            if let Some(meta) = dispatch_meta
+                && let Some(obj) = payload.as_object_mut()
+            {
+                obj.insert("dispatch".to_string(), meta);
+            }
+            Ok(format_json(payload))
         })
     }
 }
@@ -546,206 +603,299 @@ impl Tool for TaskUpdateTool {
                 .or_else(|| opt_str(&args, "task_id"))
                 .ok_or_else(|| "missing required parameter `task`".to_string())?;
             let explicit_channel = args.get("channel_id").and_then(Value::as_str);
-            let store = Store::open(&self.0.data_dir)?;
-            let mut task = resolve_task_for_scope(&store, &self.0, explicit_channel, &task_ref)?;
-            let prev_status = task.status;
-            let prev_assignee = task.assignee_bot_id.clone();
-            let task_channel_id = task.channel_id.clone();
-            let before = store.list_tasks(&task_channel_id);
-
             let claim = args.get("claim").and_then(Value::as_bool).unwrap_or(false);
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-            let mut claimed_now = false;
 
-            if claim && !self.0.session_id.is_empty() {
-                if let Some(prev_sid) = task.active_session_id.as_deref()
-                    && !prev_sid.is_empty()
-                    && prev_sid != self.0.session_id
-                    && !force
-                    && matches!(task.status, TaskStatus::InProgress)
-                {
-                    return Err(format!(
-                        "task `{}` is already claimed and in progress in session `{prev_sid}`; pass `force: true` only if the user explicitly asked to take over",
-                        task.task_id
-                    ));
-                }
-                if task.active_session_id.as_deref() != Some(self.0.session_id.as_str()) {
-                    claimed_now = true;
-                }
-                task.active_session_id = Some(self.0.session_id.clone());
-                if args.get("status").is_none() && task.status == TaskStatus::Todo {
-                    task.status = TaskStatus::InProgress;
-                }
-                if task.workspace_cwd.is_none() && task.channel_id.is_empty() {
-                    task.workspace_cwd = self.0.workspace_cwd.clone();
-                }
-            }
-
-            if let Some(raw_status) = opt_str(&args, "status") {
-                task.status = parse_status(&raw_status)?;
-                if task.status == TaskStatus::InProgress
-                    && task.active_session_id.is_none()
+            let (
+                mut saved,
+                mut after,
+                unlocked,
+                unlocked_ids,
+                claimed_now,
+                prev_status,
+                task_channel_id,
+                is_channel_chat_session,
+                is_own_task_session,
+            ) = {
+                let store = Store::open(&self.0.data_dir)?;
+                let mut task = resolve_task_for_scope(&store, &self.0, explicit_channel, &task_ref)?;
+                let prev_status = task.status;
+                let prev_assignee = task.assignee_bot_id.clone();
+                let task_channel_id = task.channel_id.clone();
+                let before = store.list_tasks(&task_channel_id);
+                let is_channel_chat = !task_channel_id.is_empty()
                     && !self.0.session_id.is_empty()
+                    && store.is_team_member_session(&self.0.session_id);
+                let is_own_task = !self.0.session_id.is_empty()
+                    && task.active_session_id.as_deref() == Some(self.0.session_id.as_str());
+
+                let mut claimed_now = false;
+
+                if claim && !self.0.session_id.is_empty() {
+                    if is_channel_chat {
+                        // In a Team Channel group chat, claiming assigns this Bot and transitions
+                        // the task to `in_progress`, letting the daemon auto-dispatch an isolated
+                        // task execution session instead of binding the group-chat session.
+                        if args.get("assignee_bot_id").is_none() && self.0.bot_id.is_some() {
+                            task.assignee_bot_id = self.0.bot_id.clone();
+                        }
+                        if args.get("status").is_none()
+                            && matches!(task.status, TaskStatus::Todo | TaskStatus::Blocked)
+                        {
+                            task.status = TaskStatus::InProgress;
+                        }
+                        claimed_now = true;
+                    } else {
+                        if let Some(prev_sid) = task.active_session_id.as_deref()
+                            && !prev_sid.is_empty()
+                            && prev_sid != self.0.session_id
+                            && !force
+                            && matches!(task.status, TaskStatus::InProgress)
+                        {
+                            return Err(format!(
+                                "task `{}` is already claimed and in progress in session `{prev_sid}`; pass `force: true` only if the user explicitly asked to take over",
+                                task.task_id
+                            ));
+                        }
+                        if task.active_session_id.as_deref() != Some(self.0.session_id.as_str()) {
+                            claimed_now = true;
+                        }
+                        task.active_session_id = Some(self.0.session_id.clone());
+                        if args.get("status").is_none() && task.status == TaskStatus::Todo {
+                            task.status = TaskStatus::InProgress;
+                        }
+                        if task.workspace_cwd.is_none() && task.channel_id.is_empty() {
+                            task.workspace_cwd = self.0.workspace_cwd.clone();
+                        }
+                    }
+                }
+
+                if let Some(raw_status) = opt_str(&args, "status") {
+                    task.status = parse_status(&raw_status)?;
+                    if task.status == TaskStatus::InProgress
+                        && task.active_session_id.is_none()
+                        && !is_channel_chat
+                        && !self.0.session_id.is_empty()
+                    {
+                        task.active_session_id = Some(self.0.session_id.clone());
+                    }
+                }
+                if let Some(title) = opt_str(&args, "title") {
+                    task.title = title;
+                }
+                if let Some(desc) = args.get("description").and_then(Value::as_str) {
+                    task.description = desc.trim().to_string();
+                }
+                if let Some(summary) = args.get("result_summary").and_then(Value::as_str) {
+                    let clean = summary.trim().to_string();
+                    task.result_summary = (!clean.is_empty()).then_some(clean);
+                }
+                if let Some(assignee) = args.get("assignee_bot_id").and_then(Value::as_str) {
+                    let clean = assignee.trim().to_string();
+                    task.assignee_bot_id = (!clean.is_empty()).then_some(clean);
+                }
+                if let Some(arr) = args.get("depends_on").and_then(Value::as_array) {
+                    task.depends_on = resolve_dep_refs(&store, &task_channel_id, arr)?;
+                }
+                if let Some(raw_mode) = opt_str(&args, "execution_mode") {
+                    task.execution_mode = parse_execution_mode(&raw_mode)?;
+                }
+                if let Some(raw_base) = args.get("base_branch").and_then(Value::as_str) {
+                    let clean = raw_base.trim().to_string();
+                    task.base_branch = (!clean.is_empty()).then_some(clean);
+                }
+                let explicit_status_note = opt_str(&args, "status_note");
+                let now = now_ms();
+                task.updated_at_ms = now;
+
+                let mut saved = store.upsert_task(&task)?;
+                let mut added_system_entry = false;
+                if claimed_now && !is_channel_chat {
+                    let claim_note = match self.0.bot_id.as_deref() {
+                        Some(b) => format!("Claimed by @{b} (session `{}`)", self.0.session_id),
+                        None => format!("Claimed by session `{}`", self.0.session_id),
+                    };
+                    let _ = store.add_task_comment(&TaskComment {
+                        comment_id: format!(
+                            "tcmt_{now:x}_{:x}_{:x}",
+                            std::process::id(),
+                            TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                        ),
+                        task_id: saved.task_id.clone(),
+                        channel_id: saved.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content: claim_note,
+                        attachments: Vec::new(),
+                        created_at_ms: now,
+                    });
+                    added_system_entry = true;
+                }
+                if prev_status != saved.status {
+                    let note = explicit_status_note.or_else(|| {
+                        if args.get("result_summary").is_some() {
+                            saved
+                                .result_summary
+                                .as_deref()
+                                .map(|s| s.chars().take(240).collect::<String>())
+                        } else {
+                            None
+                        }
+                    });
+                    let content = match note.as_deref() {
+                        Some(n) if !n.is_empty() => format!(
+                            "Status changed: {} -> {} — {n}",
+                            status_slug(prev_status),
+                            status_slug(saved.status)
+                        ),
+                        _ => format!(
+                            "Status changed: {} -> {}",
+                            status_slug(prev_status),
+                            status_slug(saved.status)
+                        ),
+                    };
+                    let _ = store.add_task_comment(&TaskComment {
+                        comment_id: format!(
+                            "tcmt_{now:x}_{:x}_{:x}",
+                            std::process::id(),
+                            TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                        ),
+                        task_id: saved.task_id.clone(),
+                        channel_id: saved.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content,
+                        attachments: Vec::new(),
+                        created_at_ms: now.saturating_add(1),
+                    });
+                    added_system_entry = true;
+                } else if let Some(note) = explicit_status_note.as_deref() {
+                    let _ = store.add_task_comment(&TaskComment {
+                        comment_id: format!(
+                            "tcmt_{now:x}_{:x}_{:x}",
+                            std::process::id(),
+                            TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                        ),
+                        task_id: saved.task_id.clone(),
+                        channel_id: saved.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content: format!("Status note ({}): {note}", status_slug(saved.status)),
+                        attachments: Vec::new(),
+                        created_at_ms: now.saturating_add(1),
+                    });
+                    added_system_entry = true;
+                }
+                if prev_assignee != saved.assignee_bot_id {
+                    let target = match saved.assignee_bot_id.as_deref() {
+                        Some(b) if !b.trim().is_empty() => format!("@{b}"),
+                        _ => "default".to_string(),
+                    };
+                    let _ = store.add_task_comment(&TaskComment {
+                        comment_id: format!(
+                            "tcmt_{now:x}_{:x}_{:x}",
+                            std::process::id(),
+                            TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+                        ),
+                        task_id: saved.task_id.clone(),
+                        channel_id: saved.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content: format!("Assignee changed: {target}"),
+                        attachments: Vec::new(),
+                        created_at_ms: now.saturating_add(2),
+                    });
+                    added_system_entry = true;
+                }
+                if added_system_entry
+                    && let Some(refreshed) = store.get_task(&saved.task_id)
                 {
-                    task.active_session_id = Some(self.0.session_id.clone());
+                    saved = refreshed;
+                }
+                let after = store.list_tasks(&task_channel_id);
+                let unlocked_tasks = newly_unlocked_tasks(&before, &after, &saved.task_id);
+                let unlocked_ids: Vec<String> =
+                    unlocked_tasks.iter().map(|t| t.task_id.clone()).collect();
+                let unlocked: Vec<Value> = unlocked_tasks
+                    .into_iter()
+                    .map(|t| {
+                        json!({
+                            "task_id": t.task_id,
+                            "number": t.number,
+                            "title": t.title,
+                            "assignee_bot_id": t.assignee_bot_id,
+                        })
+                    })
+                    .collect();
+                (
+                    saved,
+                    after,
+                    unlocked,
+                    unlocked_ids,
+                    claimed_now,
+                    prev_status,
+                    task_channel_id,
+                    is_channel_chat,
+                    is_own_task,
+                )
+            };
+
+            let mut dispatch_meta: Option<Value> = None;
+            if let Some(provider) = self.0.control_plane.as_ref().and_then(ControlPlaneHandle::get) {
+                let auto_dispatch = !task_channel_id.is_empty()
+                    && !is_own_task_session
+                    && saved.status == TaskStatus::InProgress
+                    && (is_channel_chat_session || saved.active_session_id.is_none());
+                match provider
+                    .on_task_tool_mutation(TaskToolMutation {
+                        task_id: saved.task_id.clone(),
+                        channel_id: task_channel_id.clone(),
+                        caller_session_id: self.0.session_id.clone(),
+                        caller_bot_id: self.0.bot_id.clone(),
+                        created: false,
+                        prev_status: Some(prev_status),
+                        new_status: saved.status,
+                        auto_dispatch,
+                        force_dispatch: force,
+                        unlocked_task_ids: unlocked_ids,
+                    })
+                    .await
+                {
+                    Ok(meta) => {
+                        dispatch_meta = meta;
+                        if let Ok(store) = Store::open(&self.0.data_dir) {
+                            if let Some(refreshed) = store.get_task(&saved.task_id) {
+                                saved = refreshed;
+                            }
+                            after = store.list_tasks(&task_channel_id);
+                        }
+                    }
+                    Err(err) => {
+                        dispatch_meta = Some(json!({
+                            "dispatched": false,
+                            "error": err,
+                        }));
+                    }
                 }
             }
-            if let Some(title) = opt_str(&args, "title") {
-                task.title = title;
-            }
-            if let Some(desc) = args.get("description").and_then(Value::as_str) {
-                task.description = desc.trim().to_string();
-            }
-            if let Some(summary) = args.get("result_summary").and_then(Value::as_str) {
-                let clean = summary.trim().to_string();
-                task.result_summary = (!clean.is_empty()).then_some(clean);
-            }
-            if let Some(assignee) = args.get("assignee_bot_id").and_then(Value::as_str) {
-                let clean = assignee.trim().to_string();
-                task.assignee_bot_id = (!clean.is_empty()).then_some(clean);
-            }
-            if let Some(arr) = args.get("depends_on").and_then(Value::as_array) {
-                task.depends_on = resolve_dep_refs(&store, &task_channel_id, arr)?;
-            }
-            if let Some(raw_mode) = opt_str(&args, "execution_mode") {
-                task.execution_mode = parse_execution_mode(&raw_mode)?;
-            }
-            if let Some(raw_base) = args.get("base_branch").and_then(Value::as_str) {
-                let clean = raw_base.trim().to_string();
-                task.base_branch = (!clean.is_empty()).then_some(clean);
-            }
-            let explicit_status_note = opt_str(&args, "status_note");
-            let now = now_ms();
-            task.updated_at_ms = now;
 
-            let mut saved = store.upsert_task(&task)?;
-            let mut added_system_entry = false;
-            if claimed_now {
-                let claim_note = match self.0.bot_id.as_deref() {
-                    Some(b) => format!("Claimed by @{b} (session `{}`)", self.0.session_id),
-                    None => format!("Claimed by session `{}`", self.0.session_id),
-                };
-                let _ = store.add_task_comment(&TaskComment {
-                    comment_id: format!(
-                        "tcmt_{now:x}_{:x}_{:x}",
-                        std::process::id(),
-                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-                    ),
-                    task_id: saved.task_id.clone(),
-                    channel_id: saved.channel_id.clone(),
-                    author_kind: TeamSenderKind::System,
-                    author_id: "system".to_string(),
-                    author_name: "System".to_string(),
-                    content: claim_note,
-                    attachments: Vec::new(),
-                    created_at_ms: now,
-                });
-                added_system_entry = true;
-            }
-            if prev_status != saved.status {
-                let note = explicit_status_note.or_else(|| {
-                    if args.get("result_summary").is_some() {
-                        saved
-                            .result_summary
-                            .as_deref()
-                            .map(|s| s.chars().take(240).collect::<String>())
-                    } else {
-                        None
-                    }
-                });
-                let content = match note.as_deref() {
-                    Some(n) if !n.is_empty() => format!(
-                        "Status changed: {} -> {} — {n}",
-                        status_slug(prev_status),
-                        status_slug(saved.status)
-                    ),
-                    _ => format!(
-                        "Status changed: {} -> {}",
-                        status_slug(prev_status),
-                        status_slug(saved.status)
-                    ),
-                };
-                let _ = store.add_task_comment(&TaskComment {
-                    comment_id: format!(
-                        "tcmt_{now:x}_{:x}_{:x}",
-                        std::process::id(),
-                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-                    ),
-                    task_id: saved.task_id.clone(),
-                    channel_id: saved.channel_id.clone(),
-                    author_kind: TeamSenderKind::System,
-                    author_id: "system".to_string(),
-                    author_name: "System".to_string(),
-                    content,
-                    attachments: Vec::new(),
-                    created_at_ms: now.saturating_add(1),
-                });
-                added_system_entry = true;
-            } else if let Some(note) = explicit_status_note.as_deref() {
-                let _ = store.add_task_comment(&TaskComment {
-                    comment_id: format!(
-                        "tcmt_{now:x}_{:x}_{:x}",
-                        std::process::id(),
-                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-                    ),
-                    task_id: saved.task_id.clone(),
-                    channel_id: saved.channel_id.clone(),
-                    author_kind: TeamSenderKind::System,
-                    author_id: "system".to_string(),
-                    author_name: "System".to_string(),
-                    content: format!("Status note ({}): {note}", status_slug(saved.status)),
-                    attachments: Vec::new(),
-                    created_at_ms: now.saturating_add(1),
-                });
-                added_system_entry = true;
-            }
-            if prev_assignee != saved.assignee_bot_id {
-                let target = match saved.assignee_bot_id.as_deref() {
-                    Some(b) if !b.trim().is_empty() => format!("@{b}"),
-                    _ => "default".to_string(),
-                };
-                let _ = store.add_task_comment(&TaskComment {
-                    comment_id: format!(
-                        "tcmt_{now:x}_{:x}_{:x}",
-                        std::process::id(),
-                        TASK_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-                    ),
-                    task_id: saved.task_id.clone(),
-                    channel_id: saved.channel_id.clone(),
-                    author_kind: TeamSenderKind::System,
-                    author_id: "system".to_string(),
-                    author_name: "System".to_string(),
-                    content: format!("Assignee changed: {target}"),
-                    attachments: Vec::new(),
-                    created_at_ms: now.saturating_add(2),
-                });
-                added_system_entry = true;
-            }
-            if added_system_entry
-                && let Some(refreshed) = store.get_task(&saved.task_id)
-            {
-                saved = refreshed;
-            }
-            let after = store.list_tasks(&task_channel_id);
-            let unlocked: Vec<Value> = newly_unlocked_tasks(&before, &after, &saved.task_id)
-                .into_iter()
-                .map(|t| {
-                    json!({
-                        "task_id": t.task_id,
-                        "number": t.number,
-                        "title": t.title,
-                        "assignee_bot_id": t.assignee_bot_id,
-                    })
-                })
-                .collect();
-
-            Ok(format_json(json!({
+            let mut payload = json!({
                 "action": "update",
                 "channel_id": task_channel_id,
                 "claimed": claimed_now,
                 "task": serialize_task_summary(&saved, &after),
                 "unlocked_tasks": unlocked,
-            })))
+            });
+            if let Some(meta) = dispatch_meta
+                && let Some(obj) = payload.as_object_mut()
+            {
+                obj.insert("dispatch".to_string(), meta);
+            }
+            Ok(format_json(payload))
         })
     }
 }
@@ -899,6 +1049,7 @@ mod tests {
             bot_id: Some("pig-coder".to_string()),
             session_id: "sess-ch-1".to_string(),
             workspace_cwd: None,
+            control_plane: None,
         };
         let list_tool = TaskListTool(scope.clone());
         let create_tool = TaskCreateTool(scope.clone());
@@ -981,6 +1132,7 @@ mod tests {
             bot_id: None,
             session_id: "sess-proj-a".to_string(),
             workspace_cwd: Some("/repo/app".to_string()),
+            control_plane: None,
         };
         let proj_scope_b = TaskToolScope {
             data_dir: data_dir.clone(),
@@ -988,6 +1140,7 @@ mod tests {
             bot_id: Some("pig-reviewer".to_string()),
             session_id: "sess-bot-b".to_string(),
             workspace_cwd: Some("/repo/app".to_string()),
+            control_plane: None,
         };
         let proj_create = TaskCreateTool(proj_scope_a.clone());
         let proj_update_a = TaskUpdateTool(proj_scope_a);

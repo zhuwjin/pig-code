@@ -1214,6 +1214,20 @@ export class DaemonAgent {
     return this.rpc<boolean>("task.delete", { task_id: taskId });
   }
 
+  dispatchTask(params: {
+    task_id: string;
+    force_handoff?: boolean;
+    resume_existing_session?: boolean;
+    feedback_note?: string;
+    attachments?: unknown[];
+    keep_status?: boolean;
+    steer_if_running?: boolean;
+    repo_path?: string;
+    permissions?: unknown;
+  }): Promise<unknown> {
+    return this.rpc<unknown>("task.dispatch", params);
+  }
+
   listTaskComments(taskId: string): Promise<unknown[]> {
     return this.rpc<unknown[]>("task.comments.list", { task_id: taskId });
   }

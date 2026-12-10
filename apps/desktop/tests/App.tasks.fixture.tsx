@@ -279,6 +279,45 @@ store.sendTeamMessage = async (cid: string, content: string) => {
   };
   return { human_message: msg, bot_messages: [], assignments: [], queued: true };
 };
+store.agent.dispatchTask = async (params) => {
+  const idx = tasksState.findIndex((t) => t.task_id === params.task_id);
+  if (idx < 0) {
+    return { dispatched: false, error: `task ${params.task_id} not found` };
+  }
+  const current = tasksState[idx]!;
+  const existingSid = current.active_session_id ?? null;
+  const isRunning = Boolean(existingSid && store.running()[existingSid]);
+  if (isRunning && !params.force_handoff && !params.steer_if_running) {
+    const activeLabel = store.sessions().find((s) => s.id === existingSid)?.title || existingSid || current.title;
+    return {
+      dispatched: false,
+      conflict: true,
+      active_session_id: existingSid,
+      active_label: activeLabel,
+    };
+  }
+  const sessionId = (params.resume_existing_session && existingSid) ? existingSid : `sess-${current.task_id}`;
+  const nextStatus = params.keep_status || current.status === "done" || current.status === "cancelled"
+    ? current.status
+    : "in_progress";
+  const updated: Task = {
+    ...current,
+    status: nextStatus,
+    active_session_id: sessionId,
+    updated_at_ms: Date.now(),
+  };
+  tasksState[idx] = updated;
+  syncTasksToStore();
+  return {
+    dispatched: true,
+    task: updated,
+    session_id: sessionId,
+    reused_session: Boolean(params.resume_existing_session && existingSid),
+    steered: Boolean(params.steer_if_running && isRunning),
+    worktree_status: worktreeState[current.task_id] ?? null,
+  };
+};
+store.refreshWorktrees = async () => [];
 store.taskAttachmentDataUrl = () =>
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 

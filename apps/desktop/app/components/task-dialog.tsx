@@ -471,6 +471,10 @@ export function TaskDialog(props: UiContext & {
   open: boolean;
   defaultChannelId?: string | null;
   defaultWorkspaceCwd?: string | null;
+  defaultTitle?: string | null;
+  defaultDescription?: string | null;
+  defaultAssigneeBotId?: string | null;
+  defaultThreadId?: string | null;
   defaultStatus?: TaskStatus;
   editingTask?: Task | null;
   onClose: () => void;
@@ -558,14 +562,17 @@ export function TaskDialog(props: UiContext & {
       attachments.set([...(editing.attachments ?? [])]);
       startMode.set("backlog");
     } else {
-      title.set("");
-      description.set("");
+      title.set(props.defaultTitle?.trim() ?? "");
+      description.set(props.defaultDescription?.trim() ?? "");
       channelId.set(fallbackChannel);
       workspaceCwd.set(fallbackCwd);
       executionMode.set("local");
       baseBranch.set("");
       const ch = fallbackChannel ? store.teamChannels().find((c) => c.channel_id === fallbackChannel) : null;
-      assigneeBotId.set(ch ? (ch.lead_bot_id ?? ch.member_bot_ids[0] ?? null) : null);
+      const defaultAssignee = props.defaultAssigneeBotId !== undefined
+        ? props.defaultAssigneeBotId
+        : (ch ? (ch.lead_bot_id ?? ch.member_bot_ids[0] ?? null) : null);
+      assigneeBotId.set(defaultAssignee ?? null);
       parentTaskId.set(null);
       dependsOn.set([]);
       attachments.set([]);
@@ -645,6 +652,7 @@ export function TaskDialog(props: UiContext & {
             assignment_id: null,
             depends_on: deps,
             parent_task_id: parentTaskId(),
+            thread_id: props.defaultThreadId ?? null,
             execution_mode: executionMode(),
             base_branch: executionMode() === "worktree" ? (baseBranch().trim() || null) : null,
             workspace_cwd: targetWorkspace,

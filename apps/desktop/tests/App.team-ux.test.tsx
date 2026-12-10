@@ -78,7 +78,19 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   await app.press("id:team-memory-delete");
   await app.waitFor("id:team-memory-file-runbook.md", { state: "gone", timeout: 5000 });
 
-  // 7. Switching back to Task Board: #N badges, dependency status, InReview Approve/Reject, filter pills, inline edit, and Dispatch.
+  // 7. Clickable task milestone card in channel timeline opens Task Detail directly, and message-to-task prefills TaskDialog.
+  await app.waitFor("id:team-task-card-task-3", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("已提交验收"))).toBe(true);
+  await app.press("id:team-task-card-task-3");
+  await app.waitFor("id:opened-task-detail-id", { timeout: 5000 });
+  expect(app.texts().some((t) => t.includes("opened:task-3"))).toBe(true);
+
+  await app.press("id:team-msg-to-task-tmsg-1");
+  await app.waitFor("id:task-dialog", { timeout: 5000 });
+  await app.press("id:task-dialog-submit");
+  await app.waitFor("id:task-dialog", { state: "gone", timeout: 5000 });
+
+  // 8. Switching back to Task Board: #N badges, dependency status, InReview Approve/Reject, filter pills, inline edit, and isolated Dispatch.
   await app.press("id:team-panel-tabs-board");
   await app.waitFor("id:team-task-filter-in_review", { timeout: 5000 });
   expect(app.shows("id:team-task-number-task-1")).toBe(true);
@@ -95,15 +107,15 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
   expect(app.shows("id:team-task-approve-task-3")).toBe(true);
   expect(app.shows("id:team-task-reject-task-3")).toBe(true);
 
-  // Request changes opens inline feedback input and sends feedback to @pig-coder, returning #3 to in_progress.
+  // Request changes dispatches feedback to the isolated task session (returning #3 to in_progress) without spamming group chat.
   await app.press("id:team-task-reject-task-3");
   await app.waitFor("id:team-task-review-input-task-3", { timeout: 5000 });
   await app.type("id:team-task-review-input-task-3", "Add rollback check");
   await app.press("id:team-task-review-send-task-3");
   await app.waitFor("text:进行中 1", { timeout: 5000 });
-  expect(app.texts().some((t) => t.includes("请按验收意见修改任务 #3「Prepare rollout script」：Add rollback check"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("请按验收意见修改任务 #3"))).toBe(false);
 
-  // Filter to To do -> edit #1 and dispatch #1 (prompt uses #1 reference!).
+  // Filter to To do -> edit #1 and dispatch #1 into an isolated task session without spamming group chat.
   await app.press("id:team-task-filter-todo");
   expect(app.shows("id:team-task-task-1")).toBe(true);
   expect(app.count("id:team-task-task-2")).toBe(0);
@@ -118,7 +130,7 @@ test("Team Workspace handoff bar, Ctrl+F search, shared memory tab, and inline m
 
   await app.press("id:team-task-dispatch-task-1");
   await app.waitFor("text:进行中 2", { timeout: 5000 });
-  expect(app.texts().some((t) => t.includes("请处理任务 #1「Verify canary metrics + latency」。"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("请处理任务 #1"))).toBe(false);
 
   // 8. Switching to Activity Audit tab shows assignments, hop & side-effect badges, and expandable events.
   await app.press("id:team-panel-tabs-activity");

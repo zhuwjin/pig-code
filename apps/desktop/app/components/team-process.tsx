@@ -39,6 +39,18 @@ function stepCategory(step: TeamActivityStep): ActivityCategory {
   return "tools";
 }
 
+/**
+ * Return true when a completed Team Channel Bot turn invoked at least one tool.
+ * Pure conversational replies that only contain internal reasoning hide the
+ * collapsed process summary bar once settled to avoid visual noise.
+ */
+export function hasVisibleCompletedProcessSteps(
+  steps?: readonly TeamActivityStep[] | null,
+): boolean {
+  if (!steps || steps.length === 0) return false;
+  return steps.some((step) => step.kind === "tool");
+}
+
 export function teamProcessSummary(
   steps: readonly TeamActivityStep[],
   durationMs?: number | null,

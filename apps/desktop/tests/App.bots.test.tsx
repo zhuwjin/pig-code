@@ -178,12 +178,12 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   // New channels must NOT implicitly inherit the Project-mode cwd as a bound workspace.
   expect(app.count("id:team-workspace-chip-0")).toBe(0);
 
-  // 2. Add a shared task and cycle its status on the Shared Task Board.
+  // 2. Add a shared task (which also posts a live milestone card in chat) and cycle its status on the Shared Task Board.
   await app.type("id:team-task-title-input", "Verify release notes");
   await app.press("id:team-task-add-btn");
-  await app.waitFor("Verify release notes", { timeout: 10000 });
-  await app.press("text:待办");
-  await app.waitFor("text:进行中", { timeout: 10000 });
+  await app.waitFor("已创建任务", { timeout: 10000 });
+  await app.press("id:team-task-board >> text:待办");
+  await app.waitFor("id:team-task-board >> text:进行中", { timeout: 10000 });
 
   // 3. Click @mention chip, send a message, and receive a real Bot reply from pig-daemon.
   await app.press("id:team-mention-chip-pig-coder");

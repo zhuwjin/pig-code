@@ -12,8 +12,9 @@ use pig_core::store::Store;
 use pig_protocol::{
     ApprovalDecision, Assignment, AssignmentEvent, AssignmentKind, AssignmentStatus, BotProfile,
     ControlPlaneLimits, DaemonMessage, Event, ExecMode, MessageDelivery, Op, PendingImage,
-    TeamActivityStep, TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome,
-    TeamSenderKind, TeamStepKind, TeamStepStatus, TeamStreamUpdate, Task, TeamThread,
+    PermissionSettings, Task, TaskAttachment, TaskExecutionMode, TaskStatus, TeamActivityStep,
+    TeamChannel, TeamMessage, TeamMessageSearchHit, TeamSendOutcome, TeamSenderKind, TeamStepKind,
+    TeamStepStatus, TeamStreamUpdate, TeamTaskCardEvent, TeamTaskCardMeta, TeamThread,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -182,6 +183,34 @@ struct ChannelRunnerHandle {
     tx: mpsc::UnboundedSender<ChannelTrigger>,
 }
 
+#[derive(Clone, Debug)]
+pub struct TaskDispatchOptions {
+    pub task_id: String,
+    pub force_handoff: bool,
+    pub resume_existing_session: bool,
+    pub feedback_note: Option<String>,
+    pub attachments: Vec<TaskAttachment>,
+    pub keep_status: bool,
+    pub steer_if_running: bool,
+    pub repo_path: Option<String>,
+    pub fallback_bot_id: Option<String>,
+    pub permissions: Option<PermissionSettings>,
+}
+
+struct TaskDispatchGuard {
+    set: Arc<Mutex<HashSet<String>>>,
+    task_id: String,
+}
+
+impl Drop for TaskDispatchGuard {
+    fn drop(&mut self) {
+        self.set
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.task_id);
+    }
+}
+
 #[derive(Clone)]
 pub struct TeamManager {
     data_dir: PathBuf,
@@ -192,6 +221,8 @@ pub struct TeamManager {
     broadcast: Option<Arc<dyn Fn(DaemonMessage) + Send + Sync>>,
     runners: Arc<Mutex<HashMap<String, Arc<ChannelRunnerHandle>>>>,
     task_tool_items: Arc<Mutex<HashSet<String>>>,
+    running_sessions: Arc<Mutex<HashSet<String>>>,
+    dispatching_tasks: Arc<Mutex<HashSet<String>>>,
 }
 
 impl TeamManager {
@@ -206,6 +237,8 @@ impl TeamManager {
             broadcast: None,
             runners: Arc::new(Mutex::new(HashMap::new())),
             task_tool_items: Arc::new(Mutex::new(HashSet::new())),
+            running_sessions: Arc::new(Mutex::new(HashSet::new())),
+            dispatching_tasks: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -231,6 +264,27 @@ impl TeamManager {
 
     pub fn handle_core_event(&self, event: &Event) {
         match event {
+            Event::TurnStarted { session_id, .. } => {
+                self.running_sessions
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(session_id.clone());
+            }
+            Event::TurnComplete { session_id, .. } | Event::TurnAborted { session_id, .. } => {
+                self.running_sessions
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(session_id);
+            }
+            Event::Error {
+                session_id: Some(session_id),
+                ..
+            } => {
+                self.running_sessions
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(session_id);
+            }
             Event::ToolCallBegin { item_id, tool, .. }
                 if matches!(
                     tool.as_str(),
@@ -260,6 +314,13 @@ impl TeamManager {
             _ => {}
         }
         let _ = self.events.send(event.clone());
+    }
+
+    fn is_session_running(&self, session_id: &str) -> bool {
+        self.running_sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(session_id)
     }
 
     /// Startup recovery: mark any interrupted assignments from a previous crash/restart
@@ -555,10 +616,12 @@ impl TeamManager {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         let data_dir = self.data_dir.clone();
-        let (saved, unlocked) = tokio::task::spawn_blocking(
-            move || -> Result<(Task, Vec<Task>), String> {
+        let (saved, unlocked, created, prev_status) = tokio::task::spawn_blocking(
+            move || -> Result<(Task, Vec<Task>, bool, Option<TaskStatus>), String> {
                 let store = Store::open(&data_dir)?;
                 let previous = store.get_task(&task.task_id);
+                let created = previous.is_none();
+                let prev_status = previous.as_ref().map(|p| p.status);
                 let before = store.list_tasks(&task.channel_id);
                 let mut saved = store.upsert_task(&task)?;
 
@@ -654,13 +717,15 @@ impl TeamManager {
                 let after = store.list_tasks(&saved.channel_id);
                 let unlocked =
                     pig_core::store::newly_unlocked_tasks(&before, &after, &saved.task_id);
-                Ok((saved, unlocked))
+                Ok((saved, unlocked, created, prev_status))
             },
         )
         .await
         .map_err(|error| error.to_string())??;
         let notify_cid = (!saved.channel_id.is_empty()).then(|| saved.channel_id.clone());
         self.notify_updated(notify_cid);
+        self.emit_task_milestone_if_needed(prev_status, created, &saved)
+            .await;
         if !unlocked.is_empty() && !saved.channel_id.is_empty() {
             let notice = format_unlocked_tasks_notice(&saved, &unlocked);
             self.append_system_notice(&saved.channel_id, saved.thread_id.as_deref(), &notice, 0)
@@ -887,23 +952,32 @@ impl TeamManager {
     ) -> Result<serde_json::Value, String> {
         let data_dir = self.data_dir.clone();
         let action_norm = action.trim().to_ascii_lowercase();
-        let (saved, unlocked, merge_result, worktree_removed, branch_retained, kept_dirty_worktree) =
-            tokio::task::spawn_blocking(
-                move || -> Result<
-                    (
-                        Task,
-                        Vec<Task>,
-                        Option<pig_protocol::WorktreeMergeResult>,
-                        bool,
-                        bool,
-                        bool,
-                    ),
-                    String,
-                > {
+        let (
+            saved,
+            prev_status,
+            unlocked,
+            merge_result,
+            worktree_removed,
+            branch_retained,
+            kept_dirty_worktree,
+        ) = tokio::task::spawn_blocking(
+            move || -> Result<
+                (
+                    Task,
+                    TaskStatus,
+                    Vec<Task>,
+                    Option<pig_protocol::WorktreeMergeResult>,
+                    bool,
+                    bool,
+                    bool,
+                ),
+                String,
+            > {
                     let store = Store::open(&data_dir)?;
                     let mut task = store
                         .get_task(&task_id)
                         .ok_or_else(|| format!("task `{task_id}` not found"))?;
+                    let prev_status = task.status;
                     let before = store.list_tasks(&task.channel_id);
 
                     let mut merge_result: Option<pig_protocol::WorktreeMergeResult> = None;
@@ -1009,6 +1083,7 @@ impl TeamManager {
 
                     Ok((
                         saved,
+                        prev_status,
                         unlocked,
                         merge_result,
                         worktree_removed,
@@ -1022,6 +1097,8 @@ impl TeamManager {
 
         let notify_cid = (!saved.channel_id.is_empty()).then(|| saved.channel_id.clone());
         self.notify_updated(notify_cid);
+        self.emit_task_milestone_if_needed(Some(prev_status), false, &saved)
+            .await;
         if !unlocked.is_empty() && !saved.channel_id.is_empty() {
             let notice = format_unlocked_tasks_notice(&saved, &unlocked);
             self.append_system_notice(&saved.channel_id, saved.thread_id.as_deref(), &notice, 0)
@@ -1035,6 +1112,760 @@ impl TeamManager {
             "branch_retained": branch_retained,
             "kept_dirty_worktree": kept_dirty_worktree,
         }))
+    }
+
+    async fn emit_task_milestone_if_needed(
+        &self,
+        prev_status: Option<TaskStatus>,
+        created: bool,
+        task: &Task,
+    ) {
+        if task.channel_id.is_empty() {
+            return;
+        }
+        let event = if created {
+            Some(TeamTaskCardEvent::Created)
+        } else if prev_status != Some(task.status) {
+            match task.status {
+                TaskStatus::InReview => Some(TeamTaskCardEvent::InReview),
+                TaskStatus::Blocked => Some(TeamTaskCardEvent::Blocked),
+                TaskStatus::Done => Some(TeamTaskCardEvent::Done),
+                TaskStatus::Todo | TaskStatus::InProgress | TaskStatus::Cancelled => None,
+            }
+        } else {
+            None
+        };
+        if let Some(ev) = event {
+            self.append_task_milestone_card(task, ev).await;
+        }
+    }
+
+    async fn append_task_milestone_card(&self, task: &Task, event: TeamTaskCardEvent) {
+        if task.channel_id.is_empty() {
+            return;
+        }
+        let ref_label = if task.number > 0 {
+            format!("#{}", task.number)
+        } else {
+            task.task_id.clone()
+        };
+        let event_label = match event {
+            TeamTaskCardEvent::Created => "created",
+            TeamTaskCardEvent::InReview => "ready for review",
+            TeamTaskCardEvent::Blocked => "blocked",
+            TeamTaskCardEvent::Done => "done",
+        };
+        let summary = task
+            .result_summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| truncate_chars(s, 220));
+        let content = match summary.as_deref() {
+            Some(s) => format!("Task {ref_label} ({}) — {event_label}: {s}", task.title),
+            None => format!("Task {ref_label} ({}) — {event_label}", task.title),
+        };
+        let card = TeamTaskCardMeta {
+            task_id: task.task_id.clone(),
+            number: task.number,
+            title: task.title.clone(),
+            status: task.status,
+            event,
+            assignee_bot_id: task.assignee_bot_id.clone(),
+            summary,
+        };
+        let msg = TeamMessage {
+            message_id: format!("tmsg_{}", uuid::Uuid::new_v4().simple()),
+            channel_id: task.channel_id.clone(),
+            thread_id: task.thread_id.clone(),
+            sender_kind: TeamSenderKind::System,
+            sender_id: "system".to_string(),
+            sender_name: "Task Board".to_string(),
+            content,
+            mentions: Vec::new(),
+            reply_to_message_id: None,
+            images: Vec::new(),
+            assignment_id: None,
+            hop: 0,
+            steps: Vec::new(),
+            duration_ms: None,
+            task_card: Some(card),
+            created_at_ms: now_ms(),
+        };
+        let data_dir = self.data_dir.clone();
+        let channel_id = task.channel_id.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(store) = Store::open(&data_dir) {
+                let _ = store.append_team_message(&msg);
+            }
+        })
+        .await;
+        self.notify_updated(Some(channel_id));
+    }
+
+    /// Unified backend task dispatch: prepares/reuses a task worktree (when enabled),
+    /// creates or resumes a dedicated execution session isolated from any Team Channel
+    /// group chat, binds `task.active_session_id`, and enqueues/steers the task prompt.
+    pub async fn dispatch_task(
+        &self,
+        opts: TaskDispatchOptions,
+    ) -> Result<serde_json::Value, String> {
+        // Prevent concurrent double-dispatch of the same task.
+        {
+            let mut guard = self
+                .dispatching_tasks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if !guard.insert(opts.task_id.clone()) {
+                return Ok(serde_json::json!({
+                    "dispatched": false,
+                    "conflict": true,
+                    "active_label": opts.task_id,
+                }));
+            }
+        }
+        let _dispatch_guard = TaskDispatchGuard {
+            set: self.dispatching_tasks.clone(),
+            task_id: opts.task_id.clone(),
+        };
+
+        // Load task, optional channel, bots, and existing active session metadata.
+        let data_dir = self.data_dir.clone();
+        let tid = opts.task_id.clone();
+        let fallback_bot_id = opts.fallback_bot_id.clone();
+        let (mut task, channel, resolved_bot, existing_session_meta, existing_is_member) =
+            tokio::task::spawn_blocking(
+                move || -> Result<
+                    (
+                        Task,
+                        Option<TeamChannel>,
+                        Option<BotProfile>,
+                        Option<pig_protocol::SessionMeta>,
+                        bool,
+                    ),
+                    String,
+                > {
+                    let store = Store::open(&data_dir)?;
+                    let task = store
+                        .get_task(&tid)
+                        .ok_or_else(|| format!("task `{tid}` not found"))?;
+                    let channel = if task.channel_id.is_empty() {
+                        None
+                    } else {
+                        store.get_team_channel(&task.channel_id)
+                    };
+                    let desired_bot_id = task
+                        .assignee_bot_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            fallback_bot_id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        })
+                        .or_else(|| {
+                            channel.as_ref().and_then(|ch| {
+                                ch.lead_bot_id
+                                    .clone()
+                                    .or_else(|| ch.member_bot_ids.first().cloned())
+                            })
+                        });
+                    let bots = store.list_bots();
+                    let resolved_bot = desired_bot_id.as_deref().and_then(|bid| {
+                        bots.iter().find(|b| b.bot_id == bid).cloned()
+                    });
+                    let (meta, is_member) = match task.active_session_id.as_deref() {
+                        Some(sid) if !sid.trim().is_empty() => (
+                            store.get_session(sid),
+                            store.is_team_member_session(sid),
+                        ),
+                        _ => (None, false),
+                    };
+                    Ok((task, channel, resolved_bot, meta, is_member))
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())??;
+
+        let resolved_bot_id = resolved_bot
+            .as_ref()
+            .map(|b| b.bot_id.clone())
+            .or_else(|| task.assignee_bot_id.clone());
+
+        let existing_sid = existing_session_meta
+            .as_ref()
+            .filter(|m| !m.archived && !existing_is_member)
+            .map(|m| m.id.clone());
+        let prev_running = existing_sid
+            .as_deref()
+            .is_some_and(|sid| self.is_session_running(sid));
+
+        if prev_running && !opts.steer_if_running && !opts.force_handoff {
+            let active_label = existing_session_meta
+                .as_ref()
+                .map(|m| m.title.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .or_else(|| existing_sid.clone())
+                .unwrap_or_else(|| task.task_id.clone());
+            return Ok(serde_json::json!({
+                "dispatched": false,
+                "conflict": true,
+                "active_session_id": existing_sid,
+                "active_label": active_label,
+            }));
+        }
+
+        if prev_running && opts.force_handoff
+            && let Some(sid) = existing_sid.as_deref()
+        {
+            let _ = self
+                .agent_ops
+                .send(Op::Interrupt {
+                    session_id: sid.to_string(),
+                })
+                .await;
+        }
+
+        // Prepare or reuse task Git worktree when execution_mode == Worktree.
+        let mut prepared_cwd: Option<String> = None;
+        let mut worktree_status: Option<pig_protocol::WorktreeStatus> = None;
+        let mut derived_base: Option<String> = None;
+        if task.execution_mode == TaskExecutionMode::Worktree {
+            let repo_candidate = task
+                .workspace_cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    channel
+                        .as_ref()
+                        .and_then(|ch| ch.workspaces.first())
+                        .map(|w| w.cwd.clone())
+                })
+                .or_else(|| opts.repo_path.clone());
+            let prepared = self
+                .prepare_task_worktree(
+                    task.task_id.clone(),
+                    repo_candidate,
+                    task.base_branch.clone(),
+                    existing_sid.clone(),
+                    resolved_bot_id.clone(),
+                )
+                .await?;
+            if let Ok(updated_task) = serde_json::from_value::<Task>(prepared["task"].clone()) {
+                task = updated_task;
+            }
+            if let Ok(st) =
+                serde_json::from_value::<pig_protocol::WorktreeStatus>(prepared["status"].clone())
+            {
+                worktree_status = Some(st);
+            }
+            prepared_cwd = prepared["cwd"].as_str().map(str::to_string);
+            derived_base = prepared["derived_base"].as_str().map(str::to_string);
+        }
+
+        let channel_ws = channel
+            .as_ref()
+            .and_then(|ch| ch.workspaces.iter().find(|w| !w.cwd.trim().is_empty()));
+        let (target_cwd, target_remote): (PathBuf, Option<String>) = if let Some(wt_cwd) =
+            prepared_cwd.as_deref()
+        {
+            (PathBuf::from(wt_cwd), None)
+        } else if let Some(ws) = task
+            .workspace_cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            (PathBuf::from(ws), None)
+        } else if let Some(ws) = channel_ws {
+            let remote = ws
+                .device_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && *d != "local")
+                .map(str::to_string);
+            (PathBuf::from(&ws.cwd), remote)
+        } else if let Some(repo) = opts
+            .repo_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            (PathBuf::from(repo), None)
+        } else {
+            (PathBuf::new(), None)
+        };
+
+        let can_reuse = opts.resume_existing_session
+            && existing_sid.is_some()
+            && existing_session_meta
+                .as_ref()
+                .is_some_and(|m| m.bot_id == resolved_bot_id);
+
+        let permissions = opts
+            .permissions
+            .unwrap_or_else(|| ExecMode::Auto.permissions());
+        let expected_channel_id = (!task.channel_id.is_empty()).then(|| task.channel_id.clone());
+
+        let (session_id, reused_session) = if can_reuse {
+            let sid = existing_sid.expect("checked above");
+            let mut rx = self.events.subscribe();
+            let _ = self
+                .agent_ops
+                .send(Op::OpenSession {
+                    session_id: sid.clone(),
+                })
+                .await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match tokio::time::timeout(remaining, rx.recv()).await {
+                    Ok(Ok(Event::SessionConfigured {
+                        session_id: configured,
+                        ..
+                    })) if configured == sid => break,
+                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    _ => break,
+                }
+            }
+            if !target_cwd.as_os_str().is_empty() {
+                let norm_target = pig_utils::paths::normalize_workspace_path_for(
+                    &target_cwd,
+                    target_remote.as_deref(),
+                );
+                let current_differs = existing_session_meta
+                    .as_ref()
+                    .is_some_and(|m| m.cwd != norm_target || m.remote_device_id != target_remote);
+                if current_differs {
+                    let _ = self
+                        .agent_ops
+                        .send(Op::BindSessionWorkspace {
+                            session_id: sid.clone(),
+                            cwd: Some(norm_target),
+                            remote_device_id: target_remote.clone(),
+                        })
+                        .await;
+                }
+            }
+            (sid, true)
+        } else {
+            let sid = {
+                let _guard = self.creating_session.lock().await;
+                let mut rx = self.events.subscribe();
+                let global = resolved_bot.is_none() && target_cwd.as_os_str().is_empty();
+                self.agent_ops
+                    .send(Op::NewSession {
+                        cwd: target_cwd.clone(),
+                        provider_id: resolved_bot.as_ref().and_then(|b| b.provider_id.clone()),
+                        model_id: resolved_bot.as_ref().and_then(|b| b.model_id.clone()),
+                        reasoning_level: resolved_bot
+                            .as_ref()
+                            .and_then(|b| b.reasoning_level.clone()),
+                        permissions: Some(permissions),
+                        plan_enabled: Some(false),
+                        bot_id: resolved_bot_id.clone(),
+                        global,
+                        remote_device_id: target_remote.clone(),
+                        worktree: false,
+                        channel_id: expected_channel_id.clone(),
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let deadline = tokio::time::Instant::now() + SESSION_CREATE_TIMEOUT;
+                loop {
+                    let remaining =
+                        deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        return Err("timed out creating dedicated task execution session".to_string());
+                    }
+                    match tokio::time::timeout(remaining, rx.recv()).await {
+                        Ok(Ok(Event::SessionConfigured {
+                            session_id,
+                            channel_id,
+                            bot_id,
+                            ..
+                        })) if channel_id == expected_channel_id && bot_id == resolved_bot_id => {
+                            break session_id;
+                        }
+                        Ok(Ok(Event::Error {
+                            session_id: None,
+                            error,
+                            ..
+                        })) => {
+                            return Err(format!("failed to create task execution session: {error:?}"));
+                        }
+                        Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                        Ok(Err(broadcast::error::RecvError::Closed)) => {
+                            return Err("daemon event stream closed".to_string());
+                        }
+                        Err(_) => {
+                            return Err(
+                                "timed out creating dedicated task execution session".to_string()
+                            );
+                        }
+                    }
+                }
+            };
+            let ref_label = if task.number > 0 {
+                format!("#{}", task.number)
+            } else {
+                format!("[task:{}]", task.task_id)
+            };
+            let session_title = truncate_chars(&format!("{ref_label} {}", task.title), 80);
+            let _ = self
+                .agent_ops
+                .send(Op::UpdateSessionMeta {
+                    session_id: sid.clone(),
+                    pinned: None,
+                    archived: None,
+                    title: Some(session_title),
+                })
+                .await;
+            (sid, false)
+        };
+
+        // Persist updated task metadata (`active_session_id`, `assignee_bot_id`, status)
+        // and gather recent comments for context.
+        let data_dir = self.data_dir.clone();
+        let sid_copy = session_id.clone();
+        let resolved_bot_id_copy = resolved_bot_id.clone();
+        let resolved_bot_name = resolved_bot
+            .as_ref()
+            .map(|b| b.name.clone())
+            .or_else(|| resolved_bot_id.clone());
+        let wt_branch_copy = worktree_status
+            .as_ref()
+            .map(|s| s.worktree.branch.clone());
+        let keep_status = opts.keep_status;
+        let is_feedback = opts.feedback_note.is_some();
+        let task_id_copy = task.task_id.clone();
+        let (saved_task, recent_comments) = tokio::task::spawn_blocking(
+            move || -> Result<(Task, Vec<pig_protocol::TaskComment>), String> {
+                let store = Store::open(&data_dir)?;
+                let mut current = store
+                    .get_task(&task_id_copy)
+                    .ok_or_else(|| format!("task `{task_id_copy}` not found"))?;
+                current.active_session_id = Some(sid_copy.clone());
+                if current.assignee_bot_id.is_none() && resolved_bot_id_copy.is_some() {
+                    current.assignee_bot_id = resolved_bot_id_copy.clone();
+                }
+                if !keep_status
+                    && !matches!(current.status, TaskStatus::Done | TaskStatus::Cancelled)
+                {
+                    current.status = TaskStatus::InProgress;
+                }
+                current.updated_at_ms = now_ms();
+                let saved = store.upsert_task(&current)?;
+                if !is_feedback {
+                    let target_label = resolved_bot_name
+                        .as_deref()
+                        .map(|n| format!("@{n}"))
+                        .unwrap_or_else(|| "default session".to_string());
+                    let note = match wt_branch_copy.as_deref() {
+                        Some(branch) => format!(
+                            "Dispatched to {target_label} in isolated worktree branch `{branch}` (session `{sid_copy}`)"
+                        ),
+                        None => format!("Dispatched to {target_label} (session `{sid_copy}`)"),
+                    };
+                    let _ = store.add_task_comment(&pig_protocol::TaskComment {
+                        comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                        task_id: saved.task_id.clone(),
+                        channel_id: saved.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content: note,
+                        attachments: Vec::new(),
+                        created_at_ms: now_ms(),
+                    });
+                }
+                let comments = store.list_task_comments(&saved.task_id);
+                let recent: Vec<pig_protocol::TaskComment> = comments
+                    .into_iter()
+                    .rev()
+                    .take(5)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                let refreshed = store.get_task(&saved.task_id).unwrap_or(saved);
+                Ok((refreshed, recent))
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let ref_label = if saved_task.number > 0 {
+            format!("#{}", saved_task.number)
+        } else {
+            format!("[task:{}]", saved_task.task_id)
+        };
+        let mut ctx_parts: Vec<String> = Vec::new();
+        if is_feedback {
+            ctx_parts.push(format!(
+                "Follow-up / review feedback for task {ref_label}: {}",
+                saved_task.title
+            ));
+        } else {
+            ctx_parts.push(format!(
+                "Execute task {ref_label}: {}",
+                saved_task.title
+            ));
+        }
+        if let Some(ch) = &channel {
+            ctx_parts.push(format!(
+                "Origin Team Channel: {} (`{}`). You are running in a dedicated background task session isolated from the group chat — do NOT post intermediate progress to the channel.",
+                ch.name, ch.channel_id
+            ));
+        }
+        if !is_feedback
+            && let Some(summary) = saved_task
+                .result_summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            ctx_parts.push(format!("Current result summary: {summary}"));
+        }
+        if let Some(wt) = &worktree_status {
+            let base_info = match derived_base.as_deref() {
+                Some(b) => format!(" (branched from prerequisite `{b}`)"),
+                None => format!(" (base: `{}`)", wt.worktree.base_branch),
+            };
+            ctx_parts.push(format!(
+                "Isolated Git Worktree: branch `{}`{base_info}\nWorking directory: `{}`",
+                wt.worktree.branch,
+                prepared_cwd
+                    .as_deref()
+                    .unwrap_or(&wt.worktree.worktree_path.to_string_lossy()),
+            ));
+        }
+        if !is_feedback && !recent_comments.is_empty() {
+            let lines: Vec<String> = recent_comments
+                .iter()
+                .filter(|c| !c.content.trim().is_empty())
+                .map(|c| format!("- [{}]: {}", c.author_name, truncate_chars(c.content.trim(), 240)))
+                .collect();
+            if !lines.is_empty() {
+                ctx_parts.push(format!("Recent task notes:\n{}", lines.join("\n")));
+            }
+        }
+        let att_list = if is_feedback {
+            &opts.attachments
+        } else {
+            &saved_task.attachments
+        };
+        if !att_list.is_empty() {
+            let lines: Vec<String> = att_list
+                .iter()
+                .map(|a| format!("- {} ({}): `{}`", a.name, a.mime, a.path))
+                .collect();
+            ctx_parts.push(format!("Attachments:\n{}", lines.join("\n")));
+        }
+        ctx_parts.push(format!(
+            "When you finish or hit a blocker, call TaskUpdate (task=\"{}\", status=\"in_review\" or \"blocked\", result_summary=\"...\") and optionally TaskComment. The system will automatically post a milestone card back to the channel.",
+            saved_task.task_id
+        ));
+
+        let visible_body = opts
+            .feedback_note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let desc = saved_task.description.trim();
+                if desc.is_empty() {
+                    saved_task.title.clone()
+                } else {
+                    desc.to_string()
+                }
+            });
+        let prompt = format_task_message_envelope(
+            if is_feedback { "comment" } else { "dispatch" },
+            &saved_task.task_id,
+            &ref_label,
+            &saved_task.title,
+            &visible_body,
+            &ctx_parts.join("\n\n"),
+        );
+
+        let steered = reused_session && opts.steer_if_running && prev_running;
+        let delivery = if steered {
+            MessageDelivery::Steer
+        } else {
+            MessageDelivery::Queue
+        };
+        self.agent_ops
+            .send(Op::SendMessage {
+                session_id: session_id.clone(),
+                content: prompt,
+                files: Vec::new(),
+                images: Vec::new(),
+                permissions,
+                delivery,
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let notify_cid = (!saved_task.channel_id.is_empty()).then(|| saved_task.channel_id.clone());
+        self.notify_updated(notify_cid);
+        let _ = self.agent_ops.try_send(Op::ListSessions);
+
+        let branch = worktree_status.as_ref().map(|s| s.worktree.branch.clone());
+        let cwd_str = prepared_cwd.or_else(|| {
+            (!target_cwd.as_os_str().is_empty())
+                .then(|| target_cwd.to_string_lossy().to_string())
+        });
+        Ok(serde_json::json!({
+            "dispatched": true,
+            "task": saved_task,
+            "session_id": session_id,
+            "reused_session": reused_session,
+            "steered": steered,
+            "cwd": cwd_str,
+            "branch": branch,
+            "worktree_status": worktree_status,
+        }))
+    }
+
+    /// Post-mutation hook invoked by `TaskCreate` / `TaskUpdate` tools: handles safe
+    /// worktree cleanup on `Done`, emits channel milestone cards, posts downstream
+    /// unlock notices, and auto-dispatches a dedicated background task session when a
+    /// channel group-chat Bot creates or claims an `in_progress` task.
+    pub async fn handle_task_tool_mutation(
+        &self,
+        mutation: pig_core::control_plane::TaskToolMutation,
+    ) -> Result<Option<serde_json::Value>, String> {
+        let data_dir = self.data_dir.clone();
+        let tid = mutation.task_id.clone();
+        let unlocked_ids = mutation.unlocked_task_ids.clone();
+        let prev_status = mutation.prev_status;
+        let (mut task, unlocked) = tokio::task::spawn_blocking(
+            move || -> Result<(Option<Task>, Vec<Task>), String> {
+                let store = Store::open(&data_dir)?;
+                let Some(mut task) = store.get_task(&tid) else {
+                    return Ok((None, Vec::new()));
+                };
+                if prev_status != Some(TaskStatus::Done)
+                    && task.status == TaskStatus::Done
+                    && let Some(wt_id) = task.worktree_id.clone()
+                    && let Some(wt) = store.get_worktree(&wt_id)
+                    && pig_core::worktree::cleanup_clean_worktree(&wt).unwrap_or(false)
+                {
+                    let _ = store.delete_worktree(&wt_id);
+                    task.worktree_id = None;
+                    let _ = store.upsert_task(&task);
+                    let _ = store.add_task_comment(&pig_protocol::TaskComment {
+                        comment_id: format!("tcmt_{}", uuid::Uuid::new_v4().simple()),
+                        task_id: task.task_id.clone(),
+                        channel_id: task.channel_id.clone(),
+                        author_kind: TeamSenderKind::System,
+                        author_id: "system".to_string(),
+                        author_name: "System".to_string(),
+                        content: format!(
+                            "Accepted as done. Clean worktree removed; branch `{}` retained.",
+                            wt.branch
+                        ),
+                        attachments: Vec::new(),
+                        created_at_ms: now_ms(),
+                    });
+                    if let Some(refreshed) = store.get_task(&task.task_id) {
+                        task = refreshed;
+                    }
+                }
+                let unlocked: Vec<Task> = unlocked_ids
+                    .iter()
+                    .filter_map(|id| store.get_task(id))
+                    .collect();
+                Ok((Some(task), unlocked))
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())??;
+
+        let Some(current_task) = task.take() else {
+            return Ok(None);
+        };
+
+        let mut dispatch_result: Option<serde_json::Value> = None;
+        let mut latest_task = current_task.clone();
+
+        if mutation.auto_dispatch
+            && !current_task.channel_id.is_empty()
+            && current_task.status == TaskStatus::InProgress
+            && current_task.active_session_id.as_deref()
+                != Some(mutation.caller_session_id.as_str())
+        {
+            let already_running = current_task
+                .active_session_id
+                .as_deref()
+                .is_some_and(|sid| self.is_session_running(sid));
+            if already_running && !mutation.force_dispatch {
+                dispatch_result = Some(serde_json::json!({
+                    "dispatched": false,
+                    "already_running": true,
+                    "session_id": current_task.active_session_id,
+                    "hint": "This task is already running in its dedicated background execution session. Do not duplicate the work in the group chat.",
+                }));
+            } else {
+                let mut res = self
+                    .dispatch_task(TaskDispatchOptions {
+                        task_id: current_task.task_id.clone(),
+                        force_handoff: mutation.force_dispatch,
+                        resume_existing_session: true,
+                        feedback_note: None,
+                        attachments: Vec::new(),
+                        keep_status: true,
+                        steer_if_running: false,
+                        repo_path: None,
+                        fallback_bot_id: mutation.caller_bot_id.clone(),
+                        permissions: None,
+                    })
+                    .await?;
+                if let Ok(updated) = serde_json::from_value::<Task>(res["task"].clone()) {
+                    latest_task = updated;
+                }
+                if let Some(obj) = res.as_object_mut() {
+                    obj.remove("task");
+                    obj.insert(
+                        "hint".to_string(),
+                        serde_json::Value::String(
+                            "Task has been dispatched to a dedicated background execution session (isolated from this group chat). Do NOT duplicate the implementation here — reply briefly confirming dispatch; milestone cards will post back to this channel automatically when ready for review or blocked."
+                                .to_string(),
+                        ),
+                    );
+                }
+                dispatch_result = Some(res);
+            }
+        }
+
+        self.emit_task_milestone_if_needed(mutation.prev_status, mutation.created, &latest_task)
+            .await;
+
+        if !unlocked.is_empty() && !latest_task.channel_id.is_empty() {
+            let notice = format_unlocked_tasks_notice(&latest_task, &unlocked);
+            self.append_system_notice(
+                &latest_task.channel_id,
+                latest_task.thread_id.as_deref(),
+                &notice,
+                0,
+            )
+            .await;
+        }
+
+        let notify_cid = (!latest_task.channel_id.is_empty()).then(|| latest_task.channel_id.clone());
+        self.notify_updated(notify_cid);
+        Ok(dispatch_result)
     }
 
     pub async fn list_task_comments(
@@ -1535,6 +2366,7 @@ impl TeamManager {
             hop: 0,
             steps: Vec::new(),
             duration_ms: None,
+            task_card: None,
             created_at_ms: now_ms(),
         };
         let persist_dir = self.data_dir.clone();
@@ -1898,6 +2730,7 @@ impl TeamManager {
                     hop,
                     steps: turn_output.steps,
                     duration_ms: turn_output.duration_ms,
+                    task_card: None,
                     created_at_ms: created_ms,
                 };
                 let store_dir = self.data_dir.clone();
@@ -1906,7 +2739,8 @@ impl TeamManager {
                 let tid_copy = thread_id.map(str::to_string);
                 let bot_id_copy = bot.bot_id.clone();
                 let session_id_copy = assignment.target_session_id.clone();
-                let _ = tokio::task::spawn_blocking(move || {
+                let fallback_transitions = tokio::task::spawn_blocking(move || {
+                    let mut transitions: Vec<(TaskStatus, Task)> = Vec::new();
                     if let Ok(store) = Store::open(&store_dir) {
                         let _ = store.append_team_message(&bm);
                         if let Some(sid) = session_id_copy {
@@ -1923,18 +2757,27 @@ impl TeamManager {
                                 if let Some(mut task) =
                                     store.resolve_task(&cid_copy, &upd.task_id)
                                 {
+                                    let prev = task.status;
                                     task.status = upd.status;
                                     if let Some(summary) = upd.summary {
                                         task.result_summary = Some(summary);
                                     }
                                     task.updated_at_ms = now_ms();
-                                    let _ = store.upsert_task(&task);
+                                    if let Ok(saved) = store.upsert_task(&task) {
+                                        transitions.push((prev, saved));
+                                    }
                                 }
                             }
                         }
                     }
+                    transitions
                 })
-                .await;
+                .await
+                .unwrap_or_default();
+                for (prev, saved) in fallback_transitions {
+                    self.emit_task_milestone_if_needed(Some(prev), false, &saved)
+                        .await;
+                }
                 self.notify_updated(Some(channel.channel_id.clone()));
                 bot_messages.push(bot_msg);
 
@@ -1982,6 +2825,7 @@ impl TeamManager {
             hop,
             steps: Vec::new(),
             duration_ms: None,
+            task_card: None,
             created_at_ms: now_ms(),
         };
         let data_dir = self.data_dir.clone();
@@ -2489,19 +3333,6 @@ impl TeamManager {
                                 )
                             {
                                 self.notify_updated(Some(channel.channel_id.clone()));
-                                if finished_tool == "TaskUpdate" {
-                                    if let Some(notice) =
-                                        parse_unlocked_notice_from_tool_output(&output)
-                                    {
-                                        self.append_system_notice(
-                                            &channel.channel_id,
-                                            thread_id,
-                                            &notice,
-                                            hop,
-                                        )
-                                        .await;
-                                    }
-                                }
                             }
                             if is_error {
                                 if let Err(reason) = stall_guard.record_tool_error("tool", &output) {
@@ -2710,7 +3541,16 @@ fn build_channel_member_prompt(
          - IMPORTANT about `@mentions`: writing `@bot_id` or `@Name` immediately wakes that teammate for another turn. When you merely reference a colleague in prose (e.g. 'as Architect noted'), write their plain name WITHOUT `@`.\n\
          - Only write `@bot_id` when you are explicitly handing off an immediate, actionable next step to them right now (never mention yourself).\n\
          - If you are blocked waiting for information or a decision from the user (e.g. missing repo path or confirmation), ask the user directly and DO NOT `@mention` any colleague.\n\
-         - Shared Task Board tools: prefer calling `TaskList`, `TaskCreate`, `TaskUpdate`, and `TaskComment` to inspect, create, assign, link prerequisites (`depends_on`), post comments, and update channel tasks by `#number` or `task_id`.\n\
+         - Shared Task Board tools: use `TaskList`, `TaskCreate`, `TaskUpdate`, and `TaskComment` to inspect, create, claim/assign, link prerequisites (`depends_on`), post comments, and update channel tasks by `#number` or `task_id`.\n\
+         - Group Chat vs Task Board routing (self-check before starting work):\n\
+           * Keep directly in group chat: reading files, answering questions, design discussion, decisions, or 1-2 quick read-only checks.\n\
+           * Route to a background Task Session (call `TaskCreate` with `status=\"in_progress\"`, `assignee_bot_id`, and `execution_mode=\"worktree\"` for Git repo edits; or claim an existing task via `TaskUpdate(..., claim=true)` / `status=\"in_progress\"`) whenever ANY of these holds:\n\
+             1. Modifying repository code files;\n\
+             2. Running builds or tests;\n\
+             3. Deliverables require human Diff review or acceptance;\n\
+             4. Multi-round tool work that would clutter the group chat.\n\
+           * Exception: if the user explicitly asks for a quick small edit directly in chat without creating a task, respect their request.\n\
+           * When `TaskCreate` / `TaskUpdate` returns `\"dispatched\": true`, a dedicated background task session is already running — DO NOT duplicate the implementation here in group chat; simply reply briefly confirming dispatch. Milestone cards will automatically post back to this channel on `created`, `in_review`, `blocked`, and `done`.\n\
          - When an implementation task is finished and ready for user/lead verification, mark it `in_review` with a concise `result_summary` (use `done` once verified).\n\
          - Fallback (if tools are unavailable): standalone line `[TASK_UPDATE: id=<#N or task_id> status=<todo|in_progress|in_review|blocked|done|cancelled> summary=<brief result>]`.\n",
         channel.name,
@@ -2821,54 +3661,35 @@ fn format_unlocked_tasks_notice(source: &Task, unlocked: &[Task]) -> String {
     )
 }
 
-fn parse_unlocked_notice_from_tool_output(output: &str) -> Option<String> {
-    let parsed: serde_json::Value = serde_json::from_str(output.trim()).ok()?;
-    let unlocked = parsed.get("unlocked_tasks")?.as_array()?;
-    if unlocked.is_empty() {
-        return None;
+fn escape_xml_attr(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn format_task_message_envelope(
+    kind: &str,
+    task_id: &str,
+    ref_label: &str,
+    title: &str,
+    content: &str,
+    context: &str,
+) -> String {
+    let open_tag = format!(
+        "<task-message kind=\"{}\" task_id=\"{}\" ref=\"{}\" title=\"{}\">",
+        escape_xml_attr(kind),
+        escape_xml_attr(task_id),
+        escape_xml_attr(ref_label),
+        escape_xml_attr(title),
+    );
+    let mut parts = vec![open_tag, format!("<content>\n{}\n</content>", content.trim())];
+    let ctx = context.trim();
+    if !ctx.is_empty() {
+        parts.push(format!("<task-context>\n{ctx}\n</task-context>"));
     }
-    let task = parsed.get("task")?;
-    let source_num = task.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
-    let source_ref = if source_num > 0 {
-        format!("#{source_num}")
-    } else {
-        task.get("task_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("task")
-            .to_string()
-    };
-    let source_title = task.get("title").and_then(|v| v.as_str()).unwrap_or("");
-    let status_label = task.get("status").and_then(|v| v.as_str()).unwrap_or("done");
-    let items: Vec<String> = unlocked
-        .iter()
-        .filter_map(|item| {
-            let num = item.get("number").and_then(|v| v.as_u64()).unwrap_or(0);
-            let title = item.get("title").and_then(|v| v.as_str())?;
-            let id_label = if num > 0 {
-                format!("#{num}")
-            } else {
-                item.get("task_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("task")
-                    .to_string()
-            };
-            let assignee = item
-                .get("assignee_bot_id")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty());
-            Some(match assignee {
-                Some(bot_id) => format!("{id_label} {title} (@{bot_id})"),
-                None => format!("{id_label} {title}"),
-            })
-        })
-        .collect();
-    if items.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "Task {source_ref} ({source_title}) reached `{status_label}` — unlocked ready task(s): {}",
-        items.join(", ")
-    ))
+    parts.push("</task-message>".to_string());
+    parts.join("\n")
 }
 
 fn write_task_attachment_bytes(

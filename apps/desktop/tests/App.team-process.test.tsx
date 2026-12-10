@@ -9,8 +9,9 @@ test("renders collapsible persisted Bot process steps and live streaming step ti
     colorScheme: "dark",
   });
 
-  // 1. Persisted Bot message renders collapsed process summary above the final reply.
+  // 1. Persisted Bot message with tools renders collapsed process summary; pure-chat reasoning-only reply hides fold.
   await app.waitFor("id:team-process-toggle-tmsg-bot-1", { timeout: 10000 });
+  expect(app.count("id:team-process-toggle-tmsg-bot-chat-only")).toBe(0);
   expect(app.count("id:team-process-body-tmsg-bot-1")).toBe(0);
   const initialTexts = app.texts();
   expect(initialTexts.some((t) => t.includes("工作了 3 秒"))).toBe(true);

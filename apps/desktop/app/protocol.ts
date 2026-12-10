@@ -890,6 +890,18 @@ export interface TeamActivityStep {
   approval_pending?: boolean;
 }
 
+export type TeamTaskCardEvent = "created" | "in_review" | "blocked" | "done";
+
+export interface TeamTaskCardMeta {
+  task_id: string;
+  number: number;
+  title: string;
+  status: TaskStatus;
+  event: TeamTaskCardEvent;
+  assignee_bot_id?: string | null;
+  summary?: string | null;
+}
+
 export interface TeamMessage {
   message_id: string;
   channel_id: string;
@@ -905,6 +917,7 @@ export interface TeamMessage {
   hop: number;
   steps?: TeamActivityStep[];
   duration_ms?: number | null;
+  task_card?: TeamTaskCardMeta | null;
   created_at_ms: number;
 }
 
@@ -967,6 +980,21 @@ export interface TaskWorktreePrepareResult {
   cwd: string;
   derived_base?: string | null;
   reused: boolean;
+}
+
+export interface TaskDispatchResult {
+  dispatched: boolean;
+  conflict?: boolean;
+  active_session_id?: string | null;
+  active_label?: string | null;
+  task?: Task;
+  session_id?: string | null;
+  reused_session?: boolean;
+  steered?: boolean;
+  cwd?: string | null;
+  branch?: string | null;
+  worktree_status?: WorktreeStatus | null;
+  error?: string;
 }
 
 export type TaskReviewAcceptAction = "merge_and_cleanup" | "keep_branch" | "done_only";

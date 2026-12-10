@@ -1,4 +1,4 @@
-import { mount, View } from "nsh";
+import { mount, Text, View } from "nsh";
 import { TeamChannelPanel, TeamWorkspace } from "../app/components/team-workspace";
 import { ToolRow } from "../app/components/tool-card";
 import { AgentStore } from "../app/store";
@@ -170,6 +170,29 @@ const messages: TeamMessage[] = [
       },
     ],
     created_at_ms: 1700000003000,
+  },
+  {
+    message_id: "tmsg-card-3",
+    channel_id: channel.channel_id,
+    thread_id: null,
+    sender_kind: "system",
+    sender_id: "system",
+    sender_name: "System",
+    content: "Task #3 Ready for review: Prepare rollout script",
+    mentions: [],
+    reply_to_message_id: null,
+    assignment_id: null,
+    hop: 0,
+    task_card: {
+      task_id: "task-3",
+      number: 3,
+      title: "Prepare rollout script",
+      status: "in_review",
+      event: "in_review",
+      assignee_bot_id: "pig-coder",
+      summary: "Canary rollout script verified on staging.",
+    },
+    created_at_ms: 1700000003500,
   },
 ];
 
@@ -388,12 +411,57 @@ store.deleteTeamMemory = async (cid: string, path: string) => {
   await store.inspectTeamMemory(cid);
   return true;
 };
+store.loadAllTasks = async () => {
+  store.tasks.update((all) => ({ ...all, [channel.channel_id]: [...tasksState] }));
+  return [...tasksState];
+};
+store.loadTaskComments = async () => [];
+store.addTaskComment = async (taskId: string, content: string) => ({
+  comment_id: `tcmt-${Date.now()}`,
+  task_id: taskId,
+  channel_id: channel.channel_id,
+  author_kind: "human",
+  author_id: "user",
+  author_name: "User",
+  content,
+  attachments: [],
+  created_at_ms: Date.now(),
+});
+store.refreshWorktrees = async () => [];
+store.agent.dispatchTask = async (params) => {
+  const idx = tasksState.findIndex((t) => t.task_id === params.task_id);
+  if (idx < 0) return { dispatched: false, error: "not found" };
+  const current = tasksState[idx]!;
+  const sessionId = (params.resume_existing_session && current.active_session_id)
+    ? current.active_session_id
+    : `sess-isolated-${current.task_id}`;
+  const updated: Task = {
+    ...current,
+    status: params.keep_status || current.status === "done" || current.status === "cancelled"
+      ? current.status
+      : "in_progress",
+    active_session_id: sessionId,
+    updated_at_ms: Date.now(),
+  };
+  tasksState[idx] = updated;
+  store.tasks.update((all) => ({ ...all, [channel.channel_id]: [...tasksState] }));
+  return {
+    dispatched: true,
+    task: updated,
+    session_id: sessionId,
+    reused_session: Boolean(params.resume_existing_session && current.active_session_id),
+    steered: false,
+  };
+};
 store.upsertTask = async (task: Task) => {
   const idx = tasksState.findIndex((t) => t.task_id === task.task_id);
-  if (idx >= 0) tasksState[idx] = task;
-  else tasksState.push(task);
-  store.tasks.update((all) => ({ ...all, [task.channel_id]: [...tasksState] }));
-  return task;
+  const nextTask = idx >= 0
+    ? task
+    : { ...task, number: tasksState.reduce((m, t) => Math.max(m, t.number ?? 0), 0) + 1 };
+  if (idx >= 0) tasksState[idx] = nextTask;
+  else tasksState.push(nextTask);
+  store.tasks.update((all) => ({ ...all, [nextTask.channel_id]: [...tasksState] }));
+  return nextTask;
 };
 store.sendTeamMessage = async (cid: string, content: string) => {
   const room = store.teamRoomKey(cid, null);
@@ -471,6 +539,11 @@ function Fixture() {
         <View class="border-b border-border px-4 py-2">
           <ToolRow store={store} themeStore={themeStore} item={() => memoryToolItem} />
         </View>
+        <If when={Boolean(store.activeTaskDetailId())}>
+          <Text testID="opened-task-detail-id" class="px-4 py-1 text-xs text-primary">
+            {`opened:${store.activeTaskDetailId()}`}
+          </Text>
+        </If>
         <TeamWorkspace store={store} themeStore={themeStore} channel={channel} />
       </View>
       <View class="h-full w-80 border-l border-border">

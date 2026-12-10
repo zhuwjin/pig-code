@@ -215,6 +215,30 @@ pub struct TeamActivityStep {
     pub approval_pending: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamTaskCardEvent {
+    Created,
+    InReview,
+    Blocked,
+    Done,
+}
+
+/// Lightweight structured task milestone snapshot embedded in a Team Channel message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamTaskCardMeta {
+    pub task_id: String,
+    #[serde(default)]
+    pub number: u32,
+    pub title: String,
+    pub status: TaskStatus,
+    pub event: TeamTaskCardEvent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee_bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
 /// Single message inside a Team Channel transcript.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamMessage {
@@ -240,6 +264,8 @@ pub struct TeamMessage {
     pub steps: Vec<TeamActivityStep>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_card: Option<TeamTaskCardMeta>,
     pub created_at_ms: u64,
 }
 
@@ -442,6 +468,7 @@ mod tests {
         let legacy: TeamMessage = serde_json::from_str(legacy_json).expect("parse legacy message");
         assert!(legacy.steps.is_empty());
         assert_eq!(legacy.duration_ms, None);
+        assert_eq!(legacy.task_card, None);
 
         let rich = TeamMessage {
             message_id: "tmsg_rich".to_string(),
@@ -481,6 +508,15 @@ mod tests {
                 },
             ],
             duration_ms: Some(2100),
+            task_card: Some(TeamTaskCardMeta {
+                task_id: "task-1".to_string(),
+                number: 1,
+                title: "Implement worktree prune".to_string(),
+                status: TaskStatus::InReview,
+                event: TeamTaskCardEvent::InReview,
+                assignee_bot_id: Some("pig-coder".to_string()),
+                summary: Some("All tests passing.".to_string()),
+            }),
             created_at_ms: 1700000001000,
         };
         let encoded = serde_json::to_string(&rich).expect("serialize rich message");

@@ -18,6 +18,23 @@ use crate::tool::{Tool, ToolContext, ToolEffect};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// Structured notification emitted by `TaskCreate` / `TaskUpdate` tools after persisting
+/// a task mutation so `pig-daemon` can post channel milestone cards, unlock dependents,
+/// and auto-dispatch dedicated background task execution sessions.
+#[derive(Clone, Debug)]
+pub struct TaskToolMutation {
+    pub task_id: String,
+    pub channel_id: String,
+    pub caller_session_id: String,
+    pub caller_bot_id: Option<String>,
+    pub created: bool,
+    pub prev_status: Option<TaskStatus>,
+    pub new_status: TaskStatus,
+    pub auto_dispatch: bool,
+    pub force_dispatch: bool,
+    pub unlocked_task_ids: Vec<String>,
+}
+
 /// Dependency-inverted host interface implemented by `pig-daemon` (routing across
 /// both local sessions and remote `pig-relay` devices).
 pub trait ControlPlaneProvider: Send + Sync {
@@ -93,6 +110,12 @@ pub trait ControlPlaneProvider: Send + Sync {
     }
     fn channel_tasks(&self, _channel_id: String) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async { Err("ControlPlaneChannelTasks is not supported by this runtime".into()) })
+    }
+    fn on_task_tool_mutation(
+        &self,
+        _mutation: TaskToolMutation,
+    ) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

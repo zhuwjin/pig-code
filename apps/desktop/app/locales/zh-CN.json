@@ -1432,7 +1432,15 @@
     },
     "message": {
       "hop": "接力 #{hop}",
-      "reply": "回复"
+      "reply": "回复",
+      "to_task": "转为任务"
+    },
+    "task_card": {
+      "created": "已创建任务",
+      "in_review": "已提交验收",
+      "blocked": "任务阻塞",
+      "done": "已完成",
+      "open_detail": "查看详情"
     },
     "lead": {
       "badge": "群主",
@@ -1564,6 +1572,7 @@
     "add": "添加",
     "edit": "编辑任务",
     "dispatch": "派发",
+    "dispatch_failed": "派发任务失败。",
     "dispatch_prompt": "请处理任务 {ref}「{title}」。",
     "delete": "删除任务",
     "depends_on": "前置依赖",
