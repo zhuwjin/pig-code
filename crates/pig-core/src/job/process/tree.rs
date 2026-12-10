@@ -93,7 +93,6 @@ pub(crate) fn spawn(command: &mut tokio::process::Command) -> io::Result<Managed
     }
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
     let child = command.spawn()?;

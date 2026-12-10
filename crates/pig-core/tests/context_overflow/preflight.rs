@@ -97,13 +97,14 @@ async fn missing_usage_clears_the_anchor_before_a_large_tool_result() {
 async fn preflight_after_a_large_tool_result_compacts_before_sampling() {
     let server = start_server(ServerMode::Preflight);
     let (agent, session_id, _config, _dir, data_dir) =
-        new_agent_for(&server, "preflight", 32_000, 1_000).await;
-    // 6k-token older segment; keeps turn-start projection below the 18k trigger.
+        new_agent_for(&server, "preflight", 40_000, 1_000).await;
+    // 6k-token older segment; keeps turn-start projection below the 26k trigger.
     let older = format!("A_OLD_SEGMENT {}", "a".repeat(24_000));
     send_and_complete(&agent, &session_id, &older).await;
-    // Step 1 reports used=16000; the ~4.5k-token tool result appended after it
-    // pushes the projected request over the trigger at step 2. Short lines keep
-    // Read from applying its per-line truncation.
+    // Step 1 reports used=24000; the ~4.5k-token tool result appended after it
+    // pushes the projected request over the 26k trigger at step 2 while leaving
+    // room to retain the newest segment alongside system/tool definitions.
+    // Short lines keep Read from applying its per-line truncation.
     std::fs::write(
         dir_path(&data_dir).join(mock::MOCK_FILE_NAME),
         "tttt\n".repeat(2_000),

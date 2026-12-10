@@ -136,18 +136,15 @@ test("restores the hero layout and fills a suggestion", async () => {
   await app.type("label:搜索工作区", "no-such-workspace");
   await app.waitFor("text:没有匹配的工作区");
   await app.keyboard.press("escape");
-  await app.press("id:hero-cwd-command >> text:workspace");
-  expect(app.texts()).not.toContain("选择工作区");
-  await app.press("id:hero-cwd");
-  await app.press("id:hero-cwd-command >> text:不在工作区中工作");
-  expect(app.texts()).toContain("选择工作区");
-
-  await app.press("id:hero-cwd");
   await app.press("id:hero-cwd-open-folder");
   await app.waitFor("id:directory-picker-dialog", { timeout: 10000 });
   await app.press("id:directory-picker-confirm");
   await app.waitFor("id:directory-picker-dialog", { state: "gone" });
   expect(app.texts()).not.toContain("选择工作区");
+  await app.press("id:hero-cwd");
+  await app.waitFor("id:hero-cwd-option-0");
+  await app.press("id:hero-cwd-command >> text:不在工作区中工作");
+  expect(app.texts()).toContain("选择工作区");
 
   await app.press("id:empty-suggestion-1");
   expect(app.texts()).toContain("我遇到了一个报错： ");
@@ -243,6 +240,9 @@ test("answers dangerous command approvals", async () => {
 
 test("switches appearance, list view and folds the sidebar", async () => {
   const app = await openApp();
+  await app.type("id:composer-input", "seed workspace");
+  await app.press("id:send-button");
+  await app.waitFor("id:workspace-row", { timeout: 15000 });
   await app.drag("label:Resize the sidebar", { x: 60, y: 0 });
   await app.press("id:workspace-row");
   expect(app.count("展开当前工作区")).toBe(1);

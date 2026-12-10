@@ -283,7 +283,7 @@ mod tests {
 
         let mut spill = Spill::new(path.clone());
         let chunk = vec![b'a'; SPILL_THRESHOLD_BYTES + 1];
-        spill.append(&chunk);
+        let _ = spill.append(&chunk);
 
         assert!(
             std::fs::symlink_metadata(&path)

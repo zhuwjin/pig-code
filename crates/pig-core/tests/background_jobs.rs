@@ -90,7 +90,7 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
                 .expect("rollout");
         assert_eq!(
             rollout
-                .matches("\"type\":\"task_notification_batch\"")
+                .matches("\"type\":\"job_notification_batch\"")
                 .count(),
             1
         );
@@ -176,7 +176,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
 
     let rollout = std::fs::read_to_string(data_dir.join("sessions").join(format!("{sid}.jsonl")))
         .expect("rollout");
-    assert!(!rollout.contains("\"type\":\"task_notification_batch\""));
+    assert!(!rollout.contains("\"type\":\"job_notification_batch\""));
     assert!(rollout.contains("\"delivered_notification_ids\":[\"task:"));
 }
 
@@ -317,7 +317,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
                 .expect("rollout");
         assert_eq!(
             rollout
-                .matches("\"type\":\"task_notification_batch\"")
+                .matches("\"type\":\"job_notification_batch\"")
                 .count(),
             2,
             "{name}: only the success and failure use automatic batches"

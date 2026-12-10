@@ -76,6 +76,11 @@
       "acceptance": ["R13", "R16"],
       "public_surface": ["hooks"]
     },
+    "job": {
+      "paths": ["crates/pig-core/src/job/"],
+      "acceptance": ["R04", "R09", "R10", "R15"],
+      "public_surface": ["job"]
+    },
     "journal.rs": {
       "paths": ["crates/pig-core/src/journal.rs"],
       "acceptance": ["R05", "R15"],
@@ -146,11 +151,6 @@
       "acceptance": ["R03", "R04", "R14", "R15"],
       "public_surface": ["store"]
     },
-    "task": {
-      "paths": ["crates/pig-core/src/task/"],
-      "acceptance": ["R04", "R09", "R10", "R15"],
-      "public_surface": ["task"]
-    },
     "tool": {
       "paths": ["crates/pig-core/src/tool.rs", "crates/pig-core/src/tool/"],
       "acceptance": ["R08", "R09", "R16"],
@@ -160,6 +160,11 @@
       "paths": ["crates/pig-core/src/usage.rs"],
       "acceptance": ["R15", "R18"],
       "public_surface": ["usage"]
+    },
+    "worktree.rs": {
+      "paths": ["crates/pig-core/src/worktree.rs"],
+      "acceptance": ["R08", "R15", "R19"],
+      "public_surface": ["worktree"]
     }
   },
   "acceptance_rows": [
@@ -247,7 +252,7 @@
       "pig_invariants": ["Tools carry typed inputs, structured errors, cancellation, timeout and bounded/spillable output; their durable results remain linked to the exact call.", "A transport or crash interruption distinguishes completed, failed and unknown side effects and never silently repeats an unknown write."],
       "automated_tests": ["sessions::started_tool_without_result_recovers_as_model_visible_unknown", "sessions::unknown_write_outcome_is_visible_without_replaying_the_side_effect", "duplicate_tool_ids::duplicate_serial_tool_ids_keep_distinct_approvals_and_items"],
       "references": [{"project": "deepseek-harness", "path": "packages/core/tools/"}, {"project": "deepseek-harness", "path": "packages/subagent/subagent/src/out-of-process.ts"}],
-      "existing_evidence": ["crates/pig-core/tests/tools.rs", "crates/pig-core/tests/tooling.rs", "crates/pig-core/tests/tool_stream.rs", "crates/pig-core/tests/tool_semantics.rs", "crates/pig-core/tests/duplicate_tool_ids.rs", "crates/pig-core/tests/plugin_sessions.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/task/spill.rs", "crates/pig-core/src/plugins/tools.rs"],
+      "existing_evidence": ["crates/pig-core/tests/tools.rs", "crates/pig-core/tests/tooling.rs", "crates/pig-core/tests/tool_stream.rs", "crates/pig-core/tests/tool_semantics.rs", "crates/pig-core/tests/duplicate_tool_ids.rs", "crates/pig-core/tests/plugin_sessions.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/job/spill.rs", "crates/pig-core/src/plugins/tools.rs"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -269,7 +274,7 @@
       "pig_invariants": ["ShellTask state is separate from AgentRun; process trees support graceful/force stop and restart-loss classification.", "Background output is bounded and spill-recoverable, task notification failure is observable, and terminal cleanup joins the real child tree."],
       "automated_tests": ["bash::stop_kills_process_group", "bash::stop_kills_process_group_without_sandbox", "bash::background_output_cap_kills_and_notes"],
       "references": [{"project": "codex", "path": "codex-rs/core/src/tasks/"}, {"project": "deepseek-harness", "path": "packages/subprocess/"}],
-      "existing_evidence": ["crates/pig-core/tests/background_tasks.rs", "crates/pig-core/tests/bash.rs", "crates/pig-core/src/task/tests.rs", "crates/pig-core/src/task/process.rs", "crates/pig-core/src/task/process/tree.rs", "crates/pig-core/src/session/tests/notifications.rs", "crates/pig-core/src/store/tasks.rs"],
+      "existing_evidence": ["crates/pig-core/tests/background_jobs.rs", "crates/pig-core/tests/bash.rs", "crates/pig-core/src/job/tests.rs", "crates/pig-core/src/job/process.rs", "crates/pig-core/src/job/process/tree.rs", "crates/pig-core/src/session/tests/notifications.rs", "crates/pig-core/src/store/jobs.rs"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -324,7 +329,7 @@
       "pig_invariants": ["Core errors preserve applicable session/agent/run/attempt/call identity and never silently drop journal, task-notification or cleanup failures.", "Queues, output, journal and durable history have explicit bounds; cleanup failures remain retryable and sensitive payloads do not enter ordinary diagnostics."],
       "automated_tests": ["sessions::execution_errors_keep_their_runtime_identity", "architecture::durable_history_has_a_shared_non_destructive_quota", "architecture::task_notification_failures_are_observable"],
       "references": [{"project": "deepseek-harness", "path": "packages/core/agent-loop/src/"}, {"project": "codex", "path": "codex-rs/protocol/src/error.rs"}],
-      "existing_evidence": ["crates/pig-core/src/model_io.rs", "crates/pig-core/src/usage.rs", "crates/pig-core/src/api_usage.rs", "crates/pig-core/src/journal.rs", "crates/pig-protocol/src/error.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/task/process.rs", "crates/pig-core/src/task/spill.rs", "crates/pig-core/src/models_registry.rs", "crates/pig-core/src/rollout/mod.rs", "crates/pig-core/src/agent/records/conversation.rs", "crates/pig-provider/src/contract.rs", "crates/pig-core/src/task/tests.rs", "apps/desktop/app/daemon-client.ts"],
+      "existing_evidence": ["crates/pig-core/src/model_io.rs", "crates/pig-core/src/usage.rs", "crates/pig-core/src/api_usage.rs", "crates/pig-core/src/journal.rs", "crates/pig-protocol/src/error.rs", "crates/pig-core/tests/sessions.rs", "crates/pig-core/src/job/process.rs", "crates/pig-core/src/job/spill.rs", "crates/pig-core/src/models_registry.rs", "crates/pig-core/src/rollout/mod.rs", "crates/pig-core/src/agent/records/conversation.rs", "crates/pig-provider/src/contract.rs", "crates/pig-core/src/job/tests.rs", "apps/desktop/app/daemon-client.ts"],
       "missing_proof": [],
       "status": "verified"
     },
@@ -346,7 +351,7 @@
       "pig_invariants": ["CI rejects domain-owned Runtime state, legacy dual control writes, provider/backend Session branches, unbounded provider/runtime channels and production permission bypasses.", "Inventory and verified delivery evidence are machine-checked; status cannot substitute for missing semantics, named tests or successful platform proof."],
       "automated_tests": ["architecture::domain_modules_cannot_own_runtime_control_state", "architecture::session_has_no_backend_or_provider_special_cases", "architecture::verified_status_requires_complete_delivery_evidence", "architecture::native_sdk_version_is_exact_for_nsh_builds"],
       "references": [{"project": "kimi-code", "path": "packages/agent-core-v2/test/environment/architectureBoundaries.test.ts"}, {"project": "deepseek-harness", "path": "scripts/"}],
-      "existing_evidence": ["crates/pig-core/tests/architecture.rs", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-core/src/journal.rs", "apps/desktop/app/daemon-client.ts", "crates/pig-core/src/task/notification.rs"],
+      "existing_evidence": ["crates/pig-core/tests/architecture.rs", "crates/pig-core/tests/runtime_extensions.rs", "crates/pig-core/src/journal.rs", "apps/desktop/app/daemon-client.ts", "crates/pig-core/src/job/notification.rs"],
       "missing_proof": [],
       "status": "verified"
     },

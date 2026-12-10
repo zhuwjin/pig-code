@@ -266,7 +266,7 @@ pub(crate) fn start_server(mode: ServerMode) -> TestServer {
                     if streaming {
                         let has_tool_result = body.contains("\"role\":\"tool\"");
                         if body.contains("PREFLIGHT_SCENARIO") && !has_tool_result {
-                            tool_call_stream(16_000)
+                            tool_call_stream(24_000)
                         } else {
                             text_stream("SERVER_PREFLIGHT_DONE", 100)
                         }

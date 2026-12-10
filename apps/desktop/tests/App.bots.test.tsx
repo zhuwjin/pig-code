@@ -246,8 +246,10 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   await app.waitFor("id:hero-cwd", { timeout: 10000 });
   expect(app.count("id:hero-worktree-toggle")).toBe(0);
   await app.press("id:hero-cwd");
-  await app.waitFor("id:hero-cwd-command >> text:workspace", { timeout: 10000 });
-  await app.press("id:hero-cwd-command >> text:workspace");
+  await app.press("id:hero-cwd-open-folder");
+  await app.waitFor("id:directory-picker-dialog", { timeout: 10000 });
+  await app.press("id:directory-picker-confirm");
+  await app.waitFor("id:directory-picker-dialog", { state: "gone", timeout: 10000 });
   await app.waitFor("id:hero-worktree-toggle", { timeout: 10000 });
   await app.press("id:hero-worktree-toggle");
 

@@ -67,9 +67,14 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("Docker · pig-dev", { timeout: 10000 });
   await app.waitFor("docker-container", { timeout: 10000 });
 
-  // 6. Return to main workspace, pick the connected remote device in the workspace
-  //    selector & DirectoryPicker, verify badges, and run a remote session.
+  // 6. Seed a local workspace session, then pick the connected remote device in the
+  //    workspace selector & DirectoryPicker, verify badges, and run a remote session.
   await app.press("id:settings-back");
+  await app.waitFor("id:composer-input", { timeout: 10000 });
+  await app.type("id:composer-input", "seed local workspace");
+  await app.press("id:send-button");
+  await app.waitFor("id:workspace-row", { timeout: 15000 });
+  await app.press("id:new-task");
   await app.waitFor("id:hero-cwd", { timeout: 10000 });
   await app.press("id:hero-cwd");
   await app.waitFor("id:hero-cwd-command", { timeout: 10000 });

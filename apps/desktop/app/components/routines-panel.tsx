@@ -246,10 +246,20 @@ export function RoutineEditorDialog(props: UiContext & {
       reasoningLevel.set(null);
       selectedTeamChannelId.set(fixed?.teamChannelId ?? null);
       selectedBotId.set(fixed?.teamChannelId ? null : (fixed?.botId ?? null));
-      targetWorkspaceCwd.set(fixed?.cwd ?? store.activeWorkspacePath());
-      if (fixed?.teamChannelId) targetScopeKind.set("team");
-      else if (fixed?.botId) targetScopeKind.set("bot");
-      else targetScopeKind.set("project");
+      const fallbackWorkspace = store.activeWorkspacePath()
+        || store.workspaces().find((w) => !w.hidden)?.path
+        || "";
+      targetWorkspaceCwd.set(fixed?.cwd ?? fallbackWorkspace);
+      if (fixed?.teamChannelId) {
+        targetScopeKind.set("team");
+      } else if (fixed?.botId) {
+        targetScopeKind.set("bot");
+      } else if (!fallbackWorkspace && store.bots().length > 0) {
+        targetScopeKind.set("bot");
+        selectedBotId.set(store.activeBot()?.bot_id ?? store.bots()[0]!.bot_id);
+      } else {
+        targetScopeKind.set("project");
+      }
       quiet.set(true);
     }
   });
