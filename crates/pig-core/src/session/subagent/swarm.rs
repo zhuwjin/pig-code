@@ -138,8 +138,10 @@ impl Session {
             let profile = prep.policy.profile.name.clone();
             let agent_id = prep.agent_id.clone();
             let jsonl = prep.jsonl.clone();
-            // Registered in the Queued state; visible and stoppable in TaskList/panel
-            let child_cancel = CancellationToken::new();
+            // Registered in the Queued state; visible and stoppable in JobList/panel.
+            // Derive from the parent cancel token so an already-cancelled or concurrently
+            // cancelled parent cancels children before execute_local can race ahead.
+            let child_cancel = cancel.child_token();
             let command = format!("Subagent {profile}: {description}");
             let task_id = crate::job::register_agent_run_queued(
                 &self.state,
@@ -325,7 +327,7 @@ impl Session {
             let description = prep.description.clone();
             let profile = prep.policy.profile.name.clone();
             let agent_id = prep.agent_id.clone();
-            // Registered in the Queued state; visible and stoppable in TaskList/panel
+            // Registered in the Queued state; visible and stoppable in JobList/panel
             let child_cancel = CancellationToken::new();
             let command = format!("Subagent {profile}: {description}");
             let task_id = crate::job::register_agent_run_queued(

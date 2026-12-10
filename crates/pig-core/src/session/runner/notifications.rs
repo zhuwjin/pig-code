@@ -480,6 +480,10 @@ mod tests {
             "the terminal fact and its outbox entry roll back together"
         );
 
+        rusqlite::Connection::open(dir.join("store.sqlite"))
+            .expect("open store")
+            .execute("PRAGMA user_version = 0", [])
+            .expect("reset schema version so Store::open recreates the outbox");
         crate::store::Store::open(&dir).expect("recreate the outbox schema");
         manager.retry_terminal_notifications(&event_tx);
         assert!(manager.pending_terminal.is_empty());

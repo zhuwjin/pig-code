@@ -236,9 +236,9 @@ async fn unix_rejects_windows_shells_and_lists_the_allowlist() {
     assert!(out.contains("bash"), "{out}");
 }
 
-/// Extract task_id from the "moved to background task bN (" message
+/// Extract task_id from the "moved to background job bN (" message
 fn timed_out_task_id(out: &str) -> String {
-    out.split("moved to background task ")
+    out.split("moved to background job ")
         .nth(1)
         .and_then(|rest| rest.split(' ').next())
         .expect("timeout message should contain task_id")
@@ -287,7 +287,7 @@ async fn foreground_timeout_moves_to_background() {
     )
     .await;
     assert!(!is_error, "timeout-to-background is not an error: {out}");
-    assert!(out.contains("moved to background task"), "{out}");
+    assert!(out.contains("moved to background job"), "{out}");
     let task_id = timed_out_task_id(&out);
 
     // Still Running in the registry
