@@ -103,18 +103,32 @@ fn daemonize_and_print(
     }
 }
 
+fn canonical_display_path(path: &Path) -> PathBuf {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    if let Some(raw) = canonical.to_str() {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    canonical
+}
+
 fn setup_selftest_dir(untrusted: bool) -> Result<(TempDirGuard, DaemonConfig), String> {
     let root = std::env::temp_dir().join(format!(
         "pig-daemon-selftest-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
+    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let root = canonical_display_path(&root);
     let workspace = root.join("workspace");
     let data_dir = root.join("data");
     std::fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    let workspace = workspace.canonicalize().unwrap_or(workspace);
     std::fs::write(
         workspace.join(pig_provider::mock::MOCK_FILE_NAME),
         pig_provider::mock::MOCK_FILE_CONTENT,
@@ -130,11 +144,7 @@ fn setup_selftest_dir(untrusted: bool) -> Result<(TempDirGuard, DaemonConfig), S
     } else {
         format!(
             "[security]\ntrusted_projects = [{:?}]\n",
-            workspace
-                .canonicalize()
-                .unwrap_or_else(|_| workspace.clone())
-                .display()
-                .to_string()
+            workspace.display().to_string()
         )
     };
     let config_path = root.join("config.toml");
