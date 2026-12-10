@@ -97,6 +97,9 @@ impl Fixture {
             mock::MOCK_FILE_CONTENT,
         )
         .unwrap();
+        let trusted_workspace = workspace
+            .canonicalize()
+            .unwrap_or_else(|_| workspace.clone());
         let config_path = root.join("config.toml");
         let input_image = if input_image {
             "input_image = true\n"
@@ -108,6 +111,9 @@ impl Fixture {
             format!(
                 r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -122,7 +128,8 @@ id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
 {input_image}"#,
-                format.config_name()
+                format.config_name(),
+                trusted = trusted_workspace.to_string_lossy()
             ),
         )
         .unwrap();
@@ -328,20 +335,6 @@ async fn assert_environment_restart(format: Format) {
     std::fs::write(fixture.workspace.join("AGENTS.md"), ORIGINAL_AGENTS).unwrap();
     std::fs::write(agents_dir.join("cacheprobe.md"), profile(ORIGINAL_PROFILE)).unwrap();
     std::fs::write(fixture.workspace.join("attached.txt"), ORIGINAL_ATTACHMENT).unwrap();
-    // Project agent profiles are admitted only by the real workspace-trust
-    // decision (the same list that admits project hooks).
-    let canonical = fixture
-        .workspace
-        .canonicalize()
-        .unwrap_or_else(|_| fixture.workspace.clone())
-        .display()
-        .to_string()
-        .replace('\\', "\\\\");
-    let mut config = std::fs::read_to_string(&fixture.config_path).unwrap();
-    config.push_str(&format!(
-        "\n[security]\ntrusted_projects = [\"{canonical}\"]\n"
-    ));
-    std::fs::write(&fixture.config_path, config).unwrap();
 
     let agent = fixture.spawn();
     let session_id = common::new_session(&agent, fixture.workspace.clone()).await;

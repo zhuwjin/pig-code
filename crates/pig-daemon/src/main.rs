@@ -119,6 +119,10 @@ fn setup_selftest_dir(untrusted: bool) -> Result<(TempDirGuard, DaemonConfig), S
     )
     .map_err(|error| error.to_string())?;
     let port = pig_provider::mock::start_mock_server();
+    if untrusted {
+        let store = pig_core::store::Store::open(&data_dir)?;
+        store.add_workspace(&workspace);
+    }
     let trust_config = if untrusted {
         String::new()
     } else {

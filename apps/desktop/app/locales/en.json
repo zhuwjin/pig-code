@@ -172,7 +172,8 @@
       "untrusted": {
         "title": "This workspace is not trusted",
         "description": "Trust this workspace before viewing or changing its project skills. User and plugin skills remain available in the User view.",
-        "empty": "No project skills are shown until this workspace is trusted."
+        "empty": "No project skills are shown until this workspace is trusted.",
+        "action": "Trust workspace"
       },
       "no_workspaces": {
         "title": "No projects available",

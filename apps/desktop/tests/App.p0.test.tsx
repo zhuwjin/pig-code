@@ -90,7 +90,7 @@ test("selects model, reasoning, permissions and Plan through real controls", asy
 
 test("requires confirmation before enabling full access", async () => {
   const app = await openApp();
-  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : "启用完全访问");
+  app.onDialog(() => "启用完全访问");
   await app.press("id:exec-mode");
   await app.press("id:exec-mode-full");
   expect(app.texts()).toContain("完全访问");
@@ -140,7 +140,7 @@ test("supports plan review and returns revision feedback", async () => {
 
 test("queues, steers, reorders, edits and resumes messages while running", async () => {
   const app = await openApp();
-  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : "启用完全访问");
+  app.onDialog(() => "启用完全访问");
   await app.press("id:exec-mode");
   await app.press("id:exec-mode-full");
   await app.waitFor("id:exec-mode >> text:完全访问");
@@ -197,7 +197,6 @@ test("validates backend envelopes and independent stream sequences", () => {
 
 test("opens a subagent conversation from the shared conversation wire", async () => {
   const app = await openApp();
-  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : null);
   await app.type("id:composer-input", "SUBAGENT_SCENARIO");
   await app.press("id:send-button");
   await app.waitFor("text:/MOCK_SUBAGENT_PARENT_DONE/", { timeout: 30000 });

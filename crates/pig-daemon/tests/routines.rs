@@ -273,12 +273,16 @@ async fn routine_crud_persistence_restart_project_and_bot_scopes_and_webhook_ded
     std::fs::create_dir_all(&data_dir).expect("data_dir");
     std::fs::write(workspace.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).expect("fixture");
 
+    let trusted_workspace = std::fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     let config_path = root.join("config.toml");
     std::fs::write(
         &config_path,
         format!(
             r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -292,7 +296,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+            trusted = trusted_workspace.to_string_lossy()
         ),
     )
     .expect("config");

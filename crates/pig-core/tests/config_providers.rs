@@ -39,7 +39,11 @@ async fn config_v2_snapshot_and_save() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::OpenAiChat)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::OpenAiChat)),
+    )
+    .unwrap();
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
         dir.clone(),
@@ -133,7 +137,11 @@ async fn anthropic_full_turn() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::AnthropicMessages)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::AnthropicMessages)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -195,8 +203,10 @@ async fn reasoning_params_merged() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -217,6 +227,7 @@ reasoning_levels = ["low", "high"]
 low = {{ reasoning_effort = "low" }}
 high = {{ reasoning_effort = "high" }}
 "#
+            ),
         ),
     )
     .unwrap();
@@ -369,7 +380,11 @@ async fn retry_on_server_error() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::AnthropicMessages)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::AnthropicMessages)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -415,7 +430,11 @@ async fn anthropic_thinking_echoed() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::AnthropicMessages)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::AnthropicMessages)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -471,7 +490,11 @@ async fn responses_full_turn() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::OpenAiResponses)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::OpenAiResponses)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -533,7 +556,11 @@ async fn responses_continuation_replays_items() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, v2_config(port, ApiFormat::OpenAiResponses)).unwrap();
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(&dir, &v2_config(port, ApiFormat::OpenAiResponses)),
+    )
+    .unwrap();
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
     let events = agent.events.clone();
@@ -594,8 +621,10 @@ async fn structured_title_carries_native_schema() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -612,6 +641,7 @@ context_window = 128000
 max_output_tokens = 8192
 cap_structured = true
 "#
+            ),
         ),
     )
     .unwrap();
@@ -702,8 +732,10 @@ async fn strict_tools_ride_the_request() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -720,6 +752,7 @@ context_window = 128000
 max_output_tokens = 8192
 cap_strict_tools = true
 "#
+            ),
         ),
     )
     .unwrap();
@@ -848,8 +881,10 @@ async fn strict_declaration_downgrades_when_the_capability_is_off() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        format!(
-            r#"default_provider = "mock"
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
 default_model = "mock-model"
 
 [[providers]]
@@ -866,6 +901,7 @@ context_window = 128000
 max_output_tokens = 8192
 cap_strict_tools = false
 "#
+            ),
         ),
     )
     .unwrap();

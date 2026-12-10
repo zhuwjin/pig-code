@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pig_protocol::{AppConfig, CoreError};
 
 use super::project::ProjectSandboxLayer;
-use super::trust::{WorkspaceTrust, canonical_workspace};
+use super::trust::{WorkspaceTrust, same_local_workspace};
 
 /// A workspace's own layer, next to the other project files
 /// (`.pigcode/hooks.toml`, `.pigcode/mcp.json`, `.pigcode/permissions.toml`).
@@ -200,6 +200,14 @@ pub(super) struct LayeredParts {
 }
 
 pub(super) fn load_layered_parts(path: &Path, workspace: &Path) -> Result<LayeredParts, CoreError> {
+    load_layered_parts_with_trust_root(path, workspace, None)
+}
+
+pub(super) fn load_layered_parts_with_trust_root(
+    path: &Path,
+    workspace: &Path,
+    trust_root: Option<&Path>,
+) -> Result<LayeredParts, CoreError> {
     // Every layer is merged over the built-in defaults, so a layer only has to
     // name the keys it changes (Codex's `ConfigToml` behaves the same way).
     let mut merged = toml::Value::try_from(AppConfig::default())
@@ -211,8 +219,11 @@ pub(super) fn load_layered_parts(path: &Path, workspace: &Path) -> Result<Layere
         merge_toml(&mut merged, &user);
     }
     // The trust decision comes from the layers below the project layer: a
-    // repository cannot admit itself.
-    let trust = WorkspaceTrust::new(workspace, is_trusted_workspace(&merged, workspace));
+    // repository cannot admit itself. Managed worktrees inherit trust from
+    // their parent repository root when present.
+    let trusted = is_trusted_workspace(&merged, workspace)
+        || trust_root.is_some_and(|root| is_trusted_workspace(&merged, root));
+    let trust = WorkspaceTrust::new(workspace, trusted);
     let project_path = trust.root().join(PROJECT_CONFIG);
     let mut project_sandbox = ProjectSandboxLayer::default();
     if trust.is_trusted() {
@@ -293,9 +304,8 @@ pub fn is_trusted_workspace(base: &toml::Value, workspace: &Path) -> bool {
     else {
         return false;
     };
-    let workspace = canonical_workspace(workspace);
     trusted
         .iter()
         .filter_map(toml::Value::as_str)
-        .any(|entry| Path::new(entry) == workspace)
+        .any(|entry| same_local_workspace(Path::new(entry), workspace))
 }

@@ -25,4 +25,4 @@ pub use runtime::{
     ModelRequest, ResolvedProvider, RuntimeConfig, RuntimeConfigError, RuntimeConfigErrorKind,
     normalize_base_url, resolve_provider_config,
 };
-pub use trust::{WorkspaceTrust, config_trusts_workspace};
+pub use trust::{WorkspaceTrust, config_trusts_workspace, same_local_workspace};

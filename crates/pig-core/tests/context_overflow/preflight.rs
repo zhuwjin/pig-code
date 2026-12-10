@@ -25,12 +25,15 @@ async fn missing_usage_clears_the_anchor_before_a_large_tool_result() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{port}/v1"),
-            ApiFormat::OpenAiChat,
-            // trigger = 128000 - 100000 - 13000 = 15000.
-            128_000,
-            100_000,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{port}/v1"),
+                ApiFormat::OpenAiChat,
+                // trigger = 128000 - 100000 - 13000 = 15000.
+                128_000,
+                100_000,
+            ),
         ),
     )
     .unwrap();

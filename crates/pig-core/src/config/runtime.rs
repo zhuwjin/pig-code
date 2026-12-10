@@ -4,7 +4,7 @@ use std::sync::Arc;
 use pig_protocol::{AppConfig, CoreError, ModelConfig, ProviderConfig};
 use pig_provider::ResolvedModel;
 
-use super::layering::load_layered_parts;
+use super::layering::load_layered_parts_with_trust_root;
 use super::project::{ProjectSandboxLayer, project_sandbox_layer};
 use super::trust::WorkspaceTrust;
 use crate::credentials::CredentialManager;
@@ -45,7 +45,18 @@ impl RuntimeConfig {
         workspace: &Path,
         credentials: Arc<CredentialManager>,
     ) -> Result<Self, CoreError> {
-        let parts = load_layered_parts(config_path, workspace)?;
+        Self::load_with_trust_root(config_path, workspace, None, credentials)
+    }
+
+    /// Load the effective configuration for `workspace`, allowing trust to be
+    /// inherited from `trust_root` (e.g. a managed Git worktree's repository root).
+    pub fn load_with_trust_root(
+        config_path: &Path,
+        workspace: &Path,
+        trust_root: Option<&Path>,
+        credentials: Arc<CredentialManager>,
+    ) -> Result<Self, CoreError> {
+        let parts = load_layered_parts_with_trust_root(config_path, workspace, trust_root)?;
         Ok(Self {
             config: parts.config,
             trust: parts.trust,
@@ -65,7 +76,19 @@ impl RuntimeConfig {
         workspace: &Path,
         credentials: Arc<CredentialManager>,
     ) -> Self {
-        let trust = WorkspaceTrust::for_config(Some(&config), workspace);
+        Self::from_snapshot_with_trust_root(config, workspace, None, credentials)
+    }
+
+    /// Snapshot variant of [`Self::load_with_trust_root`].
+    pub fn from_snapshot_with_trust_root(
+        config: AppConfig,
+        workspace: &Path,
+        trust_root: Option<&Path>,
+        credentials: Arc<CredentialManager>,
+    ) -> Self {
+        let trusted = super::trust::config_trusts_workspace(&config, workspace)
+            || trust_root.is_some_and(|root| super::trust::config_trusts_workspace(&config, root));
+        let trust = WorkspaceTrust::new(workspace, trusted);
         let project_sandbox = project_sandbox_layer(trust.root(), trust.is_trusted());
         Self {
             config,

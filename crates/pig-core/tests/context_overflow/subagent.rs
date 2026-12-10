@@ -176,8 +176,17 @@ async fn subagent_compacts_a_long_task_and_continues_across_restart() {
     let (port, log) = mock::start_mock_server_with_log();
     let dir = workspace("subagent");
     std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+    let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, config(&format!("http://127.0.0.1:{port}/v1"))).unwrap();
+    std::fs::write(
+        &config_path,
+        format!(
+            "{}\n[security]\ntrusted_projects = [{:?}]\n",
+            config(&format!("http://127.0.0.1:{port}/v1")),
+            canonical.to_string_lossy()
+        ),
+    )
+    .unwrap();
     let data_dir = dir.join("data");
     let agents_dir = data_dir.join("agents");
     std::fs::create_dir_all(&agents_dir).unwrap();

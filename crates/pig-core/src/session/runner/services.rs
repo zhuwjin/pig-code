@@ -11,7 +11,7 @@ use crate::session::{
 use crate::tool;
 
 use super::entry::{TurnFuture, resolve_entry};
-use super::runtime::{install_sandbox_settings, layered_runtime};
+use super::runtime::{install_sandbox_settings, layered_runtime_with_trust_root};
 use super::trust::persist_workspace_trust;
 use super::{Manager, emit};
 
@@ -904,10 +904,11 @@ impl Manager {
         let mut trust_banners = Vec::new();
         let plugins = self.plugins.clone();
         for (session_id, entry) in sessions.iter_mut() {
-            let runtime = layered_runtime(
+            let runtime = layered_runtime_with_trust_root(
                 config.as_ref(),
                 &config_path,
                 &entry.cwd,
+                entry.worktree_repo_root.as_deref(),
                 self.credentials.clone(),
                 &plugins,
             );
@@ -1274,7 +1275,7 @@ impl Manager {
             );
             return;
         }
-        let runtime = match persist_workspace_trust(
+        let _runtime = match persist_workspace_trust(
             &mut self.config,
             &self.config_path,
             &workspace,
@@ -1296,17 +1297,7 @@ impl Manager {
         if let Some(config) = self.config.as_ref() {
             install_sandbox_settings(config);
         }
-        for entry in self
-            .sessions
-            .values_mut()
-            .filter(|entry| entry.cwd == workspace)
-        {
-            entry.runtime = Some(runtime.clone());
-            entry.mcp_status = None;
-            if let Some(session) = entry.session.as_mut() {
-                session.apply_trust(Some(runtime.clone()));
-            }
-        }
+        self.refresh_trusted_sessions(&workspace);
         emit(
             &event_tx,
             Event::ConfigSnapshot {
@@ -1315,29 +1306,61 @@ impl Manager {
         );
     }
 
+    fn refresh_trusted_sessions(&mut self, workspace: &std::path::Path) {
+        let config = self.config.as_ref();
+        let config_path = &self.config_path;
+        let credentials = &self.credentials;
+        let plugins = &self.plugins;
+        for entry in self.sessions.values_mut().filter(|entry| {
+            entry.remote_device_id.is_none()
+                && (crate::config::same_local_workspace(&entry.cwd, workspace)
+                    || entry
+                        .worktree_repo_root
+                        .as_deref()
+                        .is_some_and(|root| crate::config::same_local_workspace(root, workspace)))
+        }) {
+            let entry_runtime = layered_runtime_with_trust_root(
+                config,
+                config_path,
+                &entry.cwd,
+                entry.worktree_repo_root.as_deref(),
+                credentials.clone(),
+                plugins,
+            );
+            entry.runtime = entry_runtime.clone();
+            entry.mcp_status = None;
+            if let Some(session) = entry.session.as_mut() {
+                session.apply_trust(entry_runtime);
+            }
+        }
+    }
+
     pub(super) fn trust_project_hooks(
         &mut self,
         event_tx: async_channel::Sender<Event>,
         session_id: String,
     ) {
         let config_path = self.config_path.clone();
-        let config = &mut self.config;
-        let sessions = &mut self.sessions;
         let store = self.store.clone();
-        // Workspace root: live Session first, the entry's stored
-        // cwd while the Session is inside a turn future
-        // (session=None), then store meta.
-        let cwd = sessions
+        // Workspace root: managed worktree sessions trust their parent repo root
+        // so trusting once admits the repository and all its worktrees.
+        let trust_target = self
+            .sessions
             .get(&session_id)
-            .map(|entry| entry.cwd.clone())
+            .map(|entry| {
+                entry
+                    .worktree_repo_root
+                    .clone()
+                    .unwrap_or_else(|| entry.cwd.clone())
+            })
             .or_else(|| {
                 store
                     .lock()
                     .expect("store lock")
                     .get_session(&session_id)
-                    .map(|meta| meta.cwd)
+                    .map(|meta| meta.worktree_repo_root.unwrap_or(meta.cwd))
             });
-        let Some(cwd) = cwd else {
+        let Some(trust_target) = trust_target else {
             emit(
                 &event_tx,
                 Event::Error {
@@ -1352,43 +1375,33 @@ impl Manager {
         // the saved file. A save or reload failure leaves this
         // session untouched (no hooks/allow/skills without a
         // matching trust + sandbox state).
-        let runtime =
-            match persist_workspace_trust(config, &config_path, &cwd, self.credentials.clone()) {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    emit(
-                        &event_tx,
-                        Event::Error {
-                            session_id: None,
-                            error,
-                            fatal: false,
-                        },
-                    );
-                    return;
-                }
-            };
-        if let Some(config) = config.as_ref() {
+        let _runtime = match persist_workspace_trust(
+            &mut self.config,
+            &config_path,
+            &trust_target,
+            self.credentials.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: None,
+                        error,
+                        fatal: false,
+                    },
+                );
+                return;
+            }
+        };
+        if let Some(config) = self.config.as_ref() {
             // Same lifecycle as SaveConfig: the user level is the
             // process-wide sandbox source.
             install_sandbox_settings(config);
         }
-        // Activate every project-file surface consistently for
-        // this session through the one `apply_trust` boundary. The
-        // stored runtime is the exact layered view built from the
-        // saved trust file (including the trusted project
-        // provider/model layer and sandbox overlay). While a turn
-        // owns the Session, the decision lands at the wrap-up;
-        // the next session create/resume reads the persisted list.
-        if let Some(entry) = sessions.get_mut(&session_id) {
-            entry.runtime = Some(runtime.clone());
-            // The connected manager predates the decision: drop
-            // the stale status cache and reconnect lazily on the
-            // next step with project servers admitted.
-            entry.mcp_status = None;
-            if let Some(session) = entry.session.as_mut() {
-                session.apply_trust(Some(runtime));
-            }
-        }
+        // Activate every project-file surface consistently across all matching
+        // live sessions (including managed worktrees of the same repository).
+        self.refresh_trusted_sessions(&trust_target);
         emit(&event_tx, Event::ProjectHooksTrusted { session_id });
     }
 }

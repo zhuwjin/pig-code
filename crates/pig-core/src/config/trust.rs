@@ -110,10 +110,31 @@ impl WorkspaceTrust {
     }
 }
 
-pub(super) fn canonical_workspace(workspace: &Path) -> PathBuf {
+pub(crate) fn canonical_workspace(workspace: &Path) -> PathBuf {
     workspace
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_path_buf())
+}
+
+/// Compare two local workspace paths canonically (handling symlinks, `/var` vs
+/// `/private/var`, Windows `\\?\` verbatim prefixes, separator styles, and case).
+pub fn same_local_workspace(a: &Path, b: &Path) -> bool {
+    let ca = canonical_workspace(a);
+    let cb = canonical_workspace(b);
+    if ca == cb {
+        return true;
+    }
+    let na = pig_utils::paths::normalize_workspace_path(&ca);
+    let nb = pig_utils::paths::normalize_workspace_path(&cb);
+    #[cfg(windows)]
+    {
+        na.to_string_lossy()
+            .eq_ignore_ascii_case(&nb.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        na == nb
+    }
 }
 
 /// Whether a typed config trusts `workspace`: the `[security] trusted_projects`
@@ -121,12 +142,11 @@ pub(super) fn canonical_workspace(workspace: &Path) -> PathBuf {
 /// hooks, MCP servers, agent profiles, skills, permission rules and
 /// `.pigcode/config.toml` layer, as in Codex.
 pub fn config_trusts_workspace(config: &AppConfig, workspace: &Path) -> bool {
-    let workspace = canonical_workspace(workspace);
     config
         .security
         .trusted_projects
         .iter()
-        .any(|entry| Path::new(entry) == workspace)
+        .any(|entry| same_local_workspace(Path::new(entry), workspace))
 }
 
 /// Environment-scoped trust lookup. For `"local"`, matches canonical paths;

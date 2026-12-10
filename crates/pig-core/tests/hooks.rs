@@ -59,13 +59,27 @@ mod shell_hooks {
     /// workspace before the config is written (it writes hook scripts and
     /// returns the `[hooks]` event-section TOML referencing them)
     async fn start_with(name: &str, prepare: impl FnOnce(&Path) -> String) -> Fixture {
-        start_with_window(name, 128_000, 8_192, prepare).await
+        start_with_options(name, 128_000, 8_192, true, prepare).await
+    }
+
+    async fn start_with_untrusted(name: &str, prepare: impl FnOnce(&Path) -> String) -> Fixture {
+        start_with_options(name, 128_000, 8_192, false, prepare).await
     }
 
     async fn start_with_window(
         name: &str,
         context_window: u64,
         max_output_tokens: u64,
+        prepare: impl FnOnce(&Path) -> String,
+    ) -> Fixture {
+        start_with_options(name, context_window, max_output_tokens, true, prepare).await
+    }
+
+    async fn start_with_options(
+        name: &str,
+        context_window: u64,
+        max_output_tokens: u64,
+        trusted: bool,
         prepare: impl FnOnce(&Path) -> String,
     ) -> Fixture {
         let (port, requests) = mock::start_mock_server_with_log();
@@ -75,6 +89,15 @@ mod shell_hooks {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
         let user_hooks_toml = prepare(&dir);
+        let trust_section = if trusted {
+            let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            format!(
+                "[security]\ntrusted_projects = [{:?}]\n\n",
+                canonical.to_string_lossy()
+            )
+        } else {
+            String::new()
+        };
         let config_path = dir.join("config.toml");
         std::fs::write(
             &config_path,
@@ -82,7 +105,7 @@ mod shell_hooks {
                 r#"default_provider = "mock"
 default_model = "mock-model"
 
-[[providers]]
+{trust_section}[[providers]]
 id = "mock"
 name = "Mock Provider"
 base_url = "http://127.0.0.1:{port}/v1"
@@ -316,7 +339,7 @@ credential_dirs = []
         require_git_bash!();
         const SKILL_MARKER: &str = "PROJECT_SKILL_UNIQUE_DESCRIPTION_7C1";
         const PROFILE_MARKER: &str = "PROJECT_PROFILE_UNIQUE_DESCRIPTION_7C1";
-        let fixture = start_with("trust-refresh", |dir| {
+        let fixture = start_with_untrusted("trust-refresh", |dir| {
             std::fs::create_dir_all(dir.join(".pigcode/skills/proj")).unwrap();
             std::fs::write(
                 dir.join(".pigcode/skills/proj/SKILL.md"),
@@ -432,7 +455,7 @@ credential_dirs = []
     async fn revoking_workspace_trust_refreshes_project_surfaces_and_reopens_the_banner() {
         require_git_bash!();
         const SKILL_MARKER: &str = "PROJECT_SKILL_REVOKE_BOUNDARY_9F2";
-        let fixture = start_with("trust-revoke", |dir| {
+        let fixture = start_with_untrusted("trust-revoke", |dir| {
             std::fs::create_dir_all(dir.join(".pigcode/skills/proj")).unwrap();
             std::fs::write(
                 dir.join(".pigcode/skills/proj/SKILL.md"),
@@ -516,11 +539,42 @@ credential_dirs = []
         let (_, count) = banner.expect("a revoke re-opens the trust banner");
         assert!(count >= 2, "skill and hooks are counted: {count}");
 
-        fixture.turn("revoked hello", ExecMode::Auto).await;
-        let revoked_body = fixture.requests.lock().unwrap().last().cloned().unwrap();
-        assert!(
-            !revoked_body.contains(SKILL_MARKER),
-            "the project skill leaves the prompt after revocation"
+        let before_revoked_count = fixture.requests.lock().unwrap().len();
+        fixture
+            .agent
+            .ops
+            .send(Op::SendMessage {
+                session_id: fixture.session_id.clone(),
+                content: "revoked hello".into(),
+                files: vec![],
+                images: vec![],
+                permissions: ExecMode::Auto.permissions(),
+                delivery: MessageDelivery::Queue,
+            })
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut rejected = false;
+        while !rejected {
+            assert!(Instant::now() < deadline, "revoked send must be rejected");
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(2), fixture.agent.events.recv()).await
+            else {
+                continue;
+            };
+            rejected = matches!(
+                &event,
+                Event::Error {
+                    error,
+                    fatal: false,
+                    ..
+                } if matches!(error.semantic_error(), CoreError::PluginPermission { .. })
+            );
+        }
+        assert_eq!(
+            fixture.requests.lock().unwrap().len(),
+            before_revoked_count,
+            "revoking trust prevents further model requests until re-trusted"
         );
     }
 
@@ -950,7 +1004,7 @@ credential_dirs = []
     #[tokio::test]
     async fn project_hooks_skip_until_trusted() {
         require_git_bash!();
-        let fixture = start_with("project-trust", |dir| {
+        let fixture = start_with_untrusted("project-trust", |dir| {
             // The hook snapshot loads at Session::create, so the project file
             // must exist before the session starts
             let script = write_script(dir, "project-trust", "#!/bin/sh\ncat >> hooklog.txt");
@@ -975,11 +1029,37 @@ credential_dirs = []
             fixture.prelim_events
         );
         fixture
-            .turn(
-                &format!("{} full modification chain", mock::SCENARIO_B_TRIGGER),
-                ExecMode::Auto,
-            )
-            .await;
+            .agent
+            .ops
+            .send(Op::SendMessage {
+                session_id: fixture.session_id.clone(),
+                content: format!("{} full modification chain", mock::SCENARIO_B_TRIGGER),
+                files: vec![],
+                images: vec![],
+                permissions: ExecMode::Auto.permissions(),
+                delivery: MessageDelivery::Queue,
+            })
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "untrusted send must be rejected");
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(2), fixture.agent.events.recv()).await
+            else {
+                continue;
+            };
+            if matches!(
+                &event,
+                Event::Error {
+                    error,
+                    fatal: false,
+                    ..
+                } if matches!(error.semantic_error(), CoreError::PluginPermission { .. })
+            ) {
+                break;
+            }
+        }
         assert!(
             !fixture.dir.join("hooklog.txt").exists(),
             "untrusted project hooks must not run"
@@ -1215,7 +1295,7 @@ matcher = "Write"
 
     #[tokio::test]
     async fn an_untrusted_project_rejects_messages_until_the_workspace_is_trusted() {
-        let fixture = start_with("send-trust-gate", |_| String::new()).await;
+        let fixture = start_with_untrusted("send-trust-gate", |_| String::new()).await;
         fixture
             .agent
             .ops
@@ -1276,7 +1356,7 @@ matcher = "Write"
 
     #[tokio::test]
     async fn an_empty_untrusted_project_still_requests_trust_on_open() {
-        let fixture = start_with("empty-untrusted-project", |_| String::new()).await;
+        let fixture = start_with_untrusted("empty-untrusted-project", |_| String::new()).await;
         assert!(
             fixture
                 .prelim_events
@@ -1286,5 +1366,155 @@ matcher = "Write"
             fixture.prelim_events
         );
         fixture.agent.close().await.expect("close agent");
+    }
+
+    #[tokio::test]
+    async fn worktree_session_inherits_trust_from_repository_root_and_refreshes_live() {
+        let port = mock::start_mock_server();
+        let dir = std::env::temp_dir().join(format!(
+            "pig-core-hooks-worktree-trust-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "Pig Test")
+                .env("GIT_AUTHOR_EMAIL", "test@pig.local")
+                .env("GIT_COMMITTER_NAME", "Pig Test")
+                .env("GIT_COMMITTER_EMAIL", "test@pig.local")
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "initial"]);
+
+        let config_path = dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            format!(
+                r#"default_provider = "mock"
+default_model = "mock-model"
+
+[[providers]]
+id = "mock"
+name = "Mock Provider"
+base_url = "http://127.0.0.1:{port}/v1"
+api_key = "mock-key"
+api_format = "OpenAiChat"
+enabled = true
+
+[[providers.models]]
+id = "mock-model"
+context_window = 128000
+max_output_tokens = 8192
+"#
+            ),
+        )
+        .unwrap();
+        let agent =
+            pig_core::spawn_agent_with_data_dir(Some(config_path), repo.clone(), dir.join("data"));
+        agent
+            .ops
+            .send(Op::NewSession {
+                cwd: repo.clone(),
+                provider_id: None,
+                model_id: None,
+                reasoning_level: None,
+                permissions: None,
+                plan_enabled: None,
+                bot_id: None,
+                global: false,
+                remote_device_id: None,
+                worktree: true,
+                channel_id: None,
+            })
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut session_id = None;
+        let mut pending_path = None;
+        while session_id.is_none() || pending_path.is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "expected SessionConfigured and ProjectHooksPending"
+            );
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(1), agent.events.recv()).await
+            else {
+                continue;
+            };
+            match event {
+                Event::SessionConfigured {
+                    session_id: sid, ..
+                } => session_id = Some(sid),
+                Event::ProjectHooksPending { path, .. } => pending_path = Some(path),
+                _ => {}
+            }
+        }
+        let session_id = session_id.unwrap();
+        let pending_path = pending_path.unwrap();
+        assert!(
+            pig_core::config::same_local_workspace(Path::new(&pending_path), &repo),
+            "worktree trust prompt must target repository root {}, got {pending_path}",
+            repo.display()
+        );
+
+        // Trusting the repository root refreshes the live worktree session.
+        agent
+            .ops
+            .send(Op::TrustWorkspace {
+                workspace: repo.clone(),
+            })
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline, "ConfigSnapshot did not arrive");
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(1), agent.events.recv()).await
+            else {
+                continue;
+            };
+            if matches!(event, Event::ConfigSnapshot { .. }) {
+                break;
+            }
+        }
+
+        agent
+            .ops
+            .send(Op::SendMessage {
+                session_id: session_id.clone(),
+                content: "worktree turn after trusting repo root".into(),
+                files: vec![],
+                images: vec![],
+                permissions: ExecMode::Auto.permissions(),
+                delivery: MessageDelivery::Queue,
+            })
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "trusted worktree session did not complete turn"
+            );
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_secs(1), agent.events.recv()).await
+            else {
+                continue;
+            };
+            if matches!(event, Event::TurnComplete { .. }) {
+                break;
+            }
+        }
+        agent.close().await.expect("close agent");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

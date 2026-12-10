@@ -581,12 +581,16 @@ async fn control_plane_and_team_rpcs_end_to_end_on_live_daemon() {
     std::fs::write(workspace.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT)
         .expect("fixture");
 
+    let trusted_workspace = std::fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     let config_path = root.join("config.toml");
     std::fs::write(
         &config_path,
         format!(
             r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [memory]
 enabled = true
@@ -603,7 +607,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+            trusted = trusted_workspace.to_string_lossy()
         ),
     )
     .expect("config");
@@ -1110,12 +1115,16 @@ async fn orchestrator_session_executes_control_plane_bot_channel_and_remote_devi
     std::fs::create_dir_all(&workspace).expect("workspace");
     std::fs::create_dir_all(&data_dir).expect("data_dir");
 
+    let trusted_workspace = std::fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     let config_path = root.join("config.toml");
     std::fs::write(
         &config_path,
         format!(
             r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [memory]
 enabled = true
@@ -1132,7 +1141,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+            trusted = trusted_workspace.to_string_lossy()
         ),
     )
     .expect("config");
@@ -1375,11 +1385,15 @@ async fn team_channel_captures_and_persists_bot_reasoning_and_tool_steps() {
     )
     .expect("write README.md");
 
+    let trusted_workspace = std::fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     let mock_port = start_scripted_team_process_server(readme_path.display().to_string());
     let config_path = root.join("config.toml");
     let config_toml = format!(
         r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -1393,7 +1407,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 4096
-"#
+"#,
+        trusted = trusted_workspace.to_string_lossy()
     );
     std::fs::write(&config_path, config_toml).expect("write config.toml");
 

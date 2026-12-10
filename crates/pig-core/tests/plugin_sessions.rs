@@ -681,16 +681,6 @@ async fn project_plugins_cannot_cross_workspace_boundaries() {
     let other = dir.with_extension("outside");
     let _ = std::fs::remove_dir_all(&other);
     std::fs::create_dir_all(&other).expect("other workspace");
-    let trusted = dir
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    let config = std::fs::read_to_string(&config_path).expect("base config");
-    std::fs::write(
-        &config_path,
-        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
-    )
-    .expect("trust project workspace");
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
     let package_root = dir.join(".pigcode/plugins/test.sessions");
     write_project_package(&package_root);
@@ -914,7 +904,7 @@ async fn host_skill_actions_round_trip_without_plugin_authority() {
 
 #[tokio::test]
 async fn host_project_skills_are_hidden_and_read_only_without_trust() {
-    let (config_path, dir, data_dir) = setup("host-project-skill-trust");
+    let (config_path, dir, data_dir) = common::setup_untrusted("host-project-skill-trust");
     let skill_dir = dir.join(".pigcode/skills/project-secret");
     std::fs::create_dir_all(&skill_dir).expect("project skill directory");
     std::fs::write(
@@ -952,24 +942,28 @@ async fn host_project_skills_are_hidden_and_read_only_without_trust() {
     assert!(matches!(result, Err(CoreError::PluginPermission { .. })));
     assert!(!dir.join(".pigcode/skills/not-allowed").exists());
 
+    // User-scoped SetEnabled must not bypass trust to toggle an untrusted project skill.
+    let toggle_result = host_skill_action(
+        &agent,
+        "host-untrusted-toggle-via-user-scope",
+        SkillAction::SetEnabled {
+            scope: PluginScope::User,
+            path: skill_dir.join("SKILL.md"),
+            enabled: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(toggle_result, Err(CoreError::PluginPermission { .. })),
+        "User-scoped SetEnabled must reject untrusted project skills: {toggle_result:?}"
+    );
+
     agent.ops.send(Op::Shutdown).await.expect("shutdown agent");
 }
 
 #[tokio::test]
 async fn host_project_skill_actions_work_for_registered_trusted_workspaces() {
     let (config_path, dir, data_dir) = setup("host-project-skill-actions");
-    let trusted = dir
-        .canonicalize()
-        .expect("canonical workspace")
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    let config = std::fs::read_to_string(&config_path).expect("base config");
-    std::fs::write(
-        &config_path,
-        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
-    )
-    .expect("trust project workspace");
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
     let _session = common::new_session(&agent, dir.clone()).await;
     let scope = PluginScope::Project {
@@ -1022,18 +1016,6 @@ async fn host_project_skill_actions_work_for_registered_trusted_workspaces() {
 #[tokio::test]
 async fn host_project_skill_queries_accept_persisted_session_workspaces() {
     let (config_path, dir, data_dir) = setup("host-project-session-workspace");
-    let trusted = dir
-        .canonicalize()
-        .expect("canonical workspace")
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    let config = std::fs::read_to_string(&config_path).expect("base config");
-    std::fs::write(
-        &config_path,
-        format!("{config}\n[security]\ntrusted_projects=[\"{trusted}\"]\n"),
-    )
-    .expect("trust project workspace");
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
         dir.clone(),
@@ -1058,17 +1040,35 @@ async fn host_project_skill_queries_accept_persisted_session_workspaces() {
     agent.close().await.expect("close first agent");
 
     let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir, data_dir);
-    let snapshot = host_skill_snapshot(&agent, "host-session-workspace-query", scope)
+    let snapshot = host_skill_snapshot(&agent, "host-session-workspace-query", scope.clone())
         .await
         .expect("query persisted session workspace");
     assert!(snapshot.workspaces.is_empty());
     assert_eq!(snapshot.skills.project_trusted, Some(true));
+    let skill = snapshot
+        .skills
+        .skills
+        .iter()
+        .find(|skill| skill.name == "session-workspace-skill")
+        .expect("persisted session workspace skill");
+    let toggled = host_skill_action(
+        &agent,
+        "host-session-workspace-toggle",
+        SkillAction::SetEnabled {
+            scope,
+            path: skill.path.clone(),
+            enabled: false,
+        },
+    )
+    .await
+    .expect("toggle skill in persisted session workspace");
     assert!(
-        snapshot
+        toggled
             .skills
             .skills
             .iter()
-            .any(|skill| skill.name == "session-workspace-skill")
+            .any(|item| item.name == "session-workspace-skill" && !item.enabled),
+        "toggled project skill should be disabled"
     );
 
     agent.close().await.expect("close second agent");

@@ -134,10 +134,25 @@ function App(props: UiContext) {
   const settingsPage = signal<SettingsPageId>("models");
   const searchVisible = signal(false);
   const projectTrust = () => {
-    for (const [sessionId, notice] of Object.entries(store.projectHooks())) {
-      if (notice) return { sessionId, notice };
+    const hooks = store.projectHooks();
+    const channelId = store.activeTeamChannelId();
+    if (channelId) {
+      for (const [sessionId, notice] of Object.entries(hooks)) {
+        if (notice && store.sessionChannelId(sessionId) === channelId) {
+          return { sessionId, notice };
+        }
+      }
+      return null;
     }
-    return null;
+    const currentId = store.current();
+    if (currentId) {
+      const notice = hooks[currentId];
+      return notice ? { sessionId: currentId, notice } : null;
+    }
+    const activePath = store.activeWorkspacePath() || store.cwd();
+    const workspaceKey = activePath ? `workspace:${activePath}` : "";
+    const notice = workspaceKey ? hooks[workspaceKey] : null;
+    return notice ? { sessionId: workspaceKey, notice } : null;
   };
   const panelsAnimating = () => sidebarAnimating() || rightAnimating();
   const rightExpanded = () => rightMaximized() && rightVisible() && !settingsVisible();
@@ -346,7 +361,7 @@ function App(props: UiContext) {
             onCancel={() => store.dismissProjectHooks(prompt().sessionId)}
             onConfirm={() => {
               store.trustWorkspace(prompt().notice.path);
-              store.dismissProjectHooks(prompt().sessionId);
+              store.dismissProjectHooksForPath(prompt().notice.path);
             }}
           />
         )}

@@ -400,11 +400,14 @@ pub(crate) async fn new_agent_for(
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{}/v1", server.port),
-            ApiFormat::OpenAiChat,
-            context_window,
-            max_output,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{}/v1", server.port),
+                ApiFormat::OpenAiChat,
+                context_window,
+                max_output,
+            ),
         ),
     )
     .unwrap();

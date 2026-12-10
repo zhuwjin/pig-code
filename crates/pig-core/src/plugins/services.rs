@@ -515,6 +515,9 @@ pub fn set_skill_enabled(
     roots.extend(
         workspaces
             .iter()
+            .filter(|workspace| {
+                crate::config::WorkspaceTrust::for_config(config, workspace).admits(workspace)
+            })
             .map(|workspace| skills::project_root(workspace)),
     );
     {

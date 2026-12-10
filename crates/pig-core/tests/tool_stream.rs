@@ -45,8 +45,17 @@ async fn run_stream_args_case(format: ApiFormat) {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let canonical = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
     let config_path = dir.join("config.toml");
-    std::fs::write(&config_path, format_config(port, format)).unwrap();
+    std::fs::write(
+        &config_path,
+        format!(
+            "{}\n[security]\ntrusted_projects = [{:?}]\n",
+            format_config(port, format),
+            canonical.to_string_lossy()
+        ),
+    )
+    .unwrap();
     let agent = pig_core::spawn_agent_with_data_dir(
         Some(config_path.clone()),
         dir.clone(),

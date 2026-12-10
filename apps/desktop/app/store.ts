@@ -2674,7 +2674,7 @@ export class AgentStore {
     if (sessionId && (this.questions()[sessionId] || (this.approvals()[sessionId] ?? []).length > 0)) {
       return;
     }
-    if (sessionId && this.projectTrustRequired()) {
+    if (this.projectTrustRequired()) {
       this.requestProjectTrust();
       return;
     }
@@ -3178,19 +3178,32 @@ export class AgentStore {
     this.command({ TrustWorkspace: { workspace: path } });
   }
 
+  isWorkspaceTrusted(path: string): boolean {
+    const config = this.config();
+    if (!config) return false;
+    const key = normalizeWorkspacePathKey(path, null);
+    if (!key) return false;
+    return (config.security?.trusted_projects ?? []).some((entry) =>
+      normalizeWorkspacePathKey(entry, null) === key
+    );
+  }
+
+  private isManagedBotWorkspace(path: string): boolean {
+    const normalized = path.replace(/[\\/]+$/, "");
+    return /[\\/]workspaces[\\/](bots[\\/][^\\/]+|shared)$/i.test(normalized);
+  }
+
   private projectTrustRequired(): boolean {
     const config = this.config();
     if (!config) return false;
     const session = this.sessions().find((item) => item.id === this.current());
-    if (session?.global || this.heroGlobal()) return false;
+    if (session ? session.global : this.heroGlobal()) return false;
     const remoteDeviceId = session?.remote_device_id ?? this.heroRemoteDeviceId() ?? this.remoteDeviceId();
     if (remoteDeviceId) return false;
     const path = this.activeWorkspacePath() || this.cwd();
     if (!path || path === ".") return false;
-    const key = normalizeWorkspacePathKey(path, null);
-    return !(config.security?.trusted_projects ?? []).some((entry) =>
-      normalizeWorkspacePathKey(entry, null) === key
-    );
+    if (session?.bot_id && this.isManagedBotWorkspace(path)) return false;
+    return !this.isWorkspaceTrusted(path);
   }
 
   private requestProjectTrust(): void {
@@ -3209,6 +3222,36 @@ export class AgentStore {
 
   dismissProjectHooks(sessionId = this.current()): void {
     if (sessionId) this.projectHooks.update((all) => ({ ...all, [sessionId]: null }));
+  }
+
+  dismissProjectHooksForPath(path: string): void {
+    const targetKey = normalizeWorkspacePathKey(path, null);
+    if (!targetKey) return;
+    this.projectHooks.update((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const [key, notice] of Object.entries(all)) {
+        if (notice && normalizeWorkspacePathKey(notice.path, null) === targetKey) {
+          next[key] = null;
+          changed = true;
+        }
+      }
+      return changed ? next : all;
+    });
+  }
+
+  private clearTrustedProjectHooks(): void {
+    this.projectHooks.update((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const [key, notice] of Object.entries(all)) {
+        if (notice && this.isWorkspaceTrusted(notice.path)) {
+          next[key] = null;
+          changed = true;
+        }
+      }
+      return changed ? next : all;
+    });
   }
 
   revertFile(path: string): void {
@@ -4285,6 +4328,7 @@ export class AgentStore {
           if (this.pendingConfigSaves > 0) break;
         }
         this.config.set(data.config as AppConfig);
+        this.clearTrustedProjectHooks();
         this.syncCurrentModelName(this.currentModel());
         this.refreshSandboxStatus();
         this.checkReady();

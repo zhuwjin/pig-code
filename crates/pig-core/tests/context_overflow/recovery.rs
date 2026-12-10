@@ -21,11 +21,14 @@ async fn recover_from_trigger(format: ApiFormat, trigger: &str, label: &str) {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{port}/v1"),
-            format,
-            128_000,
-            8_192,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{port}/v1"),
+                format,
+                128_000,
+                8_192,
+            ),
         ),
     )
     .unwrap();
@@ -414,11 +417,14 @@ async fn a_second_overflow_surfaces_the_typed_error() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{port}/v1"),
-            ApiFormat::OpenAiChat,
-            128_000,
-            8_192,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{port}/v1"),
+                ApiFormat::OpenAiChat,
+                128_000,
+                8_192,
+            ),
         ),
     )
     .unwrap();
@@ -486,11 +492,14 @@ async fn no_compactable_prefix_surfaces_the_error() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{port}/v1"),
-            ApiFormat::OpenAiChat,
-            128_000,
-            8_192,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{port}/v1"),
+                ApiFormat::OpenAiChat,
+                128_000,
+                8_192,
+            ),
         ),
     )
     .unwrap();
@@ -526,11 +535,14 @@ async fn length_finish_is_not_treated_as_overflow() {
     let config_path = dir.join("config.toml");
     std::fs::write(
         &config_path,
-        config(
-            &format!("http://127.0.0.1:{port}/v1"),
-            ApiFormat::OpenAiChat,
-            128_000,
-            8_192,
+        common::with_trusted_workspace(
+            &dir,
+            &config(
+                &format!("http://127.0.0.1:{port}/v1"),
+                ApiFormat::OpenAiChat,
+                128_000,
+                8_192,
+            ),
         ),
     )
     .unwrap();

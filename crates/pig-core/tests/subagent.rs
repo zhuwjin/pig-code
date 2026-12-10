@@ -745,7 +745,7 @@ async fn subagent_child_tools_pass_approval_gate() {
 /// Agent tool must not activate them (the same token that admits hooks/MCP).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subagent_project_profile_requires_trust() {
-    let (config_path, cwd, data_dir) = setup("subagent-project-profile");
+    let (config_path, cwd, data_dir) = common::setup_untrusted("subagent-project-profile");
     std::fs::create_dir_all(cwd.join(".pigcode/agents")).unwrap();
     std::fs::write(
         cwd.join(".pigcode/agents/denied.md"),
@@ -756,23 +756,29 @@ async fn subagent_project_profile_requires_trust() {
         pig_core::spawn_agent_with_data_dir(Some(config_path), cwd.clone(), data_dir.clone());
     let sid = new_session(&agent, cwd).await;
 
-    let collected = run_turn(
-        &agent,
-        &sid,
-        &format!("{} GREP denied", mock::SUBAGENT_TRIGGER),
-        ExecMode::Auto,
-        None,
-    )
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: format!("{} GREP denied", mock::SUBAGENT_TRIGGER),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: pig_protocol::MessageDelivery::Queue,
+        })
+        .await
+        .unwrap();
+    let collected = common::recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            Event::Error { error, fatal: false, .. }
+                if matches!(error.semantic_error(), pig_protocol::CoreError::PluginPermission { .. })
+        )
+    })
     .await;
-    let (output, is_error) = agent_end(&collected).expect("Agent ToolCallEnd");
     assert!(
-        is_error,
-        "an untrusted project profile must not run: {output}"
-    );
-    assert!(output.contains("No subagent found"), "{output}");
-    assert!(
-        output.contains("denied"),
-        "the refusal names the requested profile: {output}"
+        !collected.iter().any(|event| matches!(event, Event::TurnStarted { .. })),
+        "an untrusted project workspace must not run turns or project profiles: {collected:#?}"
     );
     agent.shutdown();
 }
@@ -837,15 +843,28 @@ async fn trusted_project_provider_model_is_shared_by_root_and_child() {
     let events = agent.events.clone();
     let sid = new_session(&agent, cwd.clone()).await;
 
-    // Untrusted: the project layer is absent and the root runs on the user
-    // model.
-    let first = run_turn(&agent, &sid, "before trust", ExecMode::Auto, None).await;
-    assert!(
-        first
-            .iter()
-            .any(|event| matches!(event, Event::TurnComplete { .. })),
-        "the pre-trust turn completes"
-    );
+    // Untrusted: the project layer is absent and messages are blocked until
+    // the workspace is explicitly trusted.
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "before trust".into(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: pig_protocol::MessageDelivery::Queue,
+        })
+        .await
+        .unwrap();
+    common::recv_until(&events, Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            Event::Error { error, fatal: false, .. }
+                if matches!(error.semantic_error(), pig_protocol::CoreError::PluginPermission { .. })
+        )
+    })
+    .await;
     let conversation = |log: &mock::RequestLog| -> Vec<serde_json::Value> {
         log.lock()
             .unwrap()
@@ -862,13 +881,9 @@ async fn trusted_project_provider_model_is_shared_by_root_and_child() {
             })
             .collect()
     };
-    let pre_trust = conversation(&log);
-    assert_eq!(
-        pre_trust
-            .last()
-            .and_then(|request| request["model"].as_str()),
-        Some("user-model"),
-        "untrusted root resolution stays on the user model: {pre_trust:#?}"
+    assert!(
+        conversation(&log).is_empty(),
+        "untrusted workspace must not send model requests before trust"
     );
 
     // Live trust refresh: no new session, the stored runtime is replaced.

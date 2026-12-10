@@ -366,7 +366,10 @@ impl Manager {
             .expect("store lock")
             .get_session(&session_id)
             .is_some_and(|meta| meta.global);
-        let pending_trust = if entry.remote_device_id.is_some() || global {
+        let pending_trust = if entry.remote_device_id.is_some()
+            || global
+            || crate::bots::is_managed_bot_workspace(&self.data_dir, &entry.cwd)
+        {
             None
         } else if let Some(session) = entry.session.as_ref() {
             session.pending_project_trust()
@@ -375,7 +378,11 @@ impl Manager {
             .as_ref()
             .is_some_and(|runtime| !runtime.trust().admits(&entry.cwd))
         {
-            Some((entry.cwd.display().to_string(), 0))
+            let trust_target = entry
+                .worktree_repo_root
+                .as_deref()
+                .unwrap_or(&entry.cwd);
+            Some((trust_target.display().to_string(), 0))
         } else {
             None
         };
@@ -1105,6 +1112,7 @@ mod tests {
             .dispatcher(),
             state: state.clone(),
             cwd: std::path::PathBuf::new(),
+            worktree_repo_root: None,
             remote_device_id: None,
             runtime: None,
             cancel: None,

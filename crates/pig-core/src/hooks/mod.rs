@@ -181,7 +181,7 @@ impl HookSet {
                 set.project_trusted = security
                     .trusted_projects
                     .iter()
-                    .any(|trusted| Path::new(trusted) == canonical);
+                    .any(|trusted| crate::config::same_local_workspace(Path::new(trusted), cwd));
                 set.project_root = Some(canonical);
                 for event in HOOK_EVENTS {
                     for mut entry in file.hooks.entries(event).iter().cloned() {

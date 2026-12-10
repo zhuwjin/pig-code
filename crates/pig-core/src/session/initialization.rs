@@ -138,6 +138,7 @@ struct SessionParts {
     bot: Option<pig_protocol::BotProfile>,
     global: bool,
     channel_id: Option<String>,
+    worktree_repo_root: Option<PathBuf>,
     shared_memory_scope: Option<String>,
     env: crate::job::ExecutionEnvironment,
 }
@@ -287,6 +288,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         bot: parts.bot,
         global: parts.global,
         channel_id: parts.channel_id,
+        worktree_repo_root: parts.worktree_repo_root,
         shared_memory_scope: parts.shared_memory_scope,
         control_plane: crate::control_plane::ControlPlaneHandle::new(),
     };
@@ -388,6 +390,7 @@ impl Session {
                 bot,
                 global: meta.global,
                 channel_id: meta.channel_id,
+                worktree_repo_root: meta.worktree_repo_root,
                 shared_memory_scope,
                 env,
             },
@@ -643,6 +646,9 @@ impl Session {
                 bot,
                 global,
                 channel_id: session_meta.as_ref().and_then(|m| m.channel_id.clone()),
+                worktree_repo_root: session_meta
+                    .as_ref()
+                    .and_then(|m| m.worktree_repo_root.clone()),
                 shared_memory_scope,
                 env,
             },
@@ -710,6 +716,7 @@ impl Session {
         let effective_cwd = new_cwd.unwrap_or_default();
         self.agent.cwd = effective_cwd.clone();
         self.global = global;
+        self.worktree_repo_root = None;
         self.runtime = runtime;
         self.state.env = env.clone();
         let channel_workspaces = self

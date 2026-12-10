@@ -33,12 +33,16 @@ impl DaemonProcess {
             mock::MOCK_FILE_CONTENT,
         )
         .expect("write daemon mock fixture");
+        let trusted_workspace = std::fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
         let config = root.join("config.toml");
         std::fs::write(
             &config,
             format!(
                 r#"default_provider = "mock"
 default_model = "mock-model"
+
+[security]
+trusted_projects = [{trusted:?}]
 
 [[providers]]
 id = "mock"
@@ -52,7 +56,8 @@ enabled = true
 id = "mock-model"
 context_window = 128000
 max_output_tokens = 8192
-"#
+"#,
+                trusted = trusted_workspace.to_string_lossy()
             ),
         )
         .expect("write daemon test config");

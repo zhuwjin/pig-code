@@ -65,10 +65,11 @@ impl Manager {
             // Provider contributions are resolved into the runtime, not into
             // the persisted config: rebuilding keeps a plugin that was just
             // enabled/updated selectable by the next turn.
-            let runtime = super::runtime::layered_runtime(
+            let runtime = super::runtime::layered_runtime_with_trust_root(
                 config.as_ref(),
                 &config_path,
                 &entry.cwd,
+                entry.worktree_repo_root.as_deref(),
                 credentials.clone(),
                 &plugins,
             );
@@ -294,34 +295,63 @@ impl Manager {
         };
         let result = self
             .validate_host_skill_scope(&scope, true)
-            .and_then(|()| {
-                let action = match action {
-                    SkillAction::Create {
-                        scope,
-                        dir_name,
-                        markdown,
-                    } => PluginAction::CreateSkill {
-                        scope,
-                        dir_name,
-                        markdown,
-                    },
-                    SkillAction::Update {
-                        scope,
-                        dir_name,
-                        markdown,
-                    } => PluginAction::UpdateSkill {
+            .and_then(|()| match action {
+                SkillAction::Create {
+                    scope,
+                    dir_name,
+                    markdown,
+                } => self.execute_plugin_action(
+                    "",
+                    "",
+                    PluginAction::CreateSkill {
                         scope,
                         dir_name,
                         markdown,
                     },
-                    SkillAction::Delete { scope, dir_name } => {
-                        PluginAction::DeleteSkill { scope, dir_name }
-                    }
-                    SkillAction::SetEnabled { path, enabled, .. } => {
-                        PluginAction::SetSkillEnabled { path, enabled }
-                    }
-                };
-                self.execute_plugin_action("", "", action, None, &event_tx)
+                    None,
+                    &event_tx,
+                ),
+                SkillAction::Update {
+                    scope,
+                    dir_name,
+                    markdown,
+                } => self.execute_plugin_action(
+                    "",
+                    "",
+                    PluginAction::UpdateSkill {
+                        scope,
+                        dir_name,
+                        markdown,
+                    },
+                    None,
+                    &event_tx,
+                ),
+                SkillAction::Delete { scope, dir_name } => self.execute_plugin_action(
+                    "",
+                    "",
+                    PluginAction::DeleteSkill { scope, dir_name },
+                    None,
+                    &event_tx,
+                ),
+                SkillAction::SetEnabled {
+                    scope,
+                    path,
+                    enabled,
+                } => {
+                    let scoped_workspaces: Vec<std::path::PathBuf> = match &scope {
+                        PluginScope::User => Vec::new(),
+                        PluginScope::Project { workspace } => vec![workspace.clone()],
+                    };
+                    plugins::set_skill_enabled(
+                        &self.data_dir,
+                        &self.plugins,
+                        &path,
+                        enabled,
+                        &scoped_workspaces,
+                        self.config.as_ref(),
+                    )
+                    .map(|()| serde_json::Value::Null)
+                }
             })
             .and_then(|_| {
                 self.refresh_session_plugin_surfaces();
@@ -351,19 +381,27 @@ impl Manager {
             store
                 .workspaces()
                 .into_iter()
-                .any(|entry| entry.path == *workspace)
+                .any(|entry| crate::config::same_local_workspace(&entry.path, workspace))
                 || store.sorted_sessions().into_iter().any(|session| {
                     !session.global
                         && session.bot_id.is_none()
-                        && session
-                            .worktree_repo_root
-                            .as_deref()
-                            .unwrap_or(&session.cwd)
-                            == workspace
+                        && crate::config::same_local_workspace(
+                            session
+                                .worktree_repo_root
+                                .as_deref()
+                                .unwrap_or(&session.cwd),
+                            workspace,
+                        )
                 })
         };
-        let known =
-            known_from_history || self.sessions.values().any(|entry| entry.cwd == *workspace);
+        let known = known_from_history
+            || self.sessions.values().any(|entry| {
+                entry.remote_device_id.is_none()
+                    && crate::config::same_local_workspace(
+                        entry.worktree_repo_root.as_deref().unwrap_or(&entry.cwd),
+                        workspace,
+                    )
+            });
         if !known {
             return Err(CoreError::PluginPermission {
                 detail: "project skills require a known workspace".into(),
@@ -555,15 +593,30 @@ impl Manager {
                     .map(|()| serde_json::Value::Null)
             }
             PluginAction::SetSkillEnabled { path, enabled } => {
-                let mut workspaces: Vec<_> = self
-                    .store
-                    .lock()
-                    .expect("store lock")
-                    .workspaces()
-                    .into_iter()
-                    .map(|workspace| workspace.path)
-                    .collect();
-                workspaces.extend(self.sessions.values().map(|entry| entry.cwd.clone()));
+                let mut workspaces: Vec<_> = {
+                    let store = self.store.lock().expect("store lock");
+                    let mut paths: Vec<_> = store
+                        .workspaces()
+                        .into_iter()
+                        .map(|workspace| workspace.path)
+                        .collect();
+                    paths.extend(store.sorted_sessions().into_iter().filter_map(|session| {
+                        (!session.global && session.bot_id.is_none()).then(|| {
+                            session
+                                .worktree_repo_root
+                                .unwrap_or(session.cwd)
+                        })
+                    }));
+                    paths
+                };
+                workspaces.extend(self.sessions.values().filter_map(|entry| {
+                    entry.remote_device_id.is_none().then(|| {
+                        entry
+                            .worktree_repo_root
+                            .clone()
+                            .unwrap_or_else(|| entry.cwd.clone())
+                    })
+                }));
                 plugins::set_skill_enabled(
                     &self.data_dir,
                     &self.plugins,

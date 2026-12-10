@@ -343,7 +343,6 @@ test("views and maintains user skills with project trust boundaries", async () =
   await app.waitFor("id:composer-input");
   await app.type("id:composer-input", "seed project workspace");
   await app.press("id:send-button");
-  await app.waitFor("id:workspace-row");
   await app.waitFor("id:project-trust-dialog", { timeout: 10000 });
   await app.waitUntil(() => app.value("id:composer-input") === "seed project workspace", { timeout: 10000 });
   expect(app.accessibility("id:project-trust-dialog")?.role).toBe("dialog");
@@ -358,6 +357,7 @@ test("views and maintains user skills with project trust boundaries", async () =
   await app.press("id:settings-skills");
   await app.press("id:skills-scope-project");
   await app.waitFor("id:skills-untrusted", { timeout: 10000 });
+  await app.waitFor("id:skills-trust-workspace");
   await app.press("id:skills-workspace-trigger");
   expect(app.count("text:workspace")).toBe(2);
   expect(app.count("text:选择其他项目…")).toBe(0);
@@ -369,6 +369,9 @@ test("views and maintains user skills with project trust boundaries", async () =
   expect(app.count("id:skill-editor-save")).toBe(0);
   await app.press("id:skill-editor-close");
   await app.waitFor("id:skill-editor", { state: "gone" });
+  await app.press("id:skills-trust-workspace");
+  await app.waitFor("id:skills-untrusted", { state: "gone", timeout: 10000 });
+  await app.waitUntil(() => app.enabled("id:skills-create"), { timeout: 10000 });
   await app.press("id:skills-scope-user");
   await app.waitFor("id:skill-card-settings-test-skill");
 
@@ -419,7 +422,6 @@ test("prompts for workspace trust and applies the approved decision", async () =
   const app = await openApp(false, true);
   await app.type("id:composer-input", "trust this workspace");
   await app.press("id:send-button");
-  await app.waitFor("id:workspace-row");
   await app.waitFor("id:project-trust-dialog", { timeout: 10000 });
   await app.waitUntil(() => app.value("id:composer-input") === "trust this workspace", { timeout: 10000 });
   expect(app.texts().some((text) => text.includes("项目级 Hooks、技能、MCP 服务和其他配置"))).toBe(true);
@@ -430,6 +432,7 @@ test("prompts for workspace trust and applies the approved decision", async () =
   expect(app.value("id:composer-input")).toBe("trust this workspace");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
+  await app.waitFor("id:workspace-row");
 
   await app.press("id:settings-open");
   await app.waitFor("id:settings-skills");

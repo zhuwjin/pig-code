@@ -374,7 +374,34 @@ async fn missing_config_is_empty_not_error() {
     );
 
     // NewSession works normally (model name is the empty-string sentinel; the GUI renders a localized placeholder); only sending reports the structured error
-    let sid = new_session(&agent, dir).await;
+    agent
+        .ops
+        .send(Op::NewSession {
+            cwd: dir,
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: None,
+            plan_enabled: None,
+            bot_id: None,
+            global: true,
+            remote_device_id: None,
+            worktree: false,
+            channel_id: None,
+        })
+        .await
+        .unwrap();
+    let configured = recv_until(&events, Duration::from_secs(5), |e| {
+        matches!(e, Event::SessionConfigured { .. })
+    })
+    .await;
+    let sid = configured
+        .into_iter()
+        .find_map(|e| match e {
+            Event::SessionConfigured { session_id, .. } => Some(session_id),
+            _ => None,
+        })
+        .expect("session configured");
     agent
         .ops
         .send(Op::SendMessage {

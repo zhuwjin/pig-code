@@ -295,6 +295,16 @@ impl Tui {
                 self.notices
                     .push(format!("question resolved: {request_id}"));
             }
+            Event::ProjectHooksPending {
+                session_id, path, ..
+            } if self.matches_session(&session_id) => {
+                self.notices.push(format!(
+                    "Workspace not trusted: {path} — run /trust to trust this project"
+                ));
+            }
+            Event::ProjectHooksTrusted { session_id } if self.matches_session(&session_id) => {
+                self.notices.push("workspace trusted".to_string());
+            }
             Event::Error {
                 session_id, error, ..
             } if session_id
@@ -369,6 +379,14 @@ impl Tui {
         if input == "/stop" {
             return self.client.send_op(Op::Interrupt {
                 session_id: self.session()?,
+            });
+        }
+        if input == "/trust" {
+            if let Ok(session_id) = self.session() {
+                return self.client.send_op(Op::TrustProjectHooks { session_id });
+            }
+            return self.client.send_op(Op::TrustWorkspace {
+                workspace: self.cwd.clone(),
             });
         }
         if let Some(request_id) = input.strip_prefix("/allow ") {

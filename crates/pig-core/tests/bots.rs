@@ -131,6 +131,19 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
     let ws_b = root_dir.join("workspace-b");
     std::fs::create_dir_all(&ws_a).expect("ws_a");
     std::fs::create_dir_all(&ws_b).expect("ws_b");
+    let mut cfg: pig_protocol::AppConfig =
+        toml::from_str(&std::fs::read_to_string(&config_path).expect("read config"))
+            .expect("parse config");
+    for ws in [&ws_a, &ws_b] {
+        cfg.security.trusted_projects.push(
+            std::fs::canonicalize(ws)
+                .unwrap_or_else(|_| ws.clone())
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    std::fs::write(&config_path, toml::to_string_pretty(&cfg).expect("encode config"))
+        .expect("write config");
 
     // Seed workspace memories for A and B separately.
     memory::ensure_initialized(&data_dir, &ws_a);
@@ -874,5 +887,73 @@ async fn workspace_capable_bot_gets_private_shared_and_mounted_folders() {
         .expect("persisted research-bot");
     assert_eq!(persisted.allowed_folders.len(), 2);
 
+    let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[tokio::test]
+async fn managed_bot_private_workspace_does_not_require_trust() {
+    let (config_path, root_dir, data_dir) = common::setup_untrusted("bot-private-no-trust");
+    let agent =
+        pig_core::spawn_agent_with_data_dir(Some(config_path), root_dir.clone(), data_dir.clone());
+
+    agent
+        .ops
+        .send(Op::NewSession {
+            cwd: PathBuf::new(),
+            provider_id: None,
+            model_id: None,
+            reasoning_level: None,
+            permissions: None,
+            plan_enabled: None,
+            bot_id: Some("pig-coder".to_string()),
+            global: true,
+            remote_device_id: None,
+            worktree: false,
+            channel_id: None,
+        })
+        .await
+        .expect("send NewSession");
+    let open_events = common::recv_until(&agent.events, Duration::from_secs(10), |event| {
+        matches!(event, Event::SessionConfigured { .. })
+    })
+    .await;
+    assert!(
+        !open_events
+            .iter()
+            .any(|event| matches!(event, Event::ProjectHooksPending { .. })),
+        "managed Bot private workspace must not emit ProjectHooksPending: {open_events:#?}"
+    );
+    let sid = open_events
+        .iter()
+        .find_map(|event| match event {
+            Event::SessionConfigured { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .expect("session_id");
+
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "Hello from managed bot workspace".to_string(),
+            files: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: MessageDelivery::Queue,
+        })
+        .await
+        .expect("send message");
+    let turn_events = common::recv_until(&agent.events, Duration::from_secs(15), |event| {
+        matches!(event, Event::TurnComplete { session_id, .. } if session_id == &sid)
+    })
+    .await;
+    assert!(
+        !turn_events
+            .iter()
+            .any(|event| matches!(event, Event::ProjectHooksPending { .. })),
+        "managed Bot private workspace must not be gated on SendMessage: {turn_events:#?}"
+    );
+
+    agent.shutdown();
     let _ = std::fs::remove_dir_all(&root_dir);
 }

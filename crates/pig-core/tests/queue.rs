@@ -1666,7 +1666,10 @@ async fn no_model_send_keeps_the_message_for_restart() {
     let working_config = std::fs::read_to_string(&config_path).unwrap();
     std::fs::write(
         &config_path,
-        "default_provider = \"missing\"\ndefault_model = \"none\"\n",
+        common::with_trusted_workspace(
+            &cwd,
+            "default_provider = \"missing\"\ndefault_model = \"none\"\n",
+        ),
     )
     .unwrap();
 

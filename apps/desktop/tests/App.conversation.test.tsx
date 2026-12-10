@@ -285,7 +285,7 @@ test("collapses completed work and keeps turn actions available", async () => {
 
 test("keeps stop and send as separate controls during a running turn", async () => {
   const app = await openApp();
-  app.onDialog((dialog) => dialog.title === "信任此项目？" ? "暂不信任" : "启用完全访问");
+  app.onDialog(() => "启用完全访问");
   await app.press("id:exec-mode");
   await app.press("id:exec-mode-full");
   await app.waitFor("id:exec-mode >> text:完全访问");

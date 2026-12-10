@@ -276,6 +276,20 @@ pub fn resolve_bot_default_cwd(data_dir: &Path, bot: &BotProfile) -> PathBuf {
     pig_utils::paths::normalize_workspace_path(&bot_dir)
 }
 
+/// True when `cwd` is an internal Pig Code Bot workspace managed under
+/// `{data_dir}/workspaces/bots/{bot_id}` or `{data_dir}/workspaces/shared`.
+/// These directories are owned by Pig Code itself rather than cloned
+/// third-party repositories, so they do not require project-trust gating.
+pub fn is_managed_bot_workspace(data_dir: &Path, cwd: &Path) -> bool {
+    if cwd.as_os_str().is_empty() {
+        return false;
+    }
+    let canon_cwd = canonicalize_for_prefix_check(cwd);
+    let bots_root = canonicalize_for_prefix_check(&data_dir.join("workspaces").join("bots"));
+    let shared_root = canonicalize_for_prefix_check(&shared_workspace_dir(data_dir));
+    canon_cwd == shared_root || (canon_cwd.starts_with(&bots_root) && canon_cwd != bots_root)
+}
+
 /// Maximum number of host folders that may be bound to a single Team Channel.
 pub const MAX_CHANNEL_WORKSPACES: usize = 8;
 

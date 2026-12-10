@@ -93,9 +93,19 @@ export function SkillsSettings(props: UiContext) {
     return operationError() || (scope ? store.skillError(scope) : "");
   };
 
+  const scopeTrigger = (): string | undefined => {
+    const scope = currentScope();
+    if (!scope) return undefined;
+    if (scope === "user") return "user";
+    const workspace = scope.project.workspace;
+    return `project:${workspace}:${store.isWorkspaceTrusted(workspace) ? "1" : "0"}`;
+  };
+
   resource(
-    () => currentScope() ?? undefined,
-    async (scope) => {
+    scopeTrigger,
+    async () => {
+      const scope = currentScope();
+      if (!scope) return null;
       await store.refreshSkills(scope);
       return null;
     },
@@ -320,9 +330,21 @@ export function SkillsSettings(props: UiContext) {
       </View>
 
       <If when={scopeKind() === "project" && snapshot()?.skills.project_trusted === false}>
-        <View testID="skills-untrusted" class="gap-1 rounded-xl border border-border bg-muted/40 px-4 py-3">
-          <Text class="text-xs font-medium text-foreground">{t("settings.skills.untrusted.title")}</Text>
-          <Text class="text-xs leading-5 text-muted-foreground">{t("settings.skills.untrusted.description")}</Text>
+        <View testID="skills-untrusted" class="flex-row flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <View class="min-w-0 flex-1 gap-1">
+            <Text class="text-xs font-medium text-foreground">{t("settings.skills.untrusted.title")}</Text>
+            <Text class="text-xs leading-5 text-muted-foreground">{t("settings.skills.untrusted.description")}</Text>
+          </View>
+          <Button
+            testID="skills-trust-workspace"
+            class={PRIMARY_BUTTON}
+            onPress={() => {
+              const path = workspacePath();
+              if (path) store.trustWorkspace(path);
+            }}
+          >
+            <Text class="text-xs font-medium text-primary-foreground">{t("settings.skills.untrusted.action")}</Text>
+          </Button>
         </View>
       </If>
       <If when={pageError().length > 0}>
@@ -450,7 +472,7 @@ export function SkillsSettings(props: UiContext) {
                 <View class="flex-1" />
               </If>
               <Button testID={`skill-open-${skill().dir_name}`} class={OUTLINE_BUTTON} onPress={() => openSkill(skill())}>
-                <Icon name={skill().package || skill().markdown == null ? "eye" : "pen-line"} size={13} color={token("foreground")} />
+                <Icon name={skill().package || skill().markdown == null || !trusted() ? "eye" : "pen-line"} size={13} color={token("foreground")} />
                 <Text class="text-xs text-foreground">
                   {t(skill().package || skill().markdown == null || !trusted() ? "settings.skills.view" : "common.edit")}
                 </Text>
