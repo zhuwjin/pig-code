@@ -577,6 +577,18 @@ impl AppConfig {
     pub fn effective_deny_read(&self) -> Vec<String> {
         self.sandbox.deny_read.clone()
     }
+
+    /// Effective sandbox network mode: `[sandbox] network_mode` when explicitly set,
+    /// falling back to legacy `[windows] sandbox_network` (default `allow`).
+    pub fn effective_sandbox_network_mode(&self) -> SandboxNetworkMode {
+        if let Some(mode) = self.sandbox.network_mode {
+            return mode;
+        }
+        match self.windows.sandbox_network {
+            WindowsSandboxNetworkChoice::Block => SandboxNetworkMode::Block,
+            WindowsSandboxNetworkChoice::Allow => SandboxNetworkMode::Allow,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -635,6 +647,106 @@ mod agents_config_tests {
 /// are not built in: a fresh install seeds them into the user's own
 /// `config.toml` as `[[sandbox.deny]]` entries, so every one of them is
 /// ordinary configuration that can be edited or deleted.
+/// Enforcement tier reported by the active OS sandbox backend.
+///
+/// `Full` backends (macOS Seatbelt, Linux `bwrap`, Windows MXC PSEC) enforce
+/// kernel-level write confinement, read denial, and network blocking.
+/// `Partial` degraded backends (Linux Landlock, Windows Restricted Token +
+/// Low Integrity) enforce kernel-level write confinement without kernel-level
+/// glob `deny_read` for shell subprocesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxEnforcement {
+    Full,
+    Partial,
+}
+
+/// Concrete kernel-enforced capabilities of the active OS sandbox backend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxCapabilities {
+    /// Kernel-enforced write confinement outside authorized workspace/temp roots.
+    #[serde(default)]
+    pub write_confine: bool,
+    /// Kernel-enforced shell subprocess read denial (`deny_read` / credential dirs).
+    #[serde(default)]
+    pub read_deny: bool,
+    /// Kernel-enforced outbound network blocking.
+    #[serde(default)]
+    pub network_block: bool,
+    /// Kernel-enforced loopback-only proxy egress routing for domain allowlists.
+    #[serde(default)]
+    pub domain_proxy: bool,
+}
+
+/// Cross-platform read-only sandbox availability, tier, and capability snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformSandboxStatus {
+    /// Whether `[sandbox] enabled` is currently true in user/system config.
+    pub enabled: bool,
+    /// Whether this host can currently run sandboxed commands under the active
+    /// settings (either via the full backend or an explicitly opted-in degraded
+    /// backend).
+    pub supported: bool,
+    /// Active platform backend label (`windows-psec`, `windows-restricted-token`,
+    /// `macos-seatbelt`, `linux-bwrap`, `linux-landlock`, `unsupported`).
+    pub backend: String,
+    /// Actionable diagnostic when `supported` is false or running in degraded mode.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Enforcement tier of the active backend, or `None` when unsupported/disabled.
+    #[serde(default)]
+    pub enforcement: Option<SandboxEnforcement>,
+    /// Kernel-enforced capabilities of the active backend.
+    #[serde(default)]
+    pub capabilities: SandboxCapabilities,
+    /// Whether `[sandbox] allow_degraded` is currently enabled in user/system config.
+    #[serde(default)]
+    pub allow_degraded: bool,
+    /// Whether this host supports the full OS sandbox backend (`Full` tier).
+    #[serde(default)]
+    pub full_supported: bool,
+    /// Whether this host supports a degraded write-confine-only backend (`Partial` tier).
+    #[serde(default)]
+    pub degraded_available: bool,
+    /// Degraded backend label when available on this platform.
+    #[serde(default)]
+    pub degraded_backend: Option<String>,
+    /// Actionable diagnostic explaining degraded backend availability or caveats.
+    #[serde(default)]
+    pub degraded_detail: Option<String>,
+}
+
+/// Network egress policy for sandboxed commands (`[sandbox] network_mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxNetworkMode {
+    /// Inherit the host's network access.
+    #[default]
+    Allow,
+    /// Block all outbound network access.
+    Block,
+    /// Route outbound HTTP/HTTPS traffic through the embedded domain allowlist proxy.
+    Allowlist,
+}
+
+/// Action taken for domains not listed in `[sandbox] allowed_domains`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SandboxUnknownDomainPolicy {
+    /// Reject connections to unlisted domains immediately.
+    #[default]
+    Deny,
+    /// Emit an interactive approval prompt for unlisted domains when a session UI is attached.
+    Prompt,
+}
+
+/// Cross-platform sandbox rules (`[sandbox]`).
+///
+/// The rules are **data** rather than a hardcoded list of filenames: the
+/// backend enforces whatever is configured here, nothing more. The defaults
+/// are not built in: a fresh install seeds them into the user's own
+/// `config.toml` as `[[sandbox.deny]]` entries, so every one of them is
+/// ordinary configuration that can be edited or deleted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxConfig {
     /// Master switch for OS-level command sandboxing across Windows, macOS, and Linux.
@@ -643,6 +755,21 @@ pub struct SandboxConfig {
     /// configs can never disable it.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Explicit opt-in to a degraded write-confine-only backend (`Partial`
+    /// enforcement) when the host cannot run the full OS sandbox backend.
+    /// Defaults to `false` (strict fail-closed). Project configs can never set it.
+    #[serde(default)]
+    pub allow_degraded: bool,
+    /// Cross-platform network egress mode for sandboxed commands.
+    /// When `None`, falls back to legacy `[windows] sandbox_network` (default `allow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_mode: Option<SandboxNetworkMode>,
+    /// Allowed domains when `network_mode = "allowlist"` (e.g. `github.com`, `*.npmjs.org`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_domains: Vec<String>,
+    /// Policy for domains not matched by `allowed_domains`.
+    #[serde(default)]
+    pub unknown_domain_policy: SandboxUnknownDomainPolicy,
     /// Extra read-deny rules: a literal path or a glob (`**/*.pem`,
     /// `secrets/**`). Relative rules anchor at the workspace; `~` expands to
     /// the home directory.
@@ -705,6 +832,10 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            allow_degraded: false,
+            network_mode: None,
+            allowed_domains: Vec::new(),
+            unknown_domain_policy: SandboxUnknownDomainPolicy::Deny,
             deny_read: Vec::new(),
             deny: None,
             filesystem: std::collections::BTreeMap::new(),
@@ -1156,6 +1287,60 @@ mod windows_config_tests {
                 .windows
                 .sandbox_network,
             WindowsSandboxNetworkChoice::Allow
+        );
+    }
+
+    #[test]
+    fn sandbox_capability_tier_and_network_fields_round_trip() {
+        let default_cfg = AppConfig::default();
+        assert!(!default_cfg.sandbox.allow_degraded);
+        assert_eq!(default_cfg.sandbox.network_mode, None);
+        assert!(default_cfg.sandbox.allowed_domains.is_empty());
+        assert_eq!(
+            default_cfg.sandbox.unknown_domain_policy,
+            SandboxUnknownDomainPolicy::Deny
+        );
+        assert_eq!(
+            default_cfg.effective_sandbox_network_mode(),
+            SandboxNetworkMode::Allow
+        );
+
+        let legacy_block = parse(r#""sandbox_network":"block""#);
+        assert_eq!(
+            legacy_block.effective_sandbox_network_mode(),
+            SandboxNetworkMode::Block
+        );
+
+        let explicit: AppConfig = serde_json::from_str(
+            r#"{
+                "providers": [],
+                "default_provider": "",
+                "default_model": "",
+                "sandbox": {
+                    "enabled": true,
+                    "allow_degraded": true,
+                    "network_mode": "allowlist",
+                    "allowed_domains": ["github.com", "*.npmjs.org"],
+                    "unknown_domain_policy": "prompt"
+                },
+                "windows": {
+                    "sandbox_network": "block"
+                }
+            }"#,
+        )
+        .expect("explicit sandbox config");
+        assert!(explicit.sandbox.allow_degraded);
+        assert_eq!(
+            explicit.effective_sandbox_network_mode(),
+            SandboxNetworkMode::Allowlist
+        );
+        assert_eq!(
+            explicit.sandbox.allowed_domains,
+            vec!["github.com".to_string(), "*.npmjs.org".to_string()]
+        );
+        assert_eq!(
+            explicit.sandbox.unknown_domain_policy,
+            SandboxUnknownDomainPolicy::Prompt
         );
     }
 }

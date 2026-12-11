@@ -807,8 +807,24 @@ export interface BrowserConfig {
   executable?: string | null;
 }
 
+export type SandboxEnforcement = "full" | "partial";
+
+export interface SandboxCapabilities {
+  write_confine: boolean;
+  read_deny: boolean;
+  network_block: boolean;
+  domain_proxy: boolean;
+}
+
+export type SandboxNetworkMode = "allow" | "block" | "allowlist";
+export type SandboxUnknownDomainPolicy = "deny" | "prompt";
+
 export interface SandboxConfig {
   enabled?: boolean;
+  allow_degraded?: boolean;
+  network_mode?: SandboxNetworkMode | null;
+  allowed_domains?: string[];
+  unknown_domain_policy?: SandboxUnknownDomainPolicy;
   [key: string]: unknown;
 }
 
@@ -821,6 +837,13 @@ export interface PlatformSandboxStatus {
   supported: boolean;
   backend: string;
   detail?: string | null;
+  enforcement?: SandboxEnforcement | null;
+  capabilities?: SandboxCapabilities;
+  allow_degraded?: boolean;
+  full_supported?: boolean;
+  degraded_available?: boolean;
+  degraded_backend?: string | null;
+  degraded_detail?: string | null;
 }
 
 export interface ProcessSample {

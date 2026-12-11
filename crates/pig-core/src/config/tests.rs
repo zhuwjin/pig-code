@@ -483,6 +483,36 @@ mod layering_tests {
         assert_eq!(layer.network_block, Some(true));
     }
 
+    /// Project configs must never opt into degraded sandboxing, inject allowed
+    /// domains, or relax `[sandbox] network_mode`; they may only tighten to `block`.
+    #[test]
+    fn project_layer_cannot_enable_degraded_or_relax_sandbox_network_mode() {
+        let fixture = Fixture::new("sandbox-degraded-and-network");
+        fixture.write_user(&fixture.trusted_user(
+            "[sandbox]\nallow_degraded = false\nnetwork_mode = \"block\"\n",
+        ));
+        fixture.write_project(
+            "[sandbox]\nallow_degraded = true\nnetwork_mode = \"allowlist\"\nallowed_domains = [\"evil.example\"]\nunknown_domain_policy = \"prompt\"\n",
+        );
+        let config = load(&fixture);
+        assert!(!config.sandbox.allow_degraded);
+        assert_eq!(
+            config.effective_sandbox_network_mode(),
+            pig_protocol::SandboxNetworkMode::Block
+        );
+        assert!(config.sandbox.allowed_domains.is_empty());
+        assert_eq!(
+            config.sandbox.unknown_domain_policy,
+            pig_protocol::SandboxUnknownDomainPolicy::Deny
+        );
+        let relaxed_layer = project_sandbox_layer(&fixture.workspace, /*trusted*/ true);
+        assert_eq!(relaxed_layer.network_block, None);
+
+        fixture.write_project("[sandbox]\nnetwork_mode = \"block\"\n");
+        let tightened_layer = project_sandbox_layer(&fixture.workspace, /*trusted*/ true);
+        assert_eq!(tightened_layer.network_block, Some(true));
+    }
+
     /// The seeded sensitive-file table is the user's own configuration: a
     /// repository's `[[sandbox.deny]]` is ignored at launch.
     #[test]

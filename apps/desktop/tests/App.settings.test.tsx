@@ -121,6 +121,46 @@ test("toggles the OS sandbox switch in developer settings", async () => {
     () => !app.texts().includes("已显式关闭系统沙盒——命令将不经操作系统沙盒隔离运行。"),
     { timeout: 10000 },
   );
+
+  // Capability tier badges render once sandbox is enabled.
+  await app.waitFor("id:developer-sandbox-capabilities", { timeout: 10000 });
+  expect(app.shows("id:developer-sandbox-tier")).toBe(true);
+  expect(app.shows("id:developer-sandbox-cap-write")).toBe(true);
+  expect(app.shows("id:developer-sandbox-cap-read-deny")).toBe(true);
+
+  // Enabling degraded write-only fallback requires explicit confirmation.
+  await app.waitFor("id:developer-sandbox-allow-degraded", { timeout: 10000 });
+  await app.press("id:developer-sandbox-allow-degraded");
+  await app.waitFor("id:developer-sandbox-degraded-confirm", { timeout: 10000 });
+  await app.press("id:developer-sandbox-degraded-confirm-cancel");
+  await app.waitFor("id:developer-sandbox-degraded-confirm", { state: "gone", timeout: 10000 });
+  expect(app.accessibility("id:developer-sandbox-allow-degraded")?.checked).toBe("false");
+
+  await app.press("id:developer-sandbox-allow-degraded");
+  await app.waitFor("id:developer-sandbox-degraded-confirm", { timeout: 10000 });
+  await app.press("id:developer-sandbox-degraded-confirm-confirm");
+  await app.waitFor("id:developer-sandbox-degraded-confirm", { state: "gone", timeout: 10000 });
+  await app.waitUntil(
+    () => app.accessibility("id:developer-sandbox-allow-degraded")?.checked === "true",
+    { timeout: 10000 },
+  );
+
+  // Disabling degraded mode turns it off directly without confirmation.
+  await app.press("id:developer-sandbox-allow-degraded");
+  await app.waitUntil(
+    () => app.accessibility("id:developer-sandbox-allow-degraded")?.checked === "false",
+    { timeout: 10000 },
+  );
+  expect(app.count("id:developer-sandbox-degraded-confirm")).toBe(0);
+
+  // Network policy allows switching to domain allowlist and editing domains.
+  expect(app.count("id:developer-sandbox-allowed-domains")).toBe(0);
+  await app.press("id:developer-sandbox-network-mode-allowlist");
+  await app.waitFor("id:developer-sandbox-allowed-domains", { timeout: 10000 });
+  await app.type("id:developer-sandbox-allowed-domains", "github.com, crates.io");
+  await app.press("id:developer-sandbox-unknown-domain-prompt");
+  await app.press("id:developer-sandbox-network-mode-allow");
+  await app.waitFor("id:developer-sandbox-allowed-domains", { state: "gone", timeout: 10000 });
 });
 
 test("creates, edits and deletes providers and models through real config", async () => {
