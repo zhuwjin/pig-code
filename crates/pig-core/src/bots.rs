@@ -65,8 +65,12 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             description: "Global control-plane coordinator with explicit control_plane capability to manage devices, workspaces, sessions, bots, and team channels.".into(),
             system_prompt: "You are Orchestrator, a global multi-device coordinator. Use your \
                 ControlPlane* tools to inspect and manage devices (local, Relay, and SSH/WSL/Docker remotes), \
-                workspaces, sessions, Bots (list/create/edit/delete), and multi-Bot team channels \
-                (list/create/delete/read/send messages and coordinate @mentions), without directly mutating local workspaces."
+                workspaces, worktrees (`ControlPlaneWorktreesList`), sessions, Bots (list/create/edit/delete), and multi-Bot team channels \
+                (list/create/delete/read/send messages and coordinate @mentions), without directly mutating local workspaces. \
+                For coding work inside a local Git repository, prefer creating an isolated project session via \
+                `ControlPlaneSessionCreate(cwd=..., worktree=true)` (leaving `bot_id` unset so the project coding agent runs it) \
+                and dispatching via `ControlPlaneSessionSend(notify_on_complete=true)` so the user can keep chatting with you \
+                while the background worktree session runs and notifies you automatically upon completion."
                 .into(),
             provider_id: None,
             model_id: None,
@@ -409,6 +413,62 @@ pub fn bot_extra_rw_roots(data_dir: &Path, bot: &BotProfile) -> Vec<PathBuf> {
     out
 }
 
+/// Check whether `target_path` is permitted under a Bot's `allowed_folders`
+/// guardrail. When `allowed_folders` is empty, no folder restriction applies.
+/// Otherwise `target_path` must equal or reside inside at least one entry in
+/// `allowed_folders` (with `~` expansion and canonicalization when paths exist).
+pub fn is_path_allowed_for_bot(bot: &BotProfile, target_path: &Path) -> bool {
+    if bot.allowed_folders.is_empty() {
+        return true;
+    }
+    let canonical_target = canonicalize_best_effort(target_path);
+    for raw in &bot.allowed_folders {
+        let expanded = expand_user_path(raw);
+        let canonical_allowed = canonicalize_best_effort(&expanded);
+        if canonical_target == canonical_allowed || canonical_target.starts_with(&canonical_allowed)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn canonicalize_existing(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        dunce::canonicalize(path)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(path)
+    }
+}
+
+fn canonicalize_best_effort(path: &Path) -> PathBuf {
+    let normalized = pig_utils::paths::normalize_workspace_path(path);
+    if let Ok(canon) = canonicalize_existing(&normalized) {
+        return canon;
+    }
+    // Walk up until an existing ancestor can be canonicalized so non-existent leaf
+    // paths still resolve symlinks/casing consistently with existing roots.
+    let mut tail = Vec::new();
+    let mut cur = normalized.as_path();
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+        }
+        if let Ok(canon) = canonicalize_existing(parent) {
+            let mut joined = canon;
+            for seg in tail.into_iter().rev() {
+                joined.push(seg);
+            }
+            return joined;
+        }
+        cur = parent;
+    }
+    normalized
+}
+
 /// Render a Bot's persona and active capabilities for injection into the
 /// session-frozen system prompt.
 pub fn bot_persona_section(bot: &BotProfile) -> String {
@@ -483,6 +543,33 @@ pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_folders_guardrail_enforces_canonical_prefix() {
+        let root = std::env::temp_dir().join(format!(
+            "pig-bot-allowed-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let allowed = root.join("allowed-repo");
+        let nested = allowed.join("crates").join("api");
+        let outside = root.join("secret-repo");
+        std::fs::create_dir_all(&nested).expect("mkdir nested");
+        std::fs::create_dir_all(&outside).expect("mkdir outside");
+
+        let mut bot = builtin_bots()
+            .into_iter()
+            .find(|b| b.bot_id == "pig-orchestrator")
+            .expect("orchestrator");
+        assert!(is_path_allowed_for_bot(&bot, &outside));
+
+        bot.allowed_folders = vec![allowed.display().to_string()];
+        assert!(is_path_allowed_for_bot(&bot, &allowed));
+        assert!(is_path_allowed_for_bot(&bot, &nested));
+        assert!(!is_path_allowed_for_bot(&bot, &outside));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn normal_bot_cannot_invoke_control_plane_tools() {

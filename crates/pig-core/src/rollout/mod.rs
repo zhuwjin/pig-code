@@ -259,9 +259,22 @@ pub enum RolloutRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sent_input_image: Option<bool>,
     },
-    JobNotificationBatch {
-        notifications: Vec<pig_protocol::JobNotification>,
+    SessionNotificationBatch {
+        notifications: Vec<pig_protocol::SessionNotification>,
         model_text: String,
+        sent_at_ms: u64,
+    },
+    /// Inline `@Expert` consultation turn persisted append-only into a project
+    /// session without mutating the main session's system prompt prefix.
+    ExpertTurn {
+        bot_id: String,
+        bot_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        user_prompt: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+        reply_text: String,
         sent_at_ms: u64,
     },
     /// Durable admission marker, synced before the tool body can produce side effects.
@@ -1124,6 +1137,17 @@ pub(crate) fn content_index_record(
             *ts_ms,
         ),
         RolloutRecord::HookContext { text } => ("hook_context", text.clone(), fallback_ts_ms),
+        RolloutRecord::ExpertTurn {
+            bot_name,
+            user_prompt,
+            reply_text,
+            sent_at_ms,
+            ..
+        } => (
+            "assistant",
+            format!("@{bot_name} {user_prompt}\n{reply_text}"),
+            *sent_at_ms,
+        ),
         RolloutRecord::Compact {
             summary: Some(summary),
             ..
@@ -1136,6 +1160,88 @@ pub(crate) fn content_index_record(
         content,
         created_at_ms,
     })
+}
+
+/// Extract an incremental context delta from a project session's rollout
+/// starting at `since_seq` (the previous sync watermark) for an `@Expert` Bot.
+///
+/// Includes user messages, main agent text conclusions, prior expert replies,
+/// and modified file paths while intentionally skipping verbose raw tool stdout
+/// and internal reasoning dumps. Returns `(delta_markdown, next_seq)`.
+pub fn extract_incremental_delta(records: &[RolloutRecord], since_seq: usize) -> (String, usize) {
+    let start = since_seq.min(records.len());
+    let mut lines: Vec<String> = Vec::new();
+    let mut touched_files: Vec<String> = Vec::new();
+    for record in &records[start..] {
+        match record {
+            RolloutRecord::User { text, files, .. } => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    let clip: String = trimmed.chars().take(1_200).collect();
+                    let suffix = if trimmed.chars().count() > 1_200 {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    if files.is_empty() {
+                        lines.push(format!("- User: {clip}{suffix}"));
+                    } else {
+                        lines.push(format!(
+                            "- User (files: {}): {clip}{suffix}",
+                            files.join(", ")
+                        ));
+                    }
+                }
+            }
+            RolloutRecord::Assistant { text, .. } => {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    let clip: String = trimmed.chars().take(1_500).collect();
+                    let suffix = if trimmed.chars().count() > 1_500 {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    lines.push(format!("- Project Agent: {clip}{suffix}"));
+                }
+            }
+            RolloutRecord::ExpertTurn {
+                bot_name,
+                user_prompt,
+                reply_text,
+                ..
+            } => {
+                let q: String = user_prompt.trim().chars().take(400).collect();
+                let a: String = reply_text.trim().chars().take(1_000).collect();
+                lines.push(format!("- User -> @{bot_name}: {q}"));
+                if !a.is_empty() {
+                    lines.push(format!("- @{bot_name}: {a}"));
+                }
+            }
+            RolloutRecord::ToolCall {
+                edit: Some(edit), ..
+            } => {
+                if !touched_files.contains(&edit.path) {
+                    touched_files.push(edit.path.clone());
+                }
+            }
+            RolloutRecord::TurnChanges { files } => {
+                for diff in files {
+                    if !touched_files.contains(&diff.path) {
+                        touched_files.push(diff.path.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !touched_files.is_empty() {
+        lines.push(format!(
+            "- Modified files in this delta: {}",
+            touched_files.join(", ")
+        ));
+    }
+    (lines.join("\n"), records.len())
 }
 
 /// Read a stable search snapshot without repairing the source file. A final
@@ -1768,5 +1874,74 @@ mod tests {
         );
         assert_eq!(Rollout::load(&path).expect("replay").len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_delta_respects_watermark_and_skips_verbose_tool_stdout() {
+        let records = vec![
+            RolloutRecord::User {
+                text: "Initial prompt".into(),
+                files: vec!["src/auth.rs".into()],
+                images: vec![],
+                sent_at_ms: 1,
+                sent_text: None,
+                sent_images: vec![],
+                model_text: None,
+                sent_input_image: None,
+            },
+            RolloutRecord::ToolCall {
+                execution_id: "e1".into(),
+                tool: "ExecCommand".into(),
+                summary: "cargo test".into(),
+                arguments: "{}".into(),
+                output: "HUGE_RAW_STDOUT_NOISE_DO_NOT_SYNC".into(),
+                is_error: false,
+                stopped: false,
+                edit: Some(pig_protocol::EditDiff {
+                    path: "src/auth.rs".into(),
+                    unified_diff: String::new(),
+                    additions: 5,
+                    deletions: 1,
+                }),
+                agent_card: None,
+                agent_cards: vec![],
+                images: vec![],
+                documents: vec![],
+                delivered_notification_ids: vec![],
+                recovery: None,
+            },
+            RolloutRecord::Assistant {
+                text: "Updated token refresh invariants.".into(),
+                reasoning: Some("SECRET_INTERNAL_REASONING".into()),
+                replay: None,
+                tool_calls: vec![],
+                tool_execution_ids: vec![],
+                ts_ms: 2,
+                reasoning_ms: None,
+            },
+            RolloutRecord::User {
+                text: "Second turn question".into(),
+                files: vec![],
+                images: vec![],
+                sent_at_ms: 3,
+                sent_text: None,
+                sent_images: vec![],
+                model_text: None,
+                sent_input_image: None,
+            },
+        ];
+
+        let (first_delta, seq1) = extract_incremental_delta(&records[..3], 0);
+        assert_eq!(seq1, 3);
+        assert!(first_delta.contains("Initial prompt"));
+        assert!(first_delta.contains("Updated token refresh invariants."));
+        assert!(first_delta.contains("src/auth.rs"));
+        assert!(!first_delta.contains("HUGE_RAW_STDOUT_NOISE"));
+        assert!(!first_delta.contains("SECRET_INTERNAL_REASONING"));
+
+        let (second_delta, seq2) = extract_incremental_delta(&records, seq1);
+        assert_eq!(seq2, 4);
+        assert!(second_delta.contains("Second turn question"));
+        assert!(!second_delta.contains("Initial prompt"));
     }
 }

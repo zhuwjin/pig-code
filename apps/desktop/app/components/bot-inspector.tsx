@@ -92,7 +92,10 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   effect(() => {
     const id = props.botId;
     void store.inspectBotMemory(id);
+    void store.loadBotParticipations(id);
   });
+
+  const participations = () => store.botParticipations()[props.botId] ?? [];
 
   const inspection = () => store.botMemories()[props.botId] ?? null;
   const memoryFiles = (): BotMemoryFile[] => {
@@ -557,6 +560,51 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
               </Button>
               <If when={profileNotice().length > 0}>
                 <Text testID="inspector-bot-notice" class="text-xs text-muted-foreground">{profileNotice()}</Text>
+              </If>
+            </View>
+            <View testID="inspector-bot-participations" class="gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+              <Text class="text-xs font-medium text-foreground">{t("bot.inspector.participation.title")}</Text>
+              <If when={participations().length === 0}>
+                <Text class="text-xs text-muted-foreground">{t("bot.inspector.participation.empty")}</Text>
+              </If>
+              <If when={participations().length > 0}>
+                <View class="gap-1.5">
+                  <Each of={participations()} key={(entry) => entry.id}>
+                    {(entry) => (
+                      <Button
+                        testID={`inspector-participation-${entry().session_id}`}
+                        class="w-full items-start gap-1 rounded-(--radius) border border-border/70 bg-background px-2.5 py-2 hover:bg-accent"
+                        onPress={() => store.openDispatchedSession(entry().session_id, entry().kind === "worktree_dispatch")}
+                      >
+                        <View class="w-full flex-row items-center gap-1.5">
+                          <Icon
+                            name={entry().kind === "worktree_dispatch" ? "git-branch" : "at-sign"}
+                            size={12}
+                            color={token("primary")}
+                          />
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs font-medium text-foreground">
+                            {entry().session_title || entry().cwd || entry().session_id}
+                          </Text>
+                          <Text class="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                            {t(entry().kind === "worktree_dispatch"
+                              ? "bot.inspector.participation.kind_dispatch"
+                              : "bot.inspector.participation.kind_expert")}
+                          </Text>
+                        </View>
+                        <If when={Boolean(entry().worktree_branch)}>
+                          <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+                            {entry().worktree_branch}
+                          </Text>
+                        </If>
+                        <If when={entry().summary.trim().length > 0}>
+                          <Text style={{ numberOfLines: 2 }} class="text-left text-xs text-muted-foreground">
+                            {entry().summary}
+                          </Text>
+                        </If>
+                      </Button>
+                    )}
+                  </Each>
+                </View>
               </If>
             </View>
           </Scroll>

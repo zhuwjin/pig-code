@@ -1,22 +1,24 @@
 use super::*;
 
-fn notification(task_id: &str) -> pig_protocol::JobNotification {
+fn notification(task_id: &str) -> pig_protocol::SessionNotification {
     let status = pig_protocol::JobStatus::Completed;
-    pig_protocol::JobNotification {
+    pig_protocol::SessionNotification {
         id: crate::job::notification::notification_id("s1", task_id, status),
-        task_id: task_id.into(),
-        kind: pig_protocol::JobKind::Shell,
-        status,
-        exit_code: Some(0),
+        source: pig_protocol::NotificationSource::BackgroundJob {
+            task_id: task_id.into(),
+            job_kind: pig_protocol::JobKind::Shell,
+            exit_code: Some(0),
+            turns: None,
+            model: None,
+            agent_id: None,
+            record_path: None,
+        },
+        status: pig_protocol::NotificationStatus::Completed,
         severity: pig_protocol::NotificationSeverity::Info,
         description: "cargo test".into(),
         title: "Background shell completed".into(),
         body: "cargo test completed.".into(),
         duration_ms: Some(25),
-        turns: None,
-        model: None,
-        agent_id: None,
-        record_path: None,
         output: None,
     }
 }
@@ -25,7 +27,7 @@ fn mailbox(id: &str) -> Arc<Mutex<VecDeque<String>>> {
     Arc::new(Mutex::new(VecDeque::from([id.to_string()])))
 }
 
-fn schedule(fixture: &TrustFixture, note: &pig_protocol::JobNotification) {
+fn schedule(fixture: &TrustFixture, note: &pig_protocol::SessionNotification) {
     fixture
         .store()
         .lock()
@@ -56,10 +58,10 @@ fn append_record(fixture: &TrustFixture, record: RolloutRecord) {
     rollout.sync().expect("sync receipt");
 }
 
-fn batch(note: &pig_protocol::JobNotification) -> RolloutRecord {
-    RolloutRecord::JobNotificationBatch {
+fn batch(note: &pig_protocol::SessionNotification) -> RolloutRecord {
+    RolloutRecord::SessionNotificationBatch {
         notifications: vec![note.clone()],
-        model_text: crate::job::notification::render_notification_batch(std::slice::from_ref(
+        model_text: crate::session::notifications::render_notification_batch(std::slice::from_ref(
             note,
         )),
         sent_at_ms: 42,
@@ -134,7 +136,7 @@ fn automatic_delivery_syncs_once_and_survives_reopen() {
     assert_eq!(
         records
             .iter()
-            .filter(|record| matches!(record, RolloutRecord::JobNotificationBatch { .. }))
+            .filter(|record| matches!(record, RolloutRecord::SessionNotificationBatch { .. }))
             .count(),
         1
     );
@@ -194,7 +196,7 @@ fn task_wait_receipt_repairs_missing_sqlite_confirmation() {
             tool: "JobWait".into(),
             summary: "wait".into(),
             arguments: "{\"task_ids\":[\"b1\"]}".into(),
-            output: crate::job::notification::render_notification(&note),
+            output: crate::session::notifications::render_notification(&note),
             is_error: false,
             stopped: false,
             edit: None,
@@ -275,7 +277,7 @@ fn a_failed_rollout_boundary_does_not_acknowledge_delivery() {
     let db = rusqlite::Connection::open(fixture.data_dir.join("store.sqlite")).expect("store");
     let last_error: Option<String> = db
         .query_row(
-            "SELECT last_error FROM job_notifications WHERE notification_id = ?1",
+            "SELECT last_error FROM session_notifications WHERE notification_id = ?1",
             rusqlite::params![note.id],
             |row| row.get(0),
         )
@@ -335,7 +337,7 @@ fn interrupted_tasks_become_lost_once_and_keep_their_ids() {
         .pending_notifications("s1")
         .expect("pending");
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].status, pig_protocol::JobStatus::Lost);
+    assert_eq!(pending[0].status, pig_protocol::NotificationStatus::Lost);
     assert!(pending[0].body.contains("Do not assume"));
     assert_eq!(
         crate::job::snapshot(&loaded.state.tasks)[0].status,
@@ -412,12 +414,18 @@ fn terminal_fact_without_outbox_is_recovered_once() {
         .pending_notifications("s1")
         .expect("pending");
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].status, pig_protocol::JobStatus::Completed);
-    assert_eq!(pending[0].turns, Some(4));
-    assert_eq!(pending[0].model.as_deref(), Some("mock"));
+    assert_eq!(pending[0].status, pig_protocol::NotificationStatus::Completed);
+    assert!(matches!(
+        &pending[0].source,
+        pig_protocol::NotificationSource::BackgroundJob {
+            turns: Some(4),
+            model: Some(model),
+            ..
+        } if model == "mock"
+    ));
     assert!(matches!(
         pending[0].output,
-        Some(pig_protocol::JobNotificationOutput::Preview { ref text, .. }) if text == "partial"
+        Some(pig_protocol::NotificationOutput::Preview { ref text, .. }) if text == "partial"
     ));
     assert_eq!(
         crate::job::snapshot(&loaded.state.tasks)[0].status,

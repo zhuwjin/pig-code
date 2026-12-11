@@ -230,7 +230,7 @@ impl Tool for JobOutput {
 }
 
 struct JobWaitBatch {
-    notifications: Vec<pig_protocol::JobNotification>,
+    notifications: Vec<pig_protocol::SessionNotification>,
     delivered_notification_ids: Vec<String>,
     active: Vec<pig_protocol::JobSummary>,
 }
@@ -386,8 +386,9 @@ impl Tool for JobWait {
                 let batch = job_wait_batch(ctx.state, &task_ids)?;
                 if !batch.notifications.is_empty() {
                     wait_interest.delivered(&batch.notifications);
-                    let mut output =
-                        crate::job::notification::render_notification_batch(&batch.notifications);
+                    let mut output = crate::session::notifications::render_notification_batch(
+                        &batch.notifications,
+                    );
                     if ctx.state.owner_agent_id.is_none()
                         && batch.delivered_notification_ids.is_empty()
                     {
@@ -1702,7 +1703,7 @@ mod job_wait_tests {
             &state.session_id,
             &state.tasks.lock().expect("tasks")[0],
         );
-        assert_eq!(notification.status, pig_protocol::JobStatus::Killed);
+        assert_eq!(notification.status, pig_protocol::NotificationStatus::Killed);
         let _ = std::fs::remove_dir_all(root);
     }
 }

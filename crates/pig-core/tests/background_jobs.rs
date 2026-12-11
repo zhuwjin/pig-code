@@ -45,15 +45,21 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
         let sid = new_session(&agent, cwd).await;
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_TRIGGER).await;
 
-        let note = automatic_notification(&agent, "b1", pig_protocol::JobStatus::Completed).await;
-        assert_eq!(note.kind, pig_protocol::JobKind::Shell);
+        let note = automatic_notification(&agent, "b1", pig_protocol::NotificationStatus::Completed).await;
+        assert_eq!(note.background_job_kind(), Some(pig_protocol::JobKind::Shell));
         assert_eq!(
             note.status,
-            pig_protocol::JobStatus::Completed,
+            pig_protocol::NotificationStatus::Completed,
             "background command failed: {note:?}"
         );
-        assert_eq!(note.exit_code, Some(0));
-        let Some(pig_protocol::JobNotificationOutput::Preview { text, .. }) = &note.output else {
+        assert!(matches!(
+            note.source,
+            pig_protocol::NotificationSource::BackgroundJob {
+                exit_code: Some(0),
+                ..
+            }
+        ));
+        let Some(pig_protocol::NotificationOutput::Preview { text, .. }) = &note.output else {
             panic!("{name}: small command output should be a preview")
         };
         assert!(text.contains(mock::BACKGROUND_TASK_OUTPUT));
@@ -61,7 +67,7 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
         let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
         let (state, channel): (String, String) = db
             .query_row(
-                "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
+                "SELECT delivery_state, delivery_channel FROM session_notifications WHERE notification_id = ?1",
                 rusqlite::params![note.id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -90,7 +96,7 @@ async fn shell_notification_reaches_model_once_for_every_wire_format() {
                 .expect("rollout");
         assert_eq!(
             rollout
-                .matches("\"type\":\"job_notification_batch\"")
+                .matches("\"type\":\"session_notification_batch\"")
                 .count(),
             1
         );
@@ -120,7 +126,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
         };
         match event {
             Event::TurnComplete { .. } => completions += 1,
-            Event::JobNotificationBatch { .. } => automatic_batch = true,
+            Event::SessionNotificationBatch { .. } => automatic_batch = true,
             _ => {}
         }
     }
@@ -132,7 +138,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
     let (state, channel): (String, String) = db
         .query_row(
-            "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
+            "SELECT delivery_state, delivery_channel FROM session_notifications WHERE notification_id = ?1",
             rusqlite::params![notification_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -155,7 +161,7 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
         };
         match event {
             Event::TurnComplete { .. } => completions += 1,
-            Event::JobNotificationBatch { .. } => automatic_batch = true,
+            Event::SessionNotificationBatch { .. } => automatic_batch = true,
             _ => {}
         }
     }
@@ -176,22 +182,22 @@ async fn task_wait_delivery_suppresses_automatic_notification() {
 
     let rollout = std::fs::read_to_string(data_dir.join("sessions").join(format!("{sid}.jsonl")))
         .expect("rollout");
-    assert!(!rollout.contains("\"type\":\"job_notification_batch\""));
+    assert!(!rollout.contains("\"type\":\"session_notification_batch\""));
     assert!(rollout.contains("\"delivered_notification_ids\":[\"task:"));
 }
 
 async fn automatic_notification(
     agent: &pig_core::AgentHandle,
     task_id: &str,
-    status: pig_protocol::JobStatus,
-) -> pig_protocol::JobNotification {
+    status: pig_protocol::NotificationStatus,
+) -> pig_protocol::SessionNotification {
     let mut notification = None;
     crate::common::recv_until(&agent.events, Duration::from_secs(30), |event| {
         match event {
-            Event::JobNotificationBatch { notifications, .. } => {
+            Event::SessionNotificationBatch { notifications, .. } => {
                 if let Some(note) = notifications
                     .iter()
-                    .find(|notification| notification.task_id == task_id)
+                    .find(|notification| notification.background_job_task_id() == Some(task_id))
                 {
                     assert_eq!(note.status, status, "unexpected notification: {note:?}");
                     notification = Some(note.clone());
@@ -213,7 +219,7 @@ async fn task_wait_delivery(agent: &pig_core::AgentHandle, notification_id: &str
             Event::ToolCallEnd { output, .. } if output.contains(notification_id) => {
                 delivered = true;
             }
-            Event::JobNotificationBatch { notifications, .. }
+            Event::SessionNotificationBatch { notifications, .. }
                 if notifications
                     .iter()
                     .any(|notification| notification.id == notification_id) =>
@@ -232,7 +238,7 @@ fn assert_delivery(data_dir: &std::path::Path, notification_id: &str, channel: &
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("store");
     let delivery: (String, String) = db
         .query_row(
-            "SELECT delivery_state, delivery_channel FROM job_notifications WHERE notification_id = ?1",
+            "SELECT delivery_state, delivery_channel FROM session_notifications WHERE notification_id = ?1",
             rusqlite::params![notification_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -268,7 +274,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
 
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_TRIGGER).await;
         let success =
-            automatic_notification(&agent, "b1", pig_protocol::JobStatus::Completed).await;
+            automatic_notification(&agent, "b1", pig_protocol::NotificationStatus::Completed).await;
         assert_delivery(&data_dir, &success.id, "automatic");
         assert_eq!(
             requests
@@ -282,8 +288,15 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
         );
 
         send(&agent, &sid, mock::SCENARIO_BACKGROUND_FAILURE_TRIGGER).await;
-        let failure = automatic_notification(&agent, "b2", pig_protocol::JobStatus::Failed).await;
-        assert_eq!(failure.exit_code, Some(7));
+        let failure =
+            automatic_notification(&agent, "b2", pig_protocol::NotificationStatus::Failed).await;
+        assert!(matches!(
+            failure.source,
+            pig_protocol::NotificationSource::BackgroundJob {
+                exit_code: Some(7),
+                ..
+            }
+        ));
         assert_delivery(&data_dir, &failure.id, "automatic");
         assert_eq!(
             requests
@@ -317,7 +330,7 @@ async fn consecutive_background_scenarios_work_for_every_wire_format() {
                 .expect("rollout");
         assert_eq!(
             rollout
-                .matches("\"type\":\"job_notification_batch\"")
+                .matches("\"type\":\"session_notification_batch\"")
                 .count(),
             2,
             "{name}: only the success and failure use automatic batches"

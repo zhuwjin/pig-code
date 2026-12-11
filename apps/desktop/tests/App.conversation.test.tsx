@@ -90,8 +90,11 @@ test("folds a background notification that arrives mid-turn into the work row", 
     sentAtMs: 2,
     notifications: [{
       id: "tn1",
-      task_id: "task-1",
-      kind: "shell",
+      source: {
+        kind: "background_job",
+        task_id: "task-1",
+        job_kind: "shell",
+      },
       status: "completed",
       severity: "info",
       description: "command finished",

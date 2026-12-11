@@ -548,7 +548,7 @@ impl ConversationProjection {
                     item,
                 )])
             }
-            Event::JobNotificationBatch {
+            Event::SessionNotificationBatch {
                 session_id,
                 notifications,
                 sent_at_ms,
@@ -562,6 +562,51 @@ impl ConversationProjection {
                     sent_at_ms: *sent_at_ms,
                 };
                 Projected::only(vec![update(session_id, None, state, item)])
+            }
+            Event::ExpertTurnAppended {
+                session_id,
+                bot_id,
+                bot_name,
+                model,
+                user_prompt,
+                files,
+                reply_text,
+                sent_at_ms,
+            } => {
+                let state = self.state(session_id);
+                let user_id = state.next_id("user");
+                let prompt_trimmed = user_prompt.trim();
+                let mention_prefix = format!("@{bot_name}");
+                let display_text = if prompt_trimmed
+                    .to_ascii_lowercase()
+                    .starts_with(&mention_prefix.to_ascii_lowercase())
+                {
+                    prompt_trimmed.to_string()
+                } else if prompt_trimmed.is_empty() {
+                    mention_prefix
+                } else {
+                    format!("{mention_prefix} {prompt_trimmed}")
+                };
+                let user_item = ConversationItem::User {
+                    id: user_id,
+                    text: display_text,
+                    files: files.clone(),
+                    image_nums: Vec::new(),
+                    sent_at_ms: *sent_at_ms,
+                };
+                let expert_id = state.next_id("expert");
+                let expert_item = ConversationItem::Expert {
+                    id: expert_id,
+                    bot_id: bot_id.clone(),
+                    bot_name: bot_name.clone(),
+                    model: model.clone(),
+                    text: reply_text.clone(),
+                    sent_at_ms: *sent_at_ms,
+                };
+                Projected::only(vec![
+                    update(session_id, None, state, user_item),
+                    update(session_id, None, state, expert_item),
+                ])
             }
             Event::ConversationSnapshot {
                 session_id,

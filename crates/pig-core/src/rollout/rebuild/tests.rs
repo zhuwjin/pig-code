@@ -1046,22 +1046,24 @@ fn preserved_user_with_missing_media_reports_the_degradation() {
 }
 
 fn task_notification(id: &str) -> RolloutRecord {
-    RolloutRecord::JobNotificationBatch {
-        notifications: vec![pig_protocol::JobNotification {
+    RolloutRecord::SessionNotificationBatch {
+        notifications: vec![pig_protocol::SessionNotification {
             id: id.into(),
-            task_id: "b1".into(),
-            kind: pig_protocol::JobKind::Shell,
-            status: pig_protocol::JobStatus::Completed,
-            exit_code: Some(0),
+            source: pig_protocol::NotificationSource::BackgroundJob {
+                task_id: "b1".into(),
+                job_kind: pig_protocol::JobKind::Shell,
+                exit_code: Some(0),
+                turns: None,
+                model: None,
+                agent_id: None,
+                record_path: None,
+            },
+            status: pig_protocol::NotificationStatus::Completed,
             severity: pig_protocol::NotificationSeverity::Info,
             description: "cargo test".into(),
             title: "Background shell completed".into(),
             body: "cargo test completed".into(),
             duration_ms: Some(10),
-            turns: None,
-            model: None,
-            agent_id: None,
-            record_path: None,
             output: None,
         }],
         model_text: format!("<notification id=\"{id}\">done</notification>"),

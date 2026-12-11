@@ -55,7 +55,7 @@ pub(super) struct Manager {
     pending_terminal: Vec<(
         String,
         crate::store::BackgroundJob,
-        pig_protocol::JobNotification,
+        pig_protocol::SessionNotification,
     )>,
     pending_replays: Vec<String>,
     id_counter: u64,
@@ -312,6 +312,29 @@ impl Manager {
                 delivery,
                 Some(message_id),
                 turns,
+            ),
+            Op::EnqueueSessionNotification {
+                session_id,
+                notification,
+                wake,
+            } => self.enqueue_session_notification(event_tx, session_id, notification, wake, turns),
+            Op::AppendExpertTurn {
+                session_id,
+                bot_id,
+                bot_name,
+                model,
+                user_prompt,
+                files,
+                reply_text,
+            } => self.append_expert_turn(
+                event_tx,
+                session_id,
+                bot_id,
+                bot_name,
+                model,
+                user_prompt,
+                files,
+                reply_text,
             ),
             Op::CancelQueued { session_id, id } => self.cancel_queued(event_tx, session_id, id),
             Op::ReorderQueued {

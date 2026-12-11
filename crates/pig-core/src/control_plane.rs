@@ -35,26 +35,57 @@ pub struct TaskToolMutation {
     pub unlocked_task_ids: Vec<String>,
 }
 
+/// Structured parameters for `ControlPlaneProvider::session_create`.
+#[derive(Clone, Debug, Default)]
+pub struct ControlPlaneSessionCreateParams {
+    pub device_id: Option<String>,
+    pub cwd: String,
+    pub bot_id: Option<String>,
+    pub global: bool,
+    pub worktree: bool,
+    pub branch_name: Option<String>,
+    pub base_branch: Option<String>,
+    pub caller_session_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+}
+
+/// Structured parameters for `ControlPlaneProvider::session_send`.
+#[derive(Clone, Debug, Default)]
+pub struct ControlPlaneSessionSendParams {
+    pub device_id: Option<String>,
+    pub session_id: String,
+    pub content: String,
+    pub delivery: String,
+    pub depth: u32,
+    pub notify_on_complete: bool,
+    pub caller_session_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+}
+
+/// Caller identity bound to ControlPlane* tools inside an active session.
+#[derive(Clone, Default)]
+pub struct ControlPlaneToolScope {
+    pub handle: ControlPlaneHandle,
+    pub caller_session_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+}
+
 /// Dependency-inverted host interface implemented by `pig-daemon` (routing across
 /// both local sessions and remote `pig-relay` devices).
 pub trait ControlPlaneProvider: Send + Sync {
     fn devices_list(&self) -> BoxFuture<'_, Result<Value, String>>;
     fn workspaces_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>>;
+    fn worktrees_list(&self, _repo_root: Option<String>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneWorktreesList is not supported by this runtime".into()) })
+    }
     fn sessions_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>>;
     fn session_create(
         &self,
-        device_id: Option<String>,
-        cwd: String,
-        bot_id: Option<String>,
-        global: bool,
+        params: ControlPlaneSessionCreateParams,
     ) -> BoxFuture<'_, Result<Value, String>>;
     fn session_send(
         &self,
-        device_id: Option<String>,
-        session_id: String,
-        content: String,
-        delivery: String,
-        depth: u32,
+        params: ControlPlaneSessionSendParams,
     ) -> BoxFuture<'_, Result<Value, String>>;
     fn session_read(
         &self,
@@ -166,9 +197,10 @@ fn req_str(args: &Value, key: &str) -> Result<String, String> {
 
 struct ControlPlaneDevicesList(ControlPlaneHandle);
 struct ControlPlaneWorkspacesList(ControlPlaneHandle);
+struct ControlPlaneWorktreesList(ControlPlaneHandle);
 struct ControlPlaneSessionsList(ControlPlaneHandle);
-struct ControlPlaneSessionCreate(ControlPlaneHandle);
-struct ControlPlaneSessionSend(ControlPlaneHandle);
+struct ControlPlaneSessionCreate(ControlPlaneToolScope);
+struct ControlPlaneSessionSend(ControlPlaneToolScope);
 struct ControlPlaneSessionRead(ControlPlaneHandle);
 struct ControlPlaneSessionWait(ControlPlaneHandle);
 struct ControlPlaneSessionStop(ControlPlaneHandle);
@@ -251,6 +283,42 @@ impl Tool for ControlPlaneWorkspacesList {
     }
 }
 
+impl Tool for ControlPlaneWorktreesList {
+    fn name(&self) -> &str {
+        "ControlPlaneWorktreesList"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "List daemon-managed Git worktrees on this device with branch, linked session_id, live running status, commits ahead, and dirty diff stats. Use this to decide whether to reuse an idle worktree session or spawn a fresh isolated worktree.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "repo_root": { "type": "string", "description": "Optional repository path to filter worktrees for a single project." }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let repo_root = opt_str(&args, "repo_root");
+            Ok(format_json_result(provider.worktrees_list(repo_root).await?))
+        })
+    }
+}
+
 impl Tool for ControlPlaneSessionsList {
     fn name(&self) -> &str {
         "ControlPlaneSessionsList"
@@ -299,14 +367,17 @@ impl Tool for ControlPlaneSessionCreate {
             "type": "function",
             "function": {
                 "name": self.name(),
-                "description": "Create a new session on a local or remote device under standard Auto sandbox permissions (never FullAccess).",
+                "description": "Create a new session on a local or remote device under standard Auto sandbox permissions (never FullAccess). Set worktree=true for isolated parallel coding inside a local Git repository (recommended when dispatching project work so the user's primary checkout stays clean).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "device_id": { "type": "string", "description": "Optional remote device_id; omit for local device." },
                         "cwd": { "type": "string", "description": "Workspace directory path on the target device (empty for global session)." },
-                        "bot_id": { "type": "string", "description": "Optional Bot ID to run the session as." },
-                        "global": { "type": "boolean", "description": "Set true for a workspace-free global session." }
+                        "bot_id": { "type": "string", "description": "Optional Bot ID to run the session as; omit for a standard project coding session." },
+                        "global": { "type": "boolean", "description": "Set true for a workspace-free global session." },
+                        "worktree": { "type": "boolean", "description": "Set true to spawn the session inside a fresh daemon-managed Git worktree branched off cwd (local Git repositories only)." },
+                        "branch_name": { "type": "string", "description": "Optional short task/branch slug hint when worktree=true (e.g. 'fix-oauth-refresh')." },
+                        "base_branch": { "type": "string", "description": "Optional base git branch or ref to branch from when worktree=true (defaults to HEAD)." }
                     },
                     "additionalProperties": false
                 }
@@ -319,7 +390,7 @@ impl Tool for ControlPlaneSessionCreate {
         _ctx: ToolContext<'a>,
     ) -> BoxFuture<'a, Result<ToolEffect, String>> {
         Box::pin(async move {
-            let provider = require_provider(&self.0)?;
+            let provider = require_provider(&self.0.handle)?;
             let device_id = opt_str(&args, "device_id");
             let cwd = opt_str(&args, "cwd").unwrap_or_default();
             let bot_id = opt_str(&args, "bot_id");
@@ -327,8 +398,26 @@ impl Tool for ControlPlaneSessionCreate {
                 .get("global")
                 .and_then(Value::as_bool)
                 .unwrap_or_else(|| cwd.is_empty());
+            let worktree = args
+                .get("worktree")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let branch_name = opt_str(&args, "branch_name");
+            let base_branch = opt_str(&args, "base_branch");
             Ok(format_json_result(
-                provider.session_create(device_id, cwd, bot_id, global).await?,
+                provider
+                    .session_create(ControlPlaneSessionCreateParams {
+                        device_id,
+                        cwd,
+                        bot_id,
+                        global,
+                        worktree,
+                        branch_name,
+                        base_branch,
+                        caller_session_id: self.0.caller_session_id.clone(),
+                        caller_bot_id: self.0.caller_bot_id.clone(),
+                    })
+                    .await?,
             ))
         })
     }
@@ -346,7 +435,7 @@ impl Tool for ControlPlaneSessionSend {
             "type": "function",
             "function": {
                 "name": self.name(),
-                "description": "Dispatch a task message or steer an in-flight session on a local or remote device. Enforces max dispatch depth and target sandbox approvals.",
+                "description": "Dispatch a task message or steer an in-flight session on a local or remote device. Enforces max dispatch depth, allowed_folders guardrails, and target sandbox approvals. With notify_on_complete=true (the default), you do NOT need to block on ControlPlaneSessionWait: your session will automatically receive a structured completion notification (with diff stats and summary) when the target session finishes.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -354,7 +443,8 @@ impl Tool for ControlPlaneSessionSend {
                         "session_id": { "type": "string", "description": "Target session_id." },
                         "content": { "type": "string", "description": "Instruction or steer message to deliver." },
                         "delivery": { "type": "string", "enum": ["queue", "steer"], "description": "Delivery mode: queue (default) or steer." },
-                        "depth": { "type": "integer", "description": "Current orchestration nesting depth (starts at 1)." }
+                        "depth": { "type": "integer", "description": "Current orchestration nesting depth (starts at 1)." },
+                        "notify_on_complete": { "type": "boolean", "description": "Automatically push a completion notification back to this session when the target turn finishes (default true). Set false for pure handoff with no callback." }
                     },
                     "required": ["session_id", "content"],
                     "additionalProperties": false
@@ -368,15 +458,28 @@ impl Tool for ControlPlaneSessionSend {
         _ctx: ToolContext<'a>,
     ) -> BoxFuture<'a, Result<ToolEffect, String>> {
         Box::pin(async move {
-            let provider = require_provider(&self.0)?;
+            let provider = require_provider(&self.0.handle)?;
             let device_id = opt_str(&args, "device_id");
             let session_id = req_str(&args, "session_id")?;
             let content = req_str(&args, "content")?;
             let delivery = opt_str(&args, "delivery").unwrap_or_else(|| "queue".to_string());
             let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let notify_on_complete = args
+                .get("notify_on_complete")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| self.0.caller_session_id.is_some());
             Ok(format_json_result(
                 provider
-                    .session_send(device_id, session_id, content, delivery, depth)
+                    .session_send(ControlPlaneSessionSendParams {
+                        device_id,
+                        session_id,
+                        content,
+                        delivery,
+                        depth,
+                        notify_on_complete,
+                        caller_session_id: self.0.caller_session_id.clone(),
+                        caller_bot_id: self.0.caller_bot_id.clone(),
+                    })
                     .await?,
             ))
         })
@@ -883,15 +986,17 @@ impl Tool for ControlPlaneChannelTasks {
     }
 }
 
-/// Build the full set of Control-Plane meta-tools bound to `handle`.
+/// Build the full set of Control-Plane meta-tools bound to `scope`.
 /// Callers must only expose these when `BotCapabilities::control_plane == true`.
-pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
+pub fn control_plane_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<dyn Tool>> {
+    let handle = scope.handle.clone();
     vec![
         Box::new(ControlPlaneDevicesList(handle.clone())),
         Box::new(ControlPlaneWorkspacesList(handle.clone())),
+        Box::new(ControlPlaneWorktreesList(handle.clone())),
         Box::new(ControlPlaneSessionsList(handle.clone())),
-        Box::new(ControlPlaneSessionCreate(handle.clone())),
-        Box::new(ControlPlaneSessionSend(handle.clone())),
+        Box::new(ControlPlaneSessionCreate(scope.clone())),
+        Box::new(ControlPlaneSessionSend(scope)),
         Box::new(ControlPlaneSessionRead(handle.clone())),
         Box::new(ControlPlaneSessionWait(handle.clone())),
         Box::new(ControlPlaneSessionStop(handle.clone())),
@@ -905,6 +1010,15 @@ pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
         Box::new(ControlPlaneChannelSend(handle.clone())),
         Box::new(ControlPlaneChannelTasks(handle)),
     ]
+}
+
+/// Build the full set of Control-Plane meta-tools without a bound caller session.
+pub fn control_plane_tools(handle: ControlPlaneHandle) -> Vec<Box<dyn Tool>> {
+    control_plane_tools_with_scope(ControlPlaneToolScope {
+        handle,
+        caller_session_id: None,
+        caller_bot_id: None,
+    })
 }
 
 // ---- Runtime Safety Guards & Multi-Bot Routing Helpers ----

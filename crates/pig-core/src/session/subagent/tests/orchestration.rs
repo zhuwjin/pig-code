@@ -556,7 +556,7 @@ async fn background_driver_panic_before_run_notifies_once() {
             _ => None,
         })
         .expect("one failure notification");
-    assert_eq!(notification.status, pig_protocol::JobStatus::Failed);
+    assert_eq!(notification.status, pig_protocol::NotificationStatus::Failed);
     assert!(
         notification.body.contains("terminated unexpectedly"),
         "{}",
@@ -831,8 +831,14 @@ fn max_turn_background_notification_is_failed_with_resume_guidance() {
         .find(|entry| entry.id == task_id)
         .expect("entry");
     let notification = crate::job::notification::terminal_notification("test", entry);
-    assert_eq!(notification.status, pig_protocol::JobStatus::Failed);
-    assert!(notification.turns == Some(20));
+    assert_eq!(notification.status, pig_protocol::NotificationStatus::Failed);
+    assert!(matches!(
+        notification.source,
+        pig_protocol::NotificationSource::BackgroundJob {
+            turns: Some(20),
+            ..
+        }
+    ));
     assert!(
         notification.body.contains("Agent(resume=\"a8-8\""),
         "{}",

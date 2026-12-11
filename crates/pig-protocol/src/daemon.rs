@@ -112,7 +112,7 @@ pub struct SessionStateSnapshot {
     #[serde(default)]
     pub tasks: Vec<JobSummary>,
     #[serde(default)]
-    pub job_notifications: Vec<JobNotification>,
+    pub session_notifications: Vec<SessionNotification>,
     #[serde(default)]
     pub context_usage: Option<ContextUsageSnapshot>,
     #[serde(default)]
@@ -196,6 +196,7 @@ pub enum DaemonMessage {
         channel_id: Option<String>,
     },
     TeamStream(crate::TeamStreamUpdate),
+    ExpertStream(crate::ExpertStreamUpdate),
     TerminalOutput {
         terminal_id: String,
         data: String,

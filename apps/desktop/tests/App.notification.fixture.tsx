@@ -2,17 +2,20 @@ import { mount, Text, View } from "nsh";
 import { MessageList } from "../app/components/messages";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
-import type { ChatItem, JobNotification, JobSummary } from "../app/protocol";
+import type { ChatItem, JobSummary, SessionNotification } from "../app/protocol";
 
 const store = new AgentStore(true);
 const themeStore = new ThemeStore();
 const session = "notification";
 
-const notifications: JobNotification[] = [
+const notifications: SessionNotification[] = [
   {
     id: "note-shell",
-    task_id: "task-shell",
-    kind: "shell",
+    source: {
+      kind: "background_job",
+      task_id: "task-shell",
+      job_kind: "shell",
+    },
     status: "completed",
     severity: "info",
     description: "git status --short | Select-Object -First 3",
@@ -28,28 +31,34 @@ const notifications: JobNotification[] = [
   },
   {
     id: "note-agent",
-    task_id: "task-agent",
-    kind: "subagent",
+    source: {
+      kind: "background_job",
+      task_id: "task-agent",
+      job_kind: "subagent",
+      turns: 2,
+      agent_id: "agent-1",
+    },
     status: "completed",
     severity: "info",
     description: "Sleep two minutes",
     title: "Background subagent completed",
     body: "Wall time: 2m 9s\nSubagent general-purpose: Sleep two minutes completed.",
     duration_ms: 129_000,
-    turns: 2,
-    agent_id: "agent-1",
   },
   {
     id: "note-failed",
-    task_id: "task-failed",
-    kind: "shell",
+    source: {
+      kind: "background_job",
+      task_id: "task-failed",
+      job_kind: "shell",
+      exit_code: 1,
+    },
     status: "failed",
     severity: "warning",
     description: "cargo build --release",
     title: "Background shell failed",
     body: "Wall time: 8s\ncargo build --release failed.",
     duration_ms: 8000,
-    exit_code: 1,
   },
 ];
 

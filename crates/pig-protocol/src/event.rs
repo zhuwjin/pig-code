@@ -233,7 +233,16 @@ pub enum ConversationItem {
     },
     Notification {
         id: String,
-        notifications: Vec<JobNotification>,
+        notifications: Vec<SessionNotification>,
+        sent_at_ms: u64,
+    },
+    Expert {
+        id: String,
+        bot_id: String,
+        bot_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        text: String,
         sent_at_ms: u64,
     },
 }
@@ -247,7 +256,8 @@ impl ConversationItem {
             | Self::Reasoning { id, .. }
             | Self::Tool { id, .. }
             | Self::Note { id, .. }
-            | Self::Notification { id, .. } => id,
+            | Self::Notification { id, .. }
+            | Self::Expert { id, .. } => id,
         }
     }
 }
@@ -749,15 +759,27 @@ pub enum Event {
         run_id: Option<String>,
         text: String,
     },
-    JobNotificationBatch {
+    SessionNotificationBatch {
         session_id: String,
-        notifications: Vec<JobNotification>,
+        notifications: Vec<SessionNotification>,
         model_text: String,
         sent_at_ms: u64,
     },
-    JobNotificationQueueChanged {
+    SessionNotificationQueueChanged {
         session_id: String,
-        notifications: Vec<JobNotification>,
+        notifications: Vec<SessionNotification>,
+    },
+    ExpertTurnAppended {
+        session_id: String,
+        bot_id: String,
+        bot_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        user_prompt: String,
+        #[serde(default)]
+        files: Vec<String>,
+        reply_text: String,
+        sent_at_ms: u64,
     },
     TurnComplete {
         session_id: String,
@@ -1005,8 +1027,9 @@ impl Event {
             | Self::JobListChanged { session_id, .. }
             | Self::AgentCatalogChanged { session_id, .. }
             | Self::AgentOutput { session_id, .. }
-            | Self::JobNotificationBatch { session_id, .. }
-            | Self::JobNotificationQueueChanged { session_id, .. }
+            | Self::SessionNotificationBatch { session_id, .. }
+            | Self::SessionNotificationQueueChanged { session_id, .. }
+            | Self::ExpertTurnAppended { session_id, .. }
             | Self::TurnComplete { session_id, .. }
             | Self::TurnAborted { session_id, .. }
             | Self::TurnFileChanges { session_id, .. }

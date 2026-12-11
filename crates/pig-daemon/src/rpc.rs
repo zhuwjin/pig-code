@@ -79,6 +79,29 @@ pub async fn handle_rpc(
                 .map_err(|error| error.to_string())?;
             serde_json::to_value(spans).map_err(|error| error.to_string())
         }
+        "session.invoke_expert" => {
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let prompt = required_str(&params, "prompt")?.to_string();
+            let files: Vec<String> = params
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            crate::expert::invoke_project_expert(&ctx, session_id, bot_id, prompt, files).await
+        }
+        "bot.participations" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+            crate::expert::list_bot_participations(&ctx, bot_id, limit).await
+        }
         "session.search_content" => {
             let query = required_str(&params, "query")?.to_string();
             let data_dir = ctx.data_dir.clone();
@@ -696,6 +719,13 @@ pub async fn handle_rpc(
                 .map(str::to_string);
             ctx.control_plane.workspaces_list_json(device_id).await
         }
+        "control_plane.worktrees" => {
+            let repo_root = params
+                .get("repo_root")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.control_plane.worktrees_list_json(repo_root).await
+        }
         "control_plane.sessions" => {
             let device_id = params
                 .get("device_id")
@@ -721,8 +751,38 @@ pub async fn handle_rpc(
                 .get("global")
                 .and_then(Value::as_bool)
                 .unwrap_or_else(|| cwd.is_empty());
+            let worktree = params
+                .get("worktree")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let branch_name = params
+                .get("branch_name")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let base_branch = params
+                .get("base_branch")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let caller_session_id = params
+                .get("caller_session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let caller_bot_id = params
+                .get("caller_bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             ctx.control_plane
-                .session_create_json(device_id, cwd, bot_id, global)
+                .session_create_json(pig_core::control_plane::ControlPlaneSessionCreateParams {
+                    device_id,
+                    cwd,
+                    bot_id,
+                    global,
+                    worktree,
+                    branch_name,
+                    base_branch,
+                    caller_session_id,
+                    caller_bot_id,
+                })
                 .await
         }
         "control_plane.session_send" => {
@@ -738,8 +798,29 @@ pub async fn handle_rpc(
                 .unwrap_or("queue")
                 .to_string();
             let depth = params.get("depth").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let caller_session_id = params
+                .get("caller_session_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let caller_bot_id = params
+                .get("caller_bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let notify_on_complete = params
+                .get("notify_on_complete")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| caller_session_id.is_some());
             ctx.control_plane
-                .session_send_json(device_id, session_id, content, delivery, depth)
+                .session_send_json(pig_core::control_plane::ControlPlaneSessionSendParams {
+                    device_id,
+                    session_id,
+                    content,
+                    delivery,
+                    depth,
+                    notify_on_complete,
+                    caller_session_id,
+                    caller_bot_id,
+                })
                 .await
         }
         "control_plane.session_read" => {

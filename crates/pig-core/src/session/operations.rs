@@ -45,9 +45,13 @@ impl Session {
     pub(super) fn routine_tool_scope(&self) -> Option<tool::RoutineToolScope> {
         let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
             .then(|| self.agent.cwd.to_string_lossy().to_string());
+        let effective_channel_id = self
+            .channel_id
+            .clone()
+            .filter(|id| !id.starts_with("__expert__:"));
         Some(tool::RoutineToolScope {
             data_dir: self.data_dir.clone(),
-            channel_id: self.channel_id.clone(),
+            channel_id: effective_channel_id,
             bot_id: self.bot_id().map(str::to_string),
             workspace_cwd,
         })
@@ -56,9 +60,13 @@ impl Session {
     pub(super) fn task_tool_scope(&self) -> Option<tool::TaskToolScope> {
         let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
             .then(|| self.agent.cwd.to_string_lossy().to_string());
+        let effective_channel_id = self
+            .channel_id
+            .clone()
+            .filter(|id| !id.starts_with("__expert__:"));
         Some(tool::TaskToolScope {
             data_dir: self.data_dir.clone(),
-            channel_id: self.channel_id.clone(),
+            channel_id: effective_channel_id,
             bot_id: self.bot_id().map(str::to_string),
             session_id: self.event_session_id().to_string(),
             workspace_cwd,
@@ -86,9 +94,13 @@ impl Session {
         if let Some(scope) = self.routine_tool_scope() {
             tools.extend(tool::routine_management_tools(scope));
         }
-        if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
-            tools.extend(crate::control_plane::control_plane_tools(
-                self.control_plane.clone(),
+        if let Some(bot) = self.bot.as_ref().filter(|b| b.capabilities.control_plane) {
+            tools.extend(crate::control_plane::control_plane_tools_with_scope(
+                crate::control_plane::ControlPlaneToolScope {
+                    handle: self.control_plane.clone(),
+                    caller_session_id: Some(self.event_session_id().to_string()),
+                    caller_bot_id: Some(bot.bot_id.clone()),
+                },
             ));
         }
         if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)
@@ -122,9 +134,13 @@ impl Session {
         if let Some(scope) = self.routine_tool_scope() {
             builtins.extend(tool::routine_management_tools(scope));
         }
-        if self.bot.as_ref().is_some_and(|b| b.capabilities.control_plane) {
-            builtins.extend(crate::control_plane::control_plane_tools(
-                self.control_plane.clone(),
+        if let Some(bot) = self.bot.as_ref().filter(|b| b.capabilities.control_plane) {
+            builtins.extend(crate::control_plane::control_plane_tools_with_scope(
+                crate::control_plane::ControlPlaneToolScope {
+                    handle: self.control_plane.clone(),
+                    caller_session_id: Some(self.event_session_id().to_string()),
+                    caller_bot_id: Some(bot.bot_id.clone()),
+                },
             ));
         }
         let builtins: Vec<Box<dyn tool::Tool>> = builtins

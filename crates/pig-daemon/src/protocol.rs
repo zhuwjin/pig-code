@@ -52,9 +52,9 @@ pub fn snapshot_events(snapshot: &SessionStateSnapshot) -> Vec<Event> {
         session_id: snapshot.session_id.clone(),
         tasks: snapshot.tasks.clone(),
     });
-    events.push(Event::JobNotificationQueueChanged {
+    events.push(Event::SessionNotificationQueueChanged {
         session_id: snapshot.session_id.clone(),
-        notifications: snapshot.job_notifications.clone(),
+        notifications: snapshot.session_notifications.clone(),
     });
     if let Some(usage) = &snapshot.context_usage {
         events.push(Event::ContextUsage {

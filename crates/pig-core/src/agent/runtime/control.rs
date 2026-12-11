@@ -417,7 +417,7 @@ impl AgentRuntime {
     pub fn consume_notification_with_task_blocking(
         &self,
         task: crate::store::BackgroundJob,
-        notification: pig_protocol::JobNotification,
+        notification: pig_protocol::SessionNotification,
     ) -> Result<Option<RuntimeMailboxMessage>, RuntimeError> {
         self.dispatch_blocking(move |state| {
             state.consume_notification_with_task(task, notification)
@@ -766,7 +766,7 @@ impl RuntimeState {
     fn consume_notification_with_task(
         &mut self,
         task: crate::store::BackgroundJob,
-        notification: pig_protocol::JobNotification,
+        notification: pig_protocol::SessionNotification,
     ) -> Result<Option<RuntimeMailboxMessage>, RuntimeError> {
         let current = self
             .mailbox

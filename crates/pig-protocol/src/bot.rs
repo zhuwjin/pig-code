@@ -139,6 +139,52 @@ pub struct BotMemoryInspection {
     pub files: Vec<BotMemoryFile>,
 }
 
+/// One read-only participation entry displayed in a Bot's Inspector so users can
+/// trace where a Bot recently assisted (via `@Expert` mention or worktree dispatch)
+/// and jump straight back to that project session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotParticipation {
+    pub id: String,
+    pub bot_id: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub session_title: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+    /// `"expert_mention"` | `"worktree_dispatch"`
+    pub kind: String,
+    #[serde(default)]
+    pub summary: String,
+    pub updated_at_ms: u64,
+}
+
+/// Persistent `(project_session_id, bot_id) -> expert_session_id` mapping with
+/// an incremental rollout watermark so specialist Bots receive only delta updates
+/// since their previous invocation in that project session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpertAttachment {
+    pub session_id: String,
+    pub bot_id: String,
+    pub expert_session_id: String,
+    pub last_synced_seq: usize,
+    pub updated_at_ms: u64,
+}
+
+/// Live streaming progress update while a project session's `@Expert` Bot turn is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpertStreamUpdate {
+    pub session_id: String,
+    pub bot_id: String,
+    pub bot_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub running: bool,
+    #[serde(default)]
+    pub text: String,
+}
+
 /// Tombstone entry for deleted custom bots during multi-device account sync.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotDeletionTombstone {

@@ -74,7 +74,7 @@ impl Session {
                         }
                     }
                 }
-                RolloutRecord::JobNotificationBatch {
+                RolloutRecord::SessionNotificationBatch {
                     notifications,
                     model_text,
                     sent_at_ms,
@@ -84,7 +84,7 @@ impl Session {
                     let model_text = model_text.clone();
                     let sent_at_ms = *sent_at_ms;
                     self.emit(
-                        |session_id| Event::JobNotificationBatch {
+                        |session_id| Event::SessionNotificationBatch {
                             session_id,
                             notifications,
                             model_text,
@@ -346,6 +346,37 @@ impl Session {
                 }
                 // Stop-hook continuation context: model-visible only, no UI event
                 RolloutRecord::HookContext { .. } => {}
+                RolloutRecord::ExpertTurn {
+                    bot_id,
+                    bot_name,
+                    model,
+                    user_prompt,
+                    files,
+                    reply_text,
+                    sent_at_ms,
+                } => {
+                    in_assistant = false;
+                    let bot_id = bot_id.clone();
+                    let bot_name = bot_name.clone();
+                    let model = model.clone();
+                    let user_prompt = user_prompt.clone();
+                    let files = files.clone();
+                    let reply_text = reply_text.clone();
+                    let sent_at_ms = *sent_at_ms;
+                    self.emit(
+                        |session_id| Event::ExpertTurnAppended {
+                            session_id,
+                            bot_id,
+                            bot_name,
+                            model,
+                            user_prompt,
+                            files,
+                            reply_text,
+                            sent_at_ms,
+                        },
+                        tx,
+                    );
+                }
                 // Recall tombstone: the recalled turn's events were already
                 // emitted above, so this arrives in order as the truncation
                 // point — the UI drops its last user message and everything

@@ -23,7 +23,7 @@ import {
 } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { t, tCount } from "../i18n";
-import type { ChatItem, MarkdownItem, NoteItem, NotificationItem, JobNotification, UserItem } from "../protocol";
+import type { ChatItem, ExpertItem, MarkdownItem, NoteItem, NotificationItem, SessionNotification, UserItem } from "../protocol";
 import { toggleExpanded, toggleTurnExpanded, toggleUserExpanded, type UiContext } from "../ui-context";
 import {
   activitySummary,
@@ -41,6 +41,7 @@ import {
   turnDurationMs,
   userMessageIsLong,
 } from "../conversation";
+import { BotAvatar } from "./bot-avatar";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
@@ -483,13 +484,13 @@ function NoteRow(props: UiContext & { item: Accessor<NoteItem> }) {
   );
 }
 
-function notificationFailed(notification: JobNotification): boolean {
+function notificationFailed(notification: SessionNotification): boolean {
   return notification.status === "failed"
     || notification.status === "timed_out"
     || notification.status === "lost";
 }
 
-function notificationTitle(notification: JobNotification): string {
+function notificationTitle(notification: SessionNotification): string {
   const description = notification.description
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -497,11 +498,21 @@ function notificationTitle(notification: JobNotification): string {
   return description || notification.title;
 }
 
-function notificationStatusLine(notification: JobNotification): string {
+function notificationStatusLine(notification: SessionNotification): string {
   const status = taskStatusLabel(notification.status);
   return notification.duration_ms != null
     ? `${status} · ${t("messages.notification.duration", { duration: formatDuration(notification.duration_ms) })}`
     : status;
+}
+
+function notificationSourceLabel(notification: SessionNotification): string {
+  if (notification.source.kind === "dispatched_session") {
+    return t("messages.notification.sent_by_session");
+  }
+  if (notification.source.kind === "background_job") {
+    return t(notification.source.job_kind === "subagent" ? "messages.notification.sent_by_agent" : "messages.notification.sent_by_shell");
+  }
+  return t("messages.notification.sent_by_external");
 }
 
 function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }) {
@@ -511,51 +522,149 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
       <Each of={item().notifications} key={(notification) => notification.id}>
         {(notification) => {
           const failed = () => notificationFailed(notification());
+          const dispatched = () =>
+            notification().source.kind === "dispatched_session"
+              ? notification().source as Extract<SessionNotification["source"], { kind: "dispatched_session" }>
+              : null;
+          const bgJob = () =>
+            notification().source.kind === "background_job"
+              ? notification().source as Extract<SessionNotification["source"], { kind: "background_job" }>
+              : null;
           return (
             <View class="w-full items-end gap-1">
               <View class="flex-row items-center gap-1">
                 <Icon
-                  name={failed() ? "circle-x" : "circle-check"}
+                  name={dispatched() ? "git-branch" : (failed() ? "circle-x" : "circle-check")}
                   size={12}
                   color={token(failed() ? "destructive" : "success")}
                 />
                 <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                  {t(notification().kind === "subagent" ? "messages.notification.sent_by_agent" : "messages.notification.sent_by_shell")}
+                  {notificationSourceLabel(notification())}
                 </Text>
               </View>
-              <Button
-                testID={`notification-${notification().id}`}
-                class="max-w-[520px] items-start gap-1 rounded-2xl bg-accent px-3 py-2 hover:bg-accent active:opacity-90"
-                onPress={() => {
-                  if (notification().kind === "subagent" && notification().agent_id) {
-                    props.store.openSubagent(notification().agent_id!);
-                    return;
-                  }
-                  const job = props.store.currentJobs().find((candidate) => candidate.id === notification().task_id);
-                  if (job) props.store.openJob(job);
-                }}
-              >
-                <Text
-                  style={{ numberOfLines: 1 }}
-                  class={notification().kind === "shell"
-                    ? "text-left font-mono text-sm leading-5 text-foreground"
-                    : "text-left text-sm font-medium leading-5 text-foreground"}
+              <If when={dispatched() !== null}>
+                <View
+                  testID={`notification-${notification().id}`}
+                  class="max-w-[560px] gap-2 rounded-2xl border border-border bg-accent/60 px-3.5 py-2.5"
                 >
-                  {notificationTitle(notification())}
-                </Text>
-                <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                  {notificationStatusLine(notification())}
-                </Text>
-                <If when={notification().output?.type === "preview"}>
-                  <Text style={{ numberOfLines: 3 }} class="text-left font-mono text-xs leading-5 text-muted-foreground">
-                    {(notification().output as { text?: string } | null | undefined)?.text ?? ""}
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm font-medium leading-5 text-foreground">
+                      {notificationTitle(notification())}
+                    </Text>
+                    <If when={Boolean(dispatched()!.worktree_branch)}>
+                      <View class="shrink-0 flex-row items-center gap-1 rounded-full bg-background/70 px-2 py-0.5">
+                        <Icon name="git-branch" size={11} color={token("primary")} />
+                        <Text class="font-mono text-[11px] text-foreground">{dispatched()!.worktree_branch}</Text>
+                      </View>
+                    </If>
+                  </View>
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                      {notificationStatusLine(notification())}
+                    </Text>
+                    <If when={dispatched()!.changed_files != null}>
+                      <Text class="font-mono text-xs text-muted-foreground">
+                        {t("messages.notification.diff_summary", {
+                          files: dispatched()!.changed_files ?? 0,
+                          additions: dispatched()!.additions ?? 0,
+                          deletions: dispatched()!.deletions ?? 0,
+                        })}
+                      </Text>
+                    </If>
+                  </View>
+                  <If when={notification().output?.type === "preview"}>
+                    <Text style={{ numberOfLines: 3 }} class="text-left text-xs leading-5 text-muted-foreground">
+                      {(notification().output as { text?: string } | null | undefined)?.text ?? ""}
+                    </Text>
+                  </If>
+                  <View class="flex-row items-center gap-2 pt-0.5">
+                    <Button
+                      testID={`notification-open-session-${dispatched()!.target_session_id}`}
+                      class="flex-row items-center gap-1.5 rounded-full bg-primary px-3 py-1 hover:opacity-90"
+                      onPress={() => props.store.openDispatchedSession(dispatched()!.target_session_id, true)}
+                    >
+                      <Icon name="git-compare" size={12} color={token("primary-foreground")} />
+                      <Text class="text-xs font-medium text-primary-foreground">
+                        {t("messages.notification.open_session_diff")}
+                      </Text>
+                    </Button>
+                  </View>
+                </View>
+              </If>
+              <If when={dispatched() === null}>
+                <Button
+                  testID={`notification-${notification().id}`}
+                  class="max-w-[520px] items-start gap-1 rounded-2xl bg-accent px-3 py-2 hover:bg-accent active:opacity-90"
+                  onPress={() => {
+                    const jobSource = bgJob();
+                    if (!jobSource) return;
+                    if (jobSource.job_kind === "subagent" && jobSource.agent_id) {
+                      props.store.openSubagent(jobSource.agent_id);
+                      return;
+                    }
+                    const job = props.store.currentJobs().find((candidate) => candidate.id === jobSource.task_id);
+                    if (job) props.store.openJob(job);
+                  }}
+                >
+                  <Text
+                    style={{ numberOfLines: 1 }}
+                    class={bgJob()?.job_kind === "shell"
+                      ? "text-left font-mono text-sm leading-5 text-foreground"
+                      : "text-left text-sm font-medium leading-5 text-foreground"}
+                  >
+                    {notificationTitle(notification())}
                   </Text>
-                </If>
-              </Button>
+                  <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                    {notificationStatusLine(notification())}
+                  </Text>
+                  <If when={notification().output?.type === "preview"}>
+                    <Text style={{ numberOfLines: 3 }} class="text-left font-mono text-xs leading-5 text-muted-foreground">
+                      {(notification().output as { text?: string } | null | undefined)?.text ?? ""}
+                    </Text>
+                  </If>
+                </Button>
+              </If>
             </View>
           );
         }}
       </Each>
+    </View>
+  );
+}
+
+function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
+  const item = () => props.item();
+  const bot = () => props.store.botById(item().botId);
+  return (
+    <View testID={`expert-reply-${item().id}`} class="w-full gap-2 rounded-2xl border border-border/80 bg-card/50 px-4 py-3">
+      <View class="flex-row items-center gap-2">
+        <BotAvatar bot={{ bot_id: item().botId, name: item().botName, avatar: bot()?.avatar }} size="xs" />
+        <Text class="text-xs font-semibold text-foreground">{item().botName}</Text>
+        <If when={Boolean(item().model)}>
+          <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {item().model}
+          </Text>
+        </If>
+        <View class="flex-1" />
+        <If when={item().sentAtMs > 0}>
+          <Text class="text-[11px] text-muted-foreground">{formatClock(item().sentAtMs)}</Text>
+        </If>
+      </View>
+      <TextView
+        markdown={item().text}
+        selectable
+        onLinkPress={({ url }) => { if (url) openUrl(url.trim()); }}
+        classes={{
+          root: props.themeStore.classes("chat.markdown", "text-sm leading-6 text-foreground"),
+          codeBlock: props.themeStore.classes("markdown.code-block", "border-border bg-tool-surface"),
+          codeBlockHeader: "text-muted-foreground",
+          code: props.themeStore.classes("markdown.inline-code", "rounded bg-muted text-foreground"),
+          link: "text-info",
+          table: "border-border",
+          tableHead: "bg-muted",
+          rule: "border-border",
+        }}
+      />
     </View>
   );
 }
@@ -699,6 +808,9 @@ function ItemMessageRow(props: MessageProps & { item: Accessor<ChatItem> }) {
       <If when={item().kind === "notification"}>
         <NotificationRow {...rowProps} item={() => item() as NotificationItem} />
       </If>
+      <If when={item().kind === "expert"}>
+        <ExpertRow {...rowProps} item={() => item() as ExpertItem} />
+      </If>
     </View>
   );
 }
@@ -757,6 +869,7 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
   const turn = () => props.store.currentTurns().findLast((candidate) => candidate.status === "running");
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
+  const expertStream = () => id() ? props.store.expertStreams()[id()!] : null;
   const fallbackStarted = new WeakMap<object, number>();
   effect(() => {
     const intervalMs = retry() ? 250 : 1000;
@@ -780,6 +893,40 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
   return (
     <View class={`w-full pb-4 pt-2 ${props.navEligible ? "px-12" : ""}`}>
       <View class="mx-auto w-full max-w-[860px] gap-4 px-4">
+        <If when={expertStream()}>
+          {(stream) => {
+            const bot = () => props.store.botById(stream().bot_id);
+            return (
+              <View testID="expert-stream-card" class="w-full gap-2 rounded-2xl border border-border/80 bg-card/50 px-4 py-3">
+                <View class="flex-row items-center gap-2">
+                  <BotAvatar bot={{ bot_id: stream().bot_id, name: stream().bot_name, avatar: bot()?.avatar }} size="xs" />
+                  <Text class="text-xs font-semibold text-foreground">{stream().bot_name}</Text>
+                  <If when={Boolean(stream().model)}>
+                    <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      {stream().model}
+                    </Text>
+                  </If>
+                  <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                </View>
+                <If when={stream().text.trim().length > 0}>
+                  <TextView
+                    markdown={stream().text}
+                    options={{ streaming: true }}
+                    selectable
+                    classes={{
+                      root: props.themeStore.classes("chat.markdown", "text-sm leading-6 text-foreground"),
+                    }}
+                  />
+                </If>
+                <If when={stream().text.trim().length === 0}>
+                  <Text class="text-xs text-muted-foreground animate-pulse">
+                    {t("messages.expert.thinking", { name: stream().bot_name })}
+                  </Text>
+                </If>
+              </View>
+            );
+          }}
+        </If>
         <If when={running() && !retry()}>
           <View class="flex-row items-center gap-2">
             <Icon name="loader-circle" size={14} class="animate-spin" color={token("muted-foreground")} />
@@ -884,6 +1031,9 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
       if (item.kind === "tool") return `${item.tool} ${item.summary} ${item.output}`.toLowerCase().includes(normalized);
       if (item.kind === "notification") {
         return item.notifications.some((notification) => `${notification.title} ${notification.body}`.toLowerCase().includes(normalized));
+      }
+      if (item.kind === "expert") {
+        return `${item.botName} ${item.text}`.toLowerCase().includes(normalized);
       }
       return false;
     };

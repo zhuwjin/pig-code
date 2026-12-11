@@ -1396,7 +1396,7 @@ impl Session {
             // AgentSwarm: batch parallel subagents. By default it blocks in the
             // foreground until all finish; with run_in_background it dispatches
             // each to the background and returns receipts immediately
-            // (terminal facts reach the parent through JobNotificationBatch).
+            // (terminal facts reach the parent through SessionNotificationBatch).
             // Intercepted at the same point as Agent — the plan rejection
             // message comes from inside run_swarm; each subagent's writes still
             // pass the approval gate.
