@@ -1014,6 +1014,8 @@
       "prefix": "高危命令：{reason}"
     },
     "plan_prompt": "是否按此计划开始实施？",
+    "network_egress_prompt": "允许对外网络访问？",
+    "network_egress_hint": "该域名不在沙盒允许列表中。",
     "tool_prompt": "需要批准：{tool}",
     "write_dirs": "请求写入以下目录：",
     "cwd": "工作目录：{cwd}",
@@ -1022,6 +1024,7 @@
     "revise_plan": "修改计划",
     "allow_project": "项目内允许",
     "allow_session": "本次会话允许 Ctrl+Enter",
+    "allow_domain_session": "本次会话允许该域名 Ctrl+Enter",
     "deny": "拒绝 Esc",
     "approve_plan": "批准计划 Enter",
     "allow": "允许 Enter",

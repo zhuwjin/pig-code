@@ -26,7 +26,9 @@ pub use windows::{
     classify_deny_rule as sandbox_classify_deny_rule, sandbox_readiness, validate_deny_rule,
 };
 
-pub(crate) use proxy::{DomainApprovalHandler, DomainApprovalOutcome, DomainProxyHandle};
+pub(crate) use proxy::{
+    DomainApprovalHandler, DomainApprovalOutcome, DomainPolicyGate, DomainProxyHandle,
+};
 
 pub(crate) use config_entries::validate_entry as validate_project_filesystem_entry;
 use deny_rules::DenyRuleGroup;
@@ -194,6 +196,72 @@ pub(crate) fn network_blocked_for(state: &SessionToolState) -> bool {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .network_block;
     NetworkPolicy::configured_for(project) == NetworkPolicy::Block
+}
+
+/// Validate an outbound URL from built-in tools (`FetchURL`, `Browser`) against
+/// the session's active sandbox network policy (`block` or `allowlist`).
+///
+/// Shares the session's [`DomainPolicyGate`] with the embedded proxy so
+/// `ApprovedForSession` decisions carry across `FetchURL`, `Browser`, and
+/// sandboxed shell commands.
+pub(crate) async fn check_outbound_url_policy(
+    state: &SessionToolState,
+    sandbox_profile: SandboxProfile,
+    url: &str,
+    method: &str,
+) -> Result<(), String> {
+    let settings = windows_sandbox_settings();
+    check_outbound_url_policy_with_settings(state, &settings, sandbox_profile, url, method).await
+}
+
+pub(crate) async fn check_outbound_url_policy_with_settings(
+    state: &SessionToolState,
+    settings: &SandboxSettings,
+    sandbox_profile: SandboxProfile,
+    url: &str,
+    method: &str,
+) -> Result<(), String> {
+    check_outbound_url_policy_inner(state, settings, sandbox_profile, url, method, true).await
+}
+
+async fn check_outbound_url_policy_inner(
+    state: &SessionToolState,
+    settings: &SandboxSettings,
+    sandbox_profile: SandboxProfile,
+    url: &str,
+    method: &str,
+    check_dns: bool,
+) -> Result<(), String> {
+    if sandbox_profile == SandboxProfile::Unrestricted {
+        return Ok(());
+    }
+    if network_blocked_for(state) {
+        return Err(
+            "Network access is blocked by the sandbox policy; outbound requests are forbidden."
+                .to_string(),
+        );
+    }
+    if !settings.enabled {
+        return Ok(());
+    }
+    let env_override = std::env::var("PIGCODE_SANDBOX_NETWORK").ok();
+    if env_override.is_some()
+        || settings.network_mode != pig_protocol::SandboxNetworkMode::Allowlist
+    {
+        return Ok(());
+    }
+    state
+        .domain_gate
+        .update_policy(&settings.allowed_domains, settings.unknown_domain_policy);
+    #[cfg(test)]
+    if !check_dns {
+        return state
+            .domain_gate
+            .check_outbound_url_no_dns(url, method)
+            .await;
+    }
+    let _ = check_dns;
+    state.domain_gate.check_outbound_url(url, method).await
 }
 
 /// Configured sandbox network block flag installed at startup and on config save.
@@ -1893,5 +1961,130 @@ mod tests {
         );
         assert!(!disabled.enabled);
         assert_eq!(disabled.enforcement, None);
+    }
+
+    #[tokio::test]
+    async fn outbound_url_policy_enforces_allowlist_ssrf_and_shared_session_approval() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use futures_util::future::BoxFuture;
+
+        struct SessionApprover {
+            calls: Arc<AtomicUsize>,
+        }
+        impl DomainApprovalHandler for SessionApprover {
+            fn approve(
+                &self,
+                _domain: String,
+                _port: u16,
+                _method: String,
+            ) -> BoxFuture<'static, DomainApprovalOutcome> {
+                let calls = self.calls.clone();
+                Box::pin(async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    DomainApprovalOutcome::AllowSession
+                })
+            }
+        }
+
+        let state = SessionToolState::for_test();
+        let settings = SandboxSettings {
+            enabled: true,
+            network_mode: pig_protocol::SandboxNetworkMode::Allowlist,
+            allowed_domains: vec!["*.allowed.invalid".to_string()],
+            unknown_domain_policy: pig_protocol::SandboxUnknownDomainPolicy::Deny,
+            ..Default::default()
+        };
+
+        // 1. Allowlisted domain passes (DNS check bypassed in offline/Fake-IP unit test).
+        check_outbound_url_policy_inner(
+            &state,
+            &settings,
+            SandboxProfile::WorkspaceWrite,
+            "https://api.allowed.invalid/v1",
+            "GET",
+            false,
+        )
+        .await
+        .expect("allowlisted domain should pass");
+
+        // 2. Unlisted domain is denied when unknown_domain_policy = Deny.
+        let err = check_outbound_url_policy_inner(
+            &state,
+            &settings,
+            SandboxProfile::WorkspaceWrite,
+            "https://blocked.invalid/v1",
+            "GET",
+            false,
+        )
+        .await
+        .expect_err("unlisted domain must be denied");
+        assert!(err.contains("allowed_domains"), "got: {err}");
+
+        // 3. Direct IP literals, numeric IPv4, and localhost are always blocked.
+        for bad in [
+            "http://127.0.0.1:8080/",
+            "http://localhost:3000/",
+            "http://0x7f000001/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/",
+        ] {
+            assert!(
+                check_outbound_url_policy_inner(
+                    &state,
+                    &settings,
+                    SandboxProfile::WorkspaceWrite,
+                    bad,
+                    "NAVIGATE",
+                    false,
+                )
+                .await
+                .is_err(),
+                "{bad} must be blocked in allowlist mode"
+            );
+        }
+
+        // 4. Full/Unrestricted profile skips allowlist restrictions.
+        check_outbound_url_policy_inner(
+            &state,
+            &settings,
+            SandboxProfile::Unrestricted,
+            "https://blocked.invalid/v1",
+            "GET",
+            false,
+        )
+        .await
+        .expect("Unrestricted mode skips allowlist");
+
+        // 5. UnknownDomainPolicy::Prompt triggers approver once and remembers across tools.
+        let calls = Arc::new(AtomicUsize::new(0));
+        state.set_domain_approver(Some(Arc::new(SessionApprover {
+            calls: calls.clone(),
+        })));
+        let prompt_settings = SandboxSettings {
+            unknown_domain_policy: pig_protocol::SandboxUnknownDomainPolicy::Prompt,
+            ..settings
+        };
+        check_outbound_url_policy_inner(
+            &state,
+            &prompt_settings,
+            SandboxProfile::WorkspaceWrite,
+            "https://prompted.invalid/page",
+            "GET",
+            false,
+        )
+        .await
+        .expect("FetchURL prompt should succeed");
+        check_outbound_url_policy_inner(
+            &state,
+            &prompt_settings,
+            SandboxProfile::WorkspaceWrite,
+            "https://prompted.invalid/browser",
+            "NAVIGATE",
+            false,
+        )
+        .await
+        .expect("Browser should reuse AllowSession approval without re-prompting");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

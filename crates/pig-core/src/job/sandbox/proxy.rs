@@ -400,27 +400,59 @@ pub(crate) struct TestResolverOverride {
     pub(crate) map: HashMap<String, SocketAddr>,
 }
 
-struct ProxyState {
-    expected_auth_header: Vec<u8>,
+/// Shared per-session domain allowlist & unknown-domain approval gate used by
+/// both the embedded HTTP/CONNECT proxy (`ExecCommand`) and built-in network
+/// tools (`FetchURL`, `Browser`). Sharing one gate ensures session-wide
+/// approvals (`ApprovedForSession`) and concurrent approval coalescing apply
+/// consistently across every outbound network path in the session.
+pub(crate) struct DomainPolicyGate {
     policy: RwLock<PolicySnapshot>,
     session_allowed: RwLock<HashSet<String>>,
     in_flight_approvals: Mutex<HashMap<String, Vec<oneshot::Sender<DomainApprovalOutcome>>>>,
     approver: RwLock<Option<Arc<dyn DomainApprovalHandler>>>,
-    connections: Arc<Semaphore>,
-    #[cfg(test)]
-    test_resolver: Option<TestResolverOverride>,
 }
 
-impl ProxyState {
-    fn verify_proxy_auth(&self, raw_header_value: Option<&str>) -> bool {
-        let Some(value) = raw_header_value else {
-            return false;
-        };
-        constant_time_eq(value.trim().as_bytes(), &self.expected_auth_header)
+impl Default for DomainPolicyGate {
+    fn default() -> Self {
+        Self::new(&[], SandboxUnknownDomainPolicy::Deny, None)
+    }
+}
+
+impl DomainPolicyGate {
+    pub(crate) fn new(
+        allowed_domains: &[String],
+        unknown_policy: SandboxUnknownDomainPolicy,
+        approver: Option<Arc<dyn DomainApprovalHandler>>,
+    ) -> Self {
+        Self {
+            policy: RwLock::new(PolicySnapshot::from_config(allowed_domains, unknown_policy)),
+            session_allowed: RwLock::new(HashSet::new()),
+            in_flight_approvals: Mutex::new(HashMap::new()),
+            approver: RwLock::new(approver),
+        }
     }
 
-    async fn check_domain_policy(
-        self: &Arc<Self>,
+    pub(crate) fn update_policy(
+        &self,
+        allowed_domains: &[String],
+        unknown_policy: SandboxUnknownDomainPolicy,
+    ) {
+        let mut guard = self
+            .policy
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = PolicySnapshot::from_config(allowed_domains, unknown_policy);
+    }
+
+    pub(crate) fn set_approver(&self, approver: Option<Arc<dyn DomainApprovalHandler>>) {
+        *self
+            .approver
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = approver;
+    }
+
+    pub(crate) async fn check_domain_policy(
+        &self,
         domain: &str,
         port: u16,
         method: &str,
@@ -460,7 +492,7 @@ impl ProxyState {
     }
 
     async fn request_coalesced_approval(
-        self: &Arc<Self>,
+        &self,
         domain: &str,
         port: u16,
         method: &str,
@@ -528,6 +560,101 @@ impl ProxyState {
         outcome
     }
 
+    /// Validate a URL from built-in tools (`FetchURL`, `Browser`) against the
+    /// active domain allowlist, anti-SSRF IP/localhost rules, and unknown-domain
+    /// policy (including interactive approval + session remember).
+    pub(crate) async fn check_outbound_url(&self, raw_url: &str, method: &str) -> Result<(), String> {
+        self.check_outbound_url_inner(raw_url, method, true).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn check_outbound_url_no_dns(
+        &self,
+        raw_url: &str,
+        method: &str,
+    ) -> Result<(), String> {
+        self.check_outbound_url_inner(raw_url, method, false).await
+    }
+
+    async fn check_outbound_url_inner(
+        &self,
+        raw_url: &str,
+        method: &str,
+        check_dns: bool,
+    ) -> Result<(), String> {
+        let parsed = reqwest::Url::parse(raw_url)
+            .map_err(|e| format!("Invalid URL for sandbox domain allowlist check: {e}"))?;
+        match parsed.scheme() {
+            "http" | "https" => {}
+            scheme => {
+                return Err(format!(
+                    "Sandbox domain allowlist only permits http/https URLs (got `{scheme}:`)"
+                ));
+            }
+        }
+        let raw_host = parsed
+            .host_str()
+            .ok_or_else(|| "URL is missing a host".to_string())?;
+        let port = parsed.port_or_known_default().unwrap_or(80);
+        let normalized = normalize_host(raw_host)?;
+        let domain = match normalized {
+            NormalizedHost::Ip(ip) => {
+                if is_non_public_ip(ip) {
+                    return Err(format!(
+                        "Blocked by sandbox domain allowlist: direct access to non-public IP `{ip}` is forbidden"
+                    ));
+                }
+                return Err(format!(
+                    "Blocked by sandbox domain allowlist: direct IP connections (`{ip}`) are forbidden"
+                ));
+            }
+            NormalizedHost::Domain(domain) => domain,
+        };
+        self.check_domain_policy(&domain, port, method)
+            .await
+            .map_err(|reason| format!("Blocked by sandbox domain allowlist (`{domain}`): {reason}"))?;
+
+        if check_dns
+            && let Ok(addrs) = tokio::net::lookup_host((domain.as_str(), port)).await
+        {
+            for addr in addrs {
+                if is_non_public_ip(addr.ip()) {
+                    return Err(format!(
+                        "Blocked by sandbox domain allowlist: `{domain}` resolved to non-public IP {}",
+                        addr.ip()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct ProxyState {
+    expected_auth_header: Vec<u8>,
+    gate: Arc<DomainPolicyGate>,
+    connections: Arc<Semaphore>,
+    #[cfg(test)]
+    test_resolver: Option<TestResolverOverride>,
+}
+
+impl ProxyState {
+    fn verify_proxy_auth(&self, raw_header_value: Option<&str>) -> bool {
+        let Some(value) = raw_header_value else {
+            return false;
+        };
+        constant_time_eq(value.trim().as_bytes(), &self.expected_auth_header)
+    }
+
+    async fn check_domain_policy(
+        &self,
+        domain: &str,
+        port: u16,
+        method: &str,
+    ) -> Result<(), &'static str> {
+        self.gate.check_domain_policy(domain, port, method).await
+    }
+
     async fn resolve_and_validate(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
         #[cfg(test)]
         if let Some(override_map) = &self.test_resolver
@@ -589,17 +716,10 @@ impl Drop for DomainProxyHandle {
 }
 
 impl DomainProxyHandle {
-    /// Start a new localhost proxy bound to `127.0.0.1:0` on the current Tokio
-    /// runtime (plus a session-private Unix Domain Socket on Linux for `bwrap`).
-    pub(crate) fn start(
-        allowed_domains: &[String],
-        unknown_policy: SandboxUnknownDomainPolicy,
-        approver: Option<Arc<dyn DomainApprovalHandler>>,
-    ) -> std::io::Result<Arc<Self>> {
+    /// Start a new localhost proxy backed by a shared session [`DomainPolicyGate`].
+    pub(crate) fn start_with_gate(gate: Arc<DomainPolicyGate>) -> std::io::Result<Arc<Self>> {
         Self::start_inner(
-            allowed_domains,
-            unknown_policy,
-            approver,
+            gate,
             #[cfg(test)]
             None,
         )
@@ -612,13 +732,16 @@ impl DomainProxyHandle {
         approver: Option<Arc<dyn DomainApprovalHandler>>,
         test_resolver: Option<TestResolverOverride>,
     ) -> std::io::Result<Arc<Self>> {
-        Self::start_inner(allowed_domains, unknown_policy, approver, test_resolver)
+        let gate = Arc::new(DomainPolicyGate::new(
+            allowed_domains,
+            unknown_policy,
+            approver,
+        ));
+        Self::start_inner(gate, test_resolver)
     }
 
     fn start_inner(
-        allowed_domains: &[String],
-        unknown_policy: SandboxUnknownDomainPolicy,
-        approver: Option<Arc<dyn DomainApprovalHandler>>,
+        gate: Arc<DomainPolicyGate>,
         #[cfg(test)] test_resolver: Option<TestResolverOverride>,
     ) -> std::io::Result<Arc<Self>> {
         let rt = tokio::runtime::Handle::try_current().map_err(|_| {
@@ -636,10 +759,7 @@ impl DomainProxyHandle {
 
         let state = Arc::new(ProxyState {
             expected_auth_header: expected_auth.into_bytes(),
-            policy: RwLock::new(PolicySnapshot::from_config(allowed_domains, unknown_policy)),
-            session_allowed: RwLock::new(HashSet::new()),
-            in_flight_approvals: Mutex::new(HashMap::new()),
-            approver: RwLock::new(approver),
+            gate,
             connections: Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS)),
             #[cfg(test)]
             test_resolver,
@@ -765,21 +885,7 @@ impl DomainProxyHandle {
         allowed_domains: &[String],
         unknown_policy: SandboxUnknownDomainPolicy,
     ) {
-        let mut guard = self
-            .state
-            .policy
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = PolicySnapshot::from_config(allowed_domains, unknown_policy);
-    }
-
-    /// Attach or replace the interactive unknown-domain approval callback.
-    pub(crate) fn set_approver(&self, approver: Option<Arc<dyn DomainApprovalHandler>>) {
-        *self
-            .state
-            .approver
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = approver;
+        self.state.gate.update_policy(allowed_domains, unknown_policy);
     }
 
     /// Standard proxy environment variables to inject into sandboxed children.

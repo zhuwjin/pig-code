@@ -7,7 +7,10 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
+// Allow generous cold-start headroom on slower Windows/CI runners initializing a
+// fresh Chromium/Edge profile; normal launches still return immediately once
+// DevTools prints its WebSocket URL, and early crashes fail immediately on EOF.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn claimed_profiles() -> &'static Mutex<HashSet<PathBuf>> {
     static CLAIMED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -227,10 +230,20 @@ async fn read_devtools_ws_url(stderr: tokio::process::ChildStderr) -> Result<Str
 
     match result {
         Ok(inner) => inner,
-        Err(_) => Err(format!(
-            "Timed out after {}s waiting for browser DevTools WebSocket URL",
-            LAUNCH_TIMEOUT.as_secs()
-        )),
+        Err(_) => {
+            if tail.is_empty() {
+                Err(format!(
+                    "Timed out after {}s waiting for browser DevTools WebSocket URL",
+                    LAUNCH_TIMEOUT.as_secs()
+                ))
+            } else {
+                Err(format!(
+                    "Timed out after {}s waiting for browser DevTools WebSocket URL. Last stderr lines: {}",
+                    LAUNCH_TIMEOUT.as_secs(),
+                    tail.join(" | ")
+                ))
+            }
+        }
     }
 }
 

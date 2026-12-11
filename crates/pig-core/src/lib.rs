@@ -330,6 +330,7 @@ pub fn spawn_agent_with_data_dir_and_credentials(
 ) -> AgentHandle {
     let (op_tx, op_rx) = async_channel::bounded::<Op>(256);
     let (event_tx, event_rx, journal, publisher) = EventJournal::channel();
+    let shutdown_journal = journal.clone();
     let agent_credentials = credentials.clone();
     let control_plane = crate::control_plane::ControlPlaneHandle::new();
     let loop_control_plane = control_plane.clone();
@@ -342,24 +343,40 @@ pub fn spawn_agent_with_data_dir_and_credentials(
             .build()
             .expect("agent runtime");
         runtime.block_on(async {
-            let publication = tokio::spawn(publisher.run());
-            let (_, publication_result) = tokio::join!(
-                session::agent_loop(
-                    op_rx,
-                    event_tx,
-                    config_path,
-                    cwd,
-                    data_dir,
-                    agent_credentials,
-                    loop_control_plane,
-                    loop_environment_resolver,
-                ),
-                publication,
-            );
-            if let Err(error) = publication_result {
-                tracing::error!(%error, "event publisher task failed");
+            let mut publication = tokio::spawn(publisher.run());
+            session::agent_loop(
+                op_rx,
+                event_tx,
+                config_path,
+                cwd,
+                data_dir,
+                agent_credentials,
+                loop_control_plane,
+                loop_environment_resolver,
+            )
+            .await;
+            // After `Op::Shutdown`, detached background subagents may still hold
+            // clones of `event_tx` (and block `EventPublisher::run` when the
+            // caller stops draining `event_rx` during `AgentHandle::close`).
+            // Drain briefly, then abort publication and close the journal so
+            // shutdown never deadlocks.
+            match tokio::time::timeout(std::time::Duration::from_millis(250), &mut publication)
+                .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::error!(%error, "event publisher task failed");
+                }
+                Err(_) => {
+                    publication.abort();
+                    let _ = publication.await;
+                    shutdown_journal.close();
+                }
             }
         });
+        // Bounded runtime teardown prevents lingering detached background tasks
+        // from blocking `AgentHandle::close` indefinitely.
+        runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     });
     AgentHandle {
         ops: op_tx,

@@ -270,7 +270,7 @@ impl EventJournal {
         envelope
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         let mut state = self
             .state
             .lock()

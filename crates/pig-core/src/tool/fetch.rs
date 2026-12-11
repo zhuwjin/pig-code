@@ -292,6 +292,13 @@ impl Tool for FetchUrl {
                 .ok_or("Missing required parameter: url")?;
             let mut current = reqwest::Url::parse(url).map_err(|e| format!("Invalid URL: {e}"))?;
             check_fetch_url(&current)?;
+            crate::job::check_outbound_url_policy(
+                ctx.state,
+                ctx.sandbox_profile,
+                current.as_str(),
+                "GET",
+            )
+            .await?;
             check_resolved_metadata(&current).await?;
             // A local desktop tool allows localhost/LAN http, while blocking link-local / cloud
             // metadata targets, non-http schemes, and embedded credentials across every redirect hop.
@@ -321,6 +328,13 @@ impl Tool for FetchUrl {
                     .join(location)
                     .map_err(|e| format!("Invalid redirect URL: {e}"))?;
                 check_fetch_url(&current)?;
+                crate::job::check_outbound_url_policy(
+                    ctx.state,
+                    ctx.sandbox_profile,
+                    current.as_str(),
+                    "GET",
+                )
+                .await?;
                 check_resolved_metadata(&current).await?;
             };
             let status = response.status();

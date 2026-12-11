@@ -1014,6 +1014,8 @@
       "prefix": "Dangerous command: {reason}"
     },
     "plan_prompt": "Start implementing this plan?",
+    "network_egress_prompt": "Allow outbound network access?",
+    "network_egress_hint": "This domain is not in your sandbox allowlist.",
     "tool_prompt": "Approval required: {tool}",
     "write_dirs": "Requesting write access to these directories:",
     "cwd": "Working directory: {cwd}",
@@ -1022,6 +1024,7 @@
     "revise_plan": "Revise plan",
     "allow_project": "Allow in project",
     "allow_session": "Allow for this session Ctrl+Enter",
+    "allow_domain_session": "Allow domain for this session Ctrl+Enter",
     "deny": "Deny Esc",
     "approve_plan": "Approve plan Enter",
     "allow": "Allow Enter",
