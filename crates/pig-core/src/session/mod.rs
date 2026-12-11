@@ -37,7 +37,7 @@ mod images;
 mod initialization;
 mod media;
 mod model;
-mod notifications;
+pub(crate) mod notifications;
 mod operations;
 mod outcome;
 mod pending;

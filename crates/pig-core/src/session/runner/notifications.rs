@@ -9,7 +9,7 @@ pub(super) fn sync_notification_mailbox(
     entry: &SessionEntry,
     store: &std::sync::Arc<std::sync::Mutex<crate::store::Store>>,
     session_id: &str,
-) -> Result<Vec<pig_protocol::JobNotification>, CoreError> {
+) -> Result<Vec<pig_protocol::SessionNotification>, CoreError> {
     let mut notifications = store
         .lock()
         .expect("store lock")
@@ -21,7 +21,9 @@ pub(super) fn sync_notification_mailbox(
         .expect("notification receipt lock");
     notifications.retain(|notification| {
         !receipts.contains_key(&notification.id)
-            && !crate::job::job_wait_is_pending(&entry.state, &notification.task_id)
+            && notification
+                .background_job_task_id()
+                .is_none_or(|task_id| !crate::job::job_wait_is_pending(&entry.state, task_id))
     });
     drop(receipts);
     *entry.notifications.lock().expect("notification lock") = notifications
@@ -114,7 +116,7 @@ impl Manager {
                         detached && !suppressed && !wait_delivered && owner_running;
                     if direct_notification {
                         if let Some(entry) = self.sessions.get(&session_id) {
-                            let text = crate::job::notification::render_notification_batch(
+                            let text = crate::session::notifications::render_notification_batch(
                                 std::slice::from_ref(&notification),
                             );
                             let steer =
@@ -228,7 +230,7 @@ impl Manager {
         };
         emit(
             event_tx,
-            Event::JobNotificationQueueChanged {
+            Event::SessionNotificationQueueChanged {
                 session_id: session_id.to_string(),
                 notifications,
             },
@@ -246,6 +248,50 @@ impl Manager {
             return false;
         };
         start_notification_turn(entry, session_id, event_tx, turns, &self.store)
+    }
+
+    /// Enqueue a layer-agnostic async notification into a session's durable
+    /// mailbox without touching `background_jobs`. If `wake` is true, cold
+    /// sessions are opened and idle sessions immediately start a notification
+    /// turn; busy sessions drain it cleanly at the next turn boundary.
+    pub(super) fn enqueue_session_notification(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+        notification: pig_protocol::SessionNotification,
+        wake: bool,
+        turns: &mut FuturesUnordered<TurnFuture>,
+    ) {
+        if self.deleted_sessions.contains(&session_id) {
+            return;
+        }
+        let schedule_res = self
+            .store
+            .lock()
+            .expect("store lock")
+            .schedule_notification(&session_id, &notification);
+        if let Err(error) = schedule_res {
+            emit(
+                &event_tx,
+                Event::Error {
+                    session_id: Some(session_id),
+                    error,
+                    fatal: false,
+                },
+            );
+            return;
+        }
+        let was_loaded = self.sessions.contains_key(&session_id);
+        if wake && !was_loaded {
+            self.open_session(event_tx.clone(), session_id.clone());
+            if let Some(entry) = self.sessions.get_mut(&session_id) {
+                entry.auto_drain = true;
+            }
+        }
+        self.refresh_notification_queue(&event_tx, &session_id);
+        if wake {
+            self.start_notification_turn_if_ready(&event_tx, &session_id, turns);
+        }
     }
 }
 
@@ -278,7 +324,7 @@ pub(super) fn start_notification_turn(
     };
     emit(
         event_tx,
-        Event::JobNotificationQueueChanged {
+        Event::SessionNotificationQueueChanged {
             session_id: session_id.to_string(),
             notifications: notifications.clone(),
         },
@@ -341,7 +387,7 @@ mod tests {
     use super::*;
     use pig_protocol::{NotificationSeverity, JobKind, JobStatus};
 
-    fn terminal_task() -> (crate::store::BackgroundJob, pig_protocol::JobNotification) {
+    fn terminal_task() -> (crate::store::BackgroundJob, pig_protocol::SessionNotification) {
         let summary = pig_protocol::JobSummary {
             id: "b1".into(),
             kind: JobKind::Shell,
@@ -365,21 +411,23 @@ mod tests {
             run: None,
             terminal_notification_suppressed: false,
         };
-        let notification = pig_protocol::JobNotification {
+        let notification = pig_protocol::SessionNotification {
             id: "task:s1:b1:completed".into(),
-            task_id: "b1".into(),
-            kind: JobKind::Shell,
-            status: JobStatus::Completed,
-            exit_code: Some(0),
+            source: pig_protocol::NotificationSource::BackgroundJob {
+                task_id: "b1".into(),
+                job_kind: JobKind::Shell,
+                exit_code: Some(0),
+                turns: None,
+                model: None,
+                agent_id: None,
+                record_path: None,
+            },
+            status: pig_protocol::NotificationStatus::Completed,
             severity: NotificationSeverity::Info,
             description: "done".into(),
             title: "Background shell completed".into(),
             body: "done".into(),
             duration_ms: Some(1),
-            turns: None,
-            model: None,
-            agent_id: None,
-            record_path: None,
             output: None,
         };
         (task, notification)
@@ -455,7 +503,7 @@ mod tests {
         );
         rusqlite::Connection::open(dir.join("store.sqlite"))
             .expect("open store")
-            .execute("DROP TABLE job_notifications", [])
+            .execute("DROP TABLE session_notifications", [])
             .expect("break the outbox");
         let (task, notification) = terminal_task();
         manager.task_changed(
@@ -508,5 +556,69 @@ mod tests {
             1
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enqueue_external_session_notification_does_not_touch_background_jobs() {
+        let dir = std::env::temp_dir().join(format!(
+            "pig-ext-notify-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test data dir");
+        let config_path = dir.join("config.toml");
+        std::fs::write(&config_path, "").expect("empty test config");
+        let (event_tx, _event_rx) = async_channel::unbounded();
+        let (_op_tx, op_rx) = async_channel::unbounded();
+        let mut manager = Manager::new(
+            &event_tx,
+            op_rx,
+            Some(config_path),
+            dir.clone(),
+            dir.clone(),
+            std::sync::Arc::new(crate::credentials::CredentialManager::mock()),
+            Default::default(),
+            Default::default(),
+        );
+        let notification = pig_protocol::SessionNotification {
+            id: "dispatched:s-bot:s-wt:completed".into(),
+            source: pig_protocol::NotificationSource::DispatchedSession {
+                target_session_id: "s-wt".into(),
+                cwd: Some(dir.clone()),
+                worktree_branch: Some("pig/wt/s-wt".into()),
+                worktree_repo_root: Some(dir.clone()),
+                additions: Some(12),
+                deletions: Some(3),
+                changed_files: Some(2),
+            },
+            status: pig_protocol::NotificationStatus::Completed,
+            severity: NotificationSeverity::Info,
+            description: "Implement auth".into(),
+            title: "Dispatched session completed".into(),
+            body: "Done".into(),
+            duration_ms: Some(500),
+            output: None,
+        };
+        manager.enqueue_session_notification(
+            event_tx.clone(),
+            "s-bot".into(),
+            notification.clone(),
+            false,
+            &mut FuturesUnordered::new(),
+        );
+        let store = manager.store.lock().expect("store lock");
+        assert!(
+            store.background_jobs("s-bot").expect("jobs").is_empty(),
+            "external session notifications must not pollute background_jobs"
+        );
+        let pending = store.pending_notifications("s-bot").expect("pending");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, notification.id);
+        assert!(pending[0].background_job_task_id().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

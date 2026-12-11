@@ -1096,6 +1096,9 @@
     "remove_image": "移除图片",
     "image_mention": "提及图片 {index}",
     "no_matching_files": "没有匹配文件",
+    "mention_bots_heading": "Bots",
+    "mention_files_heading": "文件",
+    "no_matching_mentions": "没有匹配的 Bot 或文件",
     "send": "发送",
     "image_limit": "每条消息最多添加 8 张图片",
     "steer_hint": "继续输入以引导后续修改",
@@ -1418,7 +1421,15 @@
     "notification": {
       "sent_by_shell": "由后台发送（Shell）",
       "sent_by_agent": "由后台发送（Agent）",
+      "sent_by_session": "Worktree 会话已完成",
+      "sent_by_external": "后台通知",
+      "open_session_diff": "打开会话与 Diff",
+      "open_session": "打开会话",
+      "diff_summary": "{files} 个文件 · +{additions} -{deletions}",
       "duration": "耗时 {duration}"
+    },
+    "expert": {
+      "thinking": "{name} 正在评审…"
     },
     "task_source": {
       "dispatch": "派发自任务 {ref} · {title}",
@@ -1547,6 +1558,13 @@
         "mounted_placeholder": "输入外部目录路径（如 ~/Projects/docs）",
         "add_folder": "挂载",
         "remove_folder": "移除挂载目录"
+      },
+      "participation": {
+        "title": "最近参与",
+        "empty": "暂未参与项目会话。",
+        "kind_expert": "@提及",
+        "kind_dispatch": "Worktree 派发",
+        "open_session": "打开会话"
       },
       "memory": {
         "budget": "索引：{lines}/{maxLines} 行 · {size}/{maxSize}",

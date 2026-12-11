@@ -1096,6 +1096,9 @@
     "remove_image": "Remove image",
     "image_mention": "Mention image {index}",
     "no_matching_files": "No matching files",
+    "mention_bots_heading": "Bots",
+    "mention_files_heading": "Files",
+    "no_matching_mentions": "No matching Bots or files",
     "send": "Send",
     "image_limit": "Add at most 8 images per message",
     "steer_hint": "Keep typing to steer the next change",
@@ -1418,7 +1421,15 @@
     "notification": {
       "sent_by_shell": "Sent from background (Shell)",
       "sent_by_agent": "Sent from background (Agent)",
+      "sent_by_session": "Worktree session completed",
+      "sent_by_external": "Background notification",
+      "open_session_diff": "Open session & Diff",
+      "open_session": "Open session",
+      "diff_summary": "{files} files · +{additions} -{deletions}",
       "duration": "took {duration}"
+    },
+    "expert": {
+      "thinking": "{name} is reviewing…"
     },
     "task_source": {
       "dispatch": "Dispatched from task {ref} · {title}",
@@ -1547,6 +1558,13 @@
         "mounted_placeholder": "Add folder path (e.g. ~/Projects/docs)",
         "add_folder": "Mount",
         "remove_folder": "Remove mounted folder"
+      },
+      "participation": {
+        "title": "Recent participation",
+        "empty": "No project session participation yet.",
+        "kind_expert": "@Mention",
+        "kind_dispatch": "Worktree dispatch",
+        "open_session": "Open session"
       },
       "memory": {
         "budget": "Index: {lines}/{maxLines} lines · {size}/{maxSize}",

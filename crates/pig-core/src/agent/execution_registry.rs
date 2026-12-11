@@ -1021,7 +1021,7 @@ impl AgentExecutionRegistry {
     pub(crate) fn record_root_terminal(
         &self,
         task: &crate::store::BackgroundJob,
-        notification: &pig_protocol::JobNotification,
+        notification: &pig_protocol::SessionNotification,
     ) -> Result<(), pig_protocol::CoreError> {
         if let Some(runtime) = &self.runtime {
             return runtime
@@ -1198,7 +1198,7 @@ impl AgentExecutionRegistry {
                     && store
                         .lock()
                         .expect("store lock")
-                        .job_notification_exists(notification_id)?
+                        .session_notification_exists(notification_id)?
                 {
                     runtime
                         .consume_notification_blocking(notification_id.clone())

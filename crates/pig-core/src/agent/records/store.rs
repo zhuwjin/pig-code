@@ -174,7 +174,7 @@ pub(crate) fn read_agent_stored(path: &Path) -> Result<(AgentMeta, Vec<StoredAge
                 None,
                 None,
             )),
-            RolloutRecord::JobNotificationBatch {
+            RolloutRecord::SessionNotificationBatch {
                 model_text,
                 sent_at_ms,
                 ..
@@ -263,6 +263,7 @@ pub(crate) fn read_agent_stored(path: &Path) -> Result<(AgentMeta, Vec<StoredAge
             }
             RolloutRecord::TurnChanges { .. }
             | RolloutRecord::HookContext { .. }
+            | RolloutRecord::ExpertTurn { .. }
             | RolloutRecord::TurnStats { .. }
             | RolloutRecord::StepUsage { .. }
             | RolloutRecord::AgentRun { .. }
@@ -291,7 +292,7 @@ pub(crate) fn agent_mailbox_deliveries(
             } => delivered
                 .notification_ids
                 .extend(delivered_notification_ids),
-            RolloutRecord::JobNotificationBatch { notifications, .. } => {
+            RolloutRecord::SessionNotificationBatch { notifications, .. } => {
                 delivered.notification_ids.extend(
                     notifications
                         .into_iter()

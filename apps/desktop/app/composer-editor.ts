@@ -98,6 +98,7 @@ export function insertComposerMention(
 export interface ComposerDocumentValue {
   text: string;
   files: string[];
+  bots: string[];
   current: boolean;
 }
 
@@ -106,6 +107,7 @@ export function readComposerDocument(
   images: readonly { id: string }[],
 ): ComposerDocumentValue {
   const files: string[] = [];
+  const bots: string[] = [];
   let current = true;
   const readInline = (node: RichNodeJSON): string => {
     if (node.type === "space") return " ";
@@ -135,12 +137,16 @@ export function readComposerDocument(
     }
     if (node.type === "bot") {
       if (!id) current = false;
-      return `@${id}`;
+      else {
+        bots.push(id);
+        return `@${id}`;
+      }
+      return "";
     }
     return (node.content ?? []).map(readInline).join("");
   };
   const text = (doc.content ?? []).map((block) => (block.content ?? []).map(readInline).join("")).join("\n");
-  return { text, files, current };
+  return { text, files, bots, current };
 }
 
 interface ComposerToken {
@@ -178,8 +184,16 @@ export function buildComposerDocument(
   text: string,
   files: readonly string[],
   images: readonly { id: string }[],
+  bots: readonly { id: string; label: string }[] = [],
 ): RichNodeJSON {
   const tokens: ComposerToken[] = [
+    ...bots.map((bot) => ({
+      text: `@${bot.id}`,
+      node: {
+        type: "bot",
+        attrs: { id: bot.id, label: bot.label },
+      },
+    })),
     ...files.map((path) => ({
       text: `@${path}`,
       node: {

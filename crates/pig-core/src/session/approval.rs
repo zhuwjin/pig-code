@@ -41,6 +41,7 @@ pub(super) struct SessionGateSnapshot {
     hooks: crate::hooks::HookSet,
     timing: Option<Arc<TurnTiming>>,
     bot_capabilities: Option<pig_protocol::BotCapabilities>,
+    bot_id: Option<String>,
     global_session: bool,
     control_plane: crate::control_plane::ControlPlaneHandle,
     memory_scope: Option<tool::MemoryToolScope>,
@@ -82,8 +83,12 @@ impl SessionGateSnapshot {
             extra.extend(tool::routine_management_tools(scope));
         }
         if self.bot_capabilities.is_some_and(|c| c.control_plane) {
-            extra.extend(crate::control_plane::control_plane_tools(
-                self.control_plane.clone(),
+            extra.extend(crate::control_plane::control_plane_tools_with_scope(
+                crate::control_plane::ControlPlaneToolScope {
+                    handle: self.control_plane.clone(),
+                    caller_session_id: Some(self.session_id.clone()),
+                    caller_bot_id: self.bot_id.clone(),
+                },
             ));
         }
         extra.extend(self.plugin_tools.tools_filtered(&self.plugin_tool_filter));
@@ -146,6 +151,7 @@ impl Session {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
             bot_capabilities: self.bot_capabilities(),
+            bot_id: self.bot.as_ref().map(|b| b.bot_id.clone()),
             global_session: self.global,
             control_plane: self.control_plane.clone(),
             memory_scope: self.memory_tool_scope(),

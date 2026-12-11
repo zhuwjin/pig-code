@@ -404,7 +404,7 @@ impl Store {
         &mut self,
         session_id: &str,
         task: &super::jobs::BackgroundJob,
-        notification: &pig_protocol::JobNotification,
+        notification: &pig_protocol::SessionNotification,
         message: Option<&RuntimeMailboxMessage>,
         event: Option<&RuntimeControlEvent>,
     ) -> Result<(), RuntimeError> {
@@ -412,7 +412,7 @@ impl Store {
         super::jobs::write_background_job(&transaction, session_id, task)
             .map_err(|error| RuntimeError::Store(pig_provider::core_error_en(&error)))?;
         if task.detached && !task.terminal_notification_suppressed {
-            super::jobs::schedule_notification_on(&transaction, session_id, notification)
+            super::notifications::schedule_notification_on(&transaction, session_id, notification)
                 .map_err(|error| RuntimeError::Store(pig_provider::core_error_en(&error)))?;
         }
         if let Some(message) = message {

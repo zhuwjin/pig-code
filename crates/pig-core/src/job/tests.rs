@@ -2,8 +2,9 @@ use super::*;
 use pig_protocol::JobStatus;
 use std::path::{Path, PathBuf};
 
-fn notification_steer(notification: pig_protocol::JobNotification) -> crate::agent::AgentSteer {
-    let text = super::notification::render_notification_batch(std::slice::from_ref(&notification));
+fn notification_steer(notification: pig_protocol::SessionNotification) -> crate::agent::AgentSteer {
+    let text =
+        crate::session::notifications::render_notification_batch(std::slice::from_ref(&notification));
     crate::agent::AgentSteer::notification(notification, text)
 }
 
@@ -197,10 +198,10 @@ async fn spawn_failure_produces_a_structured_failed_terminal() {
     assert!(entry.ended_at.is_some());
     assert!(entry.reason.is_some());
     let notification = super::notification::terminal_notification(&state.session_id, entry);
-    assert_eq!(notification.status, JobStatus::Failed);
+    assert_eq!(notification.status, pig_protocol::NotificationStatus::Failed);
     assert!(matches!(
         notification.output,
-        Some(pig_protocol::JobNotificationOutput::Preview { ref text, .. })
+        Some(pig_protocol::NotificationOutput::Preview { ref text, .. })
             if text.contains("Failed to start")
     ));
 }

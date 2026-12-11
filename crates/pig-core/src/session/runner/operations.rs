@@ -461,7 +461,7 @@ impl Manager {
                     ) {
                         Ok(notifications) => emit(
                             &event_tx,
-                            Event::JobNotificationQueueChanged {
+                            Event::SessionNotificationQueueChanged {
                                 session_id: session_id.clone(),
                                 notifications,
                             },
@@ -763,7 +763,7 @@ impl Manager {
                     let has_notifications = !notifications.is_empty();
                     emit(
                         &event_tx,
-                        Event::JobNotificationQueueChanged {
+                        Event::SessionNotificationQueueChanged {
                             session_id: session_id.clone(),
                             notifications,
                         },
@@ -1282,6 +1282,76 @@ impl Manager {
             &event_tx,
             Event::SessionList {
                 sessions: self.store.lock().expect("store lock").sorted_sessions(),
+            },
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn append_expert_turn(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+        bot_id: String,
+        bot_name: String,
+        model: Option<String>,
+        user_prompt: String,
+        files: Vec<String>,
+        reply_text: String,
+    ) {
+        if self.deleted_sessions.contains(&session_id) {
+            return;
+        }
+        let sent_at_ms = crate::model_io::now_ms();
+        let record = RolloutRecord::ExpertTurn {
+            bot_id: bot_id.clone(),
+            bot_name: bot_name.clone(),
+            model: model.clone(),
+            user_prompt: user_prompt.clone(),
+            files: files.clone(),
+            reply_text: reply_text.clone(),
+            sent_at_ms,
+        };
+        if let Some(entry) = self.sessions.get_mut(&session_id)
+            && let Some(session) = entry.session.as_mut()
+        {
+            session.record(&record);
+            session.sync_rollout();
+            // Append-only writeback preserves the main session's system prompt
+            // prefix (and Prompt Cache) while making the expert consultation
+            // visible to subsequent project coding turns.
+            session
+                .agent
+                .history
+                .push(pig_provider::ChatMsg::user(format!(
+                    "@{bot_name} {user_prompt}"
+                )));
+            session.agent.history.push(pig_provider::ChatMsg::assistant(
+                format!("[{bot_name}]: {reply_text}"),
+                Vec::new(),
+                None,
+            ));
+        } else if let Ok(mut rollout) = crate::rollout::Rollout::open_append(&self.sessions_dir, &session_id) {
+            let _ = rollout.append(&record);
+            let _ = rollout.sync();
+        }
+        {
+            let store = self.store.lock().expect("store lock");
+            if let Some(mut meta) = store.get_session(&session_id) {
+                meta.updated_at = now_secs();
+                let _ = store.upsert_session(&meta);
+            }
+        }
+        emit(
+            &event_tx,
+            Event::ExpertTurnAppended {
+                session_id,
+                bot_id,
+                bot_name,
+                model,
+                user_prompt,
+                files,
+                reply_text,
+                sent_at_ms,
             },
         );
     }

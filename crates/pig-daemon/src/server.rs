@@ -8,7 +8,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use pig_core::{AgentHandle, Projected, ProjectionRegistry, ProjectionResync};
 use pig_protocol::{
     ContextBreakdown, ContextUsageSnapshot, Event, EventCursor, EventEnvelope, Op,
-    PendingApprovalRequest, PendingQuestionRequest, SessionStateSnapshot, JobNotification,
+    PendingApprovalRequest, PendingQuestionRequest, SessionNotification, SessionStateSnapshot,
     JobSummary, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot, TurnStatusSnapshot,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -54,7 +54,7 @@ struct SessionOverlay {
     questions: HashMap<String, PendingQuestionRequest>,
     todos: Vec<TodoItem>,
     tasks: Vec<JobSummary>,
-    job_notifications: Vec<JobNotification>,
+    session_notifications: Vec<SessionNotification>,
     context_usage: Option<ContextUsageSnapshot>,
     context_breakdown: Option<ContextBreakdown>,
 }
@@ -168,8 +168,8 @@ impl SessionOverlay {
             }
             Event::TodoListChanged { items, .. } => self.todos = items.clone(),
             Event::JobListChanged { tasks, .. } => self.tasks = tasks.clone(),
-            Event::JobNotificationQueueChanged { notifications, .. } => {
-                self.job_notifications = notifications.clone();
+            Event::SessionNotificationQueueChanged { notifications, .. } => {
+                self.session_notifications = notifications.clone();
             }
             Event::ContextUsage {
                 used,
@@ -288,6 +288,10 @@ impl SharedState {
 
     pub(crate) fn workspace_paths(&self) -> Vec<String> {
         self.workspaces.clone()
+    }
+
+    pub(crate) fn is_session_loaded(&self, session_id: &str) -> bool {
+        self.sessions.contains_key(session_id)
     }
 
     pub(crate) fn session_live_status(
@@ -500,8 +504,8 @@ impl SharedState {
             }),
             todos: overlay.map_or_else(Vec::new, |state| state.todos.clone()),
             tasks: overlay.map_or_else(Vec::new, |state| state.tasks.clone()),
-            job_notifications: overlay
-                .map_or_else(Vec::new, |state| state.job_notifications.clone()),
+            session_notifications: overlay
+                .map_or_else(Vec::new, |state| state.session_notifications.clone()),
             context_usage: overlay.and_then(|state| state.context_usage.clone()),
             context_breakdown: overlay.and_then(|state| state.context_breakdown.clone()),
             running: self.projection.session_running(session_id),

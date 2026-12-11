@@ -1350,10 +1350,12 @@ impl Session {
                 if let Err(error) = self.state.agents.consume_steer(&steer.id) {
                     tracing::warn!(agent_id = %self.agent.id, %error, "mailbox consumption was not persisted");
                 }
-                if let Some(notification) = steer.notification {
+                if let Some(notification) = steer.notification
+                    && let Some(task_id) = notification.background_job_task_id()
+                {
                     crate::job::mark_agent_notification_delivered(
                         &self.state,
-                        &notification.task_id,
+                        task_id,
                         Some(&notification.id),
                     );
                 }

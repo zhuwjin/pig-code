@@ -1,5 +1,9 @@
 use super::*;
 
+fn default_wake_true() -> bool {
+    true
+}
+
 /// A session action a plugin requests through its host services. The core
 /// runner is the only place that touches sessions, so every action arrives as
 /// one narrow Op and answers with one `Event::PluginSessionResult`.
@@ -223,6 +227,29 @@ pub enum Op {
         permissions: PermissionSettings,
         #[serde(default)]
         delivery: MessageDelivery,
+    },
+    /// Enqueue an asynchronous host/external notification into a session's
+    /// durable notification mailbox (e.g., cross-session worktree completion).
+    /// When `wake` is true and the session is idle, starts a notification turn.
+    EnqueueSessionNotification {
+        session_id: String,
+        notification: SessionNotification,
+        #[serde(default = "default_wake_true")]
+        wake: bool,
+    },
+    /// Append an inline `@Expert` consultation turn into a project session's
+    /// rollout and live history append-only (never mutating the system prompt
+    /// prefix so Prompt Cache remains intact).
+    AppendExpertTurn {
+        session_id: String,
+        bot_id: String,
+        bot_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        user_prompt: String,
+        #[serde(default)]
+        files: Vec<String>,
+        reply_text: String,
     },
     Interrupt {
         session_id: String,

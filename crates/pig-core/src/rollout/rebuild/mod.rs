@@ -163,7 +163,7 @@ fn rebuild_records(
             | RolloutRecord::StepUsage { .. }
             | RolloutRecord::TurnChanges { .. }
             | RolloutRecord::AgentRun { .. } => {}
-            RolloutRecord::JobNotificationBatch {
+            RolloutRecord::SessionNotificationBatch {
                 notifications,
                 model_text,
                 ..
@@ -518,6 +518,23 @@ fn rebuild_records(
             RolloutRecord::HookContext { text } => {
                 finalize_active_replay(&mut history, &mut active_replay);
                 history.push(ChatMsg::user(text.clone()));
+                provenance.push(Some(record_ix));
+                searchable_records.push(record_ix);
+            }
+            RolloutRecord::ExpertTurn {
+                bot_name,
+                user_prompt,
+                reply_text,
+                ..
+            } => {
+                finalize_active_replay(&mut history, &mut active_replay);
+                history.push(ChatMsg::user(format!("@{bot_name} {user_prompt}")));
+                provenance.push(Some(record_ix));
+                history.push(ChatMsg::assistant(
+                    format!("[{bot_name}]: {reply_text}"),
+                    Vec::new(),
+                    None,
+                ));
                 provenance.push(Some(record_ix));
                 searchable_records.push(record_ix);
             }

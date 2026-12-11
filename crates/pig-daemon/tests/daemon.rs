@@ -138,6 +138,7 @@ impl Harness {
             | DaemonMessage::RoutinesUpdated
             | DaemonMessage::TeamUpdated { .. }
             | DaemonMessage::TeamStream(_)
+            | DaemonMessage::ExpertStream(_)
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Batch(batch) => {
@@ -748,4 +749,389 @@ async fn selftest_cli_and_rpc_methods_work_over_websocket() {
 
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn control_plane_worktree_dispatch_and_expert_consultation_loop() {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use pig_daemon::DaemonRequest;
+    use std::io::{BufRead as _, BufReader};
+    use std::process::Stdio;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+    use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+
+    let dir = std::env::temp_dir().join(format!(
+        "pig-daemon-wt-expert-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("repo");
+    let other_dir = dir.join("other-allowed");
+    std::fs::create_dir_all(&repo).expect("create repo dir");
+    std::fs::create_dir_all(&other_dir).expect("create other dir");
+
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "Pig Test"]);
+    git(&["config", "user.email", "pig-test@local"]);
+    std::fs::write(repo.join("README.md"), "# Test Repo\n").expect("write readme");
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "init"]);
+
+    let data_dir = dir.join("data");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pig-daemon"))
+        .arg("--selftest")
+        .arg("--cwd")
+        .arg(&repo)
+        .arg("--data-dir")
+        .arg(&data_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pig-daemon --selftest");
+
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout pipe"));
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let endpoint: DaemonEndpoint = loop {
+        assert!(Instant::now() < deadline, "timed out waiting for endpoint");
+        line.clear();
+        let n = stdout.read_line(&mut line).expect("read stdout");
+        assert!(n > 0, "daemon exited before printing endpoint");
+        if let Ok(ep) = serde_json::from_str::<DaemonEndpoint>(line.trim()) {
+            break ep;
+        }
+    };
+
+    let url = format!("ws://{}/", endpoint.address);
+    let mut request = url.into_client_request().expect("client request");
+    request.headers_mut().insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {}", endpoint.token)).expect("auth header"),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("connect to selftest daemon");
+    ws.send(Message::text(
+        serde_json::to_string(&DaemonRequest::Subscribe {
+            after: None,
+            session_ids: None,
+        })
+        .unwrap(),
+    ))
+    .await
+    .expect("subscribe");
+    ws.send(Message::text(
+        serde_json::to_string(&DaemonRequest::Op {
+            op: Op::TrustWorkspace {
+                workspace: repo.clone(),
+            },
+        })
+        .unwrap(),
+    ))
+    .await
+    .expect("trust workspace");
+
+    async fn call_rpc_raw(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        ws.send(Message::text(
+            serde_json::to_string(&DaemonRequest::Rpc {
+                id: id.to_string(),
+                method: method.to_string(),
+                params,
+            })
+            .unwrap(),
+        ))
+        .await
+        .expect("send rpc");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < deadline, "timed out waiting for rpc {method}");
+            let frame = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .expect("ws frame timeout")
+                .expect("ws open")
+                .expect("ws ok");
+            let Message::Text(text) = frame else { continue };
+            let message: DaemonMessage = serde_json::from_str(&text).expect("parse daemon msg");
+            if let DaemonMessage::RpcResult {
+                id: reply_id,
+                result,
+                error,
+            } = message
+                && reply_id == id
+            {
+                return match error {
+                    Some(err) => Err(err),
+                    None => Ok(result.unwrap_or(serde_json::Value::Null)),
+                };
+            }
+        }
+    }
+
+    async fn upsert_bot_and_wait(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        id: &str,
+        bot: &pig_protocol::BotProfile,
+    ) {
+        call_rpc_raw(ws, id, "bot.upsert", serde_json::json!({ "bot": bot }))
+            .await
+            .expect("bot.upsert");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let list = call_rpc_raw(ws, &format!("{id}-poll"), "bot.list", serde_json::json!({}))
+                .await
+                .expect("bot.list");
+            if let Some(found) = list
+                .as_array()
+                .and_then(|arr| arr.iter().find(|b| b["bot_id"] == bot.bot_id))
+            {
+                let parsed: pig_protocol::BotProfile =
+                    serde_json::from_value(found.clone()).expect("parse bot");
+                if parsed.allowed_folders == bot.allowed_folders {
+                    return;
+                }
+            }
+            assert!(Instant::now() < deadline, "bot.upsert did not persist in time");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    // 1. Restrict Orchestrator's allowed_folders to `other_dir` and verify guardrail blocks `repo`.
+    let bots_res = call_rpc_raw(&mut ws, "1", "bot.list", serde_json::json!({}))
+        .await
+        .expect("bot.list");
+    let mut orchestrator: pig_protocol::BotProfile = serde_json::from_value(
+        bots_res
+            .as_array()
+            .expect("bots array")
+            .iter()
+            .find(|b| b["bot_id"] == "pig-orchestrator")
+            .expect("orchestrator")
+            .clone(),
+    )
+    .expect("parse orchestrator");
+    orchestrator.allowed_folders = vec![other_dir.display().to_string()];
+    upsert_bot_and_wait(&mut ws, "2", &orchestrator).await;
+
+    let blocked = call_rpc_raw(
+        &mut ws,
+        "3",
+        "control_plane.session_create",
+        serde_json::json!({
+            "cwd": repo.display().to_string(),
+            "worktree": true,
+            "caller_bot_id": "pig-orchestrator",
+        }),
+    )
+    .await;
+    assert!(
+        blocked
+            .as_ref()
+            .is_err_and(|e| e.contains("allowed_folders")),
+        "expected allowed_folders rejection, got {blocked:?}"
+    );
+
+    // 2. Allow `repo` and create an isolated Worktree project session.
+    orchestrator.allowed_folders = vec![repo.display().to_string()];
+    upsert_bot_and_wait(&mut ws, "4", &orchestrator).await;
+
+    let wt_session = call_rpc_raw(
+        &mut ws,
+        "5",
+        "control_plane.session_create",
+        serde_json::json!({
+            "cwd": repo.display().to_string(),
+            "worktree": true,
+            "branch_name": "oauth-fix",
+            "caller_bot_id": "pig-orchestrator",
+        }),
+    )
+    .await
+    .expect("create worktree session");
+    let wt_sid = wt_session["session_id"]
+        .as_str()
+        .expect("wt session_id")
+        .to_string();
+    assert!(
+        wt_session["worktree_branch"]
+            .as_str()
+            .is_some_and(|b| b.contains("oauth-fix")),
+        "expected worktree_branch containing oauth-fix, got {wt_session}"
+    );
+
+    let wt_list = call_rpc_raw(
+        &mut ws,
+        "6",
+        "control_plane.worktrees",
+        serde_json::json!({ "repo_root": repo.display().to_string() }),
+    )
+    .await
+    .expect("worktrees list");
+    assert!(
+        wt_list["worktrees"]
+            .as_array()
+            .expect("worktrees array")
+            .iter()
+            .any(|w| w["session_id"] == wt_sid),
+        "worktree list should include newly created session: {wt_list}"
+    );
+
+    // 3. Create caller Bot session and dispatch with notify_on_complete=true.
+    let bot_session = call_rpc_raw(
+        &mut ws,
+        "7",
+        "control_plane.session_create",
+        serde_json::json!({
+            "bot_id": "pig-orchestrator",
+            "global": true,
+        }),
+    )
+    .await
+    .expect("create bot session");
+    let bot_sid = bot_session["session_id"]
+        .as_str()
+        .expect("bot session_id")
+        .to_string();
+
+    let send_res = call_rpc_raw(
+        &mut ws,
+        "8",
+        "control_plane.session_send",
+        serde_json::json!({
+            "session_id": wt_sid,
+            "content": "Say hello from worktree",
+            "notify_on_complete": true,
+            "caller_session_id": bot_sid,
+            "caller_bot_id": "pig-orchestrator",
+        }),
+    )
+    .await
+    .expect("dispatch to worktree session");
+    assert_eq!(send_res["notify_on_complete"], serde_json::json!(true));
+
+    // Wait for the completion notification to land in `bot_sid`'s conversation stream.
+    let notify_deadline = Instant::now() + Duration::from_secs(20);
+    let mut saw_dispatched_notification = false;
+    while !saw_dispatched_notification && Instant::now() < notify_deadline {
+        let Ok(Some(Ok(Message::Text(text)))) =
+            tokio::time::timeout(Duration::from_secs(2), ws.next()).await
+        else {
+            continue;
+        };
+        let Ok(msg) = serde_json::from_str::<DaemonMessage>(&text) else {
+            continue;
+        };
+        if let DaemonMessage::Batch(batch) = msg {
+            for event in batch.events {
+                if let Event::ConversationUpdate {
+                    session_id,
+                    item: pig_protocol::ConversationItem::Notification { notifications, .. },
+                    ..
+                } = event
+                    && session_id == bot_sid
+                    && notifications.iter().any(|n| {
+                        n.status == pig_protocol::NotificationStatus::Completed
+                            && matches!(
+                                &n.source,
+                                pig_protocol::NotificationSource::DispatchedSession { target_session_id, .. }
+                                    if target_session_id == &wt_sid
+                            )
+                    })
+                {
+                    saw_dispatched_notification = true;
+                }
+            }
+        }
+    }
+    assert!(
+        saw_dispatched_notification,
+        "caller Bot session did not receive DispatchedSession notification"
+    );
+
+    // 4. Deterministically invoke @Architect inside the worktree project session.
+    let expert_res = call_rpc_raw(
+        &mut ws,
+        "9",
+        "session.invoke_expert",
+        serde_json::json!({
+            "session_id": wt_sid,
+            "bot_id": "pig-architect",
+            "prompt": "Review architecture invariants",
+        }),
+    )
+    .await
+    .expect("invoke @Architect");
+    assert_eq!(expert_res["bot_id"], serde_json::json!("pig-architect"));
+    assert!(
+        expert_res["reply"]
+            .as_str()
+            .is_some_and(|r| !r.trim().is_empty()),
+        "expert reply should be non-empty: {expert_res}"
+    );
+
+    // 5. Verify BotInspector recent participations for both Orchestrator and Architect.
+    let arch_parts = call_rpc_raw(
+        &mut ws,
+        "10",
+        "bot.participations",
+        serde_json::json!({ "bot_id": "pig-architect" }),
+    )
+    .await
+    .expect("architect participations");
+    assert!(
+        arch_parts["participations"]
+            .as_array()
+            .expect("participations")
+            .iter()
+            .any(|p| p["session_id"] == wt_sid && p["kind"] == "expert_mention"),
+        "expected Architect expert_mention participation: {arch_parts}"
+    );
+
+    let orch_parts = call_rpc_raw(
+        &mut ws,
+        "11",
+        "bot.participations",
+        serde_json::json!({ "bot_id": "pig-orchestrator" }),
+    )
+    .await
+    .expect("orchestrator participations");
+    assert!(
+        orch_parts["participations"]
+            .as_array()
+            .expect("participations")
+            .iter()
+            .any(|p| p["session_id"] == wt_sid && p["kind"] == "worktree_dispatch"),
+        "expected Orchestrator worktree_dispatch participation: {orch_parts}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -24,6 +24,7 @@ test("serializes inline attachments to model-facing text", () => {
   expect(readComposerDocument(doc, images)).toEqual({
     text: "look @src/a.ts and Image 1 ",
     files: ["src/a.ts"],
+    bots: [],
     current: true,
   });
 });

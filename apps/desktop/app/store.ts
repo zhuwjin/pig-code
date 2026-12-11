@@ -18,6 +18,7 @@ import {
   AssignmentEvent,
   BotMemoryInspection,
   BotMemorySaveResult,
+  BotParticipation,
   BotProfile,
   BrowserConfig,
   ChatItem,
@@ -27,6 +28,7 @@ import {
   ContextUsage,
   DeveloperConfig,
   EditDiff,
+  ExpertStreamUpdate,
   HeldDisposition,
   HeroEffectId,
   GitCommitInfo,
@@ -217,6 +219,7 @@ export class AgentStore {
   readonly taskWorktreeError = signal("");
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
+  readonly draftExpertBotId = signal<string | null>(null);
   readonly draftImages = signal<ComposerImage[]>([]);
   readonly threadSearchOpen = signal(false);
   readonly sessions = signal<SessionMeta[]>([]);
@@ -234,6 +237,8 @@ export class AgentStore {
   readonly heroGlobal = signal(false);
   readonly botMainSessions = signal<Record<string, string>>({});
   readonly botMemories = signal<Record<string, BotMemoryInspection>>({});
+  readonly botParticipations = signal<Record<string, BotParticipation[]>>({});
+  readonly expertStreams = signal<Record<string, ExpertStreamUpdate>>({});
   readonly botPromptHistory = signal<Record<string, string[]>>({});
   readonly botSetupBanner = signal<{ botId: string; sessionId: string | null; previousPrompt: string; botName: string } | null>(null);
   readonly routines = signal<Record<string, Routine[]>>({});
@@ -512,6 +517,17 @@ export class AgentStore {
         return { ...all, [key]: update };
       });
     });
+    this.agent.onExpertStream((update) => {
+      this.expertStreams.update((all) => {
+        if (!update.running) {
+          if (!(update.session_id in all)) return all;
+          const next = { ...all };
+          delete next[update.session_id];
+          return next;
+        }
+        return { ...all, [update.session_id]: update };
+      });
+    });
     void this.agent.listenPlugins((raw) => {
       try {
         const message = JSON.parse(raw);
@@ -740,6 +756,7 @@ export class AgentStore {
   ): void {
     this.markBotRoutinesRead(botId);
     void this.inspectBotMemory(botId);
+    void this.loadBotParticipations(botId);
     if (tab) {
       this.botInspectorTab.set(tab);
     }
@@ -810,6 +827,38 @@ export class AgentStore {
     const deleted = await this.agent.deleteBotMemory(botId, path);
     await this.inspectBotMemory(botId);
     return deleted;
+  }
+
+  async loadBotParticipations(botId: string, limit = 20): Promise<BotParticipation[]> {
+    try {
+      const result = await this.agent.listBotParticipations(botId, limit);
+      const list = Array.isArray(result?.participations) ? result.participations : [];
+      this.botParticipations.update((all) => ({ ...all, [botId]: list }));
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  async invokeProjectExpert(
+    sessionId: string,
+    botId: string,
+    prompt: string,
+    files: string[] = [],
+  ): Promise<void> {
+    try {
+      await this.agent.invokeProjectExpert(sessionId, botId, prompt, files);
+      void this.loadBotParticipations(botId);
+    } catch (error) {
+      this.globalError.set(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  openDispatchedSession(sessionId: string, openChanges = false): void {
+    this.openSession(sessionId);
+    if (openChanges) {
+      this.openChanges();
+    }
   }
 
   async inspectTeamMemory(channelId: string): Promise<BotMemoryInspection | null> {
@@ -3104,6 +3153,21 @@ export class AgentStore {
     }
     const configuration = this.configuration();
     const requestedDelivery = delivery ?? this.config()?.default_delivery ?? "queue";
+    const expertBotId = this.draftExpertBotId();
+    if (sessionId && expertBotId && !this.activeBot()) {
+      const bot = this.botById(expertBotId);
+      const escapedId = expertBotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escapedName = (bot?.name ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      let cleanedPrompt = text.replace(new RegExp(`@${escapedId}\\b`, "gi"), "").trim();
+      if (escapedName) {
+        cleanedPrompt = cleanedPrompt.replace(new RegExp(`@${escapedName}\\b`, "gi"), "").trim();
+      }
+      if (!cleanedPrompt) cleanedPrompt = text;
+      this.clearDraft();
+      this.globalError.set("");
+      void this.invokeProjectExpert(sessionId, expertBotId, cleanedPrompt, files);
+      return;
+    }
     if (sessionId) {
       if (this.command({
         SendMessage: {
@@ -3157,6 +3221,7 @@ export class AgentStore {
   clearDraft(): void {
     this.draft.set("");
     this.draftFiles.set([]);
+    this.draftExpertBotId.set(null);
     this.draftImages.set([]);
     this.fileSearchResults.set({ query: "", results: [] });
   }

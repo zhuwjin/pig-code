@@ -3,6 +3,8 @@ import os from "os";
 import process, { type ChildProcess } from "process";
 import websocket, { type WebSocketConnection } from "websocket";
 import type {
+  BotParticipation,
+  ExpertStreamUpdate,
   McpServerRecord,
   McpServerUpsertInput,
   TeamActivityStep,
@@ -189,6 +191,7 @@ type RoutineRunFinishedListener = (routine: unknown, run: unknown) => void;
 type RoutinesUpdatedListener = () => void;
 type TeamUpdatedListener = (channelId: string | null) => void;
 type TeamStreamListener = (update: TeamStreamUpdate) => void;
+type ExpertStreamListener = (update: ExpertStreamUpdate) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
 type TerminalExitListener = (terminalId: string) => void;
 type CwdListener = (cwd: string) => void;
@@ -292,9 +295,9 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
     },
   });
   events.push({
-    JobNotificationQueueChanged: {
+    SessionNotificationQueueChanged: {
       session_id: sessionId,
-      notifications: snapshot.job_notifications ?? [],
+      notifications: snapshot.session_notifications ?? [],
     },
   });
   if (snapshot.context_usage) {
@@ -385,6 +388,7 @@ export class DaemonAgent {
   private readonly routinesUpdatedListeners = new Set<RoutinesUpdatedListener>();
   private readonly teamUpdatedListeners = new Set<TeamUpdatedListener>();
   private readonly teamStreamListeners = new Set<TeamStreamListener>();
+  private readonly expertStreamListeners = new Set<ExpertStreamListener>();
   private readonly terminalOutputListeners = new Set<TerminalOutputListener>();
   private readonly terminalExitListeners = new Set<TerminalExitListener>();
   private readonly cwdListeners = new Set<CwdListener>();
@@ -468,6 +472,11 @@ export class DaemonAgent {
   onTeamStream(listener: TeamStreamListener): () => void {
     this.teamStreamListeners.add(listener);
     return () => this.teamStreamListeners.delete(listener);
+  }
+
+  onExpertStream(listener: ExpertStreamListener): () => void {
+    this.expertStreamListeners.add(listener);
+    return () => this.expertStreamListeners.delete(listener);
   }
 
   async listen(listener: EventListener): Promise<void> {
@@ -861,6 +870,22 @@ export class DaemonAgent {
         }
         break;
       }
+      case "expert_stream": {
+        if (typeof message.session_id === "string" && typeof message.bot_id === "string") {
+          const update: ExpertStreamUpdate = {
+            session_id: message.session_id,
+            bot_id: message.bot_id,
+            bot_name: typeof message.bot_name === "string" ? message.bot_name : message.bot_id,
+            model: typeof message.model === "string" ? message.model : null,
+            running: Boolean(message.running),
+            text: typeof message.text === "string" ? message.text : "",
+          };
+          for (const listener of this.expertStreamListeners) {
+            listener(update);
+          }
+        }
+        break;
+      }
       case "terminal_output": {
         if (typeof message.terminal_id === "string" && typeof message.data === "string") {
           for (const listener of this.terminalOutputListeners) {
@@ -1099,6 +1124,27 @@ export class DaemonAgent {
 
   deleteBotMemory(botId: string, path: string): Promise<boolean> {
     return this.rpc<boolean>("bot.memory.delete", { bot_id: botId, path });
+  }
+
+  listBotParticipations(botId: string, limit = 20): Promise<{ bot_id: string; participations: BotParticipation[] }> {
+    return this.rpc<{ bot_id: string; participations: BotParticipation[] }>("bot.participations", {
+      bot_id: botId,
+      limit,
+    });
+  }
+
+  invokeProjectExpert(
+    sessionId: string,
+    botId: string,
+    prompt: string,
+    files: string[],
+  ): Promise<unknown> {
+    return this.rpc<unknown>("session.invoke_expert", {
+      session_id: sessionId,
+      bot_id: botId,
+      prompt,
+      files,
+    });
   }
 
   listRoutines(params: {

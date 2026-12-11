@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 
-use pig_protocol::JobNotification;
+use pig_protocol::SessionNotification;
 
 #[derive(Clone, Debug)]
 pub(crate) struct AgentSteer {
     pub id: String,
     pub text: String,
-    pub notification: Option<JobNotification>,
+    pub notification: Option<SessionNotification>,
 }
 
 impl AgentSteer {
@@ -18,7 +18,7 @@ impl AgentSteer {
         }
     }
 
-    pub(crate) fn notification(notification: JobNotification, text: String) -> Self {
+    pub(crate) fn notification(notification: SessionNotification, text: String) -> Self {
         Self {
             id: next_steer_id(),
             text,
@@ -29,7 +29,7 @@ impl AgentSteer {
     pub(crate) fn restored(
         id: String,
         text: String,
-        notification: Option<JobNotification>,
+        notification: Option<SessionNotification>,
     ) -> Self {
         Self {
             id,
@@ -54,21 +54,23 @@ mod tests {
 
     #[test]
     fn releasing_notifications_keeps_plain_steers_pending() {
-        let notification = pig_protocol::JobNotification {
+        let notification = pig_protocol::SessionNotification {
             id: "task:s1:b1:completed".into(),
-            task_id: "b1".into(),
-            kind: pig_protocol::JobKind::Subagent,
-            status: pig_protocol::JobStatus::Completed,
-            exit_code: Some(0),
+            source: pig_protocol::NotificationSource::BackgroundJob {
+                task_id: "b1".into(),
+                job_kind: pig_protocol::JobKind::Subagent,
+                exit_code: Some(0),
+                turns: None,
+                model: None,
+                agent_id: None,
+                record_path: None,
+            },
+            status: pig_protocol::NotificationStatus::Completed,
             severity: pig_protocol::NotificationSeverity::Info,
             description: "done".into(),
             title: "done".into(),
             body: "done".into(),
             duration_ms: None,
-            turns: None,
-            model: None,
-            agent_id: None,
-            record_path: None,
             output: None,
         };
         let mut mailbox = AgentMailbox::default();

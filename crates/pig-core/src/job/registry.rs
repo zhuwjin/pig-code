@@ -271,10 +271,10 @@ impl JobWaitInterest {
     /// The wait returned these terminal notifications: keep suppression for
     /// exactly those tasks. Tasks still running lose their registration so a
     /// later terminal notification can still reach the child as a steer.
-    pub(crate) fn delivered(&mut self, notifications: &[pig_protocol::JobNotification]) {
+    pub(crate) fn delivered(&mut self, notifications: &[pig_protocol::SessionNotification]) {
         let delivered: HashSet<String> = notifications
             .iter()
-            .map(|notification| notification.task_id.clone())
+            .filter_map(|notification| notification.background_job_task_id().map(str::to_string))
             .collect();
         let mut waits = self.waits.lock().expect("agent task waits lock");
         if let Some(ids) = waits.get_mut(&self.owner) {
@@ -295,11 +295,13 @@ impl JobWaitInterest {
             });
         }
         for notification in notifications {
-            mark_agent_notification_delivered(
-                &self.state,
-                &notification.task_id,
-                Some(&notification.id),
-            );
+            if let Some(task_id) = notification.background_job_task_id() {
+                mark_agent_notification_delivered(
+                    &self.state,
+                    task_id,
+                    Some(&notification.id),
+                );
+            }
         }
         self.delivered = true;
     }
@@ -391,7 +393,11 @@ pub(crate) fn release_agent_mailbox(state: &SessionToolState, owner: &str) {
     let pending = state.agents.drain_notifications(owner);
     let task_ids: HashSet<String> = pending
         .into_iter()
-        .filter_map(|steer| steer.notification.map(|notification| notification.task_id))
+        .filter_map(|steer| {
+            steer
+                .notification
+                .and_then(|notification| notification.background_job_task_id().map(str::to_string))
+        })
         .collect();
     if task_ids.is_empty() {
         return;

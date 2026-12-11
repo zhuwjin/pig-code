@@ -913,6 +913,52 @@ function ToolImagePreviews(props: ToolContext & { item: Accessor<ToolItem> }) {
   );
 }
 
+function parseDispatchedSessionOutput(
+  tool: string,
+  output: string,
+): { sessionId: string; branch: string | null } | null {
+  if (tool !== "ControlPlaneSessionCreate" && tool !== "ControlPlaneSessionSend") return null;
+  if (!output.trim().startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(output) as Record<string, unknown>;
+    const sessionId = typeof parsed.session_id === "string" ? parsed.session_id.trim() : "";
+    if (!sessionId) return null;
+    const branch = typeof parsed.worktree_branch === "string" && parsed.worktree_branch.trim()
+      ? parsed.worktree_branch.trim()
+      : null;
+    return { sessionId, branch };
+  } catch {
+    return null;
+  }
+}
+
+function ControlPlaneSessionJump(props: ToolContext & { item: Accessor<ToolItem> }) {
+  const info = () =>
+    props.item().status === "done"
+      ? parseDispatchedSessionOutput(props.item().tool, props.item().output)
+      : null;
+  return (
+    <If when={info() !== null}>
+      <View class="flex-row flex-wrap items-center gap-2 pl-6 pt-0.5">
+        <If when={Boolean(info()!.branch)}>
+          <View class="flex-row items-center gap-1 rounded-full bg-muted px-2 py-0.5">
+            <Icon name="git-branch" size={11} color={token("primary")} />
+            <Text class="font-mono text-[11px] text-foreground">{info()!.branch}</Text>
+          </View>
+        </If>
+        <Button
+          testID={`tool-open-session-${info()!.sessionId}`}
+          class="flex-row items-center gap-1 rounded-full border border-border bg-accent/60 px-2.5 py-0.5 hover:bg-accent"
+          onPress={() => props.store.openDispatchedSession(info()!.sessionId, false)}
+        >
+          <Icon name="arrow-up-right" size={11} color={token("foreground")} />
+          <Text class="text-xs font-medium text-foreground">{t("messages.notification.open_session")}</Text>
+        </Button>
+      </View>
+    </If>
+  );
+}
+
 export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
   const item = () => props.item();
   const open = () => !props.activityPreview && props.store.isExpanded(item().id);
@@ -1105,6 +1151,7 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{item().liveNote}</Text>
               </View>
             </If>
+            <ControlPlaneSessionJump {...props} item={item} />
             <ToolImagePreviews {...props} />
           </View>
         </Disclosure>

@@ -1170,7 +1170,7 @@ async fn subagent_background_full_link() {
         .unwrap();
 
     let mut running_output: Option<String> = None;
-    let mut notification: Option<pig_protocol::JobNotification> = None;
+    let mut notification: Option<pig_protocol::SessionNotification> = None;
     let mut completes = 0usize;
     let mut saw_agent_task = false;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1193,7 +1193,7 @@ async fn subagent_background_full_link() {
                 assert!(!is_error, "background delegation should not fail: {output}");
                 running_output = Some(output.clone());
             }
-            Event::JobNotificationBatch { notifications, .. } => {
+            Event::SessionNotificationBatch { notifications, .. } => {
                 notification = notifications.first().cloned();
             }
             Event::JobListChanged { tasks, .. } => {
@@ -1214,24 +1214,41 @@ async fn subagent_background_full_link() {
     let agent_id = parse_agent_id(&running).to_string();
 
     let notification = notification.expect("should have a structured completion notification");
-    assert_eq!(notification.kind, pig_protocol::JobKind::Subagent);
-    assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
-    assert_eq!(notification.agent_id.as_deref(), Some(agent_id.as_str()));
-    assert_eq!(notification.turns, Some(2));
+    assert_eq!(
+        notification.background_job_kind(),
+        Some(pig_protocol::JobKind::Subagent)
+    );
+    assert_eq!(
+        notification.status,
+        pig_protocol::NotificationStatus::Completed
+    );
+    assert_eq!(
+        notification.background_job_agent_id(),
+        Some(agent_id.as_str())
+    );
+    let expected_record = dunce::canonicalize(agent_log_path(&data_dir, &sid, &agent_id))
+        .expect("canonical record path");
+    match &notification.source {
+        pig_protocol::NotificationSource::BackgroundJob {
+            turns,
+            record_path,
+            ..
+        } => {
+            assert_eq!(*turns, Some(2));
+            assert_eq!(
+                record_path
+                    .as_ref()
+                    .map(|path| dunce::canonicalize(path).expect("canonical record path")),
+                Some(expected_record)
+            );
+        }
+        other => panic!("expected background job source, got {other:?}"),
+    }
     assert!(notification.duration_ms.is_some());
     assert!(
         notification
             .description
             .contains("subagent selftest delegation")
-    );
-    let expected_record = dunce::canonicalize(agent_log_path(&data_dir, &sid, &agent_id))
-        .expect("canonical record path");
-    assert_eq!(
-        notification
-            .record_path
-            .as_ref()
-            .map(|path| dunce::canonicalize(path).expect("canonical record path")),
-        Some(expected_record)
     );
     assert!(
         !notification.body.contains(mock::SUBAGENT_CHILD_DONE),
@@ -1240,7 +1257,7 @@ async fn subagent_background_full_link() {
     );
     let result_path =
         agent_log_path(&data_dir, &sid, &agent_id).with_file_name(format!("{agent_id}.result.md"));
-    let Some(pig_protocol::JobNotificationOutput::File { path, bytes }) = &notification.output
+    let Some(pig_protocol::NotificationOutput::File { path, bytes }) = &notification.output
     else {
         panic!("the notification should point to the result file")
     };
@@ -1839,8 +1856,8 @@ async fn subagent_background_taskstop_notifies_killed() {
     assert!(
         collected.iter().any(|event| matches!(
             event,
-            Event::JobNotificationBatch { notifications, .. }
-                if notifications.iter().any(|notification| notification.status == pig_protocol::JobStatus::Killed)
+            Event::SessionNotificationBatch { notifications, .. }
+                if notifications.iter().any(|notification| notification.status == pig_protocol::NotificationStatus::Killed)
         )),
         "TaskStop must deliver the Killed terminal notification: {collected:#?}"
     );
@@ -1952,7 +1969,7 @@ async fn subagent_background_approval_gate() {
         .unwrap();
 
     let mut saw_approval = false;
-    let mut notification: Option<pig_protocol::JobNotification> = None;
+    let mut notification: Option<pig_protocol::SessionNotification> = None;
     let mut bg_output: Option<String> = None;
     let mut completes = 0usize;
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -1984,7 +2001,7 @@ async fn subagent_background_approval_gate() {
                     .await
                     .unwrap();
             }
-            Event::JobNotificationBatch { notifications, .. } => {
+            Event::SessionNotificationBatch { notifications, .. } => {
                 notification = notifications.first().cloned();
             }
             Event::ToolCallEnd {
@@ -2016,7 +2033,7 @@ async fn subagent_background_approval_gate() {
     );
     assert!(matches!(
         notification.output,
-        Some(pig_protocol::JobNotificationOutput::File { .. })
+        Some(pig_protocol::NotificationOutput::File { .. })
     ));
     let bg_output = bg_output.expect("should have background Agent ToolCallEnd");
     let agent_id = parse_agent_id(&bg_output);
@@ -2074,7 +2091,7 @@ async fn swarm_background_receipt_and_cards_replayed() {
             continue;
         };
         match &event {
-            Event::JobNotificationBatch { notifications, .. } => {
+            Event::SessionNotificationBatch { notifications, .. } => {
                 terminal_count += notifications.len();
             }
             Event::ToolCallEnd {
@@ -2252,7 +2269,7 @@ async fn subagent_background_card_replayed() {
         else {
             continue;
         };
-        if let Event::JobNotificationBatch { notifications, .. } = &event
+        if let Event::SessionNotificationBatch { notifications, .. } = &event
             && !notifications.is_empty()
         {
             break;
@@ -2600,11 +2617,11 @@ async fn collect_notifications_after_initial_turn(
     agent: &pig_core::AgentHandle,
     initial: &[Event],
     expected: usize,
-) -> Vec<pig_protocol::JobNotification> {
+) -> Vec<pig_protocol::SessionNotification> {
     let mut notifications: Vec<_> = initial
         .iter()
         .filter_map(|event| match event {
-            Event::JobNotificationBatch { notifications, .. } => Some(notifications.clone()),
+            Event::SessionNotificationBatch { notifications, .. } => Some(notifications.clone()),
             _ => None,
         })
         .flatten()
@@ -2624,7 +2641,7 @@ async fn collect_notifications_after_initial_turn(
             continue;
         };
         match event {
-            Event::JobNotificationBatch {
+            Event::SessionNotificationBatch {
                 notifications: batch,
                 ..
             } => {
@@ -2703,11 +2720,14 @@ async fn nested_background_agent_continues_child_and_falls_back_to_root() {
     );
     let notification = &notifications[0];
     assert_eq!(
-        notification.agent_id.as_deref(),
+        notification.background_job_agent_id(),
         Some(grandchild_id.as_str())
     );
-    assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
-    let Some(pig_protocol::JobNotificationOutput::File { path, .. }) = &notification.output else {
+    assert_eq!(
+        notification.status,
+        pig_protocol::NotificationStatus::Completed
+    );
+    let Some(pig_protocol::NotificationOutput::File { path, .. }) = &notification.output else {
         panic!("grandchild notification should point to its result")
     };
     assert!(
@@ -2789,12 +2809,17 @@ async fn nested_background_swarm_settles_each_grandchild_independently() {
     );
     let notified: std::collections::HashSet<String> = notifications
         .iter()
-        .map(|notification| notification.agent_id.clone().expect("grandchild id"))
+        .map(|notification| {
+            notification
+                .background_job_agent_id()
+                .expect("grandchild id")
+                .to_string()
+        })
         .collect();
     assert_eq!(notified, expected.keys().cloned().collect());
     for notification in &notifications {
-        assert_eq!(notification.status, pig_protocol::JobStatus::Completed);
-        let Some(pig_protocol::JobNotificationOutput::File { path, .. }) = &notification.output
+        assert_eq!(notification.status, pig_protocol::NotificationStatus::Completed);
+        let Some(pig_protocol::NotificationOutput::File { path, .. }) = &notification.output
         else {
             panic!("each grandchild needs its own result file")
         };
@@ -2857,7 +2882,7 @@ async fn nested_background_wait_delivers_to_direct_parent_without_root_duplicate
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event, Event::JobNotificationBatch { .. }))
+            .any(|event| matches!(event, Event::SessionNotificationBatch { .. }))
     );
     let (output, is_error) = agent_end(&events).expect("root Agent result");
     assert!(!is_error, "nested TaskWait scenario failed: {output}");
@@ -2885,12 +2910,12 @@ async fn nested_background_wait_delivers_to_direct_parent_without_root_duplicate
         else {
             continue;
         };
-        assert!(!matches!(event, Event::JobNotificationBatch { .. }));
+        assert!(!matches!(event, Event::SessionNotificationBatch { .. }));
     }
     let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).expect("SQLite");
     let pending: i64 = db
         .query_row(
-            "SELECT COUNT(*) FROM job_notifications WHERE session_id = ?1 AND delivery_state = 'scheduled'",
+            "SELECT COUNT(*) FROM session_notifications WHERE session_id = ?1 AND delivery_state = 'scheduled'",
             rusqlite::params![sid],
             |row| row.get(0),
         )
@@ -3053,7 +3078,7 @@ async fn deleting_a_session_cleans_up_a_running_nested_background_agent() {
         };
         assert!(!matches!(
             event,
-            Event::JobNotificationBatch { session_id, .. } if session_id == sid
+            Event::SessionNotificationBatch { session_id, .. } if session_id == sid
         ));
     }
     agent.shutdown();
@@ -3080,11 +3105,14 @@ async fn nested_background_stop_then_resume_releases_writer_and_preserves_run_li
     assert!(!is_error, "nested TaskStop scenario failed: {output}");
     let notifications = collect_notifications_after_initial_turn(&agent, &first, 1).await;
     assert_eq!(notifications.len(), 1);
-    assert_eq!(notifications[0].status, pig_protocol::JobStatus::Killed);
+    assert_eq!(
+        notifications[0].status,
+        pig_protocol::NotificationStatus::Killed
+    );
     let grandchild_id = notifications[0]
-        .agent_id
-        .clone()
-        .expect("stopped grandchild id");
+        .background_job_agent_id()
+        .expect("stopped grandchild id")
+        .to_string();
 
     let second = run_turn(
         &agent,
@@ -3159,7 +3187,7 @@ async fn running_nested_parent_consumes_automatic_notification_without_waking_ro
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event, Event::JobNotificationBatch { .. })),
+            .any(|event| matches!(event, Event::SessionNotificationBatch { .. })),
         "a nested terminal notification must not wake the root: {events:#?}"
     );
     let child_id = parse_agent_id(output).to_string();
@@ -3200,7 +3228,7 @@ async fn running_nested_parent_consumes_automatic_notification_without_waking_ro
         else {
             continue;
         };
-        assert!(!matches!(event, Event::JobNotificationBatch { .. }));
+        assert!(!matches!(event, Event::SessionNotificationBatch { .. }));
     }
     agent.shutdown();
 }

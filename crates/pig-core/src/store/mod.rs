@@ -18,6 +18,8 @@ mod bots;
 mod deletion;
 mod execution;
 pub use execution::ExecutionClaim;
+mod experts;
+mod notifications;
 mod routines;
 mod runtime;
 mod search;
@@ -49,6 +51,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(BASELINE_SCHEMA)
             .map_err(|e| format!("store.sqlite baseline schema failed: {e}"))?;
         runtime::create_schema(&tx)?;
+        notifications::create_schema(&tx)?;
+        experts::create_schema(&tx)?;
         search::create_schema(&tx)?;
         bots::create_schema(&tx)?;
         routines::create_schema(&tx)?;
@@ -70,6 +74,8 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
             tx.execute_batch("ALTER TABLE sessions ADD COLUMN channel_id TEXT;")
                 .map_err(|e| format!("store.sqlite add sessions.channel_id failed: {e}"))?;
         }
+        notifications::create_schema(&tx)?;
+        experts::create_schema(&tx)?;
         team::create_schema(&tx)?;
         worktrees::create_schema(&tx)?;
         bots::seed_builtin_bots(&tx)?;
@@ -203,20 +209,6 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
             );
             CREATE INDEX IF NOT EXISTS idx_background_jobs_session
                 ON background_jobs(session_id, started_at_ms);
-            CREATE TABLE IF NOT EXISTS job_notifications (
-                notification_id TEXT PRIMARY KEY,
-                session_id TEXT NOT NULL,
-                task_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                payload TEXT NOT NULL,
-                delivery_state TEXT NOT NULL,
-                delivery_channel TEXT,
-                created_at_ms INTEGER NOT NULL,
-                delivered_at_ms INTEGER,
-                last_error TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_job_notifications_pending
-                ON job_notifications(session_id, delivery_state, created_at_ms);
             CREATE TABLE IF NOT EXISTS file_originals (
                 session_id TEXT NOT NULL,
                 path TEXT NOT NULL,
@@ -431,7 +423,9 @@ impl Store {
             "execution_claims",
             "execution_receipts",
             "background_jobs",
-            "job_notifications",
+            "session_notifications",
+            "expert_attachments",
+            "bot_participations",
             "runtime_agents",
             "runtime_runs",
             "runtime_attempts",

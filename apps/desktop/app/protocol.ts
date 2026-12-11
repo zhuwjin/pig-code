@@ -358,37 +358,90 @@ export interface NoteItem {
   summary?: string | null;
 }
 
-export interface JobNotification {
+export type NotificationStatus = "completed" | "failed" | "timed_out" | "killed" | "lost";
+
+export type NotificationSource =
+  | {
+    kind: "background_job";
+    task_id: string;
+    job_kind: "shell" | "subagent";
+    exit_code?: number | null;
+    turns?: number | null;
+    model?: string | null;
+    agent_id?: string | null;
+    record_path?: string | null;
+  }
+  | {
+    kind: "dispatched_session";
+    target_session_id: string;
+    cwd?: string | null;
+    worktree_branch?: string | null;
+    worktree_repo_root?: string | null;
+    additions?: number | null;
+    deletions?: number | null;
+    changed_files?: number | null;
+  }
+  | {
+    kind: "external";
+    source_kind: string;
+    source_id: string;
+  };
+
+export type NotificationOutput =
+  | { type: "file"; path: string; bytes: number }
+  | { type: "preview"; text: string; total_bytes: number; truncated: boolean };
+
+export interface SessionNotification {
   id: string;
-  task_id: string;
-  kind: "shell" | "subagent";
-  status: JobStatus;
-  exit_code?: number | null;
+  source: NotificationSource;
+  status: NotificationStatus;
   severity: "info" | "warning";
   description: string;
   title: string;
   body: string;
   duration_ms?: number | null;
-  turns?: number | null;
-  model?: string | null;
-  agent_id?: string | null;
-  record_path?: string | null;
-  output?: { type: "file"; path: string; bytes: number } | {
-    type: "preview";
-    text: string;
-    total_bytes: number;
-    truncated: boolean;
-  } | null;
+  output?: NotificationOutput | null;
 }
 
 export interface NotificationItem {
   kind: "notification";
   id: string;
-  notifications: JobNotification[];
+  notifications: SessionNotification[];
   sentAtMs: number;
 }
 
-export type ChatItem = UserItem | MarkdownItem | ToolItem | NoteItem | NotificationItem;
+export interface ExpertItem {
+  kind: "expert";
+  id: string;
+  botId: string;
+  botName: string;
+  model?: string | null;
+  text: string;
+  sentAtMs: number;
+}
+
+export type ChatItem = UserItem | MarkdownItem | ToolItem | NoteItem | NotificationItem | ExpertItem;
+
+export interface BotParticipation {
+  id: string;
+  bot_id: string;
+  session_id: string;
+  session_title: string;
+  cwd: string;
+  worktree_branch?: string | null;
+  kind: "expert_mention" | "worktree_dispatch" | string;
+  summary: string;
+  updated_at_ms: number;
+}
+
+export interface ExpertStreamUpdate {
+  session_id: string;
+  bot_id: string;
+  bot_name: string;
+  model?: string | null;
+  running: boolean;
+  text: string;
+}
 
 export interface TurnState {
   id: string;

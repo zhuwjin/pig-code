@@ -1,11 +1,10 @@
 use std::path::PathBuf;
 
-use pig_protocol::{
-    CoreError, DeliveryChannel, DeliveryState, JobNotification, JobStatus, JobSummary,
-};
+use pig_protocol::{CoreError, JobStatus, JobSummary, SessionNotification};
 use rusqlite::params;
 
 use super::Store;
+use super::notifications::schedule_notification_on;
 
 #[derive(Clone, Debug)]
 pub struct BackgroundJob {
@@ -23,33 +22,6 @@ fn task_error(error: impl std::fmt::Display) -> CoreError {
     CoreError::JobStore {
         detail: error.to_string(),
     }
-}
-
-fn json<T: serde::Serialize>(value: &T) -> Result<String, CoreError> {
-    serde_json::to_string(value).map_err(task_error)
-}
-
-pub(super) fn schedule_notification_on(
-    conn: &rusqlite::Connection,
-    session_id: &str,
-    notification: &JobNotification,
-) -> Result<(), CoreError> {
-    conn.execute(
-        "INSERT OR IGNORE INTO job_notifications (
-            notification_id, session_id, task_id, status, payload,
-            delivery_state, created_at_ms
-        ) VALUES (?1, ?2, ?3, ?4, ?5, 'scheduled', ?6)",
-        params![
-            notification.id,
-            session_id,
-            notification.task_id,
-            notification.status.as_str(),
-            json(notification)?,
-            crate::model_io::now_ms() as i64,
-        ],
-    )
-    .map_err(task_error)?;
-    Ok(())
 }
 
 pub(super) fn write_background_job(
@@ -136,7 +108,7 @@ impl Store {
         &mut self,
         session_id: &str,
         task: &BackgroundJob,
-        notification: &JobNotification,
+        notification: &SessionNotification,
     ) -> Result<(), CoreError> {
         let transaction = self.conn.transaction().map_err(task_error)?;
         write_background_job(&transaction, session_id, task)?;
@@ -234,198 +206,10 @@ impl Store {
         rows.map(|row| row.map_err(task_error)).collect()
     }
 
-    pub fn schedule_notification(
-        &self,
-        session_id: &str,
-        notification: &JobNotification,
-    ) -> Result<(), CoreError> {
-        schedule_notification_on(&self.conn, session_id, notification)
-    }
-
-    pub fn job_notification_exists(&self, notification_id: &str) -> Result<bool, CoreError> {
-        self.conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM job_notifications WHERE notification_id = ?1)",
-                params![notification_id],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|exists| exists != 0)
-            .map_err(task_error)
-    }
-
-    pub fn pending_notifications(
-        &self,
-        session_id: &str,
-    ) -> Result<Vec<JobNotification>, CoreError> {
-        let mut statement = self
-            .conn
-            .prepare(
-                "SELECT payload FROM job_notifications
-                 WHERE session_id = ?1 AND delivery_state = 'scheduled'
-                 ORDER BY created_at_ms, notification_id",
-            )
-            .map_err(task_error)?;
-        let rows = statement
-            .query_map(params![session_id], |row| row.get::<_, String>(0))
-            .map_err(task_error)?;
-        rows.map(|row| {
-            let payload = row.map_err(task_error)?;
-            serde_json::from_str(&payload).map_err(task_error)
-        })
-        .collect()
-    }
-
-    pub fn mark_delivered(
-        &mut self,
-        ids: &[String],
-        channel: DeliveryChannel,
-        timestamp_ms: u64,
-    ) -> Result<(), CoreError> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let transaction = self.conn.transaction().map_err(task_error)?;
-        for id in ids {
-            transaction
-                .execute(
-                    "UPDATE job_notifications
-                     SET delivery_state = 'delivered', delivery_channel = ?2,
-                         delivered_at_ms = ?3, last_error = NULL
-                     WHERE notification_id = ?1 AND delivery_state = 'scheduled'",
-                    params![id, channel.as_str(), timestamp_ms as i64],
-                )
-                .map_err(task_error)?;
-        }
-        transaction.commit().map_err(task_error)
-    }
-
-    pub fn reconcile_delivered(
-        &mut self,
-        receipts: &[(String, DeliveryChannel)],
-    ) -> Result<(), CoreError> {
-        let transaction = self.conn.transaction().map_err(task_error)?;
-        for (id, channel) in receipts {
-            transaction
-                .execute(
-                    "UPDATE job_notifications
-                     SET delivery_state = 'delivered', delivery_channel = ?2,
-                         delivered_at_ms = ?3, last_error = NULL
-                     WHERE notification_id = ?1 AND delivery_state = 'scheduled'",
-                    params![id, channel.as_str(), crate::model_io::now_ms() as i64],
-                )
-                .map_err(task_error)?;
-        }
-        transaction.commit().map_err(task_error)
-    }
-
-    pub fn reconcile_with_history(
-        &mut self,
-        session_id: &str,
-        receipts: &[(String, DeliveryChannel)],
-    ) -> Result<(), CoreError> {
-        let transaction = self.conn.transaction().map_err(task_error)?;
-        for (id, channel) in receipts {
-            transaction
-                .execute(
-                    "UPDATE job_notifications
-                     SET delivery_state = 'delivered', delivery_channel = ?2,
-                         delivered_at_ms = ?3, last_error = NULL
-                     WHERE notification_id = ?1 AND delivery_state = 'scheduled'",
-                    params![id, channel.as_str(), crate::model_io::now_ms() as i64],
-                )
-                .map_err(task_error)?;
-        }
-        let delivered = {
-            let mut statement = transaction
-                .prepare(
-                    "SELECT notification_id FROM job_notifications
-                     WHERE session_id = ?1 AND delivery_state = 'delivered'",
-                )
-                .map_err(task_error)?;
-            let rows = statement
-                .query_map(params![session_id], |row| row.get::<_, String>(0))
-                .map_err(task_error)?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(task_error)?
-        };
-        for id in delivered {
-            if !receipts.iter().any(|(receipt_id, _)| receipt_id == &id) {
-                transaction
-                    .execute(
-                        "UPDATE job_notifications
-                         SET delivery_state = 'scheduled', delivery_channel = NULL,
-                             delivered_at_ms = NULL
-                         WHERE notification_id = ?1",
-                        params![id],
-                    )
-                    .map_err(task_error)?;
-            }
-        }
-        transaction.commit().map_err(task_error)
-    }
-
-    pub fn reset_delivered_for_recall(&mut self, ids: &[String]) -> Result<(), CoreError> {
-        let transaction = self.conn.transaction().map_err(task_error)?;
-        for id in ids {
-            transaction
-                .execute(
-                    "UPDATE job_notifications
-                     SET delivery_state = 'scheduled', delivery_channel = NULL,
-                         delivered_at_ms = NULL
-                     WHERE notification_id = ?1 AND delivery_state = 'delivered'",
-                    params![id],
-                )
-                .map_err(task_error)?;
-        }
-        transaction.commit().map_err(task_error)
-    }
-
-    pub fn notification_delivery(
-        &self,
-        notification_id: &str,
-    ) -> Result<Option<(DeliveryState, Option<DeliveryChannel>)>, CoreError> {
-        self.conn
-            .query_row(
-                "SELECT delivery_state, delivery_channel FROM job_notifications
-                 WHERE notification_id = ?1",
-                params![notification_id],
-                |row| {
-                    let state = match row.get::<_, String>(0)?.as_str() {
-                        "scheduled" => DeliveryState::Scheduled,
-                        "delivered" => DeliveryState::Delivered,
-                        other => {
-                            return Err(rusqlite::Error::FromSqlConversionFailure(
-                                0,
-                                rusqlite::types::Type::Text,
-                                format!("unknown delivery state: {other}").into(),
-                            ));
-                        }
-                    };
-                    let channel = match row.get::<_, Option<String>>(1)?.as_deref() {
-                        None => None,
-                        Some("automatic") => Some(DeliveryChannel::Automatic),
-                        Some("job_wait") => Some(DeliveryChannel::JobWait),
-                        Some(other) => {
-                            return Err(rusqlite::Error::FromSqlConversionFailure(
-                                1,
-                                rusqlite::types::Type::Text,
-                                format!("unknown delivery channel: {other}").into(),
-                            ));
-                        }
-                    };
-                    Ok((state, channel))
-                },
-            )
-            .map(Some)
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(task_error(other)),
-            })
-    }
-
     pub fn recover_interrupted_tasks(
         &mut self,
         session_id: &str,
-    ) -> Result<Vec<JobNotification>, CoreError> {
+    ) -> Result<Vec<SessionNotification>, CoreError> {
         let tasks = self.background_jobs(session_id)?;
         let transaction = self.conn.transaction().map_err(task_error)?;
         let mut recovered = Vec::new();
@@ -459,7 +243,7 @@ impl Store {
     pub fn recover_terminal_notifications(
         &mut self,
         session_id: &str,
-    ) -> Result<Vec<JobNotification>, CoreError> {
+    ) -> Result<Vec<SessionNotification>, CoreError> {
         let mut recovered = Vec::new();
         for task in self.background_jobs(session_id)? {
             if !task.detached
@@ -479,35 +263,8 @@ impl Store {
         Ok(recovered)
     }
 
-    pub fn record_notification_error(
-        &mut self,
-        ids: &[String],
-        detail: &str,
-    ) -> Result<(), CoreError> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let detail = detail.chars().take(4_000).collect::<String>();
-        let transaction = self.conn.transaction().map_err(task_error)?;
-        for id in ids {
-            transaction
-                .execute(
-                    "UPDATE job_notifications SET last_error = ?2
-                     WHERE notification_id = ?1 AND delivery_state = 'scheduled'",
-                    params![id, detail],
-                )
-                .map_err(task_error)?;
-        }
-        transaction.commit().map_err(task_error)
-    }
-
     pub fn delete_session_tasks(&self, session_id: &str) -> Result<(), CoreError> {
-        self.conn
-            .execute(
-                "DELETE FROM job_notifications WHERE session_id = ?1",
-                params![session_id],
-            )
-            .map_err(task_error)?;
+        self.delete_session_notifications(session_id)?;
         self.conn
             .execute(
                 "DELETE FROM background_jobs WHERE session_id = ?1",
@@ -521,68 +278,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pig_protocol::{NotificationSeverity, JobKind};
+    use pig_protocol::{
+        DeliveryChannel, DeliveryState, JobKind, NotificationSeverity, NotificationSource,
+        NotificationStatus,
+    };
 
-    fn notification() -> JobNotification {
-        JobNotification {
+    fn job_notification() -> SessionNotification {
+        SessionNotification {
             id: "task:s1:b1:completed".into(),
-            task_id: "b1".into(),
-            kind: JobKind::Shell,
-            status: JobStatus::Completed,
-            exit_code: Some(0),
+            source: NotificationSource::BackgroundJob {
+                task_id: "b1".into(),
+                job_kind: JobKind::Shell,
+                exit_code: Some(0),
+                turns: None,
+                model: None,
+                agent_id: None,
+                record_path: None,
+            },
+            status: NotificationStatus::Completed,
             severity: NotificationSeverity::Info,
             description: "done".into(),
             title: "Background shell completed".into(),
             body: "done".into(),
             duration_ms: Some(10),
-            turns: None,
-            model: None,
-            agent_id: None,
-            record_path: None,
             output: None,
         }
-    }
-
-    #[test]
-    fn notification_delivery_is_idempotent_and_recallable() {
-        let dir = std::env::temp_dir().join(format!("pig-task-store-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut store = Store::open(&dir).expect("open store");
-        let notification = notification();
-        store
-            .schedule_notification("s1", &notification)
-            .expect("schedule");
-        store
-            .schedule_notification("s1", &notification)
-            .expect("idempotent");
-        assert_eq!(store.pending_notifications("s1").expect("pending").len(), 1);
-        store
-            .mark_delivered(
-                std::slice::from_ref(&notification.id),
-                DeliveryChannel::Automatic,
-                20,
-            )
-            .expect("deliver");
-        assert!(
-            store
-                .pending_notifications("s1")
-                .expect("pending")
-                .is_empty()
-        );
-        store
-            .schedule_notification("s1", &notification)
-            .expect("no reschedule");
-        assert!(
-            store
-                .pending_notifications("s1")
-                .expect("pending")
-                .is_empty()
-        );
-        store
-            .reset_delivered_for_recall(std::slice::from_ref(&notification.id))
-            .expect("reset");
-        assert_eq!(store.pending_notifications("s1").expect("pending").len(), 1);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -590,7 +310,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pig-terminal-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut store = Store::open(&dir).expect("open store");
-        let notification = notification();
+        let notification = job_notification();
         let task = BackgroundJob {
             summary: JobSummary {
                 id: "b1".into(),

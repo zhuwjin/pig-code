@@ -1,13 +1,18 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pig_core::bots::{normalize_bot_profile, validate_bot_id};
-use pig_core::control_plane::{BoxFuture, ControlPlaneProvider};
+use pig_core::bots::{is_path_allowed_for_bot, normalize_bot_profile, validate_bot_id};
+use pig_core::control_plane::{
+    BoxFuture, ControlPlaneProvider, ControlPlaneSessionCreateParams,
+    ControlPlaneSessionSendParams,
+};
 use pig_core::store::Store;
 use pig_protocol::{
     Assignment, AssignmentKind, AssignmentStatus, BotCapabilities, BotProfile, ControlPlaneLimits,
-    DaemonMessage, Event, ExecMode, MessageDelivery, Op, TeamChannel, TeamWorkspaceBinding,
+    DaemonMessage, Event, ExecMode, MessageDelivery, NotificationOutput, NotificationSeverity,
+    NotificationSource, NotificationStatus, Op, SessionNotification, TeamChannel,
+    TeamWorkspaceBinding,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -21,6 +26,70 @@ use crate::team::TeamManager;
 const SESSION_CREATE_TIMEOUT: Duration = Duration::from_secs(15);
 const BOT_MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
 const REMOTE_RPC_TIMEOUT: Duration = Duration::from_secs(60);
+const DISPATCH_WATCH_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+fn summarize_reply_preview(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    let mut chars = trimmed.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn summarize_prompt_title(prompt: &str) -> String {
+    let first = prompt
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Dispatched session");
+    summarize_reply_preview(first, 96)
+}
+
+fn inspect_session_diff_stats(
+    data_dir: &Path,
+    cwd: &Path,
+) -> (Option<u32>, Option<u32>, Option<u32>, Option<String>, Option<PathBuf>) {
+    if cwd.as_os_str().is_empty() || !cwd.is_dir() {
+        return (None, None, None, None, None);
+    }
+    if let Ok(store) = Store::open(data_dir)
+        && let Some(wt) = store.find_worktree_for_path(cwd)
+    {
+        let status = pig_core::worktree::inspect_worktree(&wt);
+        let changed = status.diff_files.len() as u32;
+        let additions: u32 = status.diff_files.iter().map(|f| f.additions).sum();
+        let deletions: u32 = status.diff_files.iter().map(|f| f.deletions).sum();
+        return (
+            Some(additions),
+            Some(deletions),
+            Some(changed),
+            Some(wt.branch),
+            Some(wt.repo_root),
+        );
+    }
+    let mut additions = 0u32;
+    let mut deletions = 0u32;
+    let mut files = std::collections::HashSet::new();
+    if let Some((unstaged, staged)) = pig_core::git::git_status(cwd) {
+        for item in unstaged.iter().chain(staged.iter()) {
+            additions = additions.saturating_add(item.additions);
+            deletions = deletions.saturating_add(item.deletions);
+            files.insert(item.path.clone());
+        }
+    }
+    let repo_root = pig_core::worktree::resolve_repo_root(cwd).ok();
+    let (branch, _) = pig_core::git::git_info(cwd);
+    (
+        Some(additions),
+        Some(deletions),
+        Some(files.len() as u32),
+        branch,
+        repo_root,
+    )
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -96,6 +165,10 @@ impl ControlPlaneService {
         let _ = self.events.send(event.clone());
     }
 
+    pub fn subscribe_events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
     fn is_local_device(&self, device_id: Option<&str>) -> bool {
         let Some(raw) = device_id.map(str::trim).filter(|s| !s.is_empty()) else {
             return true;
@@ -117,6 +190,95 @@ impl ControlPlaneService {
 
     fn is_local_daemon_managed(&self, device_id: Option<&str>) -> bool {
         self.is_local_device(device_id) || self.resolve_exec_remote_device(device_id).is_some()
+    }
+
+    async fn check_allowed_folders(
+        &self,
+        caller_bot_id: Option<&str>,
+        target_path: &Path,
+    ) -> Result<(), String> {
+        let Some(bot_id) = caller_bot_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        if target_path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        let data_dir = self.data_dir.clone();
+        let bot_id = bot_id.to_string();
+        let target = target_path.to_path_buf();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let store = Store::open(&data_dir)?;
+            let Some(bot) = store.get_bot(&bot_id) else {
+                return Ok(());
+            };
+            if is_path_allowed_for_bot(&bot, &target) {
+                return Ok(());
+            }
+            Err(format!(
+                "Bot `{}` is restricted by allowed_folders ({}) and cannot dispatch work in `{}`.",
+                bot.bot_id,
+                bot.allowed_folders.join(", "),
+                target.display()
+            ))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    pub async fn worktrees_list_json(&self, repo_root: Option<String>) -> Result<Value, String> {
+        let data_dir = self.data_dir.clone();
+        let state = self.state.clone();
+        let worktrees = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
+            let store = Store::open(&data_dir)?;
+            let filter_root = repo_root
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|raw| {
+                    let path = PathBuf::from(raw);
+                    pig_core::worktree::resolve_repo_root(&path)
+                        .unwrap_or_else(|_| pig_utils::paths::normalize_workspace_path(&path))
+                });
+            let list = store.list_worktrees(filter_root.as_deref());
+            let guard = state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut out = Vec::with_capacity(list.len());
+            for wt in list {
+                let status = pig_core::worktree::inspect_worktree(&wt);
+                let additions: u32 = status.diff_files.iter().map(|f| f.additions).sum();
+                let deletions: u32 = status.diff_files.iter().map(|f| f.deletions).sum();
+                let (running, approvals, questions) = wt
+                    .session_id
+                    .as_deref()
+                    .map(|sid| guard.session_live_status(sid))
+                    .unwrap_or_default();
+                out.push(json!({
+                    "id": wt.id,
+                    "repo_root": wt.repo_root.display().to_string(),
+                    "repo_name": wt.repo_name,
+                    "worktree_path": wt.worktree_path.display().to_string(),
+                    "branch": wt.branch,
+                    "base_branch": wt.base_branch,
+                    "created_at_ms": wt.created_at_ms,
+                    "session_id": wt.session_id,
+                    "bot_id": wt.bot_id,
+                    "exists": status.exists,
+                    "running": running,
+                    "pending_approvals": approvals.len(),
+                    "pending_questions": questions.len(),
+                    "commits_ahead": status.commits_ahead,
+                    "dirty_files": status.dirty_files,
+                    "changed_files": status.diff_files.len(),
+                    "additions": additions,
+                    "deletions": deletions,
+                }));
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok(json!({ "worktrees": worktrees }))
     }
 
     async fn call_remote_rpc(
@@ -354,11 +516,19 @@ impl ControlPlaneService {
 
     pub async fn session_create_json(
         &self,
-        device_id: Option<String>,
-        cwd: String,
-        bot_id: Option<String>,
-        global: bool,
+        params: ControlPlaneSessionCreateParams,
     ) -> Result<Value, String> {
+        let ControlPlaneSessionCreateParams {
+            device_id,
+            cwd,
+            bot_id,
+            global,
+            worktree,
+            branch_name,
+            base_branch,
+            caller_session_id: _,
+            caller_bot_id,
+        } = params;
         let exec_remote = self.resolve_exec_remote_device(device_id.as_deref());
         if !self.is_local_device(device_id.as_deref()) && exec_remote.is_none() {
             let target = device_id.as_deref().unwrap_or_default();
@@ -370,22 +540,60 @@ impl ControlPlaneService {
                         "cwd": cwd,
                         "bot_id": bot_id,
                         "global": global,
+                        "worktree": worktree,
+                        "branch_name": branch_name,
+                        "base_branch": base_branch,
                     }),
                     REMOTE_RPC_TIMEOUT,
                 )
                 .await;
         }
-        let _guard = self.creating_session.lock().await;
-        let mut rx = self.events.subscribe();
         let effective_global = global || cwd.trim().is_empty();
-        let resolved_cwd = if effective_global {
+        let initial_cwd = if effective_global {
             PathBuf::new()
         } else {
             PathBuf::from(&cwd)
         };
+        if !effective_global && exec_remote.is_none() {
+            self.check_allowed_folders(caller_bot_id.as_deref(), &initial_cwd)
+                .await?;
+        }
+
+        let mut precreated_worktree: Option<pig_protocol::ManagedWorktree> = None;
+        let resolved_cwd = if worktree && !effective_global && exec_remote.is_none() {
+            let data_dir = self.data_dir.clone();
+            let repo_cwd = initial_cwd.clone();
+            let hint = branch_name.clone();
+            let base = base_branch.clone();
+            let target_bot = bot_id.clone();
+            let wt = tokio::task::spawn_blocking(move || -> Result<pig_protocol::ManagedWorktree, String> {
+                let wt = pig_core::worktree::create_worktree(
+                    &data_dir,
+                    &repo_cwd,
+                    hint.as_deref(),
+                    base.as_deref(),
+                    None,
+                    target_bot.as_deref(),
+                )?;
+                let store = Store::open(&data_dir)?;
+                store.insert_worktree(&wt)?;
+                Ok(wt)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            let wt_path = wt.worktree_path.clone();
+            precreated_worktree = Some(wt);
+            wt_path
+        } else {
+            initial_cwd
+        };
+
+        let _guard = self.creating_session.lock().await;
+        let mut rx = self.events.subscribe();
         // Security red line: Orchestrator ALWAYS starts sessions under Auto sandbox
         // permissions (never FullAccess, never bypassing approvals).
-        self.agent_ops
+        if let Err(error) = self
+            .agent_ops
             .send(Op::NewSession {
                 cwd: resolved_cwd,
                 provider_id: None,
@@ -400,13 +608,25 @@ impl ControlPlaneService {
                 channel_id: None,
             })
             .await
-            .map_err(|error| error.to_string())?;
+        {
+            if let Some(wt) = precreated_worktree {
+                let data_dir = self.data_dir.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = pig_core::worktree::discard_worktree(&wt, true);
+                    if let Ok(store) = Store::open(&data_dir) {
+                        let _ = store.delete_worktree(&wt.id);
+                    }
+                })
+                .await;
+            }
+            return Err(error.to_string());
+        }
 
         let deadline = tokio::time::Instant::now() + SESSION_CREATE_TIMEOUT;
-        loop {
+        let configured = loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Err("timed out creating orchestrated session".to_string());
+                break Err("timed out creating orchestrated session".to_string());
             }
             match tokio::time::timeout(remaining, rx.recv()).await {
                 Ok(Ok(Event::SessionConfigured {
@@ -417,43 +637,121 @@ impl ControlPlaneService {
                     remote_device_id,
                     ..
                 })) => {
-                    let reported_device_id = remote_device_id
-                        .clone()
-                        .or_else(|| self.relay.status().device_id)
-                        .unwrap_or_else(|| "local".to_string());
-                    return Ok(json!({
-                        "device_id": reported_device_id,
-                        "session_id": session_id,
-                        "cwd": cwd.display().to_string(),
-                        "bot_id": bot_id,
-                        "global": global,
-                        "remote_device_id": remote_device_id,
-                    }));
+                    break Ok((session_id, cwd, bot_id, global, remote_device_id));
                 }
                 Ok(Ok(_)) => continue,
                 Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
                 Ok(Err(broadcast::error::RecvError::Closed)) => {
-                    return Err("daemon event stream closed".to_string());
+                    break Err("daemon event stream closed".to_string());
                 }
-                Err(_) => return Err("timed out creating orchestrated session".to_string()),
+                Err(_) => break Err("timed out creating orchestrated session".to_string()),
             }
-        }
+        };
+
+        let (session_id, cwd, bot_id, global, remote_device_id) = match configured {
+            Ok(tuple) => tuple,
+            Err(err) => {
+                if let Some(wt) = precreated_worktree {
+                    let data_dir = self.data_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = pig_core::worktree::discard_worktree(&wt, true);
+                        if let Ok(store) = Store::open(&data_dir) {
+                            let _ = store.delete_worktree(&wt.id);
+                        }
+                    })
+                    .await;
+                }
+                return Err(err);
+            }
+        };
+
+        let linked_worktree = if let Some(mut wt) = precreated_worktree {
+            wt.session_id = Some(session_id.clone());
+            let data_dir = self.data_dir.clone();
+            let wt_copy = wt.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(store) = Store::open(&data_dir) {
+                    let _ = store.insert_worktree(&wt_copy);
+                }
+            })
+            .await;
+            Some(wt)
+        } else if !global && remote_device_id.is_none() && !cwd.as_os_str().is_empty() {
+            let data_dir = self.data_dir.clone();
+            let cwd_copy = cwd.clone();
+            tokio::task::spawn_blocking(move || {
+                Store::open(&data_dir)
+                    .ok()
+                    .and_then(|store| store.find_worktree_for_path(&cwd_copy))
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+
+        let reported_device_id = remote_device_id
+            .clone()
+            .or_else(|| self.relay.status().device_id)
+            .unwrap_or_else(|| "local".to_string());
+        Ok(json!({
+            "device_id": reported_device_id,
+            "session_id": session_id,
+            "cwd": cwd.display().to_string(),
+            "bot_id": bot_id,
+            "global": global,
+            "remote_device_id": remote_device_id,
+            "worktree_id": linked_worktree.as_ref().map(|w| w.id.clone()),
+            "worktree_branch": linked_worktree.as_ref().map(|w| w.branch.clone()),
+            "worktree_repo_root": linked_worktree.as_ref().map(|w| w.repo_root.display().to_string()),
+        }))
     }
 
     pub async fn session_send_json(
         &self,
-        device_id: Option<String>,
-        session_id: String,
-        content: String,
-        delivery: String,
-        depth: u32,
+        params: ControlPlaneSessionSendParams,
     ) -> Result<Value, String> {
+        let ControlPlaneSessionSendParams {
+            device_id,
+            session_id,
+            content,
+            delivery,
+            depth,
+            notify_on_complete,
+            caller_session_id,
+            caller_bot_id,
+        } = params;
         if depth > self.limits.max_dispatch_depth {
             return Err(format!(
                 "Dispatch depth limit exceeded ({depth} > {}). Halted automatically to prevent runaway orchestration.",
                 self.limits.max_dispatch_depth
             ));
         }
+
+        let target_meta = if self.is_local_daemon_managed(device_id.as_deref()) {
+            let data_dir = self.data_dir.clone();
+            let sid = session_id.clone();
+            tokio::task::spawn_blocking(move || {
+                Store::open(&data_dir)
+                    .ok()
+                    .and_then(|store| store.get_session(&sid))
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        if let Some(meta) = target_meta.as_ref()
+            && !meta.global
+            && meta.remote_device_id.is_none()
+        {
+            let check_root = meta.worktree_repo_root.as_deref().unwrap_or(&meta.cwd);
+            self.check_allowed_folders(caller_bot_id.as_deref(), check_root)
+                .await?;
+        }
+
         let now = now_ms();
         let assignment_id = format!("asg_{}", uuid::Uuid::new_v4().simple());
         let assignment = Assignment {
@@ -463,8 +761,10 @@ impl ControlPlaneService {
             channel_id: None,
             device_id: device_id.clone(),
             target_session_id: Some(session_id.clone()),
-            source_bot_id: Some("pig-orchestrator".to_string()),
-            target_bot_id: None,
+            source_bot_id: caller_bot_id
+                .clone()
+                .or_else(|| Some("pig-orchestrator".to_string())),
+            target_bot_id: target_meta.as_ref().and_then(|m| m.bot_id.clone()),
             prompt: content.clone(),
             status: AssignmentStatus::Running,
             depth,
@@ -509,6 +809,51 @@ impl ControlPlaneService {
             return Ok(res);
         }
 
+        let needs_open = {
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            !guard.is_session_loaded(&session_id)
+        };
+        if needs_open && target_meta.is_some() {
+            let mut open_rx = self.events.subscribe();
+            self.agent_ops
+                .send(Op::OpenSession {
+                    session_id: session_id.clone(),
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            let open_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let remaining = open_deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                match tokio::time::timeout(remaining, open_rx.recv()).await {
+                    Ok(Ok(Event::SessionConfigured { session_id: sid, .. }))
+                        if sid == session_id =>
+                    {
+                        break;
+                    }
+                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    _ => break,
+                }
+            }
+        }
+
+        let watch_caller = notify_on_complete
+            .then(|| {
+                caller_session_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|sid| !sid.is_empty() && *sid != session_id)
+                    .map(str::to_string)
+            })
+            .flatten();
+        // Subscribe BEFORE dispatching Op::SendMessage so fast completions are never missed.
+        let watcher_rx = watch_caller.as_ref().map(|_| self.events.subscribe());
+
         let delivery_mode = if delivery.eq_ignore_ascii_case("steer") {
             MessageDelivery::Steer
         } else {
@@ -517,7 +862,7 @@ impl ControlPlaneService {
         self.agent_ops
             .send(Op::SendMessage {
                 session_id: session_id.clone(),
-                content,
+                content: content.clone(),
                 files: Vec::new(),
                 images: Vec::new(),
                 permissions: ExecMode::Auto.permissions(),
@@ -526,14 +871,269 @@ impl ControlPlaneService {
             .await
             .map_err(|error| error.to_string())?;
 
+        if let (Some(caller_sid), Some(rx)) = (watch_caller.clone(), watcher_rx) {
+            self.spawn_dispatched_session_watcher(
+                rx,
+                assignment_id.clone(),
+                caller_sid,
+                caller_bot_id.clone(),
+                session_id.clone(),
+                content,
+                target_meta.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
+                target_meta.as_ref().map(|m| m.cwd.clone()).unwrap_or_default(),
+                target_meta.as_ref().and_then(|m| m.worktree_branch.clone()),
+                target_meta
+                    .as_ref()
+                    .and_then(|m| m.worktree_repo_root.clone()),
+            );
+        }
+
         Ok(json!({
             "accepted": true,
             "assignment_id": assignment_id,
             "device_id": self.relay.status().device_id.unwrap_or_else(|| "local".to_string()),
             "session_id": session_id,
+            "cwd": target_meta.as_ref().map(|m| m.cwd.display().to_string()),
+            "worktree_branch": target_meta.as_ref().and_then(|m| m.worktree_branch.clone()),
+            "worktree_repo_root": target_meta.as_ref().and_then(|m| m.worktree_repo_root.as_ref().map(|p| p.display().to_string())),
             "delivery": if matches!(delivery_mode, MessageDelivery::Steer) { "steer" } else { "queue" },
             "depth": depth,
+            "notify_on_complete": watch_caller.is_some(),
         }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_dispatched_session_watcher(
+        &self,
+        mut rx: broadcast::Receiver<Event>,
+        assignment_id: String,
+        caller_session_id: String,
+        caller_bot_id: Option<String>,
+        target_session_id: String,
+        prompt: String,
+        target_title: String,
+        target_cwd: PathBuf,
+        initial_branch: Option<String>,
+        initial_repo_root: Option<PathBuf>,
+    ) {
+        let data_dir = self.data_dir.clone();
+        let agent_ops = self.agent_ops.clone();
+        let state = self.state.clone();
+        let started_at = Instant::now();
+        tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + DISPATCH_WATCH_TIMEOUT;
+            let mut reply_text = String::new();
+            let (status, severity, duration_ms, error_detail) = loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break (
+                        NotificationStatus::TimedOut,
+                        NotificationSeverity::Warning,
+                        started_at.elapsed().as_millis() as u64,
+                        Some("Dispatched session exceeded the background watch window.".to_string()),
+                    );
+                }
+                match tokio::time::timeout(remaining, rx.recv()).await {
+                    Ok(Ok(Event::TextDone {
+                        session_id: sid,
+                        full_text,
+                        ..
+                    })) if sid == target_session_id => {
+                        if !reply_text.is_empty() {
+                            reply_text.push('\n');
+                        }
+                        reply_text.push_str(&full_text);
+                    }
+                    Ok(Ok(Event::TurnComplete {
+                        session_id: sid,
+                        duration_ms,
+                        ..
+                    })) if sid == target_session_id => {
+                        break (
+                            NotificationStatus::Completed,
+                            NotificationSeverity::Info,
+                            duration_ms,
+                            None,
+                        );
+                    }
+                    Ok(Ok(Event::TurnAborted {
+                        session_id: sid,
+                        ..
+                    })) if sid == target_session_id => {
+                        break (
+                            NotificationStatus::Killed,
+                            NotificationSeverity::Warning,
+                            started_at.elapsed().as_millis() as u64,
+                            Some("The dispatched session turn was interrupted.".to_string()),
+                        );
+                    }
+                    Ok(Ok(Event::Error {
+                        session_id: Some(sid),
+                        error,
+                        ..
+                    })) if sid == target_session_id => {
+                        break (
+                            NotificationStatus::Failed,
+                            NotificationSeverity::Warning,
+                            started_at.elapsed().as_millis() as u64,
+                            Some(format!("{error:?}")),
+                        );
+                    }
+                    Ok(Ok(_)) | Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(broadcast::error::RecvError::Closed)) => return,
+                    Err(_) => {
+                        break (
+                            NotificationStatus::TimedOut,
+                            NotificationSeverity::Warning,
+                            started_at.elapsed().as_millis() as u64,
+                            Some("Dispatched session exceeded the background watch window.".to_string()),
+                        );
+                    }
+                }
+            };
+
+            if reply_text.trim().is_empty() {
+                let guard = state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let recent = guard.recent_session_messages(&target_session_id, 4);
+                if let Some(last) = recent
+                    .iter()
+                    .rev()
+                    .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+                    .and_then(|m| m.get("text").and_then(Value::as_str))
+                {
+                    reply_text = last.to_string();
+                }
+            }
+
+            let data_dir_stats = data_dir.clone();
+            let cwd_stats = target_cwd.clone();
+            let (additions, deletions, changed_files, detected_branch, detected_repo_root) =
+                tokio::task::spawn_blocking(move || {
+                    inspect_session_diff_stats(&data_dir_stats, &cwd_stats)
+                })
+                .await
+                .unwrap_or((None, None, None, None, None));
+
+            let branch = initial_branch.or(detected_branch);
+            let repo_root = initial_repo_root.or(detected_repo_root);
+            let description = summarize_prompt_title(&prompt);
+            let summary_preview = summarize_reply_preview(&reply_text, 400);
+
+            let asg_status = match status {
+                NotificationStatus::Completed => AssignmentStatus::Completed,
+                NotificationStatus::Killed => AssignmentStatus::Cancelled,
+                NotificationStatus::Failed
+                | NotificationStatus::TimedOut
+                | NotificationStatus::Lost => AssignmentStatus::Failed,
+            };
+            let data_dir_asg = data_dir.clone();
+            let asg_id = assignment_id.clone();
+            let asg_summary = summary_preview.clone();
+            let asg_error = error_detail.clone();
+            let participation = caller_bot_id.map(|bot_id| pig_protocol::BotParticipation {
+                id: format!("{bot_id}:{target_session_id}:worktree_dispatch"),
+                bot_id,
+                session_id: target_session_id.clone(),
+                session_title: if target_title.trim().is_empty() {
+                    description.clone()
+                } else {
+                    target_title
+                },
+                cwd: target_cwd.display().to_string(),
+                worktree_branch: branch.clone(),
+                kind: "worktree_dispatch".to_string(),
+                summary: if summary_preview.is_empty() {
+                    description.clone()
+                } else {
+                    summarize_reply_preview(&summary_preview, 160)
+                },
+                updated_at_ms: now_ms(),
+            });
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Ok(mut store) = Store::open(&data_dir_asg) {
+                    let ended = now_ms();
+                    let _ = store.transition_assignment(
+                        &asg_id,
+                        asg_status,
+                        ended,
+                        "Dispatched session reached terminal state",
+                        |asg| {
+                            asg.summary = asg_summary;
+                            asg.error = asg_error;
+                            asg.ended_at_ms = Some(ended);
+                        },
+                    );
+                    if let Some(entry) = participation {
+                        let _ = store.upsert_bot_participation(&entry);
+                    }
+                }
+            })
+            .await;
+
+            let title = match status {
+                NotificationStatus::Completed => "Dispatched session completed".to_string(),
+                NotificationStatus::Killed => "Dispatched session stopped".to_string(),
+                NotificationStatus::TimedOut => "Dispatched session timed out".to_string(),
+                NotificationStatus::Failed | NotificationStatus::Lost => {
+                    "Dispatched session failed".to_string()
+                }
+            };
+            let mut body_lines = Vec::new();
+            if let Some(branch_name) = branch.as_deref() {
+                body_lines.push(format!("Worktree branch: {branch_name}"));
+            }
+            if let (Some(files), Some(add), Some(del)) = (changed_files, additions, deletions) {
+                body_lines.push(format!("Changes: {files} file(s) (+{add} -{del})"));
+            }
+            if let Some(err) = error_detail.as_deref() {
+                body_lines.push(format!("Error: {err}"));
+            }
+            if !summary_preview.is_empty() {
+                body_lines.push(format!("Summary: {summary_preview}"));
+            }
+            let output = (!reply_text.trim().is_empty()).then(|| {
+                let preview = summarize_reply_preview(&reply_text, 4_000);
+                let total_bytes = reply_text.len() as u64;
+                NotificationOutput::Preview {
+                    truncated: preview.len() < reply_text.len(),
+                    text: preview,
+                    total_bytes,
+                }
+            });
+
+            let notification = SessionNotification {
+                id: format!(
+                    "dispatched:{caller_session_id}:{target_session_id}:{assignment_id}:{}",
+                    status.as_str()
+                ),
+                source: NotificationSource::DispatchedSession {
+                    target_session_id,
+                    cwd: (!target_cwd.as_os_str().is_empty()).then_some(target_cwd),
+                    worktree_branch: branch,
+                    worktree_repo_root: repo_root,
+                    additions,
+                    deletions,
+                    changed_files,
+                },
+                status,
+                severity,
+                description,
+                title,
+                body: body_lines.join("\n"),
+                duration_ms: Some(duration_ms),
+                output,
+            };
+
+            let _ = agent_ops
+                .send(Op::EnqueueSessionNotification {
+                    session_id: caller_session_id,
+                    notification,
+                    wake: true,
+                })
+                .await;
+        });
     }
 
     pub async fn session_read_json(
@@ -1103,32 +1703,26 @@ impl ControlPlaneProvider for ControlPlaneService {
         Box::pin(async move { self.workspaces_list_json(device_id).await })
     }
 
+    fn worktrees_list(&self, repo_root: Option<String>) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.worktrees_list_json(repo_root).await })
+    }
+
     fn sessions_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { self.sessions_list_json(device_id).await })
     }
 
     fn session_create(
         &self,
-        device_id: Option<String>,
-        cwd: String,
-        bot_id: Option<String>,
-        global: bool,
+        params: ControlPlaneSessionCreateParams,
     ) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move { self.session_create_json(device_id, cwd, bot_id, global).await })
+        Box::pin(async move { self.session_create_json(params).await })
     }
 
     fn session_send(
         &self,
-        device_id: Option<String>,
-        session_id: String,
-        content: String,
-        delivery: String,
-        depth: u32,
+        params: ControlPlaneSessionSendParams,
     ) -> BoxFuture<'_, Result<Value, String>> {
-        Box::pin(async move {
-            self.session_send_json(device_id, session_id, content, delivery, depth)
-                .await
-        })
+        Box::pin(async move { self.session_send_json(params).await })
     }
 
     fn session_read(

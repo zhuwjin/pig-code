@@ -539,6 +539,9 @@ fn render_item(item: &ConversationItem) -> String {
         ConversationItem::Notification { notifications, .. } => {
             format!("{} notification(s)", notifications.len())
         }
+        ConversationItem::Expert {
+            bot_name, text, ..
+        } => format!("@{bot_name}: {text}"),
     }
 }
 
@@ -622,6 +625,7 @@ async fn run(mut tui: Tui) -> Result<(), String> {
                         | DaemonMessage::RoutinesUpdated
                         | DaemonMessage::TeamUpdated { .. }
                         | DaemonMessage::TeamStream(_)
+                        | DaemonMessage::ExpertStream(_)
                         | DaemonMessage::TerminalOutput { .. }
                         | DaemonMessage::TerminalExit { .. },
                     ) => {}

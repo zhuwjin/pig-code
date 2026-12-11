@@ -302,28 +302,59 @@ function AttachmentStrip(props: UiContext & {
   );
 }
 
+type MentionCandidate =
+  | { kind: "bot"; id: string; label: string; subtitle: string }
+  | { kind: "file"; id: string; label: string };
+
 function MentionCandidates(props: {
-  paths: string[];
+  candidates: MentionCandidate[];
   selected: number;
-  onSelect: (path: string) => void;
+  hasBots: boolean;
+  onSelect: (candidate: MentionCandidate) => void;
 }) {
+  const firstFileIndex = () => props.candidates.findIndex((item) => item.kind === "file");
   return (
     <View testID="mention-candidates" class="absolute bottom-full left-0 right-0 z-40 mb-2 max-h-64 gap-1 overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-xl">
-      <Each of={props.paths} key={(path) => path}>
-        {(path, index) => (
-          <Button
-            testID={`mention-${index()}`}
-            selected={index() === props.selected}
-            class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent"
-            onPress={() => props.onSelect(path())}
-          >
-            <Icon name="file-text" size={14} color={token("muted-foreground")} />
-            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">{path()}</Text>
-          </Button>
+      <Each of={props.candidates} key={(item) => `${item.kind}:${item.id}`}>
+        {(item, index) => (
+          <View class="gap-1">
+            <If when={props.hasBots && index() === 0 && item().kind === "bot"}>
+              <Text class="px-2 pt-0.5 text-[11px] font-medium uppercase text-muted-foreground">
+                {t("composer.mention_bots_heading")}
+              </Text>
+            </If>
+            <If when={props.hasBots && index() === firstFileIndex()}>
+              <Text class="px-2 pt-1 text-[11px] font-medium uppercase text-muted-foreground">
+                {t("composer.mention_files_heading")}
+              </Text>
+            </If>
+            <Button
+              testID={item().kind === "bot" ? `mention-bot-${item().id}` : `mention-${index()}`}
+              selected={index() === props.selected}
+              class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent"
+              onPress={() => props.onSelect(item())}
+            >
+              <Icon
+                name={item().kind === "bot" ? "bot" : "file-text"}
+                size={14}
+                color={token(item().kind === "bot" ? "primary" : "muted-foreground")}
+              />
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-xs font-medium text-foreground">
+                {item().kind === "bot" ? `@${item().label}` : item().label}
+              </Text>
+              <If when={item().kind === "bot" && (item() as Extract<MentionCandidate, { kind: "bot" }>).subtitle.length > 0}>
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {(item() as Extract<MentionCandidate, { kind: "bot" }>).subtitle}
+                </Text>
+              </If>
+            </Button>
+          </View>
         )}
       </Each>
-      <If when={props.paths.length === 0}>
-        <Text class="px-3 py-3 text-xs text-muted-foreground">{t("composer.no_matching_files")}</Text>
+      <If when={props.candidates.length === 0}>
+        <Text class="px-3 py-3 text-xs text-muted-foreground">
+          {t(props.hasBots ? "composer.no_matching_mentions" : "composer.no_matching_files")}
+        </Text>
       </If>
     </View>
   );
@@ -366,11 +397,35 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     const state = editor.suggestion("mention");
     return state?.active ? state : null;
   };
-  const mentionPaths = () => {
+  const canMentionBots = () => !props.hero && Boolean(sessionId()) && !store.activeBot();
+  const mentionCandidates = (): MentionCandidate[] => {
     const current = mention();
     if (!current) return [];
+    const q = (current.query ?? "").trim().toLowerCase();
+    const out: MentionCandidate[] = [];
+    if (canMentionBots()) {
+      for (const bot of store.bots()) {
+        if (
+          !q
+          || bot.name.toLowerCase().includes(q)
+          || bot.bot_id.toLowerCase().includes(q)
+          || bot.description.toLowerCase().includes(q)
+        ) {
+          out.push({
+            kind: "bot",
+            id: bot.bot_id,
+            label: bot.name,
+            subtitle: bot.model_id ?? bot.description,
+          });
+        }
+      }
+    }
     const search = store.fileSearchResults();
-    return search.query === (current.query ?? "") ? search.results : [];
+    const paths = search.query === (current.query ?? "") ? search.results : [];
+    for (const path of paths) {
+      out.push({ kind: "file", id: path, label: path });
+    }
+    return out;
   };
   const chooseSlash = (name: SlashCommand["name"]) => {
     const current = slash();
@@ -385,19 +440,30 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     insertComposerMention(editor, "command", name, label, current.range);
     editor.focus();
   };
-  const chooseMention = (path: string) => {
+  const chooseMention = (candidate: MentionCandidate) => {
     const current = mention();
     if (!current) return;
-    insertComposerMention(editor, "file", path, path.split(/[\\/]/).pop() ?? path, current.range);
+    if (candidate.kind === "bot") {
+      insertComposerMention(editor, "bot", candidate.id, candidate.label, current.range);
+      store.draftExpertBotId.set(candidate.id);
+    } else {
+      insertComposerMention(
+        editor,
+        "file",
+        candidate.id,
+        candidate.id.split(/[\\/]/).pop() ?? candidate.id,
+        current.range,
+      );
+    }
     editor.focus();
     store.fileSearchResults.set({ query: "", results: [] });
   };
   const submit = (opposite = false) => {
     if (approval() || question()) return;
     if (!opposite && mention()) {
-      const paths = mentionPaths();
-      if (paths.length > 0) {
-        chooseMention(paths[Math.min(mentionIndex(), paths.length - 1)]);
+      const candidates = mentionCandidates();
+      if (candidates.length > 0) {
+        chooseMention(candidates[Math.min(mentionIndex(), candidates.length - 1)]);
         return;
       }
     }
@@ -417,10 +483,14 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
   const syncDraft = () => {
     const value = readComposerDocument(editor.doc, store.draftImages());
     const files = store.draftFiles();
+    const nextExpertBot = value.bots[0] ?? null;
     batch(() => {
       if (store.draft() !== value.text) store.draft.set(value.text);
       if (value.files.length !== files.length || value.files.some((file, index) => file !== files[index])) {
         store.draftFiles.set(value.files);
+      }
+      if (store.draftExpertBotId() !== nextExpertBot) {
+        store.draftExpertBotId.set(nextExpertBot);
       }
       editorRevision.set(editor.revision);
     });
@@ -448,10 +518,14 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     const text = store.draft();
     const files = store.draftFiles();
     const images = store.draftImages();
+    const expertBotId = store.draftExpertBotId();
     const current = readComposerDocument(editor.doc, images);
     const sameFiles = current.files.length === files.length && current.files.every((file, index) => file === files[index]);
-    if (current.current && current.text === text && sameFiles) return;
-    editor.setContent(buildComposerDocument(text, files, images));
+    const sameBot = (current.bots[0] ?? null) === expertBotId;
+    if (current.current && current.text === text && sameFiles && sameBot) return;
+    const expertBot = expertBotId ? store.botById(expertBotId) : null;
+    const bots = expertBot ? [{ id: expertBot.bot_id, label: expertBot.name }] : [];
+    editor.setContent(buildComposerDocument(text, files, images, bots));
     editor.run(focusEditor("end"));
   });
   effect(() => {
@@ -467,7 +541,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
   });
   effect(() => {
     if (!inputFocused()) return;
-    const count = mention() ? mentionPaths().length : slashCommands().length;
+    const count = mention() ? mentionCandidates().length : slashCommands().length;
     if (count === 0) return;
     return keymap.bind({
       up: () => {
@@ -539,7 +613,12 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
                 <SlashCandidates query={slashQuery() ?? ""} selected={slashIndex()} onSelect={chooseSlash} />
               </If>
               <If when={mention()}>
-                <MentionCandidates paths={mentionPaths()} selected={mentionIndex()} onSelect={chooseMention} />
+                <MentionCandidates
+                  candidates={mentionCandidates()}
+                  selected={mentionIndex()}
+                  hasBots={canMentionBots() && store.bots().length > 0}
+                  onSelect={chooseMention}
+                />
               </If>
               <RichEditor
                 editor={editor}
@@ -595,6 +674,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
                     file: "h-[18px] align-text-bottom",
                     image: "h-[18px] align-text-bottom",
                     command: "h-[18px] align-text-bottom",
+                    bot: "h-[18px] align-text-bottom",
                     space: "px-0.5",
                   },
                 }}
