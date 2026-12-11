@@ -165,35 +165,50 @@ test("sidebar displays mode, bot, session, and collapsed workspace awareness bad
 
   await app.waitFor("text:badge:0", { timeout: 10000 });
 
-  // 1. Trigger a Bot routine finish while in Project mode -> Bot mode tab shows badge.
+  // 1. Trigger a Bot routine finish -> Needs You badge and Bot unread pill both appear immediately in unified sidebar.
   await app.press("id:trigger-bot-routine");
-  await app.waitFor("id:sidebar-mode-bot-badge", { timeout: 10000 });
+  await app.waitFor("id:sidebar-needs-you-badge", { timeout: 10000 });
+  await app.waitFor("id:sidebar-bot-unread-bot-a >> text:1", { timeout: 10000 });
   await app.waitFor("text:badge:1", { timeout: 10000 });
 
-  // Switch to Bot mode -> Bot row shows unread count pill "1".
-  await app.press("id:sidebar-mode-bot");
-  await app.waitFor("id:sidebar-bot-unread-bot-a >> text:1", { timeout: 10000 });
-
-  // Trigger a pending question on the Bot -> amber attention dot appears on avatar.
+  // Trigger a pending question on the Bot -> amber attention dot appears on avatar and Needs You count increments.
   await app.press("id:trigger-bot-question");
   await app.waitFor("id:sidebar-bot-approval-bot-a", { timeout: 10000 });
+  await app.waitFor("id:sidebar-needs-you-badge >> text:2", { timeout: 10000 });
   await app.waitFor("text:badge:2", { timeout: 10000 });
 
-  // Opening the Bot clears its unread routine badge.
+  // Open Needs You inbox and verify both routine alert and pending question are surfaced; dismiss the routine alert inline.
+  await app.press("id:sidebar-nav-needs-you");
+  await app.waitFor("id:needs-you-workspace", { timeout: 10000 });
+  await app.waitFor("id:inbox-dismiss-rt-digest", { timeout: 10000 });
+  await app.press("id:inbox-dismiss-rt-digest");
+  await app.waitFor("id:inbox-dismiss-rt-digest", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:sidebar-needs-you-badge >> text:1", { timeout: 10000 });
+
+  // Trigger an in_review task -> visible both in Needs You inbox and directly under the matching project workspace tree.
+  await app.press("id:trigger-review-task");
+  await app.waitFor("id:sidebar-workspace-task-t-review", { timeout: 10000 });
+  await app.waitFor("id:inbox-card-task:t-review", { timeout: 10000 });
+
+  // Opening the Bot directly works without any mode switch.
   await app.press("id:sidebar-bot-bot-a");
   await app.waitFor("id:sidebar-bot-unread-bot-a", { state: "gone", timeout: 10000 });
 
-  // 2. Switch back to Project mode -> session unread badge & approval attention dot appear.
-  await app.press("id:sidebar-mode-project");
-  await app.waitFor("id:sidebar-mode-bot-badge", { timeout: 10000 });
+  // 2. Project session unread badge & approval attention dot appear right alongside Bots in the unified sidebar.
   await app.press("id:trigger-project-unread");
   await app.waitFor("id:session-unread-s2 >> text:1", { timeout: 10000 });
   await app.press("id:trigger-project-approval");
   await app.waitFor("id:session-attention-s3", { timeout: 10000 });
 
-  // Collapsing workspace surfaces attention dot on the collapsed workspace header.
+  // Open Needs You inbox and approve the pending command inline -> clears the approval attention dot.
+  await app.press("id:sidebar-nav-needs-you");
+  await app.waitFor("id:inbox-approve-a-1", { timeout: 10000 });
+  await app.press("id:inbox-approve-a-1");
+  await app.waitFor("id:inbox-approve-a-1", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:session-attention-s3", { state: "gone", timeout: 10000 });
+
+  // Collapsing workspace surfaces unread/attention state cleanly.
   await app.press("id:workspace-row");
-  await app.waitFor("id:workspace-attention", { timeout: 10000 });
   await app.press("id:workspace-row");
   await app.waitFor("id:session-unread-s2", { timeout: 10000 });
 

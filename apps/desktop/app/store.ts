@@ -130,6 +130,45 @@ export interface UnreadRoutineAlert {
   updatedAtMs: number;
 }
 
+export type NeedsYouItem =
+  | {
+      kind: "approval";
+      id: string;
+      sessionId: string;
+      sessionTitle: string;
+      cwd: string | null;
+      botId: string | null;
+      botName: string | null;
+      channelId: string | null;
+      approval: PendingApproval;
+      urgent: boolean;
+    }
+  | {
+      kind: "question";
+      id: string;
+      sessionId: string;
+      sessionTitle: string;
+      cwd: string | null;
+      botId: string | null;
+      botName: string | null;
+      channelId: string | null;
+      question: PendingQuestion;
+      urgent: boolean;
+    }
+  | {
+      kind: "task";
+      id: string;
+      task: Task;
+      channelName: string | null;
+      urgent: boolean;
+    }
+  | {
+      kind: "routine";
+      id: string;
+      alert: UnreadRoutineAlert;
+      urgent: boolean;
+    };
+
 let generatedId = 0;
 
 const EMPTY_QUEUE: QueueState = { pending: [], steer: [], paused: null, held: null };
@@ -203,6 +242,7 @@ export class AgentStore {
   readonly recentRoutineRuns = signal<RoutineRun[]>([]);
   readonly routineRunning = signal<Record<string, boolean>>({});
   readonly routinesWorkspaceOpen = signal(false);
+  readonly needsYouOpen = signal(false);
   readonly unreadSessions = signal<Record<string, number>>({});
   readonly unreadRoutines = signal<Record<string, UnreadRoutineAlert>>({});
   readonly appForeground = signal(true);
@@ -540,6 +580,7 @@ export class AgentStore {
       this.activeTeamChannelId.set(null);
       this.tasksWorkspaceOpen.set(false);
       this.routinesWorkspaceOpen.set(false);
+      this.needsYouOpen.set(false);
       this.desiredBotId = null;
       this.heroBotId.set(null);
       this.heroGlobal.set(false);
@@ -610,6 +651,7 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -655,6 +697,7 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.workMode.set("bot");
     this.desiredBotId = botId;
     this.heroBotId.set(botId);
@@ -856,8 +899,127 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.activeTeamThreadId.set(null);
     this.tasksWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.routinesWorkspaceOpen.set(true);
     await Promise.all([this.loadAllRoutines(), this.loadRecentRoutineRuns()]);
+  }
+
+  openNeedsYou(): void {
+    this.autoOpen = false;
+    this.activeTeamChannelId.set(null);
+    this.activeTeamThreadId.set(null);
+    this.tasksWorkspaceOpen.set(false);
+    this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(true);
+    void this.loadAllTasks();
+    void this.loadAllRoutines();
+  }
+
+  needsYouItems(): NeedsYouItem[] {
+    const out: NeedsYouItem[] = [];
+    const sessionsById = new Map(this.sessions().map((s) => [s.id, s]));
+
+    for (const [sessionId, list] of Object.entries(this.approvals())) {
+      if (!list || list.length === 0) continue;
+      const meta = sessionsById.get(sessionId);
+      const botId = meta?.bot_id ?? this.configurations()[sessionId]?.botId ?? null;
+      const botName = botId ? (this.botById(botId)?.name ?? botId) : null;
+      const channelId = this.sessionChannelId(sessionId);
+      const sessionTitle = meta?.title?.trim() || botName || t("notifications.default_session_name");
+      for (const approval of list) {
+        out.push({
+          kind: "approval",
+          id: `approval:${sessionId}:${approval.requestId}`,
+          sessionId,
+          sessionTitle,
+          cwd: meta?.cwd || null,
+          botId,
+          botName,
+          channelId,
+          approval,
+          urgent: true,
+        });
+      }
+    }
+
+    for (const [sessionId, question] of Object.entries(this.questions())) {
+      if (!question) continue;
+      const meta = sessionsById.get(sessionId);
+      const botId = meta?.bot_id ?? this.configurations()[sessionId]?.botId ?? null;
+      const botName = botId ? (this.botById(botId)?.name ?? botId) : null;
+      const channelId = this.sessionChannelId(sessionId);
+      const sessionTitle = meta?.title?.trim() || botName || t("notifications.default_session_name");
+      out.push({
+        kind: "question",
+        id: `question:${sessionId}:${question.requestId}`,
+        sessionId,
+        sessionTitle,
+        cwd: meta?.cwd || null,
+        botId,
+        botName,
+        channelId,
+        question,
+        urgent: true,
+      });
+    }
+
+    const channelsById = new Map(this.teamChannels().map((ch) => [ch.channel_id, ch]));
+    const reviewTasks = this.allTasks()
+      .filter((task) => task.status === "in_review" || task.status === "blocked")
+      .sort((a, b) => Number(b.status === "blocked") - Number(a.status === "blocked") || b.updated_at_ms - a.updated_at_ms);
+    for (const task of reviewTasks) {
+      out.push({
+        kind: "task",
+        id: `task:${task.task_id}`,
+        task,
+        channelName: task.channel_id ? (channelsById.get(task.channel_id)?.name ?? task.channel_id) : null,
+        urgent: task.status === "blocked",
+      });
+    }
+
+    const routineAlerts = Object.values(this.unreadRoutines()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    for (const alert of routineAlerts) {
+      out.push({
+        kind: "routine",
+        id: `routine:${alert.routineId}`,
+        alert,
+        urgent: alert.status === "failed" || alert.status === "timed_out",
+      });
+    }
+
+    return out;
+  }
+
+  needsYouCount(): number {
+    return this.needsYouItems().length;
+  }
+
+  openNeedsYouRoutine(alert: UnreadRoutineAlert): void {
+    this.needsYouOpen.set(false);
+    this.openNotificationTarget("", {
+      kind: "routine",
+      routineId: alert.routineId,
+      botId: alert.botId,
+      cwd: alert.cwd,
+      sessionId: alert.sessionId,
+      channel: alert.channel,
+    });
+  }
+
+  taskBySessionId(sessionId: string): Task | null {
+    return this.allTasks().find((task) => task.active_session_id === sessionId) ?? null;
+  }
+
+  workspaceActiveTasks(workspacePath: string): Task[] {
+    const target = normalizeWorkspacePathKey(workspacePath, null);
+    if (!target) return [];
+    return this.allTasks()
+      .filter((task) =>
+        (task.status === "in_progress" || task.status === "in_review" || task.status === "blocked")
+        && Boolean(task.workspace_cwd?.trim())
+        && normalizeWorkspacePathKey(task.workspace_cwd!, null) === target
+      )
+      .sort((a, b) => b.updated_at_ms - a.updated_at_ms);
   }
 
   private routineScopeKey(params: {
@@ -1517,11 +1679,13 @@ export class AgentStore {
     this.tasksWorkspaceCwdFilter.set(cwdFilter);
     this.activeTaskDetailId.set(taskId);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.tasksWorkspaceOpen.set(true);
     this.teamError.set("");
     await this.loadAllTasks();
     if (taskId) {
       void this.loadTaskComments(taskId);
+      void this.loadTaskWorktreeStatus(taskId);
     }
   }
 
@@ -1579,6 +1743,7 @@ export class AgentStore {
         this.activeTeamChannelId.set(null);
         this.tasksWorkspaceOpen.set(false);
         this.routinesWorkspaceOpen.set(false);
+        this.needsYouOpen.set(false);
         this.globalError.set("");
         this.openSession(res.session_id);
       }
@@ -1800,6 +1965,7 @@ export class AgentStore {
     if (task.active_session_id) {
       this.tasksWorkspaceOpen.set(false);
       this.routinesWorkspaceOpen.set(false);
+      this.needsYouOpen.set(false);
       this.openSession(task.active_session_id);
       void this.refreshWorktrees();
       this.refreshGitStatus();
@@ -1807,6 +1973,7 @@ export class AgentStore {
     } else if (task.channel_id) {
       this.tasksWorkspaceOpen.set(false);
       this.routinesWorkspaceOpen.set(false);
+      this.needsYouOpen.set(false);
       void this.openTeamChannel(task.channel_id, task.thread_id ?? null);
     }
   }
@@ -1929,6 +2096,7 @@ export class AgentStore {
     this.workMode.set("bot");
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.activeTeamChannelId.set(channelId);
     this.activeTeamThreadId.set(threadId);
     this.teamHighlightMessageId.set(highlightMessageId);
@@ -2233,23 +2401,18 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
+    this.workMode.set("project");
     this.current.set(null);
     this.heroCwd.set(null);
     this.heroRemoteDeviceId.set(null);
     this.heroModelDirty = false;
     this.currentTitle.set(t("store.new_task"));
     this.currentModel.set("");
-    if (this.workMode() === "bot") {
-      const botId = this.heroBotId() ?? this.bots()[0]?.bot_id ?? null;
-      this.heroBotId.set(botId);
-      this.heroGlobal.set(true);
-      if (botId) this.applyBotHeroDefaults(botId);
-    } else {
-      this.desiredBotId = null;
-      this.heroBotId.set(null);
-      this.heroGlobal.set(false);
-      this.applyHeroDefaults();
-    }
+    this.desiredBotId = null;
+    this.heroBotId.set(null);
+    this.heroGlobal.set(false);
+    this.applyHeroDefaults();
     this.globalError.set("");
   }
 
@@ -2259,6 +2422,7 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     this.workMode.set("bot");
     this.current.set(null);
     this.heroBotId.set(botId);
@@ -2691,6 +2855,7 @@ export class AgentStore {
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
+    this.needsYouOpen.set(false);
     const meta = this.sessions().find((item) => item.id === sessionId);
     if (meta) {
       if (meta.bot_id) {

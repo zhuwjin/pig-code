@@ -9,8 +9,8 @@ import { SidebarBrand } from "./brand";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { BotQuickCreateDialog } from "./bot-quick-create";
 import { Icon } from "./icon";
-import { Segmented } from "./segmented";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
+import { taskRefLabel, taskStatusClass, taskStatusLabelKey } from "./task-dialog";
 import { TeamCreateDialog } from "./team-workspace";
 import { TITLE_BAR_HEIGHT } from "./window-controls";
 
@@ -231,6 +231,7 @@ export function Sidebar(props: UiContext & {
   const botExpandedMap = signal<Record<string, boolean>>({});
   const channelExpandedMap = signal<Record<string, boolean>>({});
   const archivedExpanded = signal(false);
+  const botsSectionExpanded = signal(true);
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<
     | { kind: "workspace"; id: string; remoteDeviceId: string | null; key: string }
@@ -238,8 +239,12 @@ export function Sidebar(props: UiContext & {
     | null
   >(null);
   const renameValue = signal("");
-  const isBotMode = () => store.workMode() === "bot";
-  const activeBotId = () => store.activeBot()?.bot_id ?? store.heroBotId() ?? store.bots()[0]?.bot_id ?? null;
+  const isOverlayWorkspaceOpen = () =>
+    store.tasksWorkspaceOpen() || store.routinesWorkspaceOpen() || store.needsYouOpen();
+  const activeBotId = () =>
+    store.workMode() === "bot" && !isOverlayWorkspaceOpen()
+      ? (store.activeBot()?.bot_id ?? store.heroBotId() ?? null)
+      : null;
 
   const workspaceGroups = (): SidebarWorkspaceGroup[] => workspaceOptions(store).map((workspace) => ({
     key: workspace.key,
@@ -317,6 +322,10 @@ export function Sidebar(props: UiContext & {
       <MenuItem testID="workspace-new-task" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.newTaskInWorkspace(group().path, group().remoteDeviceId)}>
         <Icon testID="workspace-new-task-icon" name="plus" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.new_task")}</Text>
+      </MenuItem>
+      <MenuItem testID="workspace-tasks" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void store.openTasksWorkspace("all", null, group().path)}>
+        <Icon testID="workspace-tasks-icon" name="list-checks" size={13} color={token("muted-foreground")} />
+        <Text class="flex-1 text-sm text-foreground">{t("sidebar.tasks")}</Text>
       </MenuItem>
       <MenuItem testID="workspace-routines" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openProjectRoutines(group().path)}>
         <Icon testID="workspace-routines-icon" name="clock" size={13} color={token("muted-foreground")} />
@@ -513,7 +522,7 @@ export function Sidebar(props: UiContext & {
             >
               <Button
                 testID={`session-${session().id}`}
-                selected={store.current() === session().id}
+                selected={!isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id}
                 class={themeStore.classes(
                   "sidebar.session",
                   `w-full flex-row items-center rounded-(--radius) py-1.5 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-14 selected:bg-sidebar-accent ${detailed() ? "px-2" : "pl-8 pr-2"}`,
@@ -521,8 +530,18 @@ export function Sidebar(props: UiContext & {
                 onPress={() => store.openSession(session().id)}
               >
                 <If when={!detailed()}>
-                  <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                    <SessionTitle session={session} selected={() => store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
+                  <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                    <If when={store.taskBySessionId(session().id)}>
+                      {(linkedTask) => (
+                        <Text
+                          testID={`session-task-badge-${session().id}`}
+                          class="shrink-0 rounded bg-primary/15 px-1 py-0.5 font-mono text-[10px] font-semibold text-primary"
+                        >
+                          {taskRefLabel(linkedTask())}
+                        </Text>
+                      )}
+                    </If>
+                    <SessionTitle session={session} selected={() => !isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
                     <View class="flex-row items-center gap-1.5 group-hover:hidden">
                       <If when={Boolean(session().worktree_branch)}>
                         <Icon
@@ -615,70 +634,60 @@ export function Sidebar(props: UiContext & {
         </Button>
       </View>
       <If when={props.mode === "workspace"}>
-        <View class="px-2 pt-1 pb-0.5">
-          <Segmented
-            testID="sidebar-mode"
-            class="w-full"
-            tabClass="flex-1"
-            value={store.workMode()}
-            onChange={(next) => store.setWorkMode(next)}
-            options={[
-              {
-                value: "project",
-                label: t("sidebar.mode.project"),
-                dot: (() => {
-                  if (store.workMode() === "project") return null;
-                  const attention = store.modeAttention("project");
-                  if (attention.pending > 0) return "warning" as const;
-                  if (attention.unread > 0) return "primary" as const;
-                  return null;
-                })(),
-              },
-              {
-                value: "bot",
-                label: t("sidebar.mode.bot"),
-                dot: (() => {
-                  if (store.workMode() === "bot") return null;
-                  const attention = store.modeAttention("bot");
-                  if (attention.pending > 0) return "warning" as const;
-                  if (attention.unread > 0) return "primary" as const;
-                  return null;
-                })(),
-              },
-            ]}
-          />
-        </View>
         <View class="gap-1 p-2">
-          <If when={!isBotMode()}>
-            <Button
-              testID="new-task"
-              accessibilityLabel={t("sidebar.new_task")}
-              class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
-              onPress={() => store.newTask()}
-            >
-              <View class="flex-row items-center gap-2">
-                <Icon name="plus" />
-                <Text class="text-sm text-sidebar-foreground">{t("sidebar.new_task")}</Text>
-                <View class="flex-1" />
-                <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
-                  {platform.os === "macos" ? "⌘N" : "Ctrl+N"}
-                </Text>
-              </View>
-            </Button>
-          </If>
-          <If when={isBotMode()}>
-            <Button
-              testID="sidebar-quick-create-bot"
-              accessibilityLabel={t("bot.quick_create.button")}
-              class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
-              onPress={() => quickCreateOpen.set(true)}
-            >
-              <View class="flex-row items-center gap-2">
-                <Icon name="plus" />
-                <Text class="text-sm text-sidebar-foreground">{t("bot.quick_create.button")}</Text>
-              </View>
-            </Button>
-          </If>
+          <Button
+            testID="sidebar-nav-needs-you"
+            selected={store.needsYouOpen()}
+            class={`group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent ${
+              store.needsYouCount() > 0 && !store.needsYouOpen()
+                ? "border border-warning/35 bg-warning/10"
+                : ""
+            }`}
+            onPress={() => store.openNeedsYou()}
+          >
+            <View class="flex-row items-center gap-2">
+              <Icon
+                name="inbox"
+                color={store.needsYouCount() > 0 || store.needsYouOpen() ? token("warning") : undefined}
+              />
+              <Text
+                class={`flex-1 text-left text-sm ${
+                  store.needsYouOpen()
+                    ? "font-semibold text-foreground"
+                    : store.needsYouCount() > 0
+                      ? "font-medium text-foreground"
+                      : "text-sidebar-foreground"
+                }`}
+              >
+                {t("sidebar.needs_you")}
+              </Text>
+              <If when={store.needsYouCount() > 0}>
+                <View
+                  testID="sidebar-needs-you-badge"
+                  class="rounded-full bg-warning px-1.5 py-0.5"
+                >
+                  <Text class="font-mono text-[10px] font-semibold text-background">
+                    {String(store.needsYouCount())}
+                  </Text>
+                </View>
+              </If>
+            </View>
+          </Button>
+          <Button
+            testID="new-task"
+            accessibilityLabel={t("sidebar.new_task")}
+            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
+            onPress={() => store.newTask()}
+          >
+            <View class="flex-row items-center gap-2">
+              <Icon name="plus" />
+              <Text class="text-sm text-sidebar-foreground">{t("sidebar.new_task")}</Text>
+              <View class="flex-1" />
+              <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
+                {platform.os === "macos" ? "⌘N" : "Ctrl+N"}
+              </Text>
+            </View>
+          </Button>
           <Button
             testID="open-search"
             accessibilityLabel={t("sidebar.search")}
@@ -751,7 +760,7 @@ export function Sidebar(props: UiContext & {
           </Button>
         </View>
       </If>
-      <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "workspace" && pinnedSessions().length > 0}>
+      <If when={props.mode === "workspace" && sidebarView() === "workspace" && pinnedSessions().length > 0}>
         <View testID="pinned-sessions" class="gap-0.5 px-2 pb-1">
           <Text class="px-1 py-0.5 text-xs text-muted-foreground">{t("sidebar.pinned")}</Text>
           <Each of={pinnedSessions()} key={(session) => session.id}>
@@ -759,7 +768,7 @@ export function Sidebar(props: UiContext & {
           </Each>
         </View>
       </If>
-      <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "workspace" && globalSessions().length > 0}>
+      <If when={props.mode === "workspace" && sidebarView() === "workspace" && globalSessions().length > 0}>
         <View testID="global-sessions" class="gap-0.5 px-2 pb-1">
           <Text class="px-1 py-0.5 text-xs text-muted-foreground">{t("sidebar.global_sessions")}</Text>
           <Each of={globalSessions()} key={(session) => session.id}>
@@ -767,42 +776,252 @@ export function Sidebar(props: UiContext & {
           </Each>
         </View>
       </If>
-      <If when={props.mode === "workspace" && isBotMode()}>
+      <If when={props.mode === "workspace"}>
         <View class="flex-row items-center gap-1 pl-3 pr-2 py-0.5">
-          <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.bots_header")}</Text>
-          <Button
-            testID="sidebar-bots-header-add"
-            accessibilityLabel={t("bot.quick_create.button")}
-            class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-            onPress={() => quickCreateOpen.set(true)}
-          >
-            <Icon name="plus" size={12} color={token("secondary-foreground")} />
-          </Button>
-          <Button
-            testID="sidebar-manage-bots"
-            accessibilityLabel={t("sidebar.manage_bots")}
-            class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-            onPress={() => props.onNavigateSettings("bots")}
-          >
-            <Icon name="settings" size={12} color={token("secondary-foreground")} />
-          </Button>
-        </View>
-        <Scroll testID="bot-list" class="flex-1" contentClass="gap-1 px-2 pb-2">
-          <View testID="team-channel-list" class="gap-1">
-            <If when={store.teamChannels().length > 0}>
-              <View class="flex-row items-center gap-1 pl-1 pr-0.5 pt-0.5">
-                <Text class="flex-1 text-[11px] text-muted-foreground">{t("sidebar.channels")}</Text>
-                <Button
-                  testID="sidebar-create-channel"
-                  accessibilityLabel={t("team.create.title")}
-                  class="h-5 w-5 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-                  onPress={() => teamCreateOpen.set(true)}
-                >
-                  <Icon name="plus" size={11} color={token("secondary-foreground")} />
-                </Button>
+          <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.sessions")}</Text>
+          <If when={sidebarView() === "workspace"}>
+            <Button
+              testID="toggle-workspace"
+              accessibilityLabel={t(workspaceExpanded() ? "sidebar.collapse_workspace" : "sidebar.expand_workspace")}
+              class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+              onPress={() => {
+                const next = !workspaceExpanded();
+                workspaceExpanded.set(next);
+                workspaceCollapsedMap.set({});
+              }}
+            >
+              <Icon
+                name={workspaceExpanded() ? "fold-vertical" : "unfold-vertical"}
+                size={12}
+                color={token("secondary-foreground")}
+              />
+            </Button>
+          </If>
+          <Menu
+            open={manageOpen()}
+            onOpenChange={({ open: value }) => manageOpen.set(value)}
+            placement="bottom"
+            align="end"
+            popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            trigger={
+              <View role="button" testID="list-manage" class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent">
+                <Icon name="sliders-horizontal" size={12} color={token("secondary-foreground")} />
               </View>
-            </If>
-            <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
+            }
+          >
+            <View class="gap-0.5">
+              <Text class="px-2 pb-0.5 pt-1 text-xs text-muted-foreground">{t("sidebar.view")}</Text>
+              <MenuItem
+                testID="list-view-flat"
+                class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
+                onSelect={() => {
+                  sidebarView.set("flat");
+                  manageOpen.set(false);
+                }}
+              >
+                <Icon name="list" size={14} color={token("muted-foreground")} />
+                <Text class="flex-1 text-sm text-foreground">{t("sidebar.view_flat")}</Text>
+                <If when={sidebarView() === "flat"}>
+                  <Icon name="check" size={14} color={token("foreground")} />
+                </If>
+              </MenuItem>
+              <MenuItem
+                testID="list-view-workspace"
+                class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
+                onSelect={() => {
+                  sidebarView.set("workspace");
+                  manageOpen.set(false);
+                }}
+              >
+                <Icon name="folder-kanban" size={14} color={token("muted-foreground")} />
+                <Text class="flex-1 text-sm text-foreground">{t("sidebar.group_by_workspace")}</Text>
+                <If when={sidebarView() === "workspace"}>
+                  <Icon name="check" size={14} color={token("foreground")} />
+                </If>
+              </MenuItem>
+            </View>
+          </Menu>
+        </View>
+      </If>
+      <If when={props.mode === "workspace" && sidebarView() === "flat"}>
+        <List
+          testID="session-list"
+          each={flatSessions()}
+          keyExtractor={(item) => item.id}
+          class="flex-1"
+          contentClass="gap-0.5 px-2 pb-1"
+        >
+          {(session) => renderSessionRow(session, () => true)}
+        </List>
+      </If>
+      <If when={props.mode === "workspace" && sidebarView() === "workspace"}>
+        <Scroll class="flex-1" contentClass="gap-2 px-2 pb-2">
+          <View testID="session-list" class="gap-1">
+            <Each of={workspaceGroups()} key={(group) => group.key}>
+              {(group, groupIndex) => {
+                const groupSessions = () => sessionsForGroup(group());
+                const linkedSessionIds = () => new Set(groupSessions().map((s) => s.id));
+                const groupActiveTasks = () =>
+                  group().remoteDeviceId
+                    ? []
+                    : store.workspaceActiveTasks(group().path).filter(
+                        (task) => !task.active_session_id || !linkedSessionIds().has(task.active_session_id),
+                      );
+                const firstPage = () => groupSessions().slice(0, WORKSPACE_PAGE_SIZE);
+                const pages = () => {
+                  const remaining = groupSessions().slice(WORKSPACE_PAGE_SIZE);
+                  const result: SessionMeta[][] = [];
+                  for (let idx = 0; idx < remaining.length; idx += WORKSPACE_PAGE_SIZE) {
+                    result.push(remaining.slice(idx, idx + WORKSPACE_PAGE_SIZE));
+                  }
+                  return result;
+                };
+                const shown = () => groupShown(group().key);
+                const pageOpen = () => groupPageOpen(group().key);
+                const canShowMore = () => groupSessions().length > workspaceSessionLimit(shown(), pageOpen());
+                const suffix = () => (group().isCurrent ? "" : `-${groupIndex()}`);
+                return (
+                  <Collapsible
+                    open={isGroupExpanded(group().key)}
+                    reveal
+                    content={
+                      <View>
+                        <View class="gap-0.5 pt-0.5">
+                          <Each of={firstPage()} key={(session) => session.id}>
+                            {(session) => renderSessionRow(session, () => false)}
+                          </Each>
+                        </View>
+                        <Each of={pages()} key="index">
+                          {(page, index) => (
+                            <Collapsible
+                              open={pageOpen() && shown() >= (index() + 2) * WORKSPACE_PAGE_SIZE}
+                              reveal
+                              content={<View class="gap-0.5 pt-0.5">
+                                <Each of={page()} key={(session) => session.id}>
+                                  {(session) => renderSessionRow(session, () => false)}
+                                </Each>
+                              </View>}
+                            />
+                          )}
+                        </Each>
+                        <If when={groupActiveTasks().length > 0}>
+                          <View class="gap-0.5 pt-0.5">
+                            <Each of={groupActiveTasks()} key={(task) => task.task_id}>
+                              {(task) => (
+                                <Button
+                                  testID={`sidebar-workspace-task-${task().task_id}`}
+                                  class="w-full flex-row items-center gap-1.5 rounded-(--radius) py-1 pl-8 pr-2 hover:bg-sidebar-accent"
+                                  onPress={() => {
+                                    if (task().active_session_id) store.openTaskDiffReview(task());
+                                    else void store.openTasksWorkspace("all", task().task_id);
+                                  }}
+                                >
+                                  <Icon
+                                    name={task().execution_mode === "worktree" || task().worktree_id ? "git-branch" : "list-checks"}
+                                    size={11}
+                                    color={token("primary")}
+                                  />
+                                  <Text class="shrink-0 font-mono text-[10px] font-semibold text-primary">
+                                    {taskRefLabel(task())}
+                                  </Text>
+                                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-sidebar-foreground">
+                                    {task().title}
+                                  </Text>
+                                  <Text class={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${taskStatusClass(task().status)}`}>
+                                    {t(taskStatusLabelKey(task().status))}
+                                  </Text>
+                                </Button>
+                              )}
+                            </Each>
+                          </View>
+                        </If>
+                        <If when={canShowMore() || pageOpen()}>
+                          <View class="pl-5 pt-0.5">
+                            <View class="flex-row items-center gap-3 px-2 py-0.5">
+                              <If when={canShowMore()}>
+                                <Button
+                                  testID={`workspace-more${suffix()}`}
+                                  accessibilityLabel={t("sidebar.show_more")}
+                                  class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
+                                  onPress={() => showMoreForGroup(group().key)}
+                                >
+                                  <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
+                                  <Text class="text-xs text-muted-foreground">{t("sidebar.show_more")}</Text>
+                                </Button>
+                              </If>
+                              <If when={canShowMore() && pageOpen()}>
+                                <Text class="text-xs text-muted-foreground">·</Text>
+                              </If>
+                              <If when={pageOpen()}>
+                                <Button
+                                  testID={`workspace-collapse${suffix()}`}
+                                  accessibilityLabel={t("sidebar.collapse_sessions")}
+                                  class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
+                                  onPress={() => collapseSessionsForGroup(group().key)}
+                                >
+                                  <Icon name="chevron-up" size={12} color={token("muted-foreground")} />
+                                  <Text class="text-xs text-muted-foreground">{t("sidebar.collapse_sessions")}</Text>
+                                </Button>
+                              </If>
+                            </View>
+                          </View>
+                        </If>
+                      </View>
+                    }
+                  >
+                    {renderWorkspaceRow(group, groupIndex)}
+                  </Collapsible>
+                );
+              }}
+            </Each>
+          </View>
+
+          <View testID="sidebar-bots-section" class="mt-2 border-t border-sidebar-border/70 pt-2">
+            <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
+              <Button
+                testID="sidebar-bots-toggle"
+                class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) py-0.5 hover:bg-sidebar-accent"
+                onPress={() => botsSectionExpanded.update((open) => !open)}
+              >
+                <Icon
+                  name={botsSectionExpanded() ? "chevron-down" : "chevron-right"}
+                  size={12}
+                  color={token("muted-foreground")}
+                />
+                <Text class="text-xs text-muted-foreground">{t("sidebar.bots_and_channels")}</Text>
+              </Button>
+              <Button
+                testID="sidebar-quick-create-bot"
+                accessibilityLabel={t("bot.quick_create.button")}
+                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+                onPress={() => quickCreateOpen.set(true)}
+              >
+                <Icon name="plus" size={12} color={token("secondary-foreground")} />
+              </Button>
+              <Button
+                testID="sidebar-create-channel"
+                accessibilityLabel={t("team.create.title")}
+                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+                onPress={() => teamCreateOpen.set(true)}
+              >
+                <Icon name="users" size={12} color={token("secondary-foreground")} />
+              </Button>
+              <Button
+                testID="sidebar-manage-bots"
+                accessibilityLabel={t("sidebar.manage_bots")}
+                class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+                onPress={() => props.onNavigateSettings("bots")}
+              >
+                <Icon name="settings" size={12} color={token("secondary-foreground")} />
+              </Button>
+            </View>
+            <If when={botsSectionExpanded()}>
+              <View testID="bot-list" class="gap-1">
+                <View testID="team-channel-list" class="gap-1">
+                  <If when={store.teamChannels().length > 0}>
+                    <Text class="px-1 pt-0.5 text-[11px] text-muted-foreground">{t("sidebar.channels")}</Text>
+                  </If>
+                  <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
               {(ch) => {
                 const chSelected = () => store.activeTeamChannelId() === ch().channel_id;
                 const chRunning = () => store.isTeamChannelRunning(ch().channel_id);
@@ -1205,193 +1424,22 @@ export function Sidebar(props: UiContext & {
             }}
           </Each>
 
-          <If when={store.teamChannels().length === 0}>
-            <View class="mt-2 border-t border-sidebar-border/70 pt-2">
-              <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
-                <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.channels")}</Text>
-                <Button
-                  testID="sidebar-create-channel"
-                  accessibilityLabel={t("team.create.title")}
-                  class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-                  onPress={() => teamCreateOpen.set(true)}
-                >
-                  <Icon name="plus" size={12} color={token("secondary-foreground")} />
-                </Button>
+                <If when={store.teamChannels().length === 0}>
+                  <Button
+                    testID="sidebar-create-channel-empty"
+                    class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
+                    onPress={() => teamCreateOpen.set(true)}
+                  >
+                    <Icon name="users" size={13} color={token("muted-foreground")} />
+                    <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
+                  </Button>
+                </If>
               </View>
-              <Button
-                testID="sidebar-create-channel-empty"
-                class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
-                onPress={() => teamCreateOpen.set(true)}
-              >
-                <Icon name="users" size={13} color={token("muted-foreground")} />
-                <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
-              </Button>
-            </View>
-          </If>
-        </Scroll>
-      </If>
-      <If when={props.mode === "workspace" && !isBotMode()}>
-      <View class="flex-row items-center gap-1 pl-3 pr-2 py-0.5">
-        <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.sessions")}</Text>
-        <If when={sidebarView() === "workspace"}>
-          <Button
-            testID="toggle-workspace"
-            accessibilityLabel={t(workspaceExpanded() ? "sidebar.collapse_workspace" : "sidebar.expand_workspace")}
-            class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
-            onPress={() => {
-              const next = !workspaceExpanded();
-              workspaceExpanded.set(next);
-              workspaceCollapsedMap.set({});
-            }}
-          >
-            <Icon
-              name={workspaceExpanded() ? "fold-vertical" : "unfold-vertical"}
-              size={12}
-              color={token("secondary-foreground")}
-            />
-          </Button>
-        </If>
-        <Menu
-          open={manageOpen()}
-          onOpenChange={({ open: value }) => manageOpen.set(value)}
-          placement="bottom"
-          align="end"
-          popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
-          trigger={
-            <View role="button" testID="list-manage" class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent">
-              <Icon name="sliders-horizontal" size={12} color={token("secondary-foreground")} />
-            </View>
-          }
-        >
-          <View class="gap-0.5">
-            <Text class="px-2 pb-0.5 pt-1 text-xs text-muted-foreground">{t("sidebar.view")}</Text>
-            <MenuItem
-              testID="list-view-flat"
-              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
-              onSelect={() => {
-                sidebarView.set("flat");
-                manageOpen.set(false);
-              }}
-            >
-              <Icon name="list" size={14} color={token("muted-foreground")} />
-              <Text class="flex-1 text-sm text-foreground">{t("sidebar.view_flat")}</Text>
-              <If when={sidebarView() === "flat"}>
-                <Icon name="check" size={14} color={token("foreground")} />
-              </If>
-            </MenuItem>
-            <MenuItem
-              testID="list-view-workspace"
-              class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
-              onSelect={() => {
-                sidebarView.set("workspace");
-                manageOpen.set(false);
-              }}
-            >
-              <Icon name="folder-kanban" size={14} color={token("muted-foreground")} />
-              <Text class="flex-1 text-sm text-foreground">{t("sidebar.group_by_workspace")}</Text>
-              <If when={sidebarView() === "workspace"}>
-                <Icon name="check" size={14} color={token("foreground")} />
-              </If>
-            </MenuItem>
+            </If>
           </View>
-        </Menu>
-      </View>
-      </If>
-      <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "flat"}>
-        <List
-          testID="session-list"
-          each={flatSessions()}
-          keyExtractor={(item) => item.id}
-          class="flex-1"
-          contentClass="gap-0.5 px-2 pb-1"
-        >
-          {(session) => renderSessionRow(session, () => true)}
-        </List>
-      </If>
-      <If when={props.mode === "workspace" && !isBotMode() && sidebarView() === "workspace"}>
-        <Scroll testID="session-list" class="flex-1" contentClass="gap-1 px-2 pb-1">
-          <Each of={workspaceGroups()} key={(group) => group.key}>
-            {(group, groupIndex) => {
-              const groupSessions = () => sessionsForGroup(group());
-              const firstPage = () => groupSessions().slice(0, WORKSPACE_PAGE_SIZE);
-              const pages = () => {
-                const remaining = groupSessions().slice(WORKSPACE_PAGE_SIZE);
-                const result: SessionMeta[][] = [];
-                for (let idx = 0; idx < remaining.length; idx += WORKSPACE_PAGE_SIZE) {
-                  result.push(remaining.slice(idx, idx + WORKSPACE_PAGE_SIZE));
-                }
-                return result;
-              };
-              const shown = () => groupShown(group().key);
-              const pageOpen = () => groupPageOpen(group().key);
-              const canShowMore = () => groupSessions().length > workspaceSessionLimit(shown(), pageOpen());
-              const suffix = () => (group().isCurrent ? "" : `-${groupIndex()}`);
-              return (
-                <Collapsible
-                  open={isGroupExpanded(group().key)}
-                  reveal
-                  content={
-                    <View>
-                      <View class="gap-0.5 pt-0.5">
-                        <Each of={firstPage()} key={(session) => session.id}>
-                          {(session) => renderSessionRow(session, () => false)}
-                        </Each>
-                      </View>
-                      <Each of={pages()} key="index">
-                        {(page, index) => (
-                          <Collapsible
-                            open={pageOpen() && shown() >= (index() + 2) * WORKSPACE_PAGE_SIZE}
-                            reveal
-                            content={<View class="gap-0.5 pt-0.5">
-                              <Each of={page()} key={(session) => session.id}>
-                                {(session) => renderSessionRow(session, () => false)}
-                              </Each>
-                            </View>}
-                          />
-                        )}
-                      </Each>
-                      <If when={canShowMore() || pageOpen()}>
-                        <View class="pl-5 pt-0.5">
-                          <View class="flex-row items-center gap-3 px-2 py-0.5">
-                            <If when={canShowMore()}>
-                              <Button
-                                testID={`workspace-more${suffix()}`}
-                                accessibilityLabel={t("sidebar.show_more")}
-                                class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
-                                onPress={() => showMoreForGroup(group().key)}
-                              >
-                                <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
-                                <Text class="text-xs text-muted-foreground">{t("sidebar.show_more")}</Text>
-                              </Button>
-                            </If>
-                            <If when={canShowMore() && pageOpen()}>
-                              <Text class="text-xs text-muted-foreground">·</Text>
-                            </If>
-                            <If when={pageOpen()}>
-                              <Button
-                                testID={`workspace-collapse${suffix()}`}
-                                accessibilityLabel={t("sidebar.collapse_sessions")}
-                                class="flex-row items-center gap-1 rounded-(--radius) px-1 hover:bg-sidebar-accent"
-                                onPress={() => collapseSessionsForGroup(group().key)}
-                              >
-                                <Icon name="chevron-up" size={12} color={token("muted-foreground")} />
-                                <Text class="text-xs text-muted-foreground">{t("sidebar.collapse_sessions")}</Text>
-                              </Button>
-                            </If>
-                          </View>
-                        </View>
-                      </If>
-                    </View>
-                  }
-                >
-                  {renderWorkspaceRow(group, groupIndex)}
-                </Collapsible>
-              );
-            }}
-          </Each>
         </Scroll>
       </If>
-      <If when={props.mode === "workspace" && !isBotMode() && archivedProjectSessions().length > 0}>
+      <If when={props.mode === "workspace" && archivedProjectSessions().length > 0}>
         <View testID="sidebar-archived-section" class="border-t border-sidebar-border px-2 py-1.5">
           <Button
             testID="sidebar-archived-toggle"

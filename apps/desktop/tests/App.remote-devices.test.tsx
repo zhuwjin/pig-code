@@ -102,11 +102,12 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("id:title-remote-device-badge", { timeout: 10000 });
   expect(app.count("id:session-list >> text:workspace")).toBe(1);
 
-  // 7. Switching into a global/Bot session and back to Project mode must NOT strip
+  // 7. Switching into a global/Bot session and back to a project session must NOT strip
   //    remote_device_id from the remote workspace and duplicate it as a local workspace.
-  await app.press("id:sidebar-mode-bot");
-  await app.waitFor("id:bot-list", { timeout: 10000 });
-  await app.press("id:sidebar-mode-project");
+  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:bot-thread-main", { timeout: 10000 });
+  await app.press("id:new-task");
   await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });
   expect(app.count("id:session-list >> text:workspace")).toBe(1);
 });

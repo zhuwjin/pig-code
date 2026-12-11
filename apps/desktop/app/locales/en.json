@@ -52,6 +52,8 @@
       "bot": "Bots"
     },
     "bots_header": "Bots",
+    "bots_and_channels": "Bots & Channels",
+    "needs_you": "Needs You",
     "tasks": "Tasks",
     "manage_bots": "Manage Bots",
     "new_bot_chat": "New chat with {name}",
@@ -822,6 +824,36 @@
     "setup": "Configure the active Bot's role and persona interactively",
     "setup_label": "Setup"
   },
+  "needs_you": {
+    "title": "Needs You",
+    "description": "Pending approvals, questions, tasks awaiting review, and routine alerts across all workspaces and Bots.",
+    "filter": {
+      "all": "All",
+      "approvals": "Approvals",
+      "questions": "Questions",
+      "tasks": "Tasks",
+      "routines": "Routines"
+    },
+    "kind": {
+      "approval": "Approval required",
+      "network_egress": "Network egress",
+      "plan": "Plan review",
+      "question": "Question",
+      "routine": "Routine report"
+    },
+    "action": {
+      "open_session": "Open session",
+      "answer": "Answer in session",
+      "review_task": "Review task",
+      "open_diff": "Open Diff",
+      "open_routine": "Open report",
+      "dismiss": "Dismiss"
+    },
+    "empty": {
+      "title": "All caught up",
+      "description": "No approvals, questions, blocked tasks, or unread routine reports need your attention."
+    }
+  },
   "search": {
     "untitled_session": "Untitled session",
     "plugin_command": "Plugin command",
@@ -829,6 +861,7 @@
     "clear_label": "Clear search",
     "placeholder": "Search project sessions or workspaces…",
     "placeholder_bot": "Search Bots, channels, topics, or messages…",
+    "placeholder_unified": "Search workspaces, sessions, tasks, Bots, channels, or messages…",
     "no_results": "No matching results",
     "scope": {
       "project": "Projects",
@@ -838,6 +871,7 @@
       "all": "All",
       "workspaces": "Workspaces",
       "sessions": "Sessions",
+      "tasks": "Tasks",
       "bots": "Bots",
       "channels": "Channels",
       "messages": "Messages"
@@ -850,6 +884,10 @@
       "sessions": {
         "one": "{count} session",
         "other": "{count} sessions"
+      },
+      "tasks": {
+        "one": "{count} task",
+        "other": "{count} tasks"
       },
       "content": {
         "one": "{count} content match",

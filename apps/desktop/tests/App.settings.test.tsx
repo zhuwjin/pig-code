@@ -510,8 +510,6 @@ test("normalizes macOS /private symlink aliases for local workspace trust matchi
 
 test("bot private workspace chats do not prompt to trust an untrusted startup project", async () => {
   const app = await openApp(false, true);
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });

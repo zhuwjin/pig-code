@@ -313,7 +313,7 @@ test("shows the trailing fade for overflowing titles without hovering", async ()
   expect(app.count("id:session-title-fade")).toBe(1);
 });
 
-test("switches between project mode and bot mode in the sidebar", async () => {
+test("renders unified sidebar with Needs You, Workspaces, and collapsible Bots & Channels", async () => {
   const app = await open("./App.selftest.tsx", {
     network: "live",
     platform: "macos",
@@ -321,28 +321,25 @@ test("switches between project mode and bot mode in the sidebar", async () => {
     width: 1280,
     height: 800,
   });
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  expect(app.count("id:workspace-row")).toBe(0);
-  expect(app.count("id:bot-list")).toBe(0);
-  expect(app.count("id:hero-bot")).toBe(0);
-
-  await app.press("id:sidebar-mode-bot");
+  await app.waitFor("id:sidebar-nav-needs-you", { timeout: 10000 });
   await app.waitFor("id:bot-list", { timeout: 10000 });
+  expect(app.count("id:sidebar-mode")).toBe(0);
   expect(app.count("id:workspace-row")).toBe(0);
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   expect(app.shows("id:sidebar-bot-pig-architect")).toBe(true);
   expect(app.shows("id:sidebar-bot-pig-orchestrator")).toBe(true);
-  expect(app.shows("id:hero-active-bot")).toBe(true);
 
   await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:hero-active-bot", { timeout: 10000 });
   await app.type("id:composer-input", "bot mode hello");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   await app.waitFor("id:bot-list >> text:auto-title selftest", { timeout: 10000 });
 
-  await app.press("id:sidebar-mode-project");
+  // Collapse Bots & Channels section and open Needs You inbox.
+  await app.press("id:sidebar-bots-toggle");
   await app.waitFor("id:bot-list", { state: "gone", timeout: 10000 });
-  expect(app.count("id:workspace-row")).toBe(0);
-  expect(app.count("id:bot-list")).toBe(0);
-  expect(app.count("id:global-sessions")).toBe(0);
+  await app.press("id:sidebar-nav-needs-you");
+  await app.waitFor("id:needs-you-workspace", { timeout: 10000 });
+  await app.waitFor("id:needs-you-empty", { timeout: 10000 });
 });
