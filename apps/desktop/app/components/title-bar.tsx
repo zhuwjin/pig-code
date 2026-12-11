@@ -1,4 +1,4 @@
-import { View, Text, Scroll, type ScrollRef, effect, platform, signal, token, type JSX } from "nsh";
+import { View, Text, Scroll, type ScrollRef, effect, openUrl, platform, signal, token, type JSX } from "nsh";
 import { Button } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
@@ -395,11 +395,47 @@ export function TitleBar(props: UiContext & {
                 </Text>
               </View>
             </If>
-            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-foreground">
               {store.current()
                 ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
                 : "Pig Code v0.1.0"}
             </Text>
+            <If when={store.gitPrStatus()}>
+              {(activePr) => {
+                const prTone = () =>
+                  activePr().checksFailed > 0
+                    ? "border-destructive/35 bg-destructive/10 text-destructive"
+                    : activePr().checksPending > 0
+                      ? "border-warning/35 bg-warning/10 text-warning"
+                      : "border-success/35 bg-success/10 text-success";
+                const prColor = () =>
+                  activePr().checksFailed > 0
+                    ? token("destructive")
+                    : activePr().checksPending > 0
+                      ? token("warning")
+                      : token("success");
+                const prLabel = () =>
+                  activePr().checksTotal > 0
+                    ? t("right_panel.git.pr_checks", {
+                        number: activePr().number,
+                        passed: activePr().checksPassed,
+                        total: activePr().checksTotal,
+                      })
+                    : t("right_panel.git.pr_badge", { number: activePr().number });
+                return (
+                  <Button
+                    testID="title-pr-badge"
+                    desktop={{ windowDrag: false }}
+                    accessibilityLabel={t("right_panel.git.open_pr", { number: activePr().number })}
+                    class={`shrink-0 flex-row items-center gap-1 rounded-full border px-2 py-0.5 hover:opacity-90 ${prTone()}`}
+                    onPress={() => openUrl(activePr().url)}
+                  >
+                    <Icon size={11} color={prColor()} name="git-pull-request" />
+                    <Text class="text-[11px] font-medium">{prLabel()}</Text>
+                  </Button>
+                );
+              }}
+            </If>
           </View>
         </If>
       </View>

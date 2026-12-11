@@ -136,19 +136,21 @@ impl Manager {
             let path2 = path.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let Ok(env) = resolver.resolve(remote_device_id.as_deref()) else {
-                    return (String::new(), None);
+                    return crate::git::GitDiffDetail::default();
                 };
-                crate::git::git_diff_with_env(&env, &cwd2, &path2, staged)
+                crate::git::git_diff_detailed_with_env(&env, &cwd2, &path2, staged)
             })
             .await;
-            if let Ok((diff, note)) = result {
+            if let Ok(detail) = result {
                 let _ = tx
                     .send(Event::GitDiff {
                         cwd,
                         path,
                         staged,
-                        diff,
-                        note,
+                        diff: detail.diff,
+                        note: detail.note,
+                        old_content: detail.old_content,
+                        new_content: detail.new_content,
                     })
                     .await;
             }

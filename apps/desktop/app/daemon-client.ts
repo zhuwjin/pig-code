@@ -1351,6 +1351,59 @@ export class DaemonAgent {
     return this.rpc<boolean>("worktree.discard", { id, delete_branch: deleteBranch });
   }
 
+  gitStage(cwd: string, paths: string[], remoteDeviceId?: string | null): Promise<{ ok: boolean }> {
+    return this.rpc<{ ok: boolean }>("git.stage", {
+      cwd,
+      paths,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitUnstage(cwd: string, paths: string[], remoteDeviceId?: string | null): Promise<{ ok: boolean }> {
+    return this.rpc<{ ok: boolean }>("git.unstage", {
+      cwd,
+      paths,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitDiscard(cwd: string, paths: string[], remoteDeviceId?: string | null): Promise<{ ok: boolean }> {
+    return this.rpc<{ ok: boolean }>("git.discard", {
+      cwd,
+      paths,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitCommit(cwd: string, message: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.commit", {
+      cwd,
+      message,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitPush(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.push", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitDraftCommitMessage(cwd: string, remoteDeviceId?: string | null): Promise<{ message: string }> {
+    return this.rpc<{ message: string }>("git.draft_commit_message", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitPrStatus(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.pr_status", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
   send(opJson: string): void {
     const op = JSON.parse(opJson) as Record<string, unknown>;
     if (op && typeof op === "object" && "OpenSession" in op) {

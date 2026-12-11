@@ -175,6 +175,32 @@ export interface GitDiffSnapshot {
   staged: boolean;
   diff: string;
   note?: "Truncated" | "TooLarge" | "Binary" | null;
+  old_content?: string | null;
+  new_content?: string | null;
+}
+
+export interface GitCommitInfo {
+  sha: string;
+  subject: string;
+  timestamp: number;
+}
+
+export interface GitPushResult {
+  branch: string;
+  upstream: string;
+  summary: string;
+}
+
+export interface GitPrStatus {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  isDraft: boolean;
+  checksPassed: number;
+  checksFailed: number;
+  checksPending: number;
+  checksTotal: number;
 }
 
 export interface ManagedWorktree {
