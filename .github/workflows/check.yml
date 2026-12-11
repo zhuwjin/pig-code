@@ -70,6 +70,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo build --locked -p pig-core --bin pig-linux-sandbox
 
+      - name: Build Windows sandbox helper
+        if: runner.os == 'Windows'
+        run: cargo build --locked -p pig-core --bin pig-windows-sandbox
+
       - name: Smoke test pig-exec-server
         shell: bash
         run: |

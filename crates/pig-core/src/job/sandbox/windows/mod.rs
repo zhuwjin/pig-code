@@ -12,6 +12,7 @@ mod deny;
 mod native;
 mod policy;
 mod readiness;
+mod restricted;
 mod transport;
 
 use std::collections::BTreeMap;
@@ -32,17 +33,55 @@ pub use deny::validate_deny_rule;
 /// Read-only readiness snapshot (settings page; never mutates state).
 pub use readiness::WindowsSandboxReadiness;
 pub use readiness::readiness as sandbox_readiness;
+pub(crate) use transport::WindowsSandboxBackend;
 
 /// Helper executable shipped next to `pig-code.exe`.
 pub(crate) const HELPER_BIN: &str = "pig-windows-sandbox.exe";
+
+/// Read-only probe for the degraded Windows Restricted Token backend.
+pub(crate) fn restricted_available() -> bool {
+    restricted::is_available()
+}
+
+pub(crate) fn restricted_probe_status() -> super::BackendProbe {
+    if restricted::is_available() {
+        super::BackendProbe {
+            backend: "windows-restricted-token",
+            available: true,
+            capabilities: super::SandboxCapabilities {
+                write_confine: true,
+                read_deny: false,
+                network_block: false,
+                domain_proxy: false,
+            },
+            detail: Some(
+                "Windows Restricted Token + Low Integrity write-confine-only backend. \
+                 Shell subprocesses cannot write or delete outside authorized roots, but \
+                 kernel-level read denial and network blocking are unavailable."
+                    .to_string(),
+            ),
+        }
+    } else {
+        super::BackendProbe {
+            backend: "windows-restricted-token",
+            available: false,
+            capabilities: super::SandboxCapabilities::default(),
+            detail: Some(
+                "Current Windows logon token cannot create a restricted Low Integrity token."
+                    .to_string(),
+            ),
+        }
+    }
+}
 
 pub(crate) fn prepare_command(
     policy: &SandboxPolicy,
     overlay: &AdditionalPermissions,
     cwd: &Path,
     command: SandboxCommand,
+    backend: WindowsSandboxBackend,
 ) -> io::Result<SandboxCommand> {
-    prepare_command_with_helper(policy, overlay, cwd, command, None)
+    prepare_command_with_helper(policy, overlay, cwd, command, backend, None)
 }
 
 /// `helper` lets lower-level tests pin the helper path instead of relying on
@@ -52,6 +91,7 @@ pub(crate) fn prepare_command_with_helper(
     overlay: &AdditionalPermissions,
     cwd: &Path,
     command: SandboxCommand,
+    backend: WindowsSandboxBackend,
     helper: Option<&Path>,
 ) -> io::Result<SandboxCommand> {
     // The policy travels as itself: the helper materializes `:root`, walks the
@@ -60,6 +100,7 @@ pub(crate) fn prepare_command_with_helper(
     // directory are resolved here.
     let request = transport::LaunchRequest {
         version: transport::VERSION,
+        backend,
         program: unicode_os_string(command.program, "program")?,
         args: command
             .args
@@ -358,8 +399,10 @@ fn probe_main() -> i32 {
     println!("sandbox: windows (psec)");
     let psec = native::process_security_environment_usable();
     let deny_paths = native::deny_paths_supported();
+    let restricted = restricted::is_available();
     println!("psec_usable: {psec}");
     println!("deny_paths_supported: {deny_paths}");
+    println!("restricted_token_available: {restricted}");
     println!("data_dir: {}", pig_utils::data_dir().display());
     for key in ["LOCALAPPDATA", "TEMP", "USERPROFILE"] {
         println!(
@@ -397,7 +440,10 @@ fn run_helper() -> Result<i32, String> {
     }
     let request = transport::decode_and_scrub(&mut env)?;
     let plan = policy::build_plan(&request)?;
-    native::launch(&plan, &env)
+    match request.backend {
+        WindowsSandboxBackend::Psec => native::launch(&plan, &env),
+        WindowsSandboxBackend::RestrictedToken => restricted::launch(&plan, &env),
+    }
 }
 
 #[cfg(test)]
@@ -459,6 +505,7 @@ mod tests {
                 "C:\\Program Files\\Git\\bin\\bash.exe".into(),
                 vec!["-c".into(), "printf '%s' \"$1\"".into()],
             ),
+            WindowsSandboxBackend::Psec,
             Some(&helper),
         )
         .expect("prepare");
@@ -497,6 +544,7 @@ mod tests {
             &overlay(),
             &cwd,
             SandboxCommand::new("cmd".into(), Vec::new()),
+            WindowsSandboxBackend::Psec,
             Some(&missing),
         )
         .expect_err("a missing helper must fail");
@@ -520,6 +568,7 @@ mod tests {
                 &overlay(),
                 &cwd,
                 SandboxCommand::new(invalid, Vec::new()),
+                WindowsSandboxBackend::Psec,
                 Some(&helper),
             )
             .expect_err("non-Unicode argv must be rejected");
@@ -531,6 +580,7 @@ mod tests {
             &overlay(),
             &cwd,
             SandboxCommand::new("cmd".into(), vec!["/C".into(), "echo 你好".into()]),
+            WindowsSandboxBackend::RestrictedToken,
             Some(&helper),
         )
         .expect("prepare");
@@ -544,10 +594,9 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(
-            transport::decode_and_scrub(&mut map).expect("decode").args,
-            ["/C", "echo 你好"]
-        );
+        let decoded = transport::decode_and_scrub(&mut map).expect("decode");
+        assert_eq!(decoded.args, ["/C", "echo 你好"]);
+        assert_eq!(decoded.backend, WindowsSandboxBackend::RestrictedToken);
     }
 
     /// A mapped network drive is excluded from the implicit full-disk read set
