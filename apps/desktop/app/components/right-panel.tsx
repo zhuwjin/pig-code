@@ -411,7 +411,6 @@ function ChangesContent(props: UiContext) {
                     language={value().path}
                     layout={layout()}
                     softWrap
-                    selectLineOnPress
                     fontSize={12}
                     lineHeight={19}
                     classes={diffViewClasses(themeStore)}

@@ -425,7 +425,6 @@ export function TitleBar(props: UiContext & {
                 return (
                   <Button
                     testID="title-pr-badge"
-                    desktop={{ windowDrag: false }}
                     accessibilityLabel={t("right_panel.git.open_pr", { number: activePr().number })}
                     class={`shrink-0 flex-row items-center gap-1 rounded-full border px-2 py-0.5 hover:opacity-90 ${prTone()}`}
                     onPress={() => openUrl(activePr().url)}
