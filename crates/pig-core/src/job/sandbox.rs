@@ -8,6 +8,10 @@ mod credential;
 mod deny_rules;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
+#[cfg(any(target_os = "linux", test))]
+mod linux_landlock;
+#[cfg(target_os = "linux")]
+pub(crate) use linux_landlock::helper_main as linux_helper_main;
 #[cfg(target_os = "macos")]
 mod macos;
 mod model;
@@ -359,7 +363,8 @@ pub fn platform_sandbox_status() -> PlatformSandboxStatus {
                 detail: Some(detail),
             },
         };
-        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
+        let degraded = linux_landlock::probe_status();
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, Some(degraded))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -877,7 +882,26 @@ pub(crate) fn prepare_command(
         let resolved = resolve(&policy, &overlay, cwd).map_err(|error| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
         })?;
-        linux::prepare_command(command, &resolved, cwd, command_workdir.unwrap_or(cwd))
+        let workdir = command_workdir.unwrap_or(cwd);
+        if linux::is_available() {
+            return linux::prepare_command(command, &resolved, cwd, workdir);
+        }
+        if windows_sandbox_settings().allow_degraded {
+            return linux_landlock::prepare_command(command, &resolved, cwd, workdir);
+        }
+        let bwrap_err = linux::probe().err().unwrap_or_else(|| {
+            "Linux bubblewrap (`bwrap`) is unavailable on this host.".to_string()
+        });
+        let degraded_hint = if linux_landlock::probe_status().available {
+            " A write-confine-only degraded backend (`linux-landlock`) is available; \
+             enable `[sandbox] allow_degraded = true` in user config to explicitly opt in."
+        } else {
+            ""
+        };
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("command cannot be sandboxed: {bwrap_err}{degraded_hint}"),
+        ))
     }
     #[cfg(target_os = "windows")]
     {

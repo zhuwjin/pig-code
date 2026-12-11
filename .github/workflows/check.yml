@@ -66,6 +66,10 @@ jobs:
       - name: Build pig-daemon and pig-exec-server
         run: cargo build --locked --bin pig-daemon --bin pig-exec-server
 
+      - name: Build Linux Landlock sandbox helper
+        if: runner.os == 'Linux'
+        run: cargo build --locked -p pig-core --bin pig-linux-sandbox
+
       - name: Smoke test pig-exec-server
         shell: bash
         run: |
