@@ -100,6 +100,16 @@ pub fn windows_sandbox_helper_main() -> i32 {
     crate::job::helper_main()
 }
 
+/// Hidden entry point for the `pig-linux-sandbox` degraded helper binary.
+///
+/// Only invoked by the `pig-linux-sandbox` executable on Linux when `bwrap`
+/// is unavailable and the user explicitly opted into degraded mode.
+#[doc(hidden)]
+#[cfg(target_os = "linux")]
+pub fn linux_sandbox_helper_main() -> i32 {
+    crate::job::linux_helper_main()
+}
+
 #[derive(Clone)]
 pub struct AgentHandle {
     pub ops: async_channel::Sender<Op>,

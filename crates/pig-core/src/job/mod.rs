@@ -72,6 +72,8 @@ pub use sandbox::SandboxSettings;
 pub use sandbox::SandboxSpecialPath;
 #[cfg(target_os = "windows")]
 pub(crate) use sandbox::helper_main;
+#[cfg(target_os = "linux")]
+pub(crate) use sandbox::linux_helper_main;
 /// User-level sandbox settings: platform-neutral, because the read-deny table is
 /// enforced by every backend (Seatbelt, Linux bwrap, and Windows PSEC).
 pub use sandbox::init_sandbox_network;
