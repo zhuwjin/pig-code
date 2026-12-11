@@ -433,9 +433,20 @@ pub fn is_path_allowed_for_bot(bot: &BotProfile, target_path: &Path) -> bool {
     false
 }
 
+fn canonicalize_existing(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        dunce::canonicalize(path)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(path)
+    }
+}
+
 fn canonicalize_best_effort(path: &Path) -> PathBuf {
     let normalized = pig_utils::paths::normalize_workspace_path(path);
-    if let Ok(canon) = dunce::canonicalize(&normalized) {
+    if let Ok(canon) = canonicalize_existing(&normalized) {
         return canon;
     }
     // Walk up until an existing ancestor can be canonicalized so non-existent leaf
@@ -446,7 +457,7 @@ fn canonicalize_best_effort(path: &Path) -> PathBuf {
         if let Some(name) = cur.file_name() {
             tail.push(name.to_os_string());
         }
-        if let Ok(canon) = dunce::canonicalize(parent) {
+        if let Ok(canon) = canonicalize_existing(parent) {
             let mut joined = canon;
             for seg in tail.into_iter().rev() {
                 joined.push(seg);
