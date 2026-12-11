@@ -1,5 +1,5 @@
-import { colorScheme, Scroll, Text, token, View, signal } from "nsh";
-import { Button, Input, Select } from "nsh/base";
+import { colorScheme, platform, Scroll, Text, token, View, signal } from "nsh";
+import { Button, Input, Select, Switch } from "nsh/base";
 import { HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
@@ -290,6 +290,8 @@ interface ThemePickerProps {
     plugin: PluginPackageInfo,
     credential: string,
   ) => Promise<unknown>;
+  showFps?: () => boolean;
+  onShowFpsChange?: (checked: boolean) => void;
 }
 
 export function ThemePicker(props: ThemePickerProps) {
@@ -302,6 +304,16 @@ export function ThemePicker(props: ThemePickerProps) {
   const monoFont = signal(store.fonts().mono ?? "");
   const themeFilter = signal<ThemeFilter>("all");
   const themeQuery = signal("");
+  const diagnosticsOpen = signal(false);
+  const modKey = platform.os === "macos" ? "⌘" : "Ctrl+";
+  const shortcuts: { keys: string; labelKey: MessageKey }[] = [
+    { keys: `${modKey}K`, labelKey: "settings.appearance.shortcuts.search" },
+    { keys: `${modKey}N`, labelKey: "settings.appearance.shortcuts.new_task" },
+    { keys: `${modKey}B`, labelKey: "settings.appearance.shortcuts.toggle_sidebar" },
+    { keys: `${modKey}J`, labelKey: "settings.appearance.shortcuts.toggle_right_panel" },
+    { keys: "Ctrl+`", labelKey: "settings.appearance.shortcuts.toggle_terminal" },
+    { keys: `${modKey},`, labelKey: "settings.appearance.shortcuts.toggle_settings" },
+  ];
   const chooseUiFont = (family: string | null) => {
     uiFont.set(family ?? "");
     store.hydrateFonts(family ?? "", monoFont());
@@ -536,6 +548,52 @@ export function ThemePicker(props: ThemePickerProps) {
               <Text class="text-xs leading-5 text-muted-foreground">
                 {t("settings.appearance.style_packs.note")}
               </Text>
+              <View testID="appearance-shortcuts" class="gap-3">
+                <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.shortcuts.title")}</Text>
+                <View class="rounded-xl border border-border">
+                  <Each of={shortcuts} key={(item) => item.labelKey}>
+                    {(item) => (
+                      <View class="flex-row items-center justify-between gap-4 border-b border-border px-4 py-2.5 last:border-b-0">
+                        <Text class="text-sm text-foreground">{t(item().labelKey)}</Text>
+                        <Text class="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                          {item().keys}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+              <If when={Boolean(props.showFps && props.onShowFpsChange)}>
+                <View testID="appearance-diagnostics" class="rounded-xl border border-border">
+                  <Button
+                    testID="appearance-diagnostics-toggle"
+                    class="flex-row items-center justify-between gap-3 px-4 py-3 hover:bg-accent/50"
+                    onPress={() => diagnosticsOpen.update((open) => !open)}
+                  >
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.diagnostics.title")}</Text>
+                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.diagnostics.description")}</Text>
+                    </View>
+                    <Icon name={diagnosticsOpen() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
+                  </Button>
+                  <If when={diagnosticsOpen()}>
+                    <View class="flex-row items-center gap-4 border-t border-border p-4">
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text class="text-sm font-medium text-foreground">{t("settings.developer.show_fps.label")}</Text>
+                        <Text class="text-xs text-muted-foreground">{t("settings.developer.show_fps.description")}</Text>
+                      </View>
+                      <Switch
+                        testID="developer-show-fps"
+                        checked={props.showFps!()}
+                        accessibilityLabel={t("settings.developer.show_fps.label")}
+                        onChange={({ checked }) => props.onShowFpsChange!(checked)}
+                        trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                        thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                      />
+                    </View>
+                  </If>
+                </View>
+              </If>
             </View>
           </If>
           <If when={props.section === "plugins"}>

@@ -614,6 +614,22 @@ impl Session {
                 let runtime = self.runtime.clone();
                 let selection = self.model_override.clone();
                 let resolver = Arc::new(move || {
+                    if let Some(rt) = runtime.as_deref() {
+                        let sec = &rt.config().security;
+                        if let (Some(pid), Some(mid)) = (
+                            sec.guardian_provider_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                            sec.guardian_model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                        ) {
+                            let guardian_sel = super::ModelSelection {
+                                provider_id: pid.to_string(),
+                                model_id: mid.to_string(),
+                                reasoning_level: None,
+                            };
+                            if let Ok(resolved) = resolve_runtime_model(Some(rt), Some(&guardian_sel), None) {
+                                return Some(resolved);
+                            }
+                        }
+                    }
                     resolve_runtime_model(runtime.as_deref(), selection.as_ref(), None).ok()
                 });
                 Arc::new(FallbackApprovalReviewer::new(

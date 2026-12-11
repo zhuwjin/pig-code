@@ -338,6 +338,7 @@ export interface ToolItem {
 
 export type RightPanelRequest =
   | { kind: "changes"; key: string }
+  | { kind: "context"; key: string }
   | { kind: "file"; key: string; path: string; cwd: string; remoteDeviceId?: string | null; line?: number }
   | { kind: "subagent"; key: string; sessionId: string; agentId: string }
   | { kind: "task"; key: string; task: JobSummary }
@@ -542,7 +543,7 @@ export interface QueueState {
 
 export type SandboxMode = "read_only" | "workspace_write" | "danger_full_access";
 export type ApprovalPolicy = "on_request" | "never";
-export type ExecMode = "read-only" | "auto" | "full";
+export type ExecMode = "read-only" | "auto" | "guardian" | "full";
 export type MessageDelivery = "queue" | "steer";
 
 export interface PermissionSettings {
@@ -856,6 +857,96 @@ export interface SandboxConfig {
 
 export interface SecurityConfig {
   trusted_projects?: string[];
+  guardian_provider_id?: string | null;
+  guardian_model_id?: string | null;
+}
+
+export interface HookEntryConfig {
+  matcher?: string | null;
+  command?: string;
+  timeout_ms?: number | null;
+  [key: string]: unknown;
+}
+
+export interface HooksConfig {
+  enabled?: boolean;
+  timeout_ms?: number;
+  max_output_bytes?: number;
+  session_start?: HookEntryConfig[];
+  user_prompt_submit?: HookEntryConfig[];
+  pre_tool_use?: HookEntryConfig[];
+  permission_request?: HookEntryConfig[];
+  post_tool_use?: HookEntryConfig[];
+  post_tool_use_failure?: HookEntryConfig[];
+  stop?: HookEntryConfig[];
+  [key: string]: unknown;
+}
+
+export interface McpServerRecord {
+  name: string;
+  scope: "user" | "project";
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  args: string[];
+  url?: string | null;
+  timeout_ms: number;
+  disabled: boolean;
+  has_env: boolean;
+  env_keys: string[];
+  has_headers: boolean;
+  header_keys: string[];
+  has_oauth: boolean;
+  trusted: boolean;
+  error?: string | null;
+}
+
+export interface McpServerUpsertInput {
+  name: string;
+  original_name?: string | null;
+  transport: "stdio" | "http";
+  command?: string | null;
+  args?: string[];
+  env?: Record<string, string> | null;
+  url?: string | null;
+  headers?: Record<string, string> | null;
+  timeout_ms?: number | null;
+  disabled?: boolean;
+}
+
+export interface WorkspaceAgentsMdEntry {
+  label: string;
+  path: string;
+}
+
+export interface WorkspaceMemoryInfo {
+  path: string;
+  exists: boolean;
+  lines: number;
+  max_lines: number;
+  preview: string;
+}
+
+export interface WorkspaceHooksSummary {
+  enabled: boolean;
+  total: number;
+  counts: {
+    session_start: number;
+    user_prompt_submit: number;
+    pre_tool_use: number;
+    permission_request: number;
+    post_tool_use: number;
+    post_tool_use_failure: number;
+    stop: number;
+  };
+}
+
+export interface WorkspaceContextInfo {
+  cwd: string;
+  trusted: boolean;
+  agents_md: WorkspaceAgentsMdEntry[];
+  memory: WorkspaceMemoryInfo;
+  mcp_servers: McpServerRecord[];
+  hooks: WorkspaceHooksSummary;
 }
 
 export interface PlatformSandboxStatus {
@@ -898,6 +989,7 @@ export interface AppConfig {
   hero_effect?: HeroEffectId | null;
   sandbox?: SandboxConfig;
   security?: SecurityConfig;
+  hooks?: HooksConfig;
   browser?: BrowserConfig;
   developer?: DeveloperConfig;
   [key: string]: unknown;

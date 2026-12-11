@@ -2,50 +2,89 @@ import { View } from "nsh";
 import type { MessageKey } from "../../i18n";
 import type { UiContext } from "../../ui-context";
 import type { IconName } from "../icon";
-import { ModelSettings } from "./model-settings";
-import { PluginMarketplace } from "./marketplace";
 import { ThemePicker } from "../../theme-picker";
-import { DeveloperSettings } from "./developer-settings";
-import { RemoteDevicesSettings } from "./remote-devices-settings";
-import { RemoteSettings } from "./remote-settings";
 import { BotSettings } from "./bot-settings";
-import { SkillsSettings } from "./skills-settings";
+import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings";
+import { HostsSettings, type HostsTabId } from "./hosts-settings";
+import { ModelSettings } from "./model-settings";
+import { SecuritySettings } from "./security-settings";
+
+export type { ExtensionsTabId } from "./extensions-settings";
+export type { HostsTabId } from "./hosts-settings";
 
 export type SettingsPageId =
   | "models"
+  | "security"
+  | "extensions"
   | "bots"
-  | "skills"
-  | "appearance"
-  | "plugins"
-  | "marketplace"
-  | "remote_devices"
-  | "remote"
-  | "developer";
+  | "hosts"
+  | "appearance";
+
+export interface SettingsTarget {
+  page: SettingsPageId;
+  extensionsTab?: ExtensionsTabId;
+  hostsTab?: HostsTabId;
+}
 
 export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: IconName }[] = [
   { id: "models", titleKey: "settings.nav.models", icon: "settings" },
+  { id: "security", titleKey: "settings.nav.security", icon: "shield-check" },
+  { id: "extensions", titleKey: "settings.nav.extensions", icon: "sliders-horizontal" },
   { id: "bots", titleKey: "settings.nav.bots", icon: "bot" },
-  { id: "skills", titleKey: "settings.nav.skills", icon: "sparkles" },
+  { id: "hosts", titleKey: "settings.nav.hosts", icon: "server" },
   { id: "appearance", titleKey: "settings.nav.appearance", icon: "sun" },
-  { id: "plugins", titleKey: "settings.nav.plugins", icon: "sliders-horizontal" },
-  { id: "marketplace", titleKey: "settings.nav.marketplace", icon: "globe" },
-  { id: "remote_devices", titleKey: "settings.nav.remote_devices", icon: "server" },
-  { id: "remote", titleKey: "settings.nav.remote", icon: "wifi" },
-  { id: "developer", titleKey: "settings.nav.developer", icon: "code" },
 ];
 
-export function SettingsPage(props: UiContext & { page: SettingsPageId }) {
-  const pickerProps = (section: "appearance" | "plugins") => ({
-    section,
+export function resolveSettingsTarget(raw: string): SettingsTarget | null {
+  switch (raw) {
+    case "models":
+      return { page: "models" };
+    case "security":
+    case "developer":
+      return { page: "security" };
+    case "extensions":
+      return { page: "extensions" };
+    case "mcp":
+      return { page: "extensions", extensionsTab: "mcp" };
+    case "skills":
+      return { page: "extensions", extensionsTab: "skills" };
+    case "hooks":
+      return { page: "extensions", extensionsTab: "hooks" };
+    case "plugins":
+      return { page: "extensions", extensionsTab: "plugins" };
+    case "marketplace":
+      return { page: "extensions", extensionsTab: "marketplace" };
+    case "bots":
+      return { page: "bots" };
+    case "hosts":
+      return { page: "hosts" };
+    case "remote_devices":
+      return { page: "hosts", hostsTab: "devices" };
+    case "remote":
+      return { page: "hosts", hostsTab: "sync" };
+    case "appearance":
+      return { page: "appearance" };
+    default:
+      return null;
+  }
+}
+
+export function SettingsPage(props: UiContext & {
+  page: SettingsPageId;
+  extensionsTab: ExtensionsTabId;
+  hostsTab: HostsTabId;
+  onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
+  onSelectHostsTab: (tab: HostsTabId) => void;
+}) {
+  const appearancePickerProps = () => ({
+    section: "appearance" as const,
     store: props.themeStore,
     packages: () => props.store.pluginPackages(),
     fontFamilies: () => props.store.fontFamilies(),
     runtime: () => props.store.pluginRuntime(),
     logs: () => props.store.pluginLogs(),
     onRetryPackage: (plugin: Parameters<UiContext["store"]["retryPlugin"]>[0]) => props.store.retryPlugin(plugin),
-    error: () => section === "plugins"
-      ? props.store.globalError() || props.store.themeError()
-      : props.store.themeError(),
+    error: () => props.store.themeError(),
     onChange: () => props.store.saveThemePreference(props.themeStore.activeId(), props.themeStore.mode()),
     heroEffect: () => props.store.heroEffect(),
     onHeroEffectChange: (effect: Parameters<UiContext["store"]["saveHeroEffect"]>[0]) => props.store.saveHeroEffect(effect),
@@ -58,41 +97,31 @@ export function SettingsPage(props: UiContext & { page: SettingsPageId }) {
     onRefreshPackages: () => props.store.syncPlugins(),
     onInstallPlugin: (packagePath: string, rootPath: string) => props.store.installPlugin(packagePath, rootPath),
     onUninstallPlugin: (plugin: Parameters<UiContext["store"]["uninstallPlugin"]>[0]) => props.store.uninstallPlugin(plugin),
-    conflicts: () => props.store.pluginConflicts(),
-    readPluginConfig: (
-      plugin: Parameters<UiContext["store"]["readPluginConfig"]>[0],
-      key: string,
-      sessionId?: string | null,
-    ) => props.store.readPluginConfig(plugin, key, sessionId),
-    writePluginConfig: (
-      plugin: Parameters<UiContext["store"]["writePluginConfig"]>[0],
-      key: string,
-      value: unknown,
-      sessionId?: string | null,
-    ) => props.store.writePluginConfig(plugin, key, value, sessionId),
-    currentSessionId: () => props.store.current(),
-    setPluginSecret: (
-      plugin: Parameters<UiContext["store"]["setPluginSecret"]>[0],
-      credential: string,
-      secret: string,
-    ) => props.store.setPluginSecret(plugin, credential, secret),
-    clearPluginSecret: (
-      plugin: Parameters<UiContext["store"]["clearPluginSecret"]>[0],
-      credential: string,
-    ) => props.store.clearPluginSecret(plugin, credential),
+    showFps: () => props.store.config()?.developer?.show_fps ?? false,
+    onShowFpsChange: (checked: boolean) => props.store.saveDeveloperOptions({ show_fps: checked }),
   });
+
   return (
     <View testID="settings-page" class={props.themeStore.classes("settings.root", "min-w-0 flex-1 bg-background")}>
       <View class="min-w-0 flex-1">
         <If when={props.page === "models"}><ModelSettings {...props} /></If>
+        <If when={props.page === "security"}><SecuritySettings {...props} /></If>
+        <If when={props.page === "extensions"}>
+          <ExtensionsSettings
+            {...props}
+            tab={props.extensionsTab}
+            onSelectTab={props.onSelectExtensionsTab}
+          />
+        </If>
         <If when={props.page === "bots"}><BotSettings {...props} /></If>
-        <If when={props.page === "skills"}><SkillsSettings {...props} /></If>
-        <If when={props.page === "appearance"}><ThemePicker {...pickerProps("appearance")} /></If>
-        <If when={props.page === "plugins"}><ThemePicker {...pickerProps("plugins")} /></If>
-        <If when={props.page === "marketplace"}><PluginMarketplace {...props} /></If>
-        <If when={props.page === "remote_devices"}><RemoteDevicesSettings {...props} /></If>
-        <If when={props.page === "remote"}><RemoteSettings {...props} /></If>
-        <If when={props.page === "developer"}><DeveloperSettings {...props} /></If>
+        <If when={props.page === "hosts"}>
+          <HostsSettings
+            {...props}
+            tab={props.hostsTab}
+            onSelectTab={props.onSelectHostsTab}
+          />
+        </If>
+        <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
       </View>
     </View>
   );

@@ -25,6 +25,7 @@ import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
 function tabId(request: RightPanelRequest): string {
   switch (request.kind) {
     case "changes": return "changes";
+    case "context": return "context";
     case "file": return `file:${request.path}`;
     case "subagent": return `subagent:${request.agentId}`;
     case "task": return `task:${request.task.id}`;
@@ -42,6 +43,7 @@ function tabTitle(
 ): string {
   switch (request.kind) {
     case "changes": return t("right_panel.tab.changes");
+    case "context": return t("right_panel.tab.context");
     case "file": return pathParts(request.path).name;
     case "subagent": return t("right_panel.tab.subagent");
     case "task": return t("right_panel.tab.task");
@@ -55,6 +57,7 @@ function tabTitle(
 function tabIcon(request: RightPanelRequest): IconName {
   switch (request.kind) {
     case "changes": return "git-branch";
+    case "context": return "layers";
     case "file": return "file-text";
     case "subagent": return "bot";
     case "task": return "square-terminal";
@@ -1001,10 +1004,180 @@ function CompactContent(props: { text: string }) {
   );
 }
 
+function ContextContent(props: UiContext) {
+  const { store } = props;
+  effect(() => {
+    store.cwd();
+    store.config();
+    void store.refreshWorkspaceContext();
+  });
+  const info = () => store.workspaceContext();
+  return (
+    <View testID="right-context-panel" class="min-h-0 flex-1">
+      <View class="h-9 shrink-0 flex-row items-center gap-2 border-b border-border px-3">
+        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs font-medium text-muted-foreground">
+          {t("right_panel.context.header")}
+        </Text>
+        <If when={info()}>
+          {(ctx) => (
+            <Text
+              class={
+                ctx().trusted
+                  ? "rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-medium text-success"
+                  : "rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium text-warning"
+              }
+            >
+              {t(ctx().trusted ? "right_panel.context.trusted" : "right_panel.context.untrusted")}
+            </Text>
+          )}
+        </If>
+        <Button
+          testID="context-refresh"
+          accessibilityLabel={t("right_panel.context.refresh")}
+          class="h-7 w-7 items-center justify-center rounded hover:bg-accent"
+          onPress={() => void store.refreshWorkspaceContext()}
+        >
+          <Icon name="refresh-cw" size={13} color={token("muted-foreground")} />
+        </Button>
+      </View>
+      <Scroll class="flex-1" contentClass="gap-4 p-3">
+        <If when={store.workspaceContextError().length > 0}>
+          <Text class="rounded-(--radius) bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {store.workspaceContextError()}
+          </Text>
+        </If>
+        <If when={info()}>
+          {(ctx) => (
+            <View class="gap-4">
+              <View class="gap-1.5 rounded-xl border border-border p-3">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-semibold text-foreground">{t("right_panel.context.agents_md")}</Text>
+                  <Text class="font-mono text-[11px] text-muted-foreground">{ctx().agents_md.length}</Text>
+                </View>
+                <If when={ctx().agents_md.length === 0}>
+                  <Text class="text-xs text-muted-foreground">{t("right_panel.context.agents_md_empty")}</Text>
+                </If>
+                <Each of={ctx().agents_md} key={(entry) => entry.path}>
+                  {(entry) => (
+                    <Button
+                      testID={`context-agents-md-${entry().label}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onPress={() => store.openFile(entry().path)}
+                    >
+                      <Icon name="book-open" size={12} color={token("muted-foreground")} />
+                      <View class="min-w-0 flex-1">
+                        <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">{entry().label}</Text>
+                        <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground">{entry().path}</Text>
+                      </View>
+                    </Button>
+                  )}
+                </Each>
+              </View>
+
+              <View class="gap-1.5 rounded-xl border border-border p-3">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-semibold text-foreground">{t("right_panel.context.memory")}</Text>
+                  <Text class="font-mono text-[11px] text-muted-foreground">
+                    {ctx().memory.lines} / {ctx().memory.max_lines}
+                  </Text>
+                </View>
+                <If when={!ctx().memory.exists}>
+                  <Text class="text-xs text-muted-foreground">{t("right_panel.context.memory_empty")}</Text>
+                </If>
+                <If when={ctx().memory.exists}>
+                  <Button
+                    testID="context-open-memory"
+                    class="rounded-(--radius) bg-muted/40 p-2 hover:bg-accent"
+                    onPress={() => store.openFile(ctx().memory.path)}
+                  >
+                    <Text style={{ numberOfLines: 6 }} class="font-mono text-[11px] leading-4 text-muted-foreground">
+                      {ctx().memory.preview || ctx().memory.path}
+                    </Text>
+                  </Button>
+                </If>
+              </View>
+
+              <View class="gap-2 rounded-xl border border-border p-3">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-semibold text-foreground">{t("right_panel.context.mcp_servers")}</Text>
+                  <Button
+                    testID="context-manage-mcp"
+                    class="rounded px-2 py-0.5 hover:bg-accent"
+                    onPress={() => store.openSettingsTarget("mcp")}
+                  >
+                    <Text class="text-[11px] text-primary">{t("right_panel.context.manage")}</Text>
+                  </Button>
+                </View>
+                <If when={ctx().mcp_servers.length === 0}>
+                  <Text class="text-xs text-muted-foreground">{t("right_panel.context.mcp_empty")}</Text>
+                </If>
+                <Each of={ctx().mcp_servers} key={(server) => `${server.scope}:${server.name}`}>
+                  {(server) => (
+                    <View class="flex-row items-center gap-2 rounded-(--radius) bg-muted/30 px-2.5 py-1.5">
+                      <Icon name="plug" size={12} color={server().disabled || server().error ? token("muted-foreground") : token("primary")} />
+                      <View class="min-w-0 flex-1">
+                        <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">{server().name}</Text>
+                        <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground">
+                          {server().transport} · {t(server().scope === "user" ? "settings.mcp.scope.user" : "settings.mcp.scope.project")}
+                        </Text>
+                      </View>
+                      <Text
+                        class={
+                          server().error
+                            ? "text-[10px] text-destructive"
+                            : server().disabled
+                              ? "text-[10px] text-muted-foreground"
+                              : !server().trusted
+                                ? "text-[10px] text-warning"
+                                : "text-[10px] text-success"
+                        }
+                      >
+                        {server().error
+                          ? t("right_panel.context.status_invalid")
+                          : server().disabled
+                            ? t("right_panel.context.status_disabled")
+                            : !server().trusted
+                              ? t("right_panel.context.untrusted")
+                              : t("right_panel.context.status_enabled")}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+
+              <View class="gap-1.5 rounded-xl border border-border p-3">
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs font-semibold text-foreground">{t("right_panel.context.hooks")}</Text>
+                  <Button
+                    testID="context-manage-hooks"
+                    class="rounded px-2 py-0.5 hover:bg-accent"
+                    onPress={() => store.openSettingsTarget("hooks")}
+                  >
+                    <Text class="text-[11px] text-primary">{t("right_panel.context.manage")}</Text>
+                  </Button>
+                </View>
+                <View class="flex-row items-center justify-between gap-2">
+                  <Text class="text-xs text-muted-foreground">
+                    {t(ctx().hooks.enabled ? "right_panel.context.hooks_on" : "right_panel.context.hooks_off")}
+                  </Text>
+                  <Text class="font-mono text-[11px] text-muted-foreground">
+                    {t("settings.hooks.configured.total", { count: String(ctx().hooks.total) })}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+        </If>
+      </Scroll>
+    </View>
+  );
+}
+
 function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
   return (
     <View class="min-h-0 flex-1">
       <If when={props.request.kind === "changes"}><ChangesContent {...props} /></If>
+      <If when={props.request.kind === "context"}><ContextContent {...props} /></If>
       <If when={props.request.kind === "file"}>
         <FileContent {...props} request={props.request as Extract<RightPanelRequest, { kind: "file" }>} />
       </If>
@@ -1101,7 +1274,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
       botActiveKey.set(id);
       return;
     }
-    if (incoming.kind === "changes" || incoming.kind === "routines" || !isBotMode()) {
+    if (incoming.kind === "changes" || incoming.kind === "context" || incoming.kind === "routines" || !isBotMode()) {
       const existing = projectTabs().find((tab) => tabId(tab) === id);
       if (!existing) projectTabs.update((current) => [...current, incoming]);
       else if (existing.key !== incoming.key) {
@@ -1313,6 +1486,17 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                 >
                   <Icon name="git-branch" size={14} color={token("muted-foreground")} />
                   <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.changes")}</Text>
+                </MenuItem>
+                <MenuItem
+                  testID="right-tab-add-context"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    addOpen.set(false);
+                    props.store.openContext();
+                  }}
+                >
+                  <Icon name="layers" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.context")}</Text>
                 </MenuItem>
                 <MenuItem
                   testID="right-tab-add-routines"

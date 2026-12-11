@@ -47,7 +47,6 @@ export const PLUGIN_THEME_SLOTS = new Set([
   "composer.root",
   "composer.input",
   "question.root",
-  "approval.root",
   "queue.root",
   "settings.root",
   "settings.nav",

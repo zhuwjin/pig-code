@@ -58,7 +58,8 @@
     "channels": "协作群聊",
     "channels_empty": "新建多 Bot 协作频道",
     "archive": "归档",
-    "unarchive": "取消归档",
+    "unarchive": "恢复",
+    "archived_section": "已归档 ({count})",
     "delete_session": "删除会话",
     "show_more": "展开更多",
     "collapse_sessions": "收起",
@@ -83,14 +84,98 @@
   "settings": {
     "nav": {
       "models": "模型设置",
-      "bots": "Bot 管理",
+      "security": "安全与沙箱",
+      "extensions": "扩展能力",
+      "bots": "Bots",
+      "hosts": "主机与同步",
       "skills": "技能",
-      "appearance": "外观",
+      "appearance": "外观与快捷键",
       "plugins": "插件管理",
       "marketplace": "插件市场",
       "remote_devices": "远程设备",
       "remote": "远程控制",
       "developer": "开发者选项"
+    },
+    "security": {
+      "title": "安全与沙箱",
+      "description": "配置系统级进程沙箱、网络出口白名单、Guardian 自动审批模型、内置浏览器模式与受信任工作区。",
+      "guardian": {
+        "title": "Guardian 自动审批审查器",
+        "description": "在 Guardian 模式下，无工具权限的审查模型会在沙箱内评估常规请求；高危命令或危险操作始终强制交由你手动确认。",
+        "model_label": "Guardian 审查模型",
+        "model_hint": "默认跟随当前会话模型。也可指定更快的低成本模型以加速审批。",
+        "follow_session": "跟随当前会话模型"
+      },
+      "trusted_projects": {
+        "title": "受信任工作区",
+        "description": "已放行项目级 Hooks、Skills、MCP 服务器与项目配置叠加的工作区列表。",
+        "empty": "暂未记录受信任的工作区。",
+        "revoke": "撤销信任"
+      }
+    },
+    "extensions": {
+      "tab": {
+        "mcp": "MCP 服务器",
+        "skills": "Skills",
+        "hooks": "Hooks",
+        "plugins": "插件",
+        "marketplace": "插件市场"
+      }
+    },
+    "hosts": {
+      "tab": {
+        "devices": "远程主机",
+        "sync": "远程同步"
+      }
+    },
+    "mcp": {
+      "title": "MCP 服务器",
+      "description": "可视化管理用户级 mcp.json 中的 MCP 服务器，并查看当前工作区的项目级配置。",
+      "refresh": "刷新",
+      "add": "添加服务器",
+      "add_title": "添加 MCP 服务器",
+      "edit_title": "编辑 MCP 服务器",
+      "name_label": "服务器名称",
+      "name_placeholder": "例如：github",
+      "command_label": "启动命令",
+      "args_label": "命令参数（空格分隔）",
+      "url_label": "Streamable HTTP 地址",
+      "env_label": "环境变量（每行 KEY=VALUE，可选）",
+      "headers_label": "HTTP 请求头（每行 Header=Value，可选）",
+      "pairs_hint": "编辑时留空将保留已保存的凭据或变量。",
+      "timeout_label": "超时时间 (ms)",
+      "user_section": "用户级服务器 (~/.pigcode/mcp.json)",
+      "project_section": "项目级服务器 (.pigcode/mcp.json)",
+      "empty_user": "暂未配置用户级 MCP 服务器。",
+      "untrusted_project": "未信任项目",
+      "env_count": "{count} 个环境变量",
+      "headers_count": "{count} 个请求头",
+      "scope": {
+        "user": "用户级",
+        "project": "项目级"
+      }
+    },
+    "hooks": {
+      "title": "生命周期 Hooks",
+      "description": "在会话与工具生命周期事件上运行本地 Shell 钩子。默认关闭，需在此显式启用。",
+      "enable": {
+        "label": "启用生命周期 Hooks",
+        "description": "用户级 (~/.pigcode/config.toml) 与受信任项目 (.pigcode/hooks.toml) Hooks 的总开关。"
+      },
+      "configured": {
+        "title": "已配置的用户级 Hooks",
+        "total": "共 {count} 条"
+      },
+      "config_hint": "可在 ~/.pigcode/config.toml 的 [hooks] 段或项目的 .pigcode/hooks.toml 中维护具体钩子命令。",
+      "event": {
+        "session_start": "会话启动 (session_start)",
+        "user_prompt_submit": "提交提示词 (user_prompt_submit)",
+        "pre_tool_use": "工具调用前 (pre_tool_use)",
+        "permission_request": "权限请求时 (permission_request)",
+        "post_tool_use": "工具调用后 (post_tool_use)",
+        "post_tool_use_failure": "工具调用失败后 (post_tool_use_failure)",
+        "stop": "回合结束 (stop)"
+      }
     },
     "bots": {
       "title": "Bot 与分层记忆",
@@ -450,6 +535,19 @@
         "mono_description": "设置代码和终端使用的等宽字体。",
         "search": "搜索…",
         "no_matches": "没有匹配的字体"
+      },
+      "shortcuts": {
+        "title": "全局快捷键",
+        "search": "打开全局搜索",
+        "new_task": "新建任务",
+        "toggle_sidebar": "展开 / 折叠侧边栏",
+        "toggle_right_panel": "展开 / 折叠右侧面板",
+        "toggle_terminal": "展开 / 折叠集成终端",
+        "toggle_settings": "打开 / 关闭设置"
+      },
+      "diagnostics": {
+        "title": "诊断工具",
+        "description": "用于调试界面渲染性能的可选悬浮信息。"
       }
     },
     "models": {
@@ -721,7 +819,8 @@
     "compact_label": "Compact",
     "plan": "切换 Plan 模式，支持 on / off",
     "plan_label": "Plan",
-    "setup": "通过对话配置当前 Bot 的职责与人设指令"
+    "setup": "通过对话配置当前 Bot 的职责与人设指令",
+    "setup_label": "Setup"
   },
   "search": {
     "untitled_session": "未命名会话",
@@ -989,6 +1088,8 @@
       "read_only_description": "读取和分析，不修改工作区",
       "auto": "自动",
       "auto_description": "在工作区内执行，危险操作仍需批准",
+      "guardian": "安全自治 (Guardian)",
+      "guardian_description": "工作区沙箱内由审查模型自动评估常规操作；高危命令始终交由你审批",
       "full": "完全访问",
       "full_description": "不使用沙箱，可修改任意文件",
       "custom": "自定义"
@@ -1128,12 +1229,32 @@
   "right_panel": {
     "tab": {
       "changes": "变更",
+      "context": "上下文与 MCP",
       "subagent": "子代理",
       "task": "任务输出",
       "compact": "压缩摘要",
       "bot": "Bot 信息",
       "team": "群聊",
       "routines": "例行任务"
+    },
+    "context": {
+      "header": "工作区上下文与扩展",
+      "refresh": "刷新上下文",
+      "trusted": "已信任",
+      "untrusted": "未信任",
+      "agents_md": "AGENTS.md 规则",
+      "agents_md_empty": "当前工作区未加载 AGENTS.md 文件。",
+      "memory": "工作区 MEMORY.md",
+      "memory_empty": "当前工作区尚未生成 MEMORY.md。",
+      "mcp_servers": "MCP 服务器",
+      "mcp_empty": "暂未配置 MCP 服务器。",
+      "hooks": "生命周期 Hooks",
+      "hooks_on": "已启用",
+      "hooks_off": "未启用",
+      "manage": "去管理",
+      "status_enabled": "已启用",
+      "status_disabled": "已停用",
+      "status_invalid": "配置无效"
     },
     "add_tab": "新建标签页",
     "tab_list": "标签页列表",

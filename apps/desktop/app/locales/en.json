@@ -59,6 +59,7 @@
     "channels_empty": "Create a Team Channel",
     "archive": "Archive",
     "unarchive": "Unarchive",
+    "archived_section": "Archived ({count})",
     "delete_session": "Delete session",
     "show_more": "Show more",
     "collapse_sessions": "Collapse",
@@ -83,7 +84,10 @@
   "settings": {
     "nav": {
       "models": "Models",
+      "security": "Security & Sandbox",
+      "extensions": "Extensions",
       "bots": "Bots",
+      "hosts": "Hosts & Sync",
       "skills": "Skills",
       "appearance": "Appearance",
       "plugins": "Plugins",
@@ -91,6 +95,87 @@
       "remote_devices": "Remote Devices",
       "remote": "Remote",
       "developer": "Developer"
+    },
+    "security": {
+      "title": "Security & Sandbox",
+      "description": "Configure OS process sandboxing, outbound network allowlists, Guardian automated review, built-in browser mode, and trusted workspaces.",
+      "guardian": {
+        "title": "Guardian automated approval reviewer",
+        "description": "When Guardian mode is active, a tool-free reviewer evaluates routine requests inside the sandbox. High-risk or dangerous commands always escalate to your manual approval.",
+        "model_label": "Guardian reviewer model",
+        "model_hint": "Defaults to the active session model. Pick a fast low-cost model to speed up reviews.",
+        "follow_session": "Follow active session model"
+      },
+      "trusted_projects": {
+        "title": "Trusted workspaces",
+        "description": "Workspaces whose project-authored hooks, skills, MCP servers, and config overlays are admitted.",
+        "empty": "No trusted workspaces recorded yet.",
+        "revoke": "Revoke trust"
+      }
+    },
+    "extensions": {
+      "tab": {
+        "mcp": "MCP Servers",
+        "skills": "Skills",
+        "hooks": "Hooks",
+        "plugins": "Plugins",
+        "marketplace": "Marketplace"
+      }
+    },
+    "hosts": {
+      "tab": {
+        "devices": "Remote Devices",
+        "sync": "Remote Sync"
+      }
+    },
+    "mcp": {
+      "title": "MCP Servers",
+      "description": "Configure user-level Model Context Protocol servers in mcp.json and inspect project-level overrides.",
+      "refresh": "Refresh",
+      "add": "Add server",
+      "add_title": "Add MCP server",
+      "edit_title": "Edit MCP server",
+      "name_label": "Server name",
+      "name_placeholder": "e.g. github",
+      "command_label": "Command",
+      "args_label": "Arguments (space-separated)",
+      "url_label": "Streamable HTTP URL",
+      "env_label": "Environment variables (KEY=VALUE per line, optional)",
+      "headers_label": "HTTP headers (Header=Value per line, optional)",
+      "pairs_hint": "Leave blank when editing to preserve existing credentials.",
+      "timeout_label": "Timeout (ms)",
+      "user_section": "User servers (~/.pigcode/mcp.json)",
+      "project_section": "Project servers (.pigcode/mcp.json)",
+      "empty_user": "No user MCP servers configured yet.",
+      "untrusted_project": "Untrusted project",
+      "env_count": "{count} env",
+      "headers_count": "{count} headers",
+      "scope": {
+        "user": "User",
+        "project": "Project"
+      }
+    },
+    "hooks": {
+      "title": "Lifecycle Hooks",
+      "description": "Run local shell hooks on session and tool lifecycle events. Disabled by default until turned on here.",
+      "enable": {
+        "label": "Enable lifecycle hooks",
+        "description": "Master switch for user (~/.pigcode/config.toml) and trusted project (.pigcode/hooks.toml) hooks."
+      },
+      "configured": {
+        "title": "Configured user hooks",
+        "total": "{count} hook(s)"
+      },
+      "config_hint": "Edit user hooks under [hooks] in ~/.pigcode/config.toml or project hooks in .pigcode/hooks.toml.",
+      "event": {
+        "session_start": "Session start",
+        "user_prompt_submit": "User prompt submit",
+        "pre_tool_use": "Pre tool use",
+        "permission_request": "Permission request",
+        "post_tool_use": "Post tool use",
+        "post_tool_use_failure": "Post tool use failure",
+        "stop": "Stop"
+      }
     },
     "bots": {
       "title": "Bots & memory",
@@ -450,6 +535,19 @@
         "mono_description": "Set the monospace font for code and terminal.",
         "search": "Search...",
         "no_matches": "No matching fonts"
+      },
+      "shortcuts": {
+        "title": "Keyboard shortcuts",
+        "search": "Open quick search",
+        "new_task": "New task",
+        "toggle_sidebar": "Toggle sidebar",
+        "toggle_right_panel": "Toggle right panel",
+        "toggle_terminal": "Toggle integrated terminal",
+        "toggle_settings": "Open or close settings"
+      },
+      "diagnostics": {
+        "title": "Diagnostics",
+        "description": "Optional runtime overlay tools for debugging rendering performance."
       }
     },
     "models": {
@@ -721,7 +819,8 @@
     "compact_label": "Compact",
     "plan": "Toggle Plan mode; accepts on / off",
     "plan_label": "Plan",
-    "setup": "Configure the active Bot's role and persona interactively"
+    "setup": "Configure the active Bot's role and persona interactively",
+    "setup_label": "Setup"
   },
   "search": {
     "untitled_session": "Untitled session",
@@ -989,6 +1088,8 @@
       "read_only_description": "Read and analyze without modifying the workspace",
       "auto": "Auto",
       "auto_description": "Run inside the workspace; risky actions still need approval",
+      "guardian": "Guardian",
+      "guardian_description": "Workspace sandbox with automated low-risk review; high-risk actions always ask you",
       "full": "Full access",
       "full_description": "No sandbox; any file can be modified",
       "custom": "Custom"
@@ -1128,12 +1229,32 @@
   "right_panel": {
     "tab": {
       "changes": "Changes",
+      "context": "Context & MCP",
       "subagent": "Subagent",
       "task": "Task output",
       "compact": "Compact summary",
       "bot": "Bot info",
       "team": "Group",
       "routines": "Routines"
+    },
+    "context": {
+      "header": "Workspace context & extensions",
+      "refresh": "Refresh context",
+      "trusted": "Trusted",
+      "untrusted": "Untrusted",
+      "agents_md": "AGENTS.md rules",
+      "agents_md_empty": "No AGENTS.md files loaded for this workspace.",
+      "memory": "Workspace MEMORY.md",
+      "memory_empty": "No workspace MEMORY.md yet.",
+      "mcp_servers": "MCP servers",
+      "mcp_empty": "No MCP servers configured.",
+      "hooks": "Lifecycle hooks",
+      "hooks_on": "Enabled",
+      "hooks_off": "Disabled",
+      "manage": "Manage",
+      "status_enabled": "Enabled",
+      "status_disabled": "Disabled",
+      "status_invalid": "Invalid"
     },
     "add_tab": "New tab",
     "tab_list": "Tab list",

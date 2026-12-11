@@ -1060,6 +1060,14 @@ pub struct SecurityConfig {
     /// trusted through the first-use confirmation dialog.
     #[serde(default)]
     pub trusted_projects: Vec<String>,
+    /// Optional dedicated provider ID for the Guardian automated approval
+    /// reviewer (`ApprovalsReviewer::Agent`). Falls back to the active
+    /// session model when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guardian_provider_id: Option<String>,
+    /// Optional dedicated model ID paired with `guardian_provider_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guardian_model_id: Option<String>,
 }
 
 /// Lifecycle hooks configuration (Claude Code-compatible stdin/exit-code

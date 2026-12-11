@@ -379,7 +379,9 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
       ? t("commands.compact_label")
       : name === "/plan"
         ? t("commands.plan_label")
-        : t("commands.clear_label");
+        : name === "/setup"
+          ? t("commands.setup_label")
+          : t("commands.clear_label");
     insertComposerMention(editor, "command", name, label, current.range);
     editor.focus();
   };

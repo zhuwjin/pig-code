@@ -230,6 +230,7 @@ export function Sidebar(props: UiContext & {
   const teamCreateOpen = signal(false);
   const botExpandedMap = signal<Record<string, boolean>>({});
   const channelExpandedMap = signal<Record<string, boolean>>({});
+  const archivedExpanded = signal(false);
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<
     | { kind: "workspace"; id: string; remoteDeviceId: string | null; key: string }
@@ -285,6 +286,8 @@ export function Sidebar(props: UiContext & {
   const flatSessions = () => store.sessions()
     .filter((session) => !session.bot_id && !session.channel_id)
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
+  const archivedProjectSessions = () => store.archivedSessions()
+    .filter((session) => !session.bot_id && !session.channel_id);
   const isGroupExpanded = (key: string) => {
     const override = workspaceCollapsedMap()[key];
     return override === undefined ? workspaceExpanded() : !override;
@@ -1388,6 +1391,54 @@ export function Sidebar(props: UiContext & {
           </Each>
         </Scroll>
       </If>
+      <If when={props.mode === "workspace" && !isBotMode() && archivedProjectSessions().length > 0}>
+        <View testID="sidebar-archived-section" class="border-t border-sidebar-border px-2 py-1.5">
+          <Button
+            testID="sidebar-archived-toggle"
+            class="flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
+            onPress={() => archivedExpanded.update((open) => !open)}
+          >
+            <Icon
+              name={archivedExpanded() ? "chevron-down" : "chevron-right"}
+              size={12}
+              color={token("muted-foreground")}
+            />
+            <Icon name="archive" size={12} color={token("muted-foreground")} />
+            <Text class="flex-1 text-left text-xs text-muted-foreground">
+              {t("sidebar.archived_section", { count: String(archivedProjectSessions().length) })}
+            </Text>
+          </Button>
+          <If when={archivedExpanded()}>
+            <Scroll class="max-h-40 pt-1" contentClass="gap-0.5">
+              <Each of={archivedProjectSessions()} key={(session) => session.id}>
+                {(session) => (
+                  <View
+                    testID={`archived-session-${session().id}`}
+                    class="flex-row items-center gap-1 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
+                  >
+                    <Button
+                      class="min-w-0 flex-1"
+                      onPress={() => store.openSession(session().id)}
+                    >
+                      <Text style={{ numberOfLines: 1 }} class="text-left text-xs text-muted-foreground">
+                        {session().title || t("store.new_task")}
+                      </Text>
+                    </Button>
+                    <Button
+                      testID={`session-unarchive-${session().id}`}
+                      accessibilityLabel={t("sidebar.unarchive")}
+                      class="shrink-0 rounded px-1.5 py-0.5 hover:bg-accent"
+                      onPress={() => store.setSessionArchived(session().id, false)}
+                    >
+                      <Text class="text-[11px] text-primary">{t("sidebar.unarchive")}</Text>
+                    </Button>
+                  </View>
+                )}
+              </Each>
+            </Scroll>
+          </If>
+        </View>
+      </If>
       <If when={props.mode === "settings"}>
         <View testID="settings-navigation" class="flex-1">
           <View class="gap-1 p-2">
@@ -1498,7 +1549,7 @@ export function Sidebar(props: UiContext & {
                 class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                 onSelect={() => {
                   deviceMenuOpen.set(false);
-                  props.onNavigateSettings("remote");
+                  store.openSettingsTarget("remote");
                 }}
               >
                 <Icon name="settings" size={14} color={token("muted-foreground")} />
