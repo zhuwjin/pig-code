@@ -69,6 +69,27 @@ export function NeedsYouWorkspace(props: UiContext) {
               </Text>
             </If>
           </View>
+          <If when={Boolean(current.dispatchProvenance)}>
+            <View
+              testID={`inbox-provenance-${current.id}`}
+              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5"
+            >
+              <Icon name="waypoints" size={12} color={token("primary")} />
+              <Text class="text-xs font-medium text-foreground">
+                {t("needs_you.dispatched_by", {
+                  bot:
+                    current.dispatchProvenance!.origin_bot_name
+                    ?? current.dispatchProvenance!.origin_bot_id
+                    ?? t("notifications.default_session_name"),
+                })}
+              </Text>
+              <If when={Boolean(current.dispatchProvenance!.task_summary)}>
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {`· ${current.dispatchProvenance!.task_summary}`}
+                </Text>
+              </If>
+            </View>
+          </If>
           <Text class="text-sm font-medium text-foreground">
             {isPlan
               ? t("approval.plan_prompt")
@@ -136,6 +157,27 @@ export function NeedsYouWorkspace(props: UiContext) {
               {current.botName ? `${current.botName} · ${current.sessionTitle}` : current.sessionTitle}
             </Text>
           </View>
+          <If when={Boolean(current.dispatchProvenance)}>
+            <View
+              testID={`inbox-provenance-${current.id}`}
+              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5"
+            >
+              <Icon name="waypoints" size={12} color={token("primary")} />
+              <Text class="text-xs font-medium text-foreground">
+                {t("needs_you.dispatched_by", {
+                  bot:
+                    current.dispatchProvenance!.origin_bot_name
+                    ?? current.dispatchProvenance!.origin_bot_id
+                    ?? t("notifications.default_session_name"),
+                })}
+              </Text>
+              <If when={Boolean(current.question.escalatedReason || current.dispatchProvenance!.task_summary)}>
+                <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {`· ${current.question.escalatedReason ?? current.dispatchProvenance!.task_summary}`}
+                </Text>
+              </If>
+            </View>
+          </If>
           <If when={Boolean(firstQ)}>
             <Text class="text-sm text-foreground">{firstQ!.question}</Text>
           </If>

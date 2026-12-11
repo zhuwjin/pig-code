@@ -7,9 +7,10 @@ use fs2::FileExt as _;
 use futures_util::{SinkExt as _, StreamExt as _};
 use pig_core::{AgentHandle, Projected, ProjectionRegistry, ProjectionResync};
 use pig_protocol::{
-    ContextBreakdown, ContextUsageSnapshot, Event, EventCursor, EventEnvelope, Op,
-    PendingApprovalRequest, PendingQuestionRequest, SessionNotification, SessionStateSnapshot,
-    JobSummary, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot, TurnStatusSnapshot,
+    ContextBreakdown, ContextUsageSnapshot, DispatchProvenance, DispatchSessionState, Event,
+    EventCursor, EventEnvelope, JobSummary, Op, PendingApprovalRequest, PendingQuestionRequest,
+    SessionNotification, SessionStateSnapshot, TodoItem, TurnHookRunSnapshot, TurnStateSnapshot,
+    TurnStatusSnapshot,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -25,6 +26,32 @@ use crate::{
 
 pub(crate) const SUBSCRIBER_CHANNEL_CAPACITY: usize = DAEMON_HISTORY + 64;
 const PONG_CHANNEL_CAPACITY: usize = 16;
+pub(crate) const MAX_DISPATCH_QUESTION_AUTO_REPLIES: u32 = 5;
+
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveDispatchState {
+    pub provenance: DispatchProvenance,
+    pub human_taken_over: bool,
+    pub auto_question_replies: u32,
+    pub awaiting_question_ids: HashSet<String>,
+    pub escalated_question_id: Option<String>,
+    pub escalated_reason: Option<String>,
+}
+
+impl ActiveDispatchState {
+    fn to_wire(&self, session_id: &str) -> DispatchSessionState {
+        let mut awaiting: Vec<String> = self.awaiting_question_ids.iter().cloned().collect();
+        awaiting.sort();
+        DispatchSessionState {
+            session_id: session_id.to_string(),
+            provenance: Some(self.provenance.clone()),
+            human_taken_over: self.human_taken_over,
+            awaiting_dispatcher_question_ids: awaiting,
+            escalated_question_id: self.escalated_question_id.clone(),
+            escalated_reason: self.escalated_reason.clone(),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct DaemonConfig {
@@ -206,6 +233,7 @@ impl SessionOverlay {
                         danger_key: danger_key.clone(),
                         requested_write_roots: requested_write_roots.clone(),
                         available_decisions: available_decisions.clone(),
+                        dispatch_provenance: None,
                     },
                 );
             }
@@ -222,6 +250,9 @@ impl SessionOverlay {
                     PendingQuestionRequest {
                         request_id: request_id.clone(),
                         questions: questions.clone(),
+                        dispatch_provenance: None,
+                        awaiting_dispatcher: false,
+                        escalated_reason: None,
                     },
                 );
             }
@@ -265,6 +296,7 @@ pub(crate) struct SharedState {
     history: VecDeque<ProjectedEventBatch>,
     projection: ProjectionRegistry,
     sessions: HashMap<String, SessionOverlay>,
+    dispatches: HashMap<String, ActiveDispatchState>,
     loading_sessions: HashSet<String>,
     workspaces: Vec<String>,
     subscribers: HashMap<u64, Subscriber>,
@@ -279,10 +311,168 @@ impl SharedState {
             history: VecDeque::with_capacity(DAEMON_HISTORY),
             projection: ProjectionRegistry::new(),
             sessions: HashMap::new(),
+            dispatches: HashMap::new(),
             loading_sessions: HashSet::new(),
             workspaces: Vec::new(),
             subscribers: HashMap::new(),
             next_subscriber: 0,
+        }
+    }
+
+    pub(crate) fn register_dispatch(
+        &mut self,
+        session_id: String,
+        provenance: DispatchProvenance,
+    ) {
+        let state = ActiveDispatchState {
+            provenance,
+            human_taken_over: false,
+            auto_question_replies: 0,
+            awaiting_question_ids: HashSet::new(),
+            escalated_question_id: None,
+            escalated_reason: None,
+        };
+        let wire = state.to_wire(&session_id);
+        self.dispatches.insert(session_id, state);
+        self.broadcast_message(DaemonMessage::DispatchState(wire));
+    }
+
+    pub(crate) fn dispatch_session_state(&self, session_id: &str) -> Option<DispatchSessionState> {
+        self.dispatches
+            .get(session_id)
+            .map(|d| d.to_wire(session_id))
+    }
+
+    pub(crate) fn is_human_taken_over(&self, session_id: &str) -> bool {
+        self.dispatches
+            .get(session_id)
+            .is_some_and(|d| d.human_taken_over)
+    }
+
+    pub(crate) fn should_route_question_to_dispatcher(&self, session_id: &str) -> bool {
+        self.dispatches.get(session_id).is_some_and(|d| {
+            !d.human_taken_over && d.auto_question_replies < MAX_DISPATCH_QUESTION_AUTO_REPLIES
+        })
+    }
+
+    pub(crate) fn is_question_awaiting_dispatcher(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> bool {
+        self.dispatches
+            .get(session_id)
+            .is_some_and(|d| d.awaiting_question_ids.contains(request_id))
+    }
+
+    pub(crate) fn mark_human_takeover(&mut self, session_id: &str) -> bool {
+        let wire = {
+            let Some(dispatch) = self.dispatches.get_mut(session_id) else {
+                return false;
+            };
+            if dispatch.human_taken_over && dispatch.awaiting_question_ids.is_empty() {
+                return false;
+            }
+            dispatch.human_taken_over = true;
+            dispatch.awaiting_question_ids.clear();
+            dispatch.to_wire(session_id)
+        };
+        if let Some(overlay) = self.sessions.get_mut(session_id) {
+            for q in overlay.questions.values_mut() {
+                q.awaiting_dispatcher = false;
+            }
+        }
+        self.broadcast_message(DaemonMessage::DispatchState(wire));
+        true
+    }
+
+    pub(crate) fn record_bot_question_reply(
+        &mut self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<bool, String> {
+        let pending = self
+            .sessions
+            .get(session_id)
+            .is_some_and(|overlay| overlay.questions.contains_key(request_id));
+        if !pending {
+            return Ok(false);
+        }
+        if let Some(dispatch) = self.dispatches.get(session_id) {
+            if dispatch.human_taken_over {
+                return Err(
+                    "Dispatched session has already been taken over by the user.".to_string(),
+                );
+            }
+            if dispatch.auto_question_replies >= MAX_DISPATCH_QUESTION_AUTO_REPLIES {
+                return Err(format!(
+                    "Automatic question reply limit ({MAX_DISPATCH_QUESTION_AUTO_REPLIES}) reached for this dispatch; escalate to the user instead."
+                ));
+            }
+        }
+        let wire = if let Some(dispatch) = self.dispatches.get_mut(session_id) {
+            dispatch.auto_question_replies += 1;
+            dispatch.awaiting_question_ids.remove(request_id);
+            Some(dispatch.to_wire(session_id))
+        } else {
+            None
+        };
+        if let Some(wire) = wire {
+            self.broadcast_message(DaemonMessage::DispatchState(wire));
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn escalate_dispatched_question(
+        &mut self,
+        session_id: &str,
+        request_id: &str,
+        reason: Option<String>,
+    ) -> bool {
+        let Some(overlay) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        let Some(question) = overlay.questions.get_mut(request_id) else {
+            return false;
+        };
+        let was_awaiting = question.awaiting_dispatcher;
+        question.awaiting_dispatcher = false;
+        if reason.is_some() {
+            question.escalated_reason = reason.clone();
+        }
+        let wire = if let Some(dispatch) = self.dispatches.get_mut(session_id) {
+            let removed = dispatch.awaiting_question_ids.remove(request_id);
+            dispatch.escalated_question_id = Some(request_id.to_string());
+            dispatch.escalated_reason = reason;
+            if was_awaiting || removed || dispatch.escalated_reason.is_some() {
+                Some(dispatch.to_wire(session_id))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(wire) = wire {
+            self.broadcast_message(DaemonMessage::DispatchState(wire));
+        }
+        true
+    }
+
+    pub(crate) fn clear_dispatch(&mut self, session_id: &str, assignment_id: &str) {
+        let should_remove = self
+            .dispatches
+            .get(session_id)
+            .is_some_and(|d| d.provenance.assignment_id == assignment_id);
+        if should_remove {
+            self.dispatches.remove(session_id);
+            self.broadcast_message(DaemonMessage::DispatchState(DispatchSessionState {
+                session_id: session_id.to_string(),
+                provenance: None,
+                human_taken_over: false,
+                awaiting_dispatcher_question_ids: Vec::new(),
+                escalated_question_id: None,
+                escalated_reason: None,
+            }));
         }
     }
 
@@ -470,8 +660,26 @@ impl SharedState {
                     configuration.reasoning_level = reasoning_level.clone();
                 }
             }
+            Op::SendMessage { session_id, .. } => {
+                self.mark_human_takeover(session_id);
+            }
+            Op::QuestionReply { request_id, .. } => {
+                let target_sid = self
+                    .sessions
+                    .iter()
+                    .find_map(|(sid, overlay)| {
+                        overlay
+                            .questions
+                            .contains_key(request_id)
+                            .then(|| sid.clone())
+                    });
+                if let Some(sid) = target_sid {
+                    self.mark_human_takeover(&sid);
+                }
+            }
             Op::DeleteSession { session_id } => {
                 self.sessions.remove(session_id);
+                self.dispatches.remove(session_id);
                 self.loading_sessions.remove(session_id);
                 for subscriber in self.subscribers.values_mut() {
                     if subscriber.pending_attach.as_deref() == Some(session_id.as_str()) {
@@ -502,6 +710,7 @@ impl SharedState {
                 questions.sort_by(|left, right| left.request_id.cmp(&right.request_id));
                 questions
             }),
+            dispatch_state: self.dispatch_session_state(session_id),
             todos: overlay.map_or_else(Vec::new, |state| state.todos.clone()),
             tasks: overlay.map_or_else(Vec::new, |state| state.tasks.clone()),
             session_notifications: overlay
@@ -608,8 +817,62 @@ impl SharedState {
         }
         let overlay = self.sessions.entry(session_id.to_string()).or_default();
         overlay.apply(event);
+        match event {
+            Event::ApprovalRequested { request_id, .. } => {
+                if let Some(provenance) = self.dispatches.get(session_id).map(|d| d.provenance.clone())
+                    && let Some(approval) = self
+                        .sessions
+                        .get_mut(session_id)
+                        .and_then(|o| o.approvals.get_mut(request_id))
+                {
+                    approval.dispatch_provenance = Some(provenance);
+                }
+            }
+            Event::QuestionRequested { request_id, .. } => {
+                let route_to_bot =
+                    !replaying_snapshot && self.should_route_question_to_dispatcher(session_id);
+                let provenance = self.dispatches.get(session_id).map(|d| d.provenance.clone());
+                if let Some(question) = self
+                    .sessions
+                    .get_mut(session_id)
+                    .and_then(|o| o.questions.get_mut(request_id))
+                {
+                    question.dispatch_provenance = provenance;
+                    question.awaiting_dispatcher = route_to_bot;
+                }
+                if route_to_bot {
+                    let wire = self.dispatches.get_mut(session_id).map(|dispatch| {
+                        dispatch.awaiting_question_ids.insert(request_id.clone());
+                        dispatch.escalated_question_id = None;
+                        dispatch.escalated_reason = None;
+                        dispatch.to_wire(session_id)
+                    });
+                    if let Some(wire) = wire {
+                        self.broadcast_message(DaemonMessage::DispatchState(wire));
+                    }
+                }
+            }
+            Event::QuestionResolved { request_id, .. } => {
+                let wire = self.dispatches.get_mut(session_id).and_then(|dispatch| {
+                    let removed = dispatch.awaiting_question_ids.remove(request_id);
+                    let cleared_esc = dispatch.escalated_question_id.as_deref()
+                        == Some(request_id.as_str());
+                    if cleared_esc {
+                        dispatch.escalated_question_id = None;
+                        dispatch.escalated_reason = None;
+                    }
+                    (removed || cleared_esc).then(|| dispatch.to_wire(session_id))
+                });
+                if let Some(wire) = wire {
+                    self.broadcast_message(DaemonMessage::DispatchState(wire));
+                }
+            }
+            _ => {}
+        }
         if !replaying_snapshot && matches!(event, Event::SessionReplayComplete { .. }) {
-            overlay.ready = true;
+            if let Some(overlay) = self.sessions.get_mut(session_id) {
+                overlay.ready = true;
+            }
             self.loading_sessions.remove(session_id);
         }
     }

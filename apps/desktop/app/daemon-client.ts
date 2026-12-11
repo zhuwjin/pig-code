@@ -4,6 +4,7 @@ import process, { type ChildProcess } from "process";
 import websocket, { type WebSocketConnection } from "websocket";
 import type {
   BotParticipation,
+  DispatchSessionState,
   ExpertStreamUpdate,
   McpServerRecord,
   McpServerUpsertInput,
@@ -192,6 +193,7 @@ type RoutinesUpdatedListener = () => void;
 type TeamUpdatedListener = (channelId: string | null) => void;
 type TeamStreamListener = (update: TeamStreamUpdate) => void;
 type ExpertStreamListener = (update: ExpertStreamUpdate) => void;
+type DispatchStateListener = (state: DispatchSessionState) => void;
 type TerminalOutputListener = (terminalId: string, data: string) => void;
 type TerminalExitListener = (terminalId: string) => void;
 type CwdListener = (cwd: string) => void;
@@ -330,6 +332,7 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
         danger_key: approval.danger_key ?? null,
         requested_write_roots: approval.requested_write_roots ?? [],
         available_decisions: approval.available_decisions ?? [],
+        dispatch_provenance: approval.dispatch_provenance ?? null,
       },
     });
   }
@@ -339,6 +342,9 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
         session_id: sessionId,
         request_id: question.request_id,
         questions: question.questions,
+        dispatch_provenance: question.dispatch_provenance ?? null,
+        awaiting_dispatcher: Boolean(question.awaiting_dispatcher),
+        escalated_reason: question.escalated_reason ?? null,
       },
     });
   }
@@ -389,6 +395,7 @@ export class DaemonAgent {
   private readonly teamUpdatedListeners = new Set<TeamUpdatedListener>();
   private readonly teamStreamListeners = new Set<TeamStreamListener>();
   private readonly expertStreamListeners = new Set<ExpertStreamListener>();
+  private readonly dispatchStateListeners = new Set<DispatchStateListener>();
   private readonly terminalOutputListeners = new Set<TerminalOutputListener>();
   private readonly terminalExitListeners = new Set<TerminalExitListener>();
   private readonly cwdListeners = new Set<CwdListener>();
@@ -477,6 +484,11 @@ export class DaemonAgent {
   onExpertStream(listener: ExpertStreamListener): () => void {
     this.expertStreamListeners.add(listener);
     return () => this.expertStreamListeners.delete(listener);
+  }
+
+  onDispatchState(listener: DispatchStateListener): () => void {
+    this.dispatchStateListeners.add(listener);
+    return () => this.dispatchStateListeners.delete(listener);
   }
 
   async listen(listener: EventListener): Promise<void> {
@@ -801,6 +813,11 @@ export class DaemonAgent {
       }
       case "snapshot": {
         if (message.cursor) this.cursor = message.cursor as EventCursor;
+        if (message.dispatch_state && typeof message.dispatch_state.session_id === "string") {
+          for (const listener of this.dispatchStateListeners) {
+            listener(message.dispatch_state as DispatchSessionState);
+          }
+        }
         const events = snapshotToEvents(message);
         if (events.length > 0) this.deliverEvents(JSON.stringify(events));
         break;
@@ -882,6 +899,24 @@ export class DaemonAgent {
           };
           for (const listener of this.expertStreamListeners) {
             listener(update);
+          }
+        }
+        break;
+      }
+      case "dispatch_state": {
+        if (typeof message.session_id === "string") {
+          const state: DispatchSessionState = {
+            session_id: message.session_id,
+            provenance: message.provenance ?? null,
+            human_taken_over: Boolean(message.human_taken_over),
+            awaiting_dispatcher_question_ids: Array.isArray(message.awaiting_dispatcher_question_ids)
+              ? message.awaiting_dispatcher_question_ids.filter((id: unknown): id is string => typeof id === "string")
+              : [],
+            escalated_question_id: typeof message.escalated_question_id === "string" ? message.escalated_question_id : null,
+            escalated_reason: typeof message.escalated_reason === "string" ? message.escalated_reason : null,
+          };
+          for (const listener of this.dispatchStateListeners) {
+            listener(state);
           }
         }
         break;

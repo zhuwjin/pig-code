@@ -152,6 +152,7 @@ async fn until_event(
             | DaemonMessage::TeamUpdated { .. }
             | DaemonMessage::TeamStream(_)
             | DaemonMessage::ExpertStream(_)
+            | DaemonMessage::DispatchState(_)
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Error { detail } => panic!("daemon error: {detail}"),

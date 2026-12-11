@@ -117,6 +117,37 @@ export function QuestionCard(props: UiContext & {
       testID="question-card"
       class={props.themeStore.classes("question.root", "gap-3 p-4")}
     >
+      <If when={Boolean(props.question.awaitingDispatcher)}>
+        <View
+          testID="question-card-awaiting-dispatcher"
+          class="flex-row items-center gap-2 rounded-(--radius) border border-primary/30 bg-primary/10 px-3 py-2"
+        >
+          <Text class="min-w-0 flex-1 text-xs text-foreground">
+            {t("question.awaiting_dispatcher", {
+              bot:
+                props.question.dispatchProvenance?.origin_bot_name
+                ?? props.question.dispatchProvenance?.origin_bot_id
+                ?? "Bot",
+            })}
+          </Text>
+        </View>
+      </If>
+      <If when={!props.question.awaitingDispatcher && Boolean(props.question.escalatedReason)}>
+        <View
+          testID="question-card-escalated"
+          class="flex-row items-center gap-2 rounded-(--radius) border border-info/30 bg-info/10 px-3 py-2"
+        >
+          <Text class="min-w-0 flex-1 text-xs text-foreground">
+            {t("question.escalated_by_bot", {
+              bot:
+                props.question.dispatchProvenance?.origin_bot_name
+                ?? props.question.dispatchProvenance?.origin_bot_id
+                ?? "Bot",
+              reason: props.question.escalatedReason!,
+            })}
+          </Text>
+        </View>
+      </If>
       <If when={current()}>
         {(value) => {
           const question = () => value();

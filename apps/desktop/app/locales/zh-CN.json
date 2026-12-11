@@ -211,8 +211,10 @@
       "error_name_required": "请输入 Bot 名称。",
       "error_id_required": "请输入有效的 Bot ID（仅支持字母、数字、- 或 _）。",
       "cap": {
-        "control_plane": "控制面权限",
-        "control_plane_desc": "允许调度设备、管理 Bot 与执行编排控制（普通 Bot 默认关闭）。",
+        "session_dispatch": "派发项目会话",
+        "session_dispatch_desc": "允许在授权目录内派发隔离 Worktree 项目会话并研判其提问（所有 Bot 默认开启）。",
+        "control_plane": "全局总控权限",
+        "control_plane_desc": "允许管理设备、增删改 Bot 与管理协作群聊（默认关闭，仅 Orchestrator 默认开启）。",
         "mcp": "MCP 工具",
         "mcp_desc": "允许调用已连接的 MCP 服务工具。",
         "skills": "Skills 技能",
@@ -827,6 +829,7 @@
   "needs_you": {
     "title": "待你处理 · Needs You",
     "description": "汇总跨工作区、跨主机的待审批命令、出口放行、Agent 提问、待验收任务与巡检报告。",
+    "dispatched_by": "由 {bot} 派发",
     "filter": {
       "all": "全部",
       "approvals": "审批",
@@ -1044,6 +1047,8 @@
     "progress": "问题 {current} / {total}",
     "multi_hint": "可选择多项，也可以填写其他回答。",
     "other_placeholder": "其他回答（可选）",
+    "awaiting_dispatcher": "正在请示 {bot}… 你也可以直接在下方回答并接管会话。",
+    "escalated_by_bot": "{bot} 已转交给你：{reason}",
     "skip": "跳过",
     "previous": "上一题",
     "next": "下一题",
@@ -1422,6 +1427,7 @@
       "sent_by_shell": "由后台发送（Shell）",
       "sent_by_agent": "由后台发送（Agent）",
       "sent_by_session": "Worktree 会话已完成",
+      "sent_by_session_question": "派发会话发起提问",
       "sent_by_external": "后台通知",
       "open_session_diff": "打开会话与 Diff",
       "open_session": "打开会话",

@@ -139,6 +139,7 @@ impl Harness {
             | DaemonMessage::TeamUpdated { .. }
             | DaemonMessage::TeamStream(_)
             | DaemonMessage::ExpertStream(_)
+            | DaemonMessage::DispatchState(_)
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Batch(batch) => {
@@ -1130,6 +1131,538 @@ async fn control_plane_worktree_dispatch_and_expert_consultation_loop() {
             .any(|p| p["session_id"] == wt_sid && p["kind"] == "worktree_dispatch"),
         "expected Orchestrator worktree_dispatch participation: {orch_parts}"
     );
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dispatched_question_triage_escalation_and_human_takeover_loop() {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use pig_daemon::DaemonRequest;
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Command, Stdio};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+    use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+
+    type TestWs = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    async fn send_request(ws: &mut TestWs, req: &DaemonRequest) {
+        ws.send(Message::text(serde_json::to_string(req).unwrap()))
+            .await
+            .expect("send ws request");
+    }
+
+    async fn next_message(
+        ws: &mut TestWs,
+        buffered: &mut std::collections::VecDeque<DaemonMessage>,
+    ) -> DaemonMessage {
+        if let Some(msg) = buffered.pop_front() {
+            return msg;
+        }
+        loop {
+            let frame = ws.next().await.expect("ws open").expect("ws ok");
+            if let Message::Text(text) = frame {
+                return serde_json::from_str(&text).expect("parse daemon msg");
+            }
+        }
+    }
+
+    async fn call_rpc_raw(
+        ws: &mut TestWs,
+        buffered: &mut std::collections::VecDeque<DaemonMessage>,
+        id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        send_request(
+            ws,
+            &DaemonRequest::Rpc {
+                id: id.to_string(),
+                method: method.to_string(),
+                params,
+            },
+        )
+        .await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < deadline, "timed out waiting for rpc {method}");
+            let message = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let frame = ws.next().await.expect("ws open").expect("ws ok");
+                    if let Message::Text(text) = frame {
+                        return serde_json::from_str::<DaemonMessage>(&text)
+                            .expect("parse daemon msg");
+                    }
+                }
+            })
+            .await
+            .expect("ws frame timeout");
+            if let DaemonMessage::RpcResult {
+                id: reply_id,
+                result,
+                error,
+            } = &message
+                && reply_id == id
+            {
+                return match error {
+                    Some(err) => Err(err.clone()),
+                    None => Ok(result.clone().unwrap_or(serde_json::Value::Null)),
+                };
+            }
+            buffered.push_back(message);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!(
+        "pig-daemon-dispatch-q-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let repo = dir.join("repo");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&repo).expect("create repo");
+    std::fs::create_dir_all(&data).expect("create data");
+
+    for args in [
+        &["init", "-b", "main"][..],
+        &["config", "user.email", "test@example.com"][..],
+        &["config", "user.name", "Test User"][..],
+    ] {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("git init");
+        assert!(st.success(), "git {args:?} failed");
+    }
+    std::fs::write(repo.join("README.md"), "# Dispatch Question Repo\n").expect("write readme");
+    for args in [&["add", "."][..], &["commit", "-m", "init"][..]] {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("git commit");
+        assert!(st.success(), "git {args:?} failed");
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pig-daemon"))
+        .arg("--selftest")
+        .arg("--cwd")
+        .arg(&repo)
+        .arg("--data-dir")
+        .arg(&data)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn pig-daemon --selftest");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout pipe"));
+    let mut line = String::new();
+    let ep_deadline = Instant::now() + Duration::from_secs(15);
+    let endpoint: DaemonEndpoint = loop {
+        assert!(Instant::now() < ep_deadline, "timed out waiting for endpoint");
+        line.clear();
+        let n = stdout.read_line(&mut line).expect("read stdout");
+        assert!(n > 0, "daemon exited before printing endpoint");
+        if let Ok(ep) = serde_json::from_str::<DaemonEndpoint>(line.trim()) {
+            break ep;
+        }
+    };
+    let url = format!("ws://{}/", endpoint.address);
+    let mut request = url.into_client_request().expect("client request");
+    request.headers_mut().insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {}", endpoint.token)).expect("auth header"),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("connect to selftest daemon");
+    let mut buffered = std::collections::VecDeque::new();
+    send_request(
+        &mut ws,
+        &DaemonRequest::Subscribe {
+            after: None,
+            session_ids: None,
+        },
+    )
+    .await;
+    let _ = next_message(&mut ws, &mut buffered).await;
+
+    // Trust repo so dispatched project sessions run tools smoothly.
+    send_request(
+        &mut ws,
+        &DaemonRequest::Op {
+            op: Op::TrustWorkspace {
+                workspace: repo.clone(),
+            },
+        },
+    )
+    .await;
+
+    // 1. Verify built-in bots are slimmed to Architect + Orchestrator (no Pig Coder),
+    // and both default to session_dispatch=true, subagents=false.
+    let bots_res = call_rpc_raw(&mut ws, &mut buffered, "q1", "bot.list", serde_json::json!({}))
+        .await
+        .expect("bot.list");
+    let bots = bots_res.as_array().expect("bots array");
+    assert_eq!(bots.len(), 2, "expected only 2 builtin bots: {bots_res}");
+    assert!(
+        bots.iter().all(|b| b["bot_id"] != "pig-coder"),
+        "retired pig-coder must not exist: {bots_res}"
+    );
+    let architect = bots
+        .iter()
+        .find(|b| b["bot_id"] == "pig-architect")
+        .expect("pig-architect");
+    assert_eq!(architect["capabilities"]["session_dispatch"], true);
+    assert_eq!(architect["capabilities"]["control_plane"], false);
+    assert_eq!(architect["capabilities"]["subagents"], false);
+
+    // 2. Open Architect's global session as the origin specialist Bot.
+    send_request(
+        &mut ws,
+        &DaemonRequest::Op {
+            op: Op::NewSession {
+                cwd: PathBuf::new(),
+                provider_id: None,
+                model_id: None,
+                reasoning_level: None,
+                permissions: None,
+                plan_enabled: None,
+                bot_id: Some("pig-architect".to_string()),
+                global: true,
+                remote_device_id: None,
+                worktree: false,
+                channel_id: None,
+            },
+        },
+    )
+    .await;
+    let arch_sid = loop {
+        match next_message(&mut ws, &mut buffered).await {
+            DaemonMessage::Batch(batch) => {
+                if let Some(sid) = batch.events.iter().find_map(|ev| match ev {
+                    Event::SessionConfigured {
+                        session_id,
+                        bot_id: Some(bot),
+                        ..
+                    } if bot == "pig-architect" => Some(session_id.clone()),
+                    _ => None,
+                }) {
+                    break sid;
+                }
+            }
+            _ => continue,
+        }
+    };
+
+    // 3. Specialist Bot dispatches a project worktree session that triggers AskUserQuestion.
+    let created = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q2",
+        "control_plane.session_create",
+        serde_json::json!({
+            "cwd": repo.display().to_string(),
+            "worktree": true,
+            "branch_name": "wt-question-triage",
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("create worktree session");
+    let wt_sid = created["session_id"].as_str().expect("wt_sid").to_string();
+
+    let sent = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q3",
+        "control_plane.session_send",
+        serde_json::json!({
+            "session_id": wt_sid,
+            "content": pig_provider::mock::SCENARIO_Q_TRIGGER,
+            "notify_on_complete": true,
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("dispatch question turn");
+    assert_eq!(sent["notify_on_complete"], true);
+
+    // 4. Observe DispatchState (awaiting_dispatcher_question_ids) AND routed
+    // DispatchedSessionQuestion notification to Architect.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut question_request_id: Option<String> = None;
+    let mut saw_awaiting_dispatch_state = false;
+    let mut saw_routed_question_notification = false;
+    while !(question_request_id.is_some()
+        && saw_awaiting_dispatch_state
+        && saw_routed_question_notification)
+    {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for dispatched question triage (req={question_request_id:?}, awaiting={saw_awaiting_dispatch_state}, routed={saw_routed_question_notification})"
+        );
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "ws msg timeout (req={question_request_id:?}, awaiting={saw_awaiting_dispatch_state}, routed={saw_routed_question_notification})"
+                )
+            });
+        match msg {
+            DaemonMessage::DispatchState(ds) if ds.session_id == wt_sid => {
+                if !ds.awaiting_dispatcher_question_ids.is_empty() {
+                    saw_awaiting_dispatch_state = true;
+                    if question_request_id.is_none() {
+                        question_request_id = ds.awaiting_dispatcher_question_ids.first().cloned();
+                    }
+                }
+            }
+            DaemonMessage::Batch(batch) => {
+                for ev in &batch.events {
+                    match ev {
+                        Event::QuestionRequested {
+                            session_id,
+                            request_id,
+                            ..
+                        } if session_id == &wt_sid => {
+                            question_request_id = Some(request_id.clone());
+                        }
+                        Event::ConversationUpdate {
+                            session_id,
+                            item:
+                                pig_protocol::ConversationItem::Notification { notifications, .. },
+                            ..
+                        } if session_id == &arch_sid => {
+                            if notifications.iter().any(|n| {
+                                matches!(
+                                    &n.source,
+                                    pig_protocol::NotificationSource::DispatchedSessionQuestion {
+                                        target_session_id,
+                                        ..
+                                    } if target_session_id == &wt_sid
+                                )
+                            }) {
+                                saw_routed_question_notification = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let q_req_id = question_request_id.clone().expect("question request_id");
+
+    // 5. Origin Bot replies via control_plane.question_reply -> dispatched session
+    // finishes in-place and notifies Architect of completion!
+    let reply_res = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q4",
+        "control_plane.question_reply",
+        serde_json::json!({
+            "session_id": wt_sid,
+            "request_id": q_req_id,
+            "answers": [["PostgreSQL"]],
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("question_reply");
+    assert_eq!(reply_res["accepted"], true);
+
+    // Wait for completion callback to Architect.
+    let done_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut saw_completed = false;
+    while !saw_completed {
+        let remaining = done_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for dispatched session completion");
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "ws msg timeout (req={question_request_id:?}, awaiting={saw_awaiting_dispatch_state}, routed={saw_routed_question_notification})"
+                )
+            });
+        if let DaemonMessage::Batch(batch) = msg {
+            for ev in &batch.events {
+                if let Event::ConversationUpdate {
+                    session_id,
+                    item: pig_protocol::ConversationItem::Notification { notifications, .. },
+                    ..
+                } = ev
+                    && session_id == &arch_sid
+                    && notifications.iter().any(|n| {
+                        matches!(
+                            &n.source,
+                            pig_protocol::NotificationSource::DispatchedSession {
+                                target_session_id,
+                                ..
+                            } if target_session_id == &wt_sid
+                        ) && n.status == pig_protocol::NotificationStatus::Completed
+                    })
+                {
+                    saw_completed = true;
+                }
+            }
+        }
+    }
+
+    // 6. Dispatch a second worktree session that asks a question, verify explicit escalation AND human takeover.
+    let created2 = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q5a",
+        "control_plane.session_create",
+        serde_json::json!({
+            "cwd": repo.display().to_string(),
+            "worktree": true,
+            "branch_name": "wt-question-escalate",
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("create second worktree session");
+    let wt_sid_2 = created2["session_id"].as_str().expect("wt_sid_2").to_string();
+
+    let _ = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q5",
+        "control_plane.session_send",
+        serde_json::json!({
+            "session_id": wt_sid_2,
+            "content": pig_provider::mock::SCENARIO_Q_TRIGGER,
+            "notify_on_complete": true,
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("dispatch second question turn");
+
+    let q2_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let q2_req_id = loop {
+        let remaining = q2_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for second QuestionRequested");
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .expect("second QuestionRequested ws msg");
+        if let DaemonMessage::Batch(batch) = msg
+            && let Some(req_id) = batch.events.iter().find_map(|ev| match ev {
+                Event::QuestionRequested {
+                    session_id,
+                    request_id,
+                    ..
+                } if session_id == &wt_sid_2 => Some(request_id.clone()),
+                _ => None,
+            })
+        {
+            break req_id;
+        }
+    };
+
+    let esc_res = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q6",
+        "control_plane.question_escalate",
+        serde_json::json!({
+            "session_id": wt_sid_2,
+            "request_id": q2_req_id,
+            "reason": "Need human product preference",
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("question_escalate");
+    assert_eq!(esc_res["escalated"], true);
+
+    // Inspect session via control_plane.session_read -> waiting_question=true, awaiting_dispatcher=false.
+    let read_res = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q7",
+        "control_plane.session_read",
+        serde_json::json!({ "session_id": wt_sid_2, "limit": 5 }),
+    )
+    .await
+    .expect("session_read");
+    assert_eq!(read_res["waiting_question"], true);
+    let pq = read_res["pending_questions"]
+        .as_array()
+        .expect("pending_questions");
+    assert_eq!(pq.len(), 1);
+    assert_eq!(pq[0]["awaiting_dispatcher"], false);
+    assert_eq!(pq[0]["escalated_reason"], "Need human product preference");
+    assert_eq!(
+        pq[0]["dispatch_provenance"]["origin_bot_id"],
+        "pig-architect"
+    );
+    assert_eq!(
+        pq[0]["dispatch_provenance"]["origin_bot_name"],
+        "Architect"
+    );
+
+    // Human answers directly via Op::QuestionReply -> triggers human_taken_over=true!
+    send_request(
+        &mut ws,
+        &DaemonRequest::Op {
+            op: Op::QuestionReply {
+                request_id: q2_req_id.clone(),
+                answers: Some(vec![vec!["SQLite".to_string()]]),
+            },
+        },
+    )
+    .await;
+
+    // Wait for TurnComplete and verify human takeover flipped state cleanly.
+    let take_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut saw_human_takeover_state = false;
+    let mut saw_turn_complete = false;
+    while !(saw_human_takeover_state && saw_turn_complete) {
+        let remaining = take_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for takeover={saw_human_takeover_state}, complete={saw_turn_complete}"
+        );
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .expect("human takeover ws msg");
+        match msg {
+            DaemonMessage::DispatchState(ds)
+                if ds.session_id == wt_sid_2 && ds.human_taken_over =>
+            {
+                saw_human_takeover_state = true;
+            }
+            DaemonMessage::Batch(batch) => {
+                if batch.events.iter().any(|ev| {
+                    matches!(ev, Event::TurnComplete { session_id, .. } if session_id == &wt_sid_2)
+                }) {
+                    saw_turn_complete = true;
+                }
+            }
+            _ => {}
+        }
+    }
 
     let _ = child.kill();
     let _ = child.wait();

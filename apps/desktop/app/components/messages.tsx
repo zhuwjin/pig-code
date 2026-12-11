@@ -509,6 +509,9 @@ function notificationSourceLabel(notification: SessionNotification): string {
   if (notification.source.kind === "dispatched_session") {
     return t("messages.notification.sent_by_session");
   }
+  if (notification.source.kind === "dispatched_session_question") {
+    return t("messages.notification.sent_by_session_question");
+  }
   if (notification.source.kind === "background_job") {
     return t(notification.source.job_kind === "subagent" ? "messages.notification.sent_by_agent" : "messages.notification.sent_by_shell");
   }
@@ -526,6 +529,10 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
             notification().source.kind === "dispatched_session"
               ? notification().source as Extract<SessionNotification["source"], { kind: "dispatched_session" }>
               : null;
+          const dispatchedQuestion = () =>
+            notification().source.kind === "dispatched_session_question"
+              ? notification().source as Extract<SessionNotification["source"], { kind: "dispatched_session_question" }>
+              : null;
           const bgJob = () =>
             notification().source.kind === "background_job"
               ? notification().source as Extract<SessionNotification["source"], { kind: "background_job" }>
@@ -534,14 +541,46 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
             <View class="w-full items-end gap-1">
               <View class="flex-row items-center gap-1">
                 <Icon
-                  name={dispatched() ? "git-branch" : (failed() ? "circle-x" : "circle-check")}
+                  name={dispatched() ? "git-branch" : dispatchedQuestion() ? "message-square" : (failed() ? "circle-x" : "circle-check")}
                   size={12}
-                  color={token(failed() ? "destructive" : "success")}
+                  color={token(failed() ? "destructive" : dispatchedQuestion() ? "info" : "success")}
                 />
                 <Text class={failed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
                   {notificationSourceLabel(notification())}
                 </Text>
               </View>
+              <If when={dispatchedQuestion() !== null}>
+                <View
+                  testID={`notification-${notification().id}`}
+                  class="max-w-[560px] gap-2 rounded-2xl border border-info/40 bg-accent/60 px-3.5 py-2.5"
+                >
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm font-medium leading-5 text-foreground">
+                      {notificationTitle(notification())}
+                    </Text>
+                    <If when={Boolean(dispatchedQuestion()!.worktree_branch)}>
+                      <View class="shrink-0 flex-row items-center gap-1 rounded-full bg-background/70 px-2 py-0.5">
+                        <Icon name="git-branch" size={11} color={token("primary")} />
+                        <Text class="font-mono text-[11px] text-foreground">{dispatchedQuestion()!.worktree_branch}</Text>
+                      </View>
+                    </If>
+                  </View>
+                  <Text style={{ numberOfLines: 4 }} class="text-left text-xs leading-5 text-muted-foreground">
+                    {notification().description}
+                  </Text>
+                  <View class="flex-row items-center gap-2 pt-0.5">
+                    <Button
+                      testID={`notification-open-session-${dispatchedQuestion()!.target_session_id}`}
+                      class="flex-row items-center gap-1.5 rounded-full bg-primary px-3 py-1 hover:opacity-90"
+                      onPress={() => props.store.openDispatchedSession(dispatchedQuestion()!.target_session_id, false)}
+                    >
+                      <Text class="text-xs font-medium text-primary-foreground">
+                        {t("messages.notification.open_session")}
+                      </Text>
+                    </Button>
+                  </View>
+                </View>
+              </If>
               <If when={dispatched() !== null}>
                 <View
                   testID={`notification-${notification().id}`}
@@ -591,7 +630,7 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
                   </View>
                 </View>
               </If>
-              <If when={dispatched() === null}>
+              <If when={dispatched() === null && dispatchedQuestion() === null}>
                 <Button
                   testID={`notification-${notification().id}`}
                   class="max-w-[520px] items-start gap-1 rounded-2xl bg-accent px-3 py-2 hover:bg-accent active:opacity-90"

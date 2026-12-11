@@ -65,7 +65,7 @@ test("buildUnifiedSearchResults aggregates workspaces, sessions, tasks, bots, an
         name: "Release Bot",
         description: "Handles releases",
         system_prompt: "",
-        capabilities: { control_plane: false, mcp: true, skills: true, network: false, browser: false, subagents: false },
+        capabilities: { session_dispatch: true, control_plane: false, mcp: true, skills: true, network: false, browser: false, subagents: false },
         builtin: false,
         created_at_ms: 1,
         updated_at_ms: 1,
@@ -149,7 +149,7 @@ test("bot-mode global search builds isolated Bot, channel, topic, DM, and team m
       name: "Pig Coder",
       description: "Implements features",
       system_prompt: "",
-      capabilities: { control_plane: false, mcp: true, skills: true, network: true, browser: false, subagents: true },
+      capabilities: { session_dispatch: true, control_plane: false, mcp: true, skills: true, network: true, browser: false, subagents: false },
       builtin: true,
       created_at_ms: 1,
       updated_at_ms: 1,
@@ -159,7 +159,7 @@ test("bot-mode global search builds isolated Bot, channel, topic, DM, and team m
       name: "Architect",
       description: "Reviews system design",
       system_prompt: "",
-      capabilities: { control_plane: true, mcp: true, skills: true, network: true, browser: false, subagents: true },
+      capabilities: { session_dispatch: true, control_plane: true, mcp: true, skills: true, network: true, browser: false, subagents: false },
       builtin: true,
       created_at_ms: 1,
       updated_at_ms: 1,
@@ -294,8 +294,8 @@ test("unifies Project, Task, Bot, and Team global search end-to-end", async () =
   });
 
   // 1. Create a Bot DM message and a Team Channel message directly from the unified sidebar.
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
   await app.type("id:composer-input", "bot_isolated_needle_99");
   await app.press("id:send-button");
@@ -303,15 +303,15 @@ test("unifies Project, Task, Bot, and Team global search end-to-end", async () =
 
   await app.press("id:sidebar-create-channel");
   await app.waitFor("id:team-create-dialog", { timeout: 10000 });
-  await app.waitFor("id:team-create-member-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:team-create-member-pig-architect", { timeout: 10000 });
   await app.type("id:team-create-name", "Search War Room");
   await app.press("id:team-create-submit");
   await app.waitFor("id:team-create-dialog", { state: "gone", timeout: 10000 });
   await app.waitFor("id:team-workspace", { timeout: 10000 });
-  await app.press("id:team-mention-chip-pig-coder");
+  await app.press("id:team-mention-chip-pig-architect");
   await app.type("id:team-composer-input", "team_channel_beacon_88");
   await app.press("id:team-composer-send");
-  await app.waitFor("id:team-msg-from-pig-coder", { timeout: 25000 });
+  await app.waitFor("id:team-msg-from-pig-architect", { timeout: 25000 });
 
   // 2. Open Unified Global Search: shows Workspaces, Sessions, Tasks, Bots, and Messages tabs together.
   await app.press("id:open-search");

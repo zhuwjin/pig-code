@@ -104,8 +104,8 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
 
   // 7. Switching into a global/Bot session and back to a project session must NOT strip
   //    remote_device_id from the remote workspace and duplicate it as a local workspace.
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
   await app.press("id:new-task");
   await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });

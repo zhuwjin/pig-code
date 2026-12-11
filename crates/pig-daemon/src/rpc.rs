@@ -858,6 +858,71 @@ pub async fn handle_rpc(
                 .session_stop_json(device_id, session_id)
                 .await
         }
+        "control_plane.question_reply" => {
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let request_id = required_str(&params, "request_id")?.to_string();
+            let raw_answers = params
+                .get("answers")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "missing required array parameter `answers`".to_string())?;
+            let mut answers: Vec<Vec<String>> = Vec::with_capacity(raw_answers.len());
+            for entry in raw_answers {
+                if let Some(s) = entry.as_str() {
+                    answers.push(vec![s.trim().to_string()]);
+                } else if let Some(arr) = entry.as_array() {
+                    answers.push(
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                            .collect(),
+                    );
+                } else {
+                    return Err("each entry in `answers` must be a string or string array".into());
+                }
+            }
+            let caller_bot_id = params
+                .get("caller_bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.control_plane
+                .question_reply_json(pig_core::control_plane::ControlPlaneQuestionReplyParams {
+                    session_id,
+                    request_id,
+                    answers,
+                    caller_session_id: params
+                        .get("caller_session_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    caller_bot_id,
+                })
+                .await
+        }
+        "control_plane.question_escalate" => {
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let request_id = required_str(&params, "request_id")?.to_string();
+            let reason = params
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let caller_bot_id = params
+                .get("caller_bot_id")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            ctx.control_plane
+                .question_escalate_json(
+                    pig_core::control_plane::ControlPlaneQuestionEscalateParams {
+                        session_id,
+                        request_id,
+                        reason,
+                        caller_session_id: params
+                            .get("caller_session_id")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        caller_bot_id,
+                    },
+                )
+                .await
+        }
         "team.channel.list" => {
             let channels = ctx.team.list_channels().await?;
             serde_json::to_value(channels).map_err(|error| error.to_string())

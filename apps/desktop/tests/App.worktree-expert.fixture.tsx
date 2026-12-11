@@ -2,6 +2,7 @@ import { mount, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { BotInspectorContent } from "../app/components/bot-inspector";
 import { MessageList } from "../app/components/messages";
+import { NeedsYouWorkspace } from "../app/components/needs-you-workspace";
 import type { ChatItem, SessionNotification } from "../app/protocol";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
@@ -23,12 +24,13 @@ store.bots.set([
     reasoning_level: null,
     allowed_folders: [],
     capabilities: {
+      session_dispatch: true,
       control_plane: false,
       mcp: true,
       skills: true,
       network: true,
       browser: false,
-      subagents: true,
+      subagents: false,
     },
     builtin: true,
     created_at_ms: 1,
@@ -174,14 +176,65 @@ store.expertStreams.set({
   },
 });
 
+const dispatchProvenance = {
+  assignment_id: "asg-wt-1",
+  origin_session_id: "s-arch-main",
+  origin_bot_id: "pig-architect",
+  origin_bot_name: "Architect",
+  task_summary: "Implement OAuth token refresh lock",
+};
+store.applyDispatchState({
+  session_id: "s-wt-1",
+  provenance: dispatchProvenance,
+  human_taken_over: false,
+  awaiting_dispatcher_question_ids: ["q-wt-1"],
+  escalated_question_id: null,
+  escalated_reason: null,
+});
+store.approvals.set({
+  "s-wt-1": [
+    {
+      requestId: "ap-wt-1",
+      tool: "ExecCommand",
+      detail: "git push origin pig/oauth-refresh",
+      dangerKey: "git-push",
+      requestedWriteRoots: [],
+      availableDecisions: ["Allow", "Reject"],
+      dispatchProvenance,
+    },
+  ],
+});
+store.questions.set({
+  "s-wt-1": {
+    requestId: "q-wt-1",
+    questions: [
+      {
+        question: "Use Redis or in-memory refresh lock?",
+        header: "Locking",
+        multi_select: false,
+        options: [
+          { label: "Redis", description: "Distributed lock" },
+          { label: "In-memory", description: "Single process" },
+        ],
+      },
+    ],
+    dispatchProvenance,
+    awaitingDispatcher: true,
+    escalatedReason: null,
+  },
+});
+
+const showNeedsYou = signal(false);
+
 mount(() => (
   <View class="h-[680px] w-[1120px] flex-row gap-3 bg-background p-3">
     <View class="min-w-0 flex-1 gap-2">
-      <View class="flex-row items-center gap-3">
+      <View class="flex-row flex-wrap items-center gap-3">
         <Text testID="active-session">{store.current() ?? "none"}</Text>
         <Text testID="panel-kind">{store.rightPanelRequest()?.kind ?? "none"}</Text>
         <Text testID="expert-invocations">{invokedExperts().join("|") || "none"}</Text>
         <Text testID="draft-expert-bot">{store.draftExpertBotId() ?? "none"}</Text>
+        <Text testID="needs-you-count">{`ny:${store.needsYouCount()}`}</Text>
         <Button
           testID="trigger-expert-send"
           onPress={() => {
@@ -192,8 +245,34 @@ mount(() => (
         >
           <Text>Send Expert</Text>
         </Button>
+        <Button
+          testID="toggle-needs-you"
+          onPress={() => showNeedsYou.set(!showNeedsYou())}
+        >
+          <Text>Needs You</Text>
+        </Button>
+        <Button
+          testID="trigger-escalate"
+          onPress={() => {
+            store.applyDispatchState({
+              session_id: "s-wt-1",
+              provenance: dispatchProvenance,
+              human_taken_over: false,
+              awaiting_dispatcher_question_ids: [],
+              escalated_question_id: "q-wt-1",
+              escalated_reason: "Need product confirmation",
+            });
+          }}
+        >
+          <Text>Escalate</Text>
+        </Button>
       </View>
-      <MessageList store={store} themeStore={themeStore} items={items} />
+      <If when={showNeedsYou()}>
+        <NeedsYouWorkspace store={store} themeStore={themeStore} />
+      </If>
+      <If when={!showNeedsYou()}>
+        <MessageList store={store} themeStore={themeStore} items={items} />
+      </If>
     </View>
     <View class="w-80 border-l border-border">
       <BotInspectorContent store={store} themeStore={themeStore} botId="pig-architect" />

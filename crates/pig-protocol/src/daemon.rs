@@ -8,6 +8,33 @@ pub struct EventCursor {
     pub sequence: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatchProvenance {
+    pub assignment_id: String,
+    pub origin_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_bot_name: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task_summary: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatchSessionState {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<DispatchProvenance>,
+    #[serde(default)]
+    pub human_taken_over: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaiting_dispatcher_question_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_question_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_reason: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingApprovalRequest {
     pub request_id: String,
@@ -19,12 +46,20 @@ pub struct PendingApprovalRequest {
     pub requested_write_roots: Vec<String>,
     #[serde(default)]
     pub available_decisions: Vec<ApprovalDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_provenance: Option<DispatchProvenance>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingQuestionRequest {
     pub request_id: String,
     pub questions: Vec<QuestionItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_provenance: Option<DispatchProvenance>,
+    #[serde(default)]
+    pub awaiting_dispatcher: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,6 +142,8 @@ pub struct SessionStateSnapshot {
     pub steer_queue: Vec<QueueItem>,
     pub pending_approvals: Vec<PendingApprovalRequest>,
     pub pending_questions: Vec<PendingQuestionRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_state: Option<DispatchSessionState>,
     #[serde(default)]
     pub todos: Vec<TodoItem>,
     #[serde(default)]
@@ -197,6 +234,7 @@ pub enum DaemonMessage {
     },
     TeamStream(crate::TeamStreamUpdate),
     ExpertStream(crate::ExpertStreamUpdate),
+    DispatchState(DispatchSessionState),
     TerminalOutput {
         terminal_id: String,
         data: String,

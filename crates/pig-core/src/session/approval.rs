@@ -82,14 +82,22 @@ impl SessionGateSnapshot {
         if let Some(scope) = self.routine_scope.clone() {
             extra.extend(tool::routine_management_tools(scope));
         }
-        if self.bot_capabilities.is_some_and(|c| c.control_plane) {
-            extra.extend(crate::control_plane::control_plane_tools_with_scope(
-                crate::control_plane::ControlPlaneToolScope {
-                    handle: self.control_plane.clone(),
-                    caller_session_id: Some(self.session_id.clone()),
-                    caller_bot_id: self.bot_id.clone(),
-                },
-            ));
+        if let Some(caps) = self.bot_capabilities {
+            let scope = crate::control_plane::ControlPlaneToolScope {
+                handle: self.control_plane.clone(),
+                caller_session_id: Some(self.session_id.clone()),
+                caller_bot_id: self.bot_id.clone(),
+            };
+            if caps.can_dispatch_sessions() {
+                extra.extend(crate::control_plane::session_dispatch_tools_with_scope(
+                    scope.clone(),
+                ));
+            }
+            if caps.control_plane {
+                extra.extend(crate::control_plane::control_plane_admin_tools_with_scope(
+                    scope,
+                ));
+            }
         }
         extra.extend(self.plugin_tools.tools_filtered(&self.plugin_tool_filter));
         self.plugin_tools.dispatcher().set_event_sender(tx.clone());

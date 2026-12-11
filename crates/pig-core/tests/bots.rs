@@ -65,17 +65,23 @@ fn bot_crud_builtins_and_sqlite_persistence() {
     {
         let store = Store::open(&dir).expect("open store");
         let bots = store.list_bots();
-        assert!(bots.len() >= 3, "expected built-in bots seeded: {bots:?}");
-        let coder = store.get_bot("pig-coder").expect("pig-coder seeded");
+        assert_eq!(bots.len(), 2, "expected built-in bots seeded: {bots:?}");
+        assert!(
+            store.get_bot("pig-coder").is_none(),
+            "retired generic pig-coder bot must not be seeded"
+        );
         let arch = store.get_bot("pig-architect").expect("pig-architect seeded");
         let orch = store
             .get_bot("pig-orchestrator")
             .expect("pig-orchestrator seeded");
-        assert!(!coder.capabilities.control_plane);
+        assert!(arch.capabilities.session_dispatch);
         assert!(!arch.capabilities.control_plane);
+        assert!(!arch.capabilities.subagents);
+        assert!(orch.capabilities.session_dispatch);
         assert!(orch.capabilities.control_plane);
+        assert!(!orch.capabilities.subagents);
         assert!(
-            store.delete_bot("pig-coder").is_err(),
+            store.delete_bot("pig-architect").is_err(),
             "built-in bots must not be deletable"
         );
 
@@ -89,7 +95,7 @@ fn bot_crud_builtins_and_sqlite_persistence() {
             model_id: None,
             reasoning_level: None,
             allowed_folders: Vec::new(),
-            capabilities: BotCapabilities::coding(),
+            capabilities: BotCapabilities::specialist(),
             builtin: false,
             created_at_ms: 1000,
             updated_at_ms: 1000,
@@ -171,7 +177,7 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
         model_id: None,
         reasoning_level: None,
         allowed_folders: Vec::new(),
-        capabilities: BotCapabilities::coding(),
+        capabilities: BotCapabilities::specialist(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -324,6 +330,7 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
         reasoning_level: None,
         allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
+            session_dispatch: false,
             control_plane: false,
             mcp: false,
             skills: false,
@@ -394,6 +401,7 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
 
     // Execution gate must also reject every disabled capability directly (defense in depth).
     let caps = BotCapabilities {
+        session_dispatch: false,
         control_plane: false,
         mcp: false,
         skills: false,
@@ -449,6 +457,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
         reasoning_level: None,
         allowed_folders: Vec::new(),
         capabilities: BotCapabilities {
+            session_dispatch: false,
             control_plane: false,
             mcp: false,
             skills: false,
@@ -818,7 +827,7 @@ async fn workspace_capable_bot_gets_private_shared_and_mounted_folders() {
             mounted_dir.display().to_string(),
             root_dir.join("does-not-exist").display().to_string(),
         ],
-        capabilities: BotCapabilities::coding(),
+        capabilities: BotCapabilities::specialist(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -905,7 +914,7 @@ async fn managed_bot_private_workspace_does_not_require_trust() {
             reasoning_level: None,
             permissions: None,
             plan_enabled: None,
-            bot_id: Some("pig-coder".to_string()),
+            bot_id: Some("pig-architect".to_string()),
             global: true,
             remote_device_id: None,
             worktree: false,

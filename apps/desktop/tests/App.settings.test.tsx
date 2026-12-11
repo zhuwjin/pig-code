@@ -286,7 +286,7 @@ test("opens bots settings and creates a custom bot with capability boundaries", 
   await app.press("id:settings-bots");
   await app.waitFor("id:bot-settings");
   expect(app.texts()).toContain("Bot 与分层记忆");
-  await app.waitFor("id:bot-card-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:bot-card-pig-architect", { timeout: 10000 });
   expect(app.shows("id:bot-card-pig-architect")).toBe(true);
   expect(app.shows("id:bot-card-pig-orchestrator")).toBe(true);
 
@@ -510,8 +510,8 @@ test("normalizes macOS /private symlink aliases for local workspace trust matchi
 
 test("bot private workspace chats do not prompt to trust an untrusted startup project", async () => {
   const app = await openApp(false, true);
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
   await app.type("id:composer-input", "bot trust exemption check");
   await app.press("id:send-button");
