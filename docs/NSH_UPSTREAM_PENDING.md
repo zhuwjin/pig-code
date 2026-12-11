@@ -1,6 +1,6 @@
 # NSH 新版本待办
 
-当前桌面端与 CI 使用的 NSH CLI 版本为 `v0.8.1`（见 `.github/workflows/check.yml`；Rust 后端已解耦，不再直接依赖 `nsh-*` crate）。
+当前桌面端与 CI 使用的 NSH CLI 版本为 `v0.9.0`（见 `.github/workflows/check.yml`；Rust 后端已解耦，不再直接依赖 `nsh-*` crate）。
 
 本文只记录尚未完成的、依赖 NSH 新版本的事项，不记录 Pig Code 自己的功能 TODO，也不记录已经接入的历史。已完成的历史记录见 [NSH_UPSTREAM_HISTORY.md](./NSH_UPSTREAM_HISTORY.md)。NSH main 中存在某项实现，不代表它已经发布，也不代表可以直接替换当前版本；升级时必须重新检查公开 API 和兼容性。
 
@@ -17,6 +17,8 @@
 0.7.0 复核：上述接口的归属和语义未变，仍不能提供每个插件 Engine 的真实总内存与 CPU 用量。
 
 0.8.0 复核：`PerfMonitor` 与 `ProcessSampler` 归属和语义未变，仍为进程级资源采样，继续待办。
+
+0.9.0 复核：Rust 后端插件已迁至独立的 `pig-plugin-host`（QuickJS），不再依赖 NSH Engine；上游遥测接口亦未变化，保留记录。
 
 **升级后的处理**
 
@@ -70,6 +72,8 @@ nsh run examples/repros/InputScrollRepro.tsx --target macos --window-size 900x70
 
 0.8.0 复核：`crates/nsh-platform-macos/src/scroll.rs` 仍保留 `input_count != 0` 立即提交 bounds 逻辑，仍待 macOS 实机视觉验收后关闭。
 
+0.9.0 复核：继续保留，待 macOS 实机视觉验收后关闭。
+
 **升级后的处理**
 
 - 检查新版是否修改滚动时的图层变换、bounds 提交时机或原生输入框同步方式。
@@ -103,7 +107,7 @@ NSH 0.6.0 的 `crates/nsh-base/src/term/vt.rs` 仍在 `csi_dispatch` 中通过 `
 
 **当前规避**
 
-`crates/pig-daemon/src/terminal.rs` 的 `filter_kitty_keyboard` 在 PTY 输出进入官方 Terminal 前丢弃带 `<`、`>` 或 `=` 中间字节、以 `u` 结尾的 CSI 序列，并用 `filter_carry` 处理跨读取块的拆分。`0.8.0` 的 `crates/nsh-base/src/term/vt.rs` 仍未为 `'s'` / `'u'` 增加 `intermediates.is_empty()` 条件，因此继续保留此过滤；上游修复后应删除。
+`crates/pig-daemon/src/terminal.rs` 的 `filter_kitty_keyboard` 在 PTY 输出进入官方 Terminal 前丢弃带 `<`、`>` 或 `=` 中间字节、以 `u` 结尾的 CSI 序列，并用 `filter_carry` 处理跨读取块的拆分。`0.9.0` 的 `crates/nsh-base/src/term/vt.rs` 仍未为 `'s'` / `'u'` 增加 `intermediates.is_empty()` 条件，因此继续保留此过滤；上游修复后应删除。
 
 ## 升级检查
 

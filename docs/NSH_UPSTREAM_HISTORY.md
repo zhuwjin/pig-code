@@ -50,6 +50,16 @@ Agent 卡片由 `SubagentActivity` 分配完成序号，Swarm 按完成优先及
 
 0.4.0 期间曾使用 `maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}`，后来把阈值降到 0 仍存在用户上滚与流式新增行的时序竞态，最终改为应用侧延迟跟随。0.5.0 已按 Noop 的写法接入 `alignment="bottom"` + `maintainVisibleContentPosition`，见下面的「0.5.0 升级与窗口」。
 
+## 0.9.0 升级
+
+### 1. 升级到 0.9.0（已完成）
+
+桌面端本地与 GitHub Actions（`.github/workflows/check.yml`）使用的 NSH CLI 从 `v0.8.1` 升级到 `v0.9.0`：
+
+- 自动获得 `TextView` 流式 Markdown / 代码块分块增量渲染、`List` / `<Each>` 线性化挂载与大列表滚动优化、向上插入历史行锚定不跳动、locale 感知 CJK 字形变体以及 Windows 单行截断修复等底层收益；
+- 0.9.0 的破坏性重命名主要集中在 Rust API，纯 TSX 桌面端无需接口重命名迁移；
+- 核查 `v0.9.0` 的 `crates/nsh-base/src/term/vt.rs`，`CSI < u` 仍未校验 `intermediates.is_empty()`，[NSH_UPSTREAM_PENDING.md](./NSH_UPSTREAM_PENDING.md) 中的待办记录已同步更新。
+
 ## 0.8.1 升级
 
 ### 1. 升级到 0.8.1 与 Windows 原生 `<Input>` 字体字符集修复（已完成）
