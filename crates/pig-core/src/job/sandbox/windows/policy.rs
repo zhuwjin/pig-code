@@ -535,6 +535,7 @@ mod tests {
     fn request(work: &Path) -> LaunchRequest {
         LaunchRequest {
             version: super::super::transport::VERSION,
+            backend: super::super::transport::WindowsSandboxBackend::Psec,
             program: "cmd".into(),
             args: vec!["/C".into(), "echo hello".into()],
             working_directory: work.display().to_string(),

@@ -320,7 +320,8 @@ pub fn platform_sandbox_status() -> PlatformSandboxStatus {
                     .to_string()
             }),
         };
-        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
+        let degraded = windows::restricted_probe_status();
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, Some(degraded))
     }
     #[cfg(target_os = "macos")]
     {
@@ -913,15 +914,38 @@ pub(crate) fn prepare_command(
         policy.validate().map_err(|error| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
         })?;
-        if !windows::sandbox_readiness().usable() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "command cannot be sandboxed: Windows process security environment (PSEC) is \
-                 unavailable on this host. Set `[sandbox] enabled = false` in user config to \
-                 explicitly run without an OS sandbox.",
-            ));
+        if windows::sandbox_readiness().usable() {
+            return windows::prepare_command(
+                &policy,
+                &overlay,
+                cwd,
+                command,
+                windows::WindowsSandboxBackend::Psec,
+            );
         }
-        windows::prepare_command(&policy, &overlay, cwd, command)
+        if windows_sandbox_settings().allow_degraded && windows::restricted_available() {
+            return windows::prepare_command(
+                &policy,
+                &overlay,
+                cwd,
+                command,
+                windows::WindowsSandboxBackend::RestrictedToken,
+            );
+        }
+        let degraded_hint = if windows::restricted_available() {
+            " A write-confine-only degraded backend (`windows-restricted-token`) is available; \
+             enable `[sandbox] allow_degraded = true` in user config to explicitly opt in."
+        } else {
+            ""
+        };
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "command cannot be sandboxed: Windows process security environment (PSEC) is \
+                 unavailable on this host.{degraded_hint} Set `[sandbox] enabled = false` in user \
+                 config to explicitly run without an OS sandbox."
+            ),
+        ))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {

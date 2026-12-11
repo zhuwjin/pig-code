@@ -58,6 +58,10 @@ windows = { version = "0.57", features = [
     "Win32_System_Threading",
     "Win32_System_JobObjects",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Registry",
     "Win32_Graphics_Gdi",
@@ -171,6 +175,10 @@ path = "tests/plugin_sessions.rs"
 [[test]]
 name = "sandbox_landlock"
 path = "tests/sandbox_landlock.rs"
+
+[[test]]
+name = "sandbox_windows_restricted"
+path = "tests/sandbox_windows_restricted.rs"
 
 [[test]]
 name = "session"

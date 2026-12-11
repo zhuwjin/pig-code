@@ -46,13 +46,28 @@ const MAX_CHUNKS: usize = MAX_BYTES / (CHUNK_BYTES - 3) + 1;
 /// Version 5 added `credential_dirs`: an older helper would keep the built-in
 /// list, which is again safe but silently ignores configuration, so the
 /// version gate rejects the mismatch.
-pub(crate) const VERSION: u32 = 5;
+/// Version 6 added `backend` (`psec` | `restricted-token`) so an older helper
+/// cannot misroute a degraded restricted-token request to PSEC.
+pub(crate) const VERSION: u32 = 6;
+
+/// Concrete Windows backend selected by the trusted parent.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum WindowsSandboxBackend {
+    /// Full MXC Process Security Environment (PSEC).
+    #[default]
+    Psec,
+    /// Degraded write-confine-only Restricted Token + Low Integrity backend.
+    RestrictedToken,
+}
 
 /// One launch request: the exact argv plus the abstract policy the helper
 /// materializes into a native sandbox request.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(crate) struct LaunchRequest {
     pub(crate) version: u32,
+    #[serde(default)]
+    pub(crate) backend: WindowsSandboxBackend,
     pub(crate) program: String,
     pub(crate) args: Vec<String>,
     pub(crate) working_directory: String,
@@ -246,6 +261,7 @@ mod tests {
     fn request() -> LaunchRequest {
         LaunchRequest {
             version: VERSION,
+            backend: WindowsSandboxBackend::Psec,
             program: "C:\\Program Files\\Git\\bin\\bash.exe".into(),
             args: vec!["-c".into(), "printf '%s' \"$1\"".into()],
             working_directory: "C:\\work".into(),
