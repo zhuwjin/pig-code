@@ -413,6 +413,12 @@ pub enum Event {
         /// placeholder text by kind)
         #[serde(default)]
         note: Option<GitDiffNote>,
+        /// Full old file content when text and within size limits (for line annotations)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_content: Option<String>,
+        /// Full new file content when text and within size limits (for line annotations)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_content: Option<String>,
     },
     /// Live-only authoritative snapshot of the future-turn queue (messages
     /// admitted while a turn was running). Emitted on every mutation and on

@@ -13,14 +13,48 @@ const READ_MAX_BYTES: usize = 1024 * 1024;
 const MAX_LOG_LIMIT: u32 = 100;
 const DEFAULT_LOG_LIMIT: u32 = 20;
 
-/// A commit row for `git_log`. Local (not protocol) because only the plugin
-/// service consumes it.
+/// A commit row for `git_log` and `git_commit_with_env`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitCommit {
     pub sha: String,
     pub subject: String,
     pub timestamp: u64,
+}
+
+/// Detailed file diff including optional full old/new text snapshots for
+/// line-level diff annotations.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitDiffDetail {
+    pub diff: String,
+    pub note: Option<GitDiffNote>,
+    pub old_content: Option<String>,
+    pub new_content: Option<String>,
+}
+
+/// Result of pushing the current branch to its remote.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPushResult {
+    pub branch: String,
+    pub upstream: String,
+    pub summary: String,
+}
+
+/// Lightweight PR and CI check rollup status for the current branch (when `gh`
+/// CLI is available and authenticated).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrStatus {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub checks_passed: u32,
+    pub checks_failed: u32,
+    pub checks_pending: u32,
+    pub checks_total: u32,
 }
 
 /// One hardened read-only Git command. Hooks, fsmonitor and external diff
@@ -401,6 +435,515 @@ pub fn git_diff_with_env(
     }
     // Empty git diff output = untracked file (or unchanged): build it as /dev/null -> all-added
     untracked_diff_with_env(env, cwd, path).unwrap_or_default()
+}
+
+/// Environment-aware detailed diff returning both the unified diff and optional
+/// full old/new text snapshots (when text and within size cap) for line-level
+/// review annotations.
+pub fn git_diff_detailed_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    path: &str,
+    staged: bool,
+) -> GitDiffDetail {
+    let (diff, note) = git_diff_with_env(env, cwd, path, staged);
+    let mut detail = GitDiffDetail {
+        diff,
+        note,
+        old_content: None,
+        new_content: None,
+    };
+    if detail.note.is_some() || validate_relative_path(path).is_err() {
+        return detail;
+    }
+    let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
+        .map(|s| std::path::PathBuf::from(s.trim()))
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let read_git_object = |spec: &str| -> Option<Option<String>> {
+        let hooks_null = match env.capabilities().path_style {
+            crate::job::PathStyle::Windows => "core.hooksPath=NUL",
+            crate::job::PathStyle::Posix => "core.hooksPath=/dev/null",
+        };
+        let git_env = [
+            ("GIT_OPTIONAL_LOCKS", "0"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("GIT_PAGER", "cat"),
+        ];
+        let out = env
+            .process
+            .run_captured(
+                &root,
+                "git",
+                &["-c", hooks_null, "-c", "core.fsmonitor=false", "show", spec],
+                &git_env,
+                std::time::Duration::from_secs(10),
+            )
+            .ok()?;
+        if !out.success() {
+            // Missing blob in HEAD or index means added/untracked/deleted side.
+            return Some(Some(String::new()));
+        }
+        if out.stdout.len() > DIFF_MAX_BYTES || out.stdout.contains(&0) {
+            return Some(None);
+        }
+        Some(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+    };
+
+    if staged {
+        let old_spec = format!("HEAD:{path}");
+        let new_spec = format!(":{path}");
+        if let (Some(Some(old_text)), Some(Some(new_text))) =
+            (read_git_object(&old_spec), read_git_object(&new_spec))
+        {
+            detail.old_content = Some(old_text);
+            detail.new_content = Some(new_text);
+        }
+    } else {
+        let index_spec = format!(":{path}");
+        let old_text = match read_git_object(&index_spec) {
+            Some(Some(text)) => Some(text),
+            _ => None,
+        };
+        let full = join_env_path(env, &root, path);
+        let new_text = match env.fs.metadata(&full) {
+            Ok(meta) if meta.len > DIFF_MAX_BYTES as u64 => None,
+            Ok(_) => env.fs.read_all(&full).ok().and_then(|bytes| {
+                if bytes.len() > DIFF_MAX_BYTES || bytes.contains(&0) {
+                    None
+                } else {
+                    Some(String::from_utf8_lossy(&bytes).into_owned())
+                }
+            }),
+            Err(_) => Some(String::new()),
+        };
+        if let (Some(old_text), Some(new_text)) = (old_text, new_text) {
+            detail.old_content = Some(old_text);
+            detail.new_content = Some(new_text);
+        }
+    }
+    detail
+}
+
+fn resolve_repo_root_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<std::path::PathBuf, CoreError> {
+    let raw = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"]).ok_or_else(|| {
+        CoreError::PluginInvalidInput {
+            detail: "the session workspace is not a Git repository".into(),
+        }
+    })?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "the session workspace is not a Git repository".into(),
+        });
+    }
+    Ok(std::path::PathBuf::from(trimmed))
+}
+
+/// Run a write-capable `git` command in `env` WITHOUT disabling repository hooks
+/// so user `pre-commit` / `commit-msg` / `pre-push` hooks are honored.
+fn run_git_write_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, CoreError> {
+    let git_env = [("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat")];
+    let out = env
+        .process
+        .run_captured(cwd, "git", args, &git_env, timeout)
+        .map_err(|error| CoreError::GitSpawn {
+            detail: error.to_string(),
+        })?;
+    if out.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let detail = if !stderr.is_empty() {
+        stderr
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        format!("git {} failed", args.first().copied().unwrap_or_default())
+    };
+    Err(CoreError::Internal { detail })
+}
+
+/// Stage specific repo-relative paths, or all workspace changes when `paths` is empty.
+pub fn git_stage_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    paths: &[String],
+) -> Result<(), CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    for path in paths {
+        validate_relative_path(path)?;
+    }
+    let timeout = std::time::Duration::from_secs(30);
+    if paths.is_empty() {
+        run_git_write_with_env(env, &root, &["add", "-A"], timeout)?;
+        return Ok(());
+    }
+    let mut args = Vec::with_capacity(paths.len() + 2);
+    args.push("add");
+    args.push("--");
+    for path in paths {
+        args.push(path.as_str());
+    }
+    run_git_write_with_env(env, &root, &args, timeout)?;
+    Ok(())
+}
+
+/// Unstage specific repo-relative paths, or all staged changes when `paths` is empty.
+/// Handles both normal repositories and unborn `HEAD` repositories cleanly.
+pub fn git_unstage_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    paths: &[String],
+) -> Result<(), CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    for path in paths {
+        validate_relative_path(path)?;
+    }
+    let timeout = std::time::Duration::from_secs(30);
+    let has_head = run_git_with_env(env, &root, &["rev-parse", "--verify", "HEAD"]).is_some();
+    if has_head {
+        let mut args = Vec::with_capacity(paths.len() + 3);
+        args.push("reset");
+        args.push("HEAD");
+        args.push("--");
+        for path in paths {
+            args.push(path.as_str());
+        }
+        run_git_write_with_env(env, &root, &args, timeout)?;
+    } else {
+        let mut args = Vec::with_capacity(paths.len() + 4);
+        args.push("rm");
+        args.push("-r");
+        args.push("--cached");
+        args.push("--");
+        if paths.is_empty() {
+            args.push(".");
+        } else {
+            for path in paths {
+                args.push(path.as_str());
+            }
+        }
+        run_git_write_with_env(env, &root, &args, timeout)?;
+    }
+    Ok(())
+}
+
+/// Discard working-tree modifications for explicit repo-relative paths.
+/// Requires a non-empty validated path list so callers cannot accidentally wipe an entire repo.
+pub fn git_discard_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    paths: &[String],
+) -> Result<(), CoreError> {
+    if paths.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "at least one path is required to discard changes".into(),
+        });
+    }
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    for path in paths {
+        validate_relative_path(path)?;
+    }
+    let mut ls_args = Vec::with_capacity(paths.len() + 4);
+    ls_args.extend_from_slice(&["ls-files", "--others", "--exclude-standard", "-z", "--"]);
+    for path in paths {
+        ls_args.push(path.as_str());
+    }
+    let untracked_raw = run_git_with_env(env, &root, &ls_args).unwrap_or_default();
+    let untracked_set: std::collections::HashSet<String> = untracked_raw
+        .split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+
+    let mut tracked = Vec::new();
+    let mut untracked = Vec::new();
+    for path in paths {
+        if untracked_set.contains(path) {
+            untracked.push(path.as_str());
+        } else {
+            tracked.push(path.as_str());
+        }
+    }
+    let timeout = std::time::Duration::from_secs(30);
+    if !tracked.is_empty() {
+        let mut args = Vec::with_capacity(tracked.len() + 2);
+        args.push("checkout");
+        args.push("--");
+        args.extend(tracked);
+        run_git_write_with_env(env, &root, &args, timeout)?;
+    }
+    if !untracked.is_empty() {
+        let mut args = Vec::with_capacity(untracked.len() + 3);
+        args.push("clean");
+        args.push("-fd");
+        args.push("--");
+        args.extend(untracked);
+        run_git_write_with_env(env, &root, &args, timeout)?;
+    }
+    Ok(())
+}
+
+/// Commit staged changes with `message`, preserving repository `pre-commit` hooks.
+pub fn git_commit_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    message: &str,
+) -> Result<GitCommit, CoreError> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "commit message cannot be empty".into(),
+        });
+    }
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    run_git_write_with_env(
+        env,
+        &root,
+        &["commit", "-m", trimmed],
+        std::time::Duration::from_secs(60),
+    )?;
+    let log_out = run_git_with_env(env, &root, &["log", "-n", "1", "--format=%H%x1f%s%x1f%ct"])
+        .ok_or_else(|| CoreError::Internal {
+            detail: "failed to read created commit metadata".into(),
+        })?;
+    let mut parts = log_out.trim_end_matches(['\r', '\n']).split('\x1f');
+    let sha = parts.next().unwrap_or_default().to_string();
+    let subject = parts.next().unwrap_or_default().to_string();
+    let timestamp = parts
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    Ok(GitCommit {
+        sha,
+        subject,
+        timestamp,
+    })
+}
+
+/// Push the current branch without ever force-pushing. Automatically sets
+/// upstream (`-u origin <branch>`) when no upstream tracking branch exists yet.
+pub fn git_push_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<GitPushResult, CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let branch = run_git_with_env(env, &root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .ok_or_else(|| CoreError::PluginInvalidInput {
+            detail: "cannot push from detached HEAD".into(),
+        })?;
+    let existing_upstream = run_git_with_env(
+        env,
+        &root,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
+
+    let timeout = std::time::Duration::from_secs(60);
+    let (upstream, summary) = if let Some(upstream) = existing_upstream {
+        let out = run_git_write_with_env(env, &root, &["push"], timeout)?;
+        (upstream, out.trim().to_string())
+    } else {
+        let out = run_git_write_with_env(env, &root, &["push", "-u", "origin", &branch], timeout)?;
+        (format!("origin/{branch}"), out.trim().to_string())
+    };
+    Ok(GitPushResult {
+        branch,
+        upstream,
+        summary,
+    })
+}
+
+/// Synthesize a concise Conventional Commit message draft from staged changes.
+pub fn git_draft_commit_message_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<String, CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let raw = run_git_with_env(
+        env,
+        &root,
+        &[
+            "diff",
+            "--cached",
+            "--name-status",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+        ],
+    )
+    .unwrap_or_default();
+    let mut entries: Vec<(char, String)> = Vec::new();
+    let mut parts = raw.split('\0').filter(|s| !s.is_empty());
+    while let Some(status_raw) = parts.next() {
+        let status = status_raw.chars().next().unwrap_or('M');
+        if matches!(status, 'R' | 'C') {
+            let _old = parts.next();
+            if let Some(new_path) = parts.next() {
+                entries.push((status, new_path.to_string()));
+            }
+        } else if let Some(path) = parts.next() {
+            entries.push((status, path.to_string()));
+        }
+    }
+    if entries.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "no staged changes to draft a commit message from".into(),
+        });
+    }
+
+    let all_docs = entries
+        .iter()
+        .all(|(_, p)| p.ends_with(".md") || p.starts_with("docs/"));
+    let all_tests = entries
+        .iter()
+        .all(|(_, p)| p.contains("test") || p.contains("spec"));
+    let all_added = entries.iter().all(|(s, _)| *s == 'A');
+    let all_deleted = entries.iter().all(|(s, _)| *s == 'D');
+    let kind = if all_docs {
+        "docs"
+    } else if all_tests {
+        "test"
+    } else if all_added {
+        "feat"
+    } else {
+        "chore"
+    };
+
+    let scope = entries
+        .first()
+        .and_then(|(_, p)| {
+            let mut segs = p.split('/');
+            let first = segs.next()?;
+            if matches!(first, "apps" | "crates" | "packages" | "sdk") {
+                segs.next()
+            } else if entries.iter().all(|(_, other)| other.starts_with(&format!("{first}/"))) {
+                Some(first)
+            } else {
+                None
+            }
+        })
+        .filter(|s| !s.is_empty() && s.len() <= 24);
+
+    let verb = if all_added {
+        "add"
+    } else if all_deleted {
+        "remove"
+    } else {
+        "update"
+    };
+
+    let file_names: Vec<&str> = entries
+        .iter()
+        .map(|(_, p)| p.rsplit('/').next().unwrap_or(p.as_str()))
+        .collect();
+    let target = if file_names.len() == 1 {
+        file_names[0].to_string()
+    } else if file_names.len() == 2 {
+        format!("{} and {}", file_names[0], file_names[1])
+    } else {
+        format!("{} and {} other files", file_names[0], file_names.len() - 1)
+    };
+
+    Ok(match scope {
+        Some(sc) => format!("{kind}({sc}): {verb} {target}"),
+        None => format!("{kind}: {verb} {target}"),
+    })
+}
+
+/// Query PR and CI check status for the current branch via `gh` CLI.
+/// Returns `None` silently if `gh` is unavailable, unauthenticated, or no PR exists.
+pub fn git_pr_status_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Option<GitPrStatus> {
+    let root = resolve_repo_root_with_env(env, cwd).ok()?;
+    let out = env
+        .process
+        .run_captured(
+            &root,
+            "gh",
+            &[
+                "pr",
+                "view",
+                "--json",
+                "number,title,url,state,isDraft,statusCheckRollup",
+            ],
+            &[("GH_PROMPT_DISABLED", "1")],
+            std::time::Duration::from_secs(6),
+        )
+        .ok()
+        .filter(|res| res.success())?;
+    parse_gh_pr_status(&out.stdout)
+}
+
+fn parse_gh_pr_status(stdout: &[u8]) -> Option<GitPrStatus> {
+    let value: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let number = value.get("number")?.as_u64()?;
+    let title = value.get("title")?.as_str()?.to_string();
+    let url = value.get("url")?.as_str()?.to_string();
+    let state = value
+        .get("state")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("OPEN")
+        .to_string();
+    let is_draft = value
+        .get("isDraft")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let mut passed = 0_u32;
+    let mut failed = 0_u32;
+    let mut pending = 0_u32;
+    if let Some(items) = value
+        .get("statusCheckRollup")
+        .and_then(serde_json::Value::as_array)
+    {
+        for item in items {
+            let conclusion = item
+                .get("conclusion")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let status = item
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| item.get("state").and_then(serde_json::Value::as_str))
+                .unwrap_or("");
+            match conclusion.to_ascii_uppercase().as_str() {
+                "SUCCESS" | "NEUTRAL" | "SKIPPED" => passed += 1,
+                "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+                | "STALE" => failed += 1,
+                _ => match status.to_ascii_uppercase().as_str() {
+                    "SUCCESS" => passed += 1,
+                    "FAILURE" | "ERROR" => failed += 1,
+                    _ => pending += 1,
+                },
+            }
+        }
+    }
+    let total = passed + failed + pending;
+    Some(GitPrStatus {
+        number,
+        title,
+        url,
+        state,
+        is_draft,
+        checks_passed: passed,
+        checks_failed: failed,
+        checks_pending: pending,
+        checks_total: total,
+    })
 }
 
 fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
@@ -881,5 +1424,130 @@ mod tests {
         assert_eq!(count_file_lines(&file), 2);
         std::fs::write(&file, [b'a', 0, b'b']).unwrap();
         assert_eq!(count_file_lines(&file), 0, "NUL bytes mean binary");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_ops_stage_unstage_discard_commit_and_detailed_diff() {
+        let dir = std::env::temp_dir().join(format!(
+            "pig-git-write-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("create repo");
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_AUTHOR_NAME", "Pig Test")
+                .env("GIT_AUTHOR_EMAIL", "pig@example.test")
+                .env("GIT_COMMITTER_NAME", "Pig Test")
+                .env("GIT_COMMITTER_EMAIL", "pig@example.test")
+                .output()
+                .expect("run git");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(&["init", "-q"]);
+        run(&["config", "core.autocrlf", "false"]);
+        run(&["config", "user.name", "Pig Test"]);
+        run(&["config", "user.email", "pig@example.test"]);
+
+        let env = crate::job::ExecutionEnvironment::local();
+        // Unborn HEAD stage & unstage
+        std::fs::write(dir.join("a.txt"), "hello\n").unwrap();
+        git_stage_with_env(&env, &dir, &["a.txt".to_string()]).expect("stage unborn");
+        let (unstaged, staged) = git_status_with_env(&env, &dir).expect("status");
+        assert!(unstaged.is_empty());
+        assert_eq!(staged.len(), 1);
+        git_unstage_with_env(&env, &dir, &["a.txt".to_string()]).expect("unstage unborn");
+        let (unstaged, staged) = git_status_with_env(&env, &dir).expect("status");
+        assert_eq!(unstaged.len(), 1);
+        assert!(staged.is_empty());
+
+        // Commit initial file
+        git_stage_with_env(&env, &dir, &["a.txt".to_string()]).expect("stage a");
+        let first = git_commit_with_env(&env, &dir, "initial commit").expect("commit initial");
+        assert_eq!(first.subject, "initial commit");
+        assert!(!first.sha.is_empty());
+
+        // Detailed diff includes old_content & new_content
+        std::fs::write(dir.join("a.txt"), "hello\nworld\n").unwrap();
+        let detail = git_diff_detailed_with_env(&env, &dir, "a.txt", false);
+        assert!(detail.diff.contains("+world"));
+        assert_eq!(detail.old_content.as_deref(), Some("hello\n"));
+        assert_eq!(detail.new_content.as_deref(), Some("hello\nworld\n"));
+
+        // Discard tracked + untracked changes
+        std::fs::write(dir.join("junk.txt"), "temp\n").unwrap();
+        git_discard_with_env(&env, &dir, &["a.txt".to_string(), "junk.txt".to_string()])
+            .expect("discard");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "hello\n");
+        assert!(!dir.join("junk.txt").exists());
+
+        // Empty discard & path traversal rejected
+        assert!(git_discard_with_env(&env, &dir, &[]).is_err());
+        assert!(git_stage_with_env(&env, &dir, &["../escape.txt".to_string()]).is_err());
+        assert!(git_commit_with_env(&env, &dir, "   ").is_err());
+
+        // Draft commit message from staged changes
+        std::fs::write(dir.join("a.txt"), "hello\nsecond\n").unwrap();
+        git_stage_with_env(&env, &dir, &["a.txt".to_string()]).expect("stage second");
+        let draft = git_draft_commit_message_with_env(&env, &dir).expect("draft");
+        assert!(draft.contains("a.txt"), "{draft}");
+
+        // Reject commit when repository pre-commit hook fails (verifies hooks are NOT disabled)
+        let hooks_dir = dir.join(".git").join("hooks");
+        std::fs::create_dir_all(&hooks_dir).unwrap();
+        let hook_path = hooks_dir.join("pre-commit");
+        std::fs::write(&hook_path, "#!/bin/sh\necho 'hook blocked commit' >&2\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&hook_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&hook_path, perms).unwrap();
+        }
+        let hook_err = git_commit_with_env(&env, &dir, "should be blocked by hook")
+            .expect_err("pre-commit hook must run and block commit");
+        let hook_detail = format!("{hook_err:?}");
+        assert!(
+            hook_detail.contains("hook blocked commit"),
+            "unexpected hook error: {hook_detail}"
+        );
+        std::fs::remove_file(&hook_path).unwrap();
+
+        let second = git_commit_with_env(&env, &dir, &draft).expect("commit after removing hook");
+        assert_eq!(second.subject, draft);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn parse_gh_pr_status_counts_check_rollup() {
+        let sample = br#"{
+            "number": 34,
+            "title": "feat: diff review",
+            "url": "https://github.com/example/repo/pull/34",
+            "state": "OPEN",
+            "isDraft": false,
+            "statusCheckRollup": [
+                {"conclusion": "SUCCESS", "status": "COMPLETED"},
+                {"conclusion": "FAILURE", "status": "COMPLETED"},
+                {"conclusion": "", "status": "IN_PROGRESS"}
+            ]
+        }"#;
+        let parsed = parse_gh_pr_status(sample).expect("parse pr");
+        assert_eq!(parsed.number, 34);
+        assert_eq!(parsed.checks_passed, 1);
+        assert_eq!(parsed.checks_failed, 1);
+        assert_eq!(parsed.checks_pending, 1);
+        assert_eq!(parsed.checks_total, 3);
     }
 }

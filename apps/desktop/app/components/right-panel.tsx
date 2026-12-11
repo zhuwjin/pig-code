@@ -1,10 +1,19 @@
-import { List, Scroll, Text, View, computed, effect, platform, signal, token, type ListRef } from "nsh";
-import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type EditorRef } from "nsh/base";
+import { List, Scroll, Text, View, computed, effect, openUrl, platform, signal, token, type ListRef } from "nsh";
+import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
 import { type UiContext } from "../ui-context";
 import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
+import { ConfirmDialog } from "../ui/dialog";
+import {
+  diffViewClasses,
+  extractSnippet,
+  formatLineLocation,
+  formatReviewFeedbackMarkdown,
+  type DiffDraftTarget,
+  type DiffReviewNote,
+} from "./diff-review";
 import { Icon, type IconName } from "./icon";
 import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
@@ -60,87 +69,443 @@ function ChangeSection(props: UiContext & {
   title: string;
   changes: GitFileChange[];
   staged: boolean;
+  noteCountByPath: (path: string) => number;
+  onDiscardRequest: (path: string) => void;
 }) {
+  const { store } = props;
+  const busy = () => store.gitActionBusy();
   return (
     <View class="gap-1">
-      <Text class="px-3 pb-1 pt-3 text-xs font-medium text-muted-foreground">{props.title}</Text>
-      <Each of={props.changes} key={(change) => `${props.staged}:${change.path}`}>
-        {(change) => (
+      <View class="flex-row items-center justify-between px-3 pb-1 pt-3">
+        <Text class="text-xs font-medium text-muted-foreground">
+          {`${props.title} (${props.changes.length})`}
+        </Text>
+        <If when={props.changes.length > 0}>
           <Button
-            testID={`git-change-${props.staged ? "staged" : "unstaged"}-${change().path}`}
-            class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-accent"
-            onPress={() => props.store.openGitDiff(change().path, props.staged)}
+            testID={props.staged ? "git-unstage-all" : "git-stage-all"}
+            disabled={busy()}
+            class="rounded px-1.5 py-0.5 hover:bg-accent disabled:opacity-40"
+            onPress={() => {
+              if (props.staged) {
+                void store.gitUnstage([]);
+              } else {
+                void store.gitStage([]);
+              }
+            }}
           >
-            <Text class="w-4 shrink-0 text-xs text-muted-foreground">{change().status}</Text>
-            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">{change().path}</Text>
-            <Text class="text-xs text-success">+{change().additions}</Text>
-            <Text class="text-xs text-destructive">-{change().deletions}</Text>
+            <Text class="text-[11px] text-muted-foreground">
+              {t(props.staged ? "right_panel.git.unstage_all" : "right_panel.git.stage_all")}
+            </Text>
           </Button>
-        )}
+        </If>
+      </View>
+      <Each of={props.changes} key={(change) => `${props.staged}:${change.path}`}>
+        {(change) => {
+          const noteCount = () => props.noteCountByPath(change().path);
+          return (
+            <View class="flex-row items-center gap-1 rounded-(--radius) pr-1 hover:bg-accent/50">
+              <Button
+                testID={`git-change-${props.staged ? "staged" : "unstaged"}-${change().path}`}
+                class="min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius) px-3 py-1.5 hover:bg-accent"
+                onPress={() => store.openGitDiff(change().path, props.staged)}
+              >
+                <Text class="w-4 shrink-0 text-xs text-muted-foreground">{change().status}</Text>
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-foreground">{change().path}</Text>
+                <If when={noteCount() > 0}>
+                  <View class="shrink-0 rounded-full bg-warning/20 px-1.5 py-0.5">
+                    <Text class="text-[10px] font-semibold text-warning">{noteCount()}</Text>
+                  </View>
+                </If>
+                <Text class="shrink-0 text-xs text-success">+{change().additions}</Text>
+                <Text class="shrink-0 text-xs text-destructive">-{change().deletions}</Text>
+              </Button>
+              <If when={!props.staged}>
+                <Button
+                  testID={`git-stage-${change().path}`}
+                  disabled={busy()}
+                  accessibilityLabel={t("right_panel.git.stage")}
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-accent disabled:opacity-40"
+                  onPress={() => void store.gitStage([change().path])}
+                >
+                  <Icon name="plus" size={12} color={token("muted-foreground")} />
+                </Button>
+                <Button
+                  testID={`git-discard-${change().path}`}
+                  disabled={busy()}
+                  accessibilityLabel={t("right_panel.git.discard")}
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-destructive/15 disabled:opacity-40"
+                  onPress={() => props.onDiscardRequest(change().path)}
+                >
+                  <Icon name="undo-2" size={12} color={token("muted-foreground")} />
+                </Button>
+              </If>
+              <If when={props.staged}>
+                <Button
+                  testID={`git-unstage-${change().path}`}
+                  disabled={busy()}
+                  accessibilityLabel={t("right_panel.git.unstage")}
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-accent disabled:opacity-40"
+                  onPress={() => void store.gitUnstage([change().path])}
+                >
+                  <Icon name="minus" size={12} color={token("muted-foreground")} />
+                </Button>
+              </If>
+            </View>
+          );
+        }}
       </Each>
     </View>
   );
 }
 
-function DiffClasses(props: UiContext) {
-  return {
-    gutter: props.themeStore.classes("diff.gutter", "bg-tool-surface"),
-    lineAdded: props.themeStore.classes("diff.line-added", "bg-diff-added"),
-    lineDeleted: props.themeStore.classes("diff.line-deleted", "bg-diff-deleted"),
-    wordAdded: props.themeStore.classes("diff.word-added", "bg-diff-added-word"),
-    wordDeleted: props.themeStore.classes("diff.word-deleted", "bg-diff-deleted-word"),
-    indicatorAdded: "bg-success",
-    indicatorDeleted: "bg-destructive",
-    separator: "bg-muted text-muted-foreground",
-    fileHeader: "bg-secondary text-secondary-foreground",
-  };
-}
-
 function ChangesContent(props: UiContext) {
   const { store, themeStore } = props;
+  const layout = signal<"unified" | "split">("unified");
+  const reviewNotes = signal<DiffReviewNote[]>([]);
+  const draftTarget = signal<DiffDraftTarget | null>(null);
+  const draftBody = signal("");
+  const commitMessage = signal("");
+  const discardPendingPath = signal<string | null>(null);
+  let diffRef: DiffViewRef | undefined;
+  let noteSeq = 0;
+
   effect(() => {
     store.cwd();
     store.remoteDeviceId();
     store.workMode();
     store.closeGitDiff();
+    store.clearGitFeedback();
+    reviewNotes.set([]);
+    draftTarget.set(null);
+    draftBody.set("");
+    commitMessage.set("");
+    discardPendingPath.set(null);
     store.refreshGitStatus();
   });
+
   const status = () => store.gitStatus();
   const diff = () => store.gitDiff();
+  const pr = () => store.gitPrStatus();
+  const busy = () => store.gitActionBusy();
   const hasWorktreeSurface = () =>
     store.worktrees().length > 0 || store.worktreeNotice().length > 0 || store.worktreeError().length > 0;
+  const stagedCount = () => status()?.staged.length ?? 0;
+
+  const noteCountByPath = (path: string) =>
+    reviewNotes().filter((note) => note.path === path).length;
+
+  const activeAnnotations = (): DiffAnnotation[] => {
+    const active = diff();
+    if (!active) return [];
+    return reviewNotes()
+      .filter((note) => note.path === active.path && note.side !== "file" && note.endLine !== undefined)
+      .map((note) => ({
+        id: note.id,
+        side: note.side as "old" | "new",
+        line: note.endLine!,
+      }));
+  };
+
+  const activeFileNotes = () => {
+    const active = diff();
+    if (!active) return [];
+    return reviewNotes().filter((note) => note.path === active.path && note.side === "file");
+  };
+
+  const openLineDraft = (range: DiffLineRange) => {
+    const active = diff();
+    if (!active) return;
+    const snippet = extractSnippet(active, range.side, range.start, range.end);
+    draftTarget.set({
+      path: active.path,
+      side: range.side,
+      startLine: range.start,
+      endLine: range.end,
+      snippet,
+    });
+    draftBody.set("");
+  };
+
+  const openFileDraft = () => {
+    const active = diff();
+    if (!active) return;
+    draftTarget.set({ path: active.path, side: "file" });
+    draftBody.set("");
+  };
+
+  const saveDraftNote = () => {
+    const target = draftTarget();
+    const body = draftBody().trim();
+    if (!target || !body) return;
+    noteSeq += 1;
+    reviewNotes.update((all) => [
+      ...all,
+      {
+        id: `rp-note-${Date.now()}-${noteSeq}`,
+        path: target.path,
+        side: target.side,
+        startLine: target.startLine,
+        endLine: target.endLine,
+        snippet: target.snippet,
+        body,
+      },
+    ]);
+    draftTarget.set(null);
+    draftBody.set("");
+    diffRef?.setSelectedLines(null);
+  };
+
+  const removeNote = (id: string) => {
+    reviewNotes.update((all) => all.filter((note) => note.id !== id));
+  };
+
+  const sendAllReviewNotes = () => {
+    const notes = reviewNotes();
+    if (notes.length === 0) return;
+    const markdown = formatReviewFeedbackMarkdown(notes);
+    if (store.sendReviewFeedbackToCurrentSession(markdown)) {
+      reviewNotes.set([]);
+      draftTarget.set(null);
+      draftBody.set("");
+    }
+  };
+
+  const draftCommit = async () => {
+    const msg = await store.gitDraftCommitMessage();
+    if (msg) commitMessage.set(msg);
+  };
+
+  const submitCommit = async () => {
+    const msg = commitMessage().trim();
+    if (!msg || stagedCount() === 0) return;
+    const created = await store.gitCommit(msg);
+    if (created) commitMessage.set("");
+  };
+
   return (
-    <View class="min-h-0 flex-1">
-      <View class="h-9 shrink-0 flex-row items-center gap-2 border-b border-border px-3">
-        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{diff() ? diff()!.path : t("right_panel.file_changes")}</Text>
+    <View class="relative min-h-0 flex-1">
+      <View class="h-9 shrink-0 flex-row items-center gap-1.5 border-b border-border px-3">
+        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+          {diff() ? diff()!.path : t("right_panel.file_changes")}
+        </Text>
         <If when={diff()}>
-          <Button testID="git-diff-back" class="rounded px-2 py-1 hover:bg-accent" onPress={() => store.closeGitDiff()}>
-            <Text class="text-xs text-muted-foreground">{t("common.back")}</Text>
-          </Button>
+          {(active) => (
+            <View class="shrink-0 flex-row items-center gap-1">
+              <Button
+                testID="git-diff-layout"
+                class="rounded px-1.5 py-1 hover:bg-accent"
+                onPress={() => layout.update((mode) => (mode === "unified" ? "split" : "unified"))}
+              >
+                <Text class="text-[11px] text-muted-foreground">
+                  {t(layout() === "unified" ? "right_panel.review.layout_unified" : "right_panel.review.layout_split")}
+                </Text>
+              </Button>
+              <Button
+                testID="git-diff-add-file-note"
+                accessibilityLabel={t("right_panel.review.add_file_note")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                onPress={openFileDraft}
+              >
+                <Icon name="message-square-plus" size={12} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="git-diff-toggle-stage"
+                disabled={busy()}
+                accessibilityLabel={t(active().staged ? "right_panel.git.unstage" : "right_panel.git.stage")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-accent disabled:opacity-40"
+                onPress={() => {
+                  if (active().staged) {
+                    void store.gitUnstage([active().path]);
+                  } else {
+                    void store.gitStage([active().path]);
+                  }
+                }}
+              >
+                <Icon name={active().staged ? "minus" : "plus"} size={12} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="git-diff-back"
+                class="rounded px-2 py-1 hover:bg-accent"
+                onPress={() => {
+                  draftTarget.set(null);
+                  store.closeGitDiff();
+                }}
+              >
+                <Text class="text-xs text-muted-foreground">{t("common.back")}</Text>
+              </Button>
+            </View>
+          )}
         </If>
         <Button
           testID="right-refresh"
           accessibilityLabel={t("right_panel.refresh_changes")}
-          class="h-7 w-7 items-center justify-center rounded hover:bg-accent"
+          class="h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-accent"
           onPress={() => store.refreshGitStatus()}
         >
           <Icon name="refresh-cw" size={13} color={token("muted-foreground")} />
         </Button>
       </View>
-      <If when={diff()}>
-        {(value) => (
-          <View class="min-h-0 flex-1">
-            <If when={value().note}>
-              <Text class="px-3 py-2 text-xs text-muted-foreground">
-                {t(value().note === "Binary" ? "right_panel.diff.binary" : value().note === "TooLarge" ? "right_panel.diff.too_large" : "right_panel.diff.truncated")}
-              </Text>
-            </If>
-            <View class={themeStore.classes("diff.root", "min-h-0 flex-1")}>
-              <DiffView patch={value().diff} language={value().path} layout="unified" softWrap classes={DiffClasses(props)} />
-            </View>
-          </View>
-        )}
+
+      <If when={store.gitActionNotice().length > 0}>
+        <View testID="git-action-notice" class="shrink-0 flex-row items-center gap-2 border-b border-success/30 bg-success/10 px-3 py-1.5">
+          <Icon name="check" size={12} color={token("success")} />
+          <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-xs text-foreground">
+            {store.gitActionNotice()}
+          </Text>
+          <Button class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10" onPress={() => store.clearGitFeedback()}>
+            <Icon name="x" size={11} color={token("muted-foreground")} />
+          </Button>
+        </View>
       </If>
+
+      <If when={store.gitActionError().length > 0}>
+        <View testID="git-action-error" class="shrink-0 flex-row items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-1.5">
+          <Text style={{ numberOfLines: 3 }} class="min-w-0 flex-1 text-xs text-destructive">
+            {store.gitActionError()}
+          </Text>
+          <Button class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10" onPress={() => store.clearGitFeedback()}>
+            <Icon name="x" size={11} color={token("destructive")} />
+          </Button>
+        </View>
+      </If>
+
+      <If when={diff()}>
+        {(value) => {
+          const hasTextSides = () =>
+            value().old_content != null && value().new_content != null && !value().note;
+          return (
+            <View class="min-h-0 flex-1">
+              <If when={value().note}>
+                <Text class="px-3 py-2 text-xs text-muted-foreground">
+                  {t(value().note === "Binary" ? "right_panel.diff.binary" : value().note === "TooLarge" ? "right_panel.diff.too_large" : "right_panel.diff.truncated")}
+                </Text>
+              </If>
+              <If when={activeFileNotes().length > 0}>
+                <View class="shrink-0 gap-1 border-b border-border bg-muted/20 px-3 py-2">
+                  <Each of={activeFileNotes()} key={(n) => n.id}>
+                    {(note) => (
+                      <View testID={`git-file-note-${note().id}`} class="flex-row items-start justify-between gap-2 rounded-lg border border-warning/40 bg-card px-2.5 py-1.5">
+                        <View class="min-w-0 flex-1 gap-0.5">
+                          <Text class="font-mono text-[10px] font-semibold text-warning">{note().path}</Text>
+                          <Text style={{ userSelect: "text" }} class="text-xs text-foreground">{note().body}</Text>
+                        </View>
+                        <Button
+                          testID={`git-note-remove-${note().id}`}
+                          accessibilityLabel={t("common.remove")}
+                          class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                          onPress={() => removeNote(note().id)}
+                        >
+                          <Icon name="x" size={10} color={token("muted-foreground")} />
+                        </Button>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <View class={themeStore.classes("diff.root", "min-h-0 flex-1")}>
+                <If when={hasTextSides()}>
+                  <DiffView
+                    ref={(r) => { diffRef = r; }}
+                    oldValue={value().old_content ?? ""}
+                    newValue={value().new_content ?? ""}
+                    language={value().path}
+                    layout={layout()}
+                    softWrap
+                    fontSize={12}
+                    lineHeight={19}
+                    classes={diffViewClasses(themeStore)}
+                    annotations={activeAnnotations()}
+                    renderAnnotation={(annotation) => {
+                      const item = () => reviewNotes().find((n) => n.id === annotation.id);
+                      return (
+                        <View
+                          testID={`git-inline-note-${annotation.id}`}
+                          class="mx-3 my-1.5 flex-row items-start justify-between gap-2 rounded-lg border border-warning/45 bg-card px-3 py-2 shadow-sm"
+                        >
+                          <View class="min-w-0 flex-1 gap-1">
+                            <View class="flex-row items-center gap-1.5">
+                              <Icon name="message-square" size={11} color={token("warning")} />
+                              <Text class="font-mono text-[10px] font-semibold text-warning">
+                                {item() ? formatLineLocation(item()!) : `L${annotation.line + 1}`}
+                              </Text>
+                            </View>
+                            <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-foreground">
+                              {item()?.body ?? ""}
+                            </Text>
+                          </View>
+                          <Button
+                            testID={`git-note-remove-${annotation.id}`}
+                            accessibilityLabel={t("common.remove")}
+                            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => removeNote(annotation.id)}
+                          >
+                            <Icon name="x" size={10} color={token("muted-foreground")} />
+                          </Button>
+                        </View>
+                      );
+                    }}
+                    renderAddAnnotation={(range) => (
+                      <Button
+                        testID={`git-add-note-${range.side}-${range.start}-${range.end}`}
+                        accessibilityLabel={t("right_panel.review.add_line_note")}
+                        class="h-4 w-4 items-center justify-center rounded bg-primary hover:opacity-90"
+                        onPress={() => openLineDraft(range)}
+                      >
+                        <Text class="text-[11px] font-bold text-primary-foreground">+</Text>
+                      </Button>
+                    )}
+                    class="min-h-0 flex-1"
+                  />
+                </If>
+                <If when={!hasTextSides()}>
+                  <DiffView
+                    ref={(r) => { diffRef = r; }}
+                    patch={value().diff}
+                    language={value().path}
+                    layout={layout()}
+                    softWrap
+                    classes={diffViewClasses(themeStore)}
+                    class="min-h-0 flex-1"
+                  />
+                </If>
+              </View>
+              <If when={draftTarget() !== null}>
+                <View testID="git-review-draft-box" class="shrink-0 gap-1.5 border-t border-warning/45 bg-warning/10 p-2.5">
+                  <Text class="font-mono text-[11px] font-semibold text-foreground">
+                    {t("right_panel.review.draft_title", { location: formatLineLocation(draftTarget()!) })}
+                  </Text>
+                  <Input
+                    testID="git-review-draft-input"
+                    value={draftBody()}
+                    placeholder={t("right_panel.review.draft_placeholder")}
+                    onChange={({ value: text }) => draftBody.set(text)}
+                    onSubmit={saveDraftNote}
+                    class="rounded-(--radius) border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                  <View class="flex-row justify-end gap-1.5">
+                    <Button
+                      testID="git-review-draft-cancel"
+                      class="rounded px-2 py-1 hover:bg-accent"
+                      onPress={() => draftTarget.set(null)}
+                    >
+                      <Text class="text-xs text-muted-foreground">{t("common.cancel")}</Text>
+                    </Button>
+                    <Button
+                      testID="git-review-draft-save"
+                      disabled={!draftBody().trim()}
+                      class="rounded bg-primary px-2.5 py-1 disabled:opacity-40"
+                      onPress={saveDraftNote}
+                    >
+                      <Text class="text-xs font-medium text-primary-foreground">{t("right_panel.review.save_note")}</Text>
+                    </Button>
+                  </View>
+                </View>
+              </If>
+            </View>
+          );
+        }}
+      </If>
+
       <If when={!diff() && !status() && !hasWorktreeSurface()}>
         <View class="flex-1 items-center justify-center"><Text class="text-sm text-muted-foreground">{t("right_panel.reading_changes")}</Text></View>
       </If>
@@ -199,13 +564,152 @@ function ChangesContent(props: UiContext) {
             </View>
           </If>
           <If when={status()?.is_git}>
-            <ChangeSection {...props} title={t("right_panel.unstaged")} changes={status()!.unstaged} staged={false} />
-            <ChangeSection {...props} title={t("right_panel.staged")} changes={status()!.staged} staged />
+            <ChangeSection
+              {...props}
+              title={t("right_panel.unstaged")}
+              changes={status()!.unstaged}
+              staged={false}
+              noteCountByPath={noteCountByPath}
+              onDiscardRequest={(path) => discardPendingPath.set(path)}
+            />
+            <ChangeSection
+              {...props}
+              title={t("right_panel.staged")}
+              changes={status()!.staged}
+              staged
+              noteCountByPath={noteCountByPath}
+              onDiscardRequest={(path) => discardPendingPath.set(path)}
+            />
             <If when={status()!.unstaged.length + status()!.staged.length === 0}>
               <Text class="px-3 py-8 text-center text-sm text-muted-foreground">{t("right_panel.no_changes")}</Text>
             </If>
           </If>
         </Scroll>
+      </If>
+
+      {/* Review feedback batch bar + Git commit/push/PR delivery bar */}
+      <If when={reviewNotes().length > 0 || Boolean(status()?.is_git)}>
+        <View class="shrink-0 gap-2 border-t border-border bg-tool-surface px-3 py-2.5">
+          <If when={reviewNotes().length > 0}>
+            <View class="flex-row items-center gap-1.5">
+              <Button
+                testID="git-review-send"
+                class="min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-warning/50 bg-warning/15 px-2.5 py-1.5 hover:bg-warning/20"
+                onPress={sendAllReviewNotes}
+              >
+                <Icon name="send" size={12} color={token("warning")} />
+                <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
+                  {t("right_panel.review.send_to_session", { count: reviewNotes().length })}
+                </Text>
+              </Button>
+              <Button
+                testID="git-review-clear"
+                accessibilityLabel={t("right_panel.review.clear_notes")}
+                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-background hover:bg-accent"
+                onPress={() => reviewNotes.set([])}
+              >
+                <Icon name="trash" size={12} color={token("muted-foreground")} />
+              </Button>
+            </View>
+          </If>
+
+          <If when={Boolean(status()?.is_git)}>
+            <View class="gap-1.5">
+              <View class="flex-row items-center gap-1.5">
+                <Input
+                  testID="git-commit-input"
+                  value={commitMessage()}
+                  placeholder={t("right_panel.git.commit_placeholder")}
+                  onChange={({ value: text }) => commitMessage.set(text)}
+                  onSubmit={() => void submitCommit()}
+                  class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                />
+                <Button
+                  testID="git-commit-draft"
+                  disabled={busy() || stagedCount() === 0}
+                  accessibilityLabel={t("right_panel.git.draft_message")}
+                  class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-background hover:bg-accent disabled:opacity-40"
+                  onPress={() => void draftCommit()}
+                >
+                  <Icon name="sparkles" size={12} color={token("muted-foreground")} />
+                </Button>
+              </View>
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  testID="git-commit-submit"
+                  disabled={busy() || stagedCount() === 0 || !commitMessage().trim()}
+                  class="min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) bg-primary px-2.5 py-1.5 hover:opacity-90 disabled:opacity-40"
+                  onPress={() => void submitCommit()}
+                >
+                  <Icon name="git-commit-horizontal" size={13} color={token("primary-foreground")} />
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {`${t("right_panel.git.commit")} (${stagedCount()})`}
+                  </Text>
+                </Button>
+                <Button
+                  testID="git-push-submit"
+                  disabled={busy()}
+                  class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 hover:bg-accent disabled:opacity-40"
+                  onPress={() => void store.gitPush()}
+                >
+                  <Icon name="arrow-up" size={12} color={token("foreground")} />
+                  <Text class="text-xs text-foreground">{t("right_panel.git.push")}</Text>
+                </Button>
+                <If when={pr()}>
+                  {(activePr) => {
+                    const prTone = () =>
+                      activePr().checksFailed > 0
+                        ? "border-destructive/40 bg-destructive/10 text-destructive"
+                        : activePr().checksPending > 0
+                          ? "border-warning/40 bg-warning/10 text-warning"
+                          : "border-success/40 bg-success/10 text-success";
+                    const prColor = () =>
+                      activePr().checksFailed > 0
+                        ? token("destructive")
+                        : activePr().checksPending > 0
+                          ? token("warning")
+                          : token("success");
+                    const label = () =>
+                      activePr().checksTotal > 0
+                        ? t("right_panel.git.pr_checks", {
+                            number: activePr().number,
+                            passed: activePr().checksPassed,
+                            total: activePr().checksTotal,
+                          })
+                        : t("right_panel.git.pr_badge", { number: activePr().number });
+                    return (
+                      <Button
+                        testID="git-pr-open"
+                        accessibilityLabel={t("right_panel.git.open_pr", { number: activePr().number })}
+                        class={`shrink-0 flex-row items-center gap-1 rounded-(--radius) border px-2 py-1.5 hover:opacity-90 ${prTone()}`}
+                        onPress={() => openUrl(activePr().url)}
+                      >
+                        <Icon name="git-pull-request" size={12} color={prColor()} />
+                        <Text class="text-xs font-medium">{label()}</Text>
+                      </Button>
+                    );
+                  }}
+                </If>
+              </View>
+            </View>
+          </If>
+        </View>
+      </If>
+
+      <If when={discardPendingPath() !== null}>
+        <ConfirmDialog
+          testID="git-discard-dialog"
+          title={t("right_panel.git.discard_title")}
+          description={t("right_panel.git.discard_description", { path: discardPendingPath()! })}
+          cancelLabel={t("common.cancel")}
+          confirmLabel={t("right_panel.git.discard_confirm")}
+          onCancel={() => discardPendingPath.set(null)}
+          onConfirm={() => {
+            const target = discardPendingPath();
+            discardPendingPath.set(null);
+            if (target) void store.gitDiscard([target]);
+          }}
+        />
       </If>
     </View>
   );

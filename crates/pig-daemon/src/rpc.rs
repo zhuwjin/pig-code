@@ -1273,6 +1273,100 @@ pub async fn handle_rpc(
             let device = ctx.remote_devices.trigger_connect(id)?;
             serde_json::to_value(device).map_err(|error| error.to_string())
         }
+        "git.stage" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let paths = optional_string_vec(&params, "paths");
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_stage_with_env(&env, &cwd, &paths)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "ok": true }))
+        }
+        "git.unstage" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let paths = optional_string_vec(&params, "paths");
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_unstage_with_env(&env, &cwd, &paths)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "ok": true }))
+        }
+        "git.discard" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let paths = optional_string_vec(&params, "paths");
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_discard_with_env(&env, &cwd, &paths)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "ok": true }))
+        }
+        "git.commit" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let message = required_str(&params, "message")?.to_string();
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let commit = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitCommit, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_commit_with_env(&env, &cwd, &message)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(commit).map_err(|error| error.to_string())
+        }
+        "git.push" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let result = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitPushResult, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_push_with_env(&env, &cwd)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(result).map_err(|error| error.to_string())
+        }
+        "git.draft_commit_message" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let message = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_draft_commit_message_with_env(&env, &cwd)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "message": message }))
+        }
+        "git.pr_status" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let status = tokio::task::spawn_blocking(move || -> Result<Option<pig_core::git::GitPrStatus>, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                Ok(pig_core::git::git_pr_status_with_env(&env, &cwd))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }
 }
@@ -1290,6 +1384,51 @@ fn required_u32(params: &Value, field: &str) -> Result<u32, String> {
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok())
         .ok_or_else(|| format!("missing u32 parameter `{field}`"))
+}
+
+fn optional_trimmed_str(params: &Value, field: &str) -> Option<String> {
+    params
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn optional_string_vec(params: &Value, field: &str) -> Vec<String> {
+    params
+        .get(field)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn resolve_git_env(
+    remote_devices: &RemoteDeviceManager,
+    remote_device_id: Option<&str>,
+) -> Result<pig_core::job::ExecutionEnvironment, String> {
+    match remote_device_id {
+        Some(device_id) => remote_devices.resolve_environment(device_id),
+        None => Ok(pig_core::job::ExecutionEnvironment::local()),
+    }
+}
+
+fn core_error_message(error: pig_protocol::CoreError) -> String {
+    match error.semantic_error() {
+        pig_protocol::CoreError::Internal { detail }
+        | pig_protocol::CoreError::PluginInvalidInput { detail }
+        | pig_protocol::CoreError::GitSpawn { detail }
+        | pig_protocol::CoreError::GitCheckout { detail } => detail.clone(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn resolve_existing_path(raw: &str, cwd: &Path) -> PathBuf {

@@ -29,7 +29,10 @@ import {
   EditDiff,
   HeldDisposition,
   HeroEffectId,
+  GitCommitInfo,
   GitDiffSnapshot,
+  GitPrStatus,
+  GitPushResult,
   GitStatusSnapshot,
   MessageDelivery,
   ModelRegistryInfo,
@@ -260,6 +263,11 @@ export class AgentStore {
   readonly config = signal<AppConfig | null>(null);
   readonly gitStatus = signal<GitStatusSnapshot | null>(null);
   readonly gitDiff = signal<GitDiffSnapshot | null>(null);
+  readonly gitPrStatus = signal<GitPrStatus | null>(null);
+  readonly gitActionBusy = signal(false);
+  readonly gitActionError = signal("");
+  readonly gitActionNotice = signal("");
+  private gitPrStatusSeq = 0;
   readonly providerCredentials = signal<Record<string, ProviderCredentialStatus>>({});
   readonly testResults = signal<Record<string, ConnectionTestResult>>({});
   readonly testingProviders = signal<Record<string, boolean>>({});
@@ -2395,12 +2403,183 @@ export class AgentStore {
         : (this.cwd() && this.cwd() !== "." ? this.cwd() : null);
       void this.refreshWorktrees(repoFilter);
     }
+    void this.refreshGitPrStatus();
     return this.command({
       GitStatus: {
         cwd: this.cwd(),
         ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
       },
     });
+  }
+
+  async refreshGitPrStatus(): Promise<GitPrStatus | null> {
+    const cwd = this.cwd();
+    const remoteDeviceId = this.remoteDeviceId();
+    const seq = ++this.gitPrStatusSeq;
+    if (!cwd || cwd === ".") {
+      this.gitPrStatus.set(null);
+      return null;
+    }
+    try {
+      const res = (await this.agent.gitPrStatus(cwd, remoteDeviceId)) as GitPrStatus | null;
+      if (seq !== this.gitPrStatusSeq) return this.gitPrStatus();
+      this.gitPrStatus.set(res && typeof res.number === "number" ? res : null);
+      return this.gitPrStatus();
+    } catch {
+      if (seq === this.gitPrStatusSeq) this.gitPrStatus.set(null);
+      return null;
+    }
+  }
+
+  clearGitFeedback(): void {
+    this.gitActionError.set("");
+    this.gitActionNotice.set("");
+  }
+
+  async gitStage(paths: string[]): Promise<boolean> {
+    if (this.gitActionBusy()) return false;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      await this.agent.gitStage(this.cwd(), paths, this.remoteDeviceId());
+      const openDiff = this.gitDiff();
+      if (openDiff && !openDiff.staged && (paths.length === 0 || paths.includes(openDiff.path))) {
+        this.closeGitDiff();
+      }
+      this.refreshGitStatus();
+      return true;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitUnstage(paths: string[]): Promise<boolean> {
+    if (this.gitActionBusy()) return false;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      await this.agent.gitUnstage(this.cwd(), paths, this.remoteDeviceId());
+      const openDiff = this.gitDiff();
+      if (openDiff && openDiff.staged && (paths.length === 0 || paths.includes(openDiff.path))) {
+        this.closeGitDiff();
+      }
+      this.refreshGitStatus();
+      return true;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitDiscard(paths: string[]): Promise<boolean> {
+    if (this.gitActionBusy() || paths.length === 0) return false;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      await this.agent.gitDiscard(this.cwd(), paths, this.remoteDeviceId());
+      const openDiff = this.gitDiff();
+      if (openDiff && !openDiff.staged && paths.includes(openDiff.path)) {
+        this.closeGitDiff();
+      }
+      this.gitActionNotice.set(t("right_panel.git.discarded", { count: paths.length }));
+      this.refreshGitStatus();
+      return true;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitCommit(message: string): Promise<GitCommitInfo | null> {
+    const trimmed = message.trim();
+    if (this.gitActionBusy() || !trimmed) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const commit = (await this.agent.gitCommit(this.cwd(), trimmed, this.remoteDeviceId())) as GitCommitInfo;
+      const shortSha = (commit.sha || "").slice(0, 7);
+      this.gitActionNotice.set(t("right_panel.git.committed", { sha: shortSha, subject: commit.subject }));
+      const openDiff = this.gitDiff();
+      if (openDiff?.staged) this.closeGitDiff();
+      this.refreshGitStatus();
+      return commit;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitPush(): Promise<GitPushResult | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const res = (await this.agent.gitPush(this.cwd(), this.remoteDeviceId())) as GitPushResult;
+      this.gitActionNotice.set(t("right_panel.git.pushed", { upstream: res.upstream || res.branch }));
+      void this.refreshGitPrStatus();
+      return res;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitDraftCommitMessage(): Promise<string | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.gitActionError.set("");
+    try {
+      const res = await this.agent.gitDraftCommitMessage(this.cwd(), this.remoteDeviceId());
+      return res.message ?? null;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  sendReviewFeedbackToCurrentSession(markdown: string, delivery?: MessageDelivery): boolean {
+    const content = markdown.trim();
+    if (!content) return false;
+    const sessionId = this.current();
+    if (!sessionId) {
+      this.gitActionError.set(t("right_panel.review.no_session"));
+      return false;
+    }
+    if (this.projectTrustRequired()) {
+      this.requestProjectTrust();
+      return false;
+    }
+    const configuration = this.configuration();
+    const running = this.running()[sessionId] ?? false;
+    const requestedDelivery = delivery ?? this.config()?.default_delivery ?? "queue";
+    const ok = this.command({
+      SendMessage: {
+        session_id: sessionId,
+        content,
+        files: [],
+        images: [],
+        permissions: configuration.permissions,
+        delivery: running ? requestedDelivery : "queue",
+      },
+    });
+    if (ok) {
+      this.gitActionError.set("");
+      this.gitActionNotice.set(t("right_panel.review.sent"));
+    }
+    return ok;
   }
 
   async refreshWorktrees(repoRoot?: string | null): Promise<WorktreeStatus[]> {
