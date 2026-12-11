@@ -36,6 +36,7 @@ export function ApprovalCard(props: UiContext & {
     }
   };
   const plan = () => props.approval.tool === "ExitPlanMode";
+  const networkEgress = () => props.approval.tool === "NetworkEgress";
   const offersSession = () => props.approval.availableDecisions.includes("ApprovedForSession");
   const offersProject = () => props.approval.availableDecisions.includes("approved_for_project");
   const warning = () => dangerText(props.approval.dangerKey);
@@ -68,9 +69,16 @@ export function ApprovalCard(props: UiContext & {
         <View class="h-2 w-2 rounded-full bg-warning" />
         <Text class="text-sm font-semibold text-foreground">
           {props.botName ? `${props.botName} · ` : ""}
-          {plan() ? t("approval.plan_prompt") : t("approval.tool_prompt", { tool: props.approval.tool })}
+          {plan()
+            ? t("approval.plan_prompt")
+            : networkEgress()
+              ? t("approval.network_egress_prompt")
+              : t("approval.tool_prompt", { tool: props.approval.tool })}
         </Text>
       </View>
+      <If when={networkEgress()}>
+        <Text class="text-xs text-muted-foreground">{t("approval.network_egress_hint")}</Text>
+      </If>
       <If when={warning()}>
         <Text class="text-sm text-destructive">{warning()}</Text>
       </If>
@@ -98,7 +106,7 @@ export function ApprovalCard(props: UiContext & {
           </Each>
         </View>
       </If>
-      <If when={!plan()}>
+      <If when={!plan() && !networkEgress()}>
         <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">{t("approval.cwd", { cwd: props.store.cwd() })}</Text>
       </If>
       <If when={revise()}>
@@ -138,7 +146,9 @@ export function ApprovalCard(props: UiContext & {
             class="rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
             onPress={() => answer("ApprovedForSession")}
           >
-            <Text class="text-sm text-foreground">{t("approval.allow_session")}</Text>
+            <Text class="text-sm text-foreground">
+              {t(networkEgress() ? "approval.allow_domain_session" : "approval.allow_session")}
+            </Text>
           </Button>
         </If>
         <If when={!revise()}>

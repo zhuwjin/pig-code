@@ -485,8 +485,9 @@ pub struct SessionToolState {
     /// Lazily-started session-scoped embedded domain egress proxy (used when
     /// `[sandbox] network_mode = "allowlist"`). Dropped automatically with the session.
     pub(crate) domain_proxy: Arc<Mutex<Option<Arc<super::sandbox::DomainProxyHandle>>>>,
-    /// Interactive unknown-domain approval callback attached by the owning session.
-    pub(crate) domain_approver: Arc<Mutex<Option<Arc<dyn super::sandbox::DomainApprovalHandler>>>>,
+    /// Shared per-session domain allowlist & unknown-domain approval gate used
+    /// by both the embedded proxy (`ExecCommand`) and built-in tools (`FetchURL`, `Browser`).
+    pub(crate) domain_gate: Arc<super::sandbox::DomainPolicyGate>,
 }
 
 impl Clone for SessionToolState {
@@ -518,7 +519,7 @@ impl Clone for SessionToolState {
             deferred_tools: self.deferred_tools.clone(),
             known_agents_md: self.known_agents_md.clone(),
             domain_proxy: self.domain_proxy.clone(),
-            domain_approver: self.domain_approver.clone(),
+            domain_gate: self.domain_gate.clone(),
         }
     }
 }
@@ -572,28 +573,17 @@ impl SessionToolState {
             deferred_tools: Arc::new(Mutex::new(crate::tool::DeferredToolRegistry::default())),
             known_agents_md: Arc::new(Mutex::new(HashSet::new())),
             domain_proxy: Arc::new(Mutex::new(None)),
-            domain_approver: Arc::new(Mutex::new(None)),
+            domain_gate: Arc::new(super::sandbox::DomainPolicyGate::default()),
         }
     }
 
     /// Attach or replace the interactive unknown-domain approval callback used
-    /// by this session's embedded domain proxy.
+    /// by this session's embedded domain proxy and built-in network tools.
     pub(crate) fn set_domain_approver(
         &self,
         approver: Option<Arc<dyn super::sandbox::DomainApprovalHandler>>,
     ) {
-        *self
-            .domain_approver
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = approver.clone();
-        if let Some(proxy) = self
-            .domain_proxy
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-        {
-            proxy.set_approver(approver);
-        }
+        self.domain_gate.set_approver(approver);
     }
 
     /// Lazily start (or refresh the policy of) this session's embedded domain
@@ -603,6 +593,7 @@ impl SessionToolState {
         allowed_domains: &[String],
         unknown_policy: pig_protocol::SandboxUnknownDomainPolicy,
     ) -> std::io::Result<Arc<super::sandbox::DomainProxyHandle>> {
+        self.domain_gate.update_policy(allowed_domains, unknown_policy);
         let mut guard = self
             .domain_proxy
             .lock()
@@ -611,16 +602,7 @@ impl SessionToolState {
             existing.update_policy(allowed_domains, unknown_policy);
             return Ok(existing.clone());
         }
-        let approver = self
-            .domain_approver
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        let handle = super::sandbox::DomainProxyHandle::start(
-            allowed_domains,
-            unknown_policy,
-            approver,
-        )?;
+        let handle = super::sandbox::DomainProxyHandle::start_with_gate(self.domain_gate.clone())?;
         *guard = Some(handle.clone());
         Ok(handle)
     }

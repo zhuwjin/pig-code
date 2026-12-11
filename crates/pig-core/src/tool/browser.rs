@@ -192,6 +192,15 @@ impl Tool for BrowserTool {
                     let url = args["url"]
                         .as_str()
                         .ok_or_else(|| "Browser `navigate` requires `url`".to_string())?;
+                    if !url.trim().eq_ignore_ascii_case("about:blank") {
+                        crate::job::check_outbound_url_policy(
+                            ctx.state,
+                            ctx.sandbox_profile,
+                            url,
+                            "NAVIGATE",
+                        )
+                        .await?;
+                    }
                     let wait_ms = args["wait_ms"].as_u64();
                     let headed = args["headed"].as_bool();
                     let cdp_url = args["cdp_url"].as_str();
@@ -333,6 +342,18 @@ impl Tool for BrowserTool {
                 }
                 "new_tab" => {
                     let url = args["url"].as_str();
+                    if let Some(target) = url
+                        && !target.trim().is_empty()
+                        && !target.trim().eq_ignore_ascii_case("about:blank")
+                    {
+                        crate::job::check_outbound_url_policy(
+                            ctx.state,
+                            ctx.sandbox_profile,
+                            target,
+                            "NAVIGATE",
+                        )
+                        .await?;
+                    }
                     let wait_ms = args["wait_ms"].as_u64();
                     let out = ctx.state.browser.new_tab(url, wait_ms).await?;
                     Ok(ToolEffect::plain(out))
