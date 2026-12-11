@@ -242,6 +242,7 @@ test("separates Project global search from Bot/Team global search end-to-end", a
   await app.waitFor("id:team-create-member-pig-coder", { timeout: 10000 });
   await app.type("id:team-create-name", "Search War Room");
   await app.press("id:team-create-submit");
+  await app.waitFor("id:team-create-dialog", { state: "gone", timeout: 10000 });
   await app.waitFor("id:team-workspace", { timeout: 10000 });
   await app.press("id:team-mention-chip-pig-coder");
   await app.type("id:team-composer-input", "team_channel_beacon_88");

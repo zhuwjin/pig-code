@@ -217,6 +217,7 @@ export class AgentStore {
   readonly memoryTargetFile = signal<{ owner: string; file: string; nonce: number } | null>(null);
   readonly teamError = signal("");
   private readonly sessionChannels = signal<Record<string, string>>({});
+  private readonly teamRefreshSeq = new Map<string, number>();
   readonly botSyncBusy = signal(false);
   readonly botSyncNotice = signal("");
   private pendingBotMainSession: string | null = null;
@@ -1928,6 +1929,9 @@ export class AgentStore {
     channelId: string,
     threadId: string | null = this.activeTeamChannelId() === channelId ? this.activeTeamThreadId() : null,
   ): Promise<void> {
+    const key = this.teamRoomKey(channelId, threadId);
+    const seq = (this.teamRefreshSeq.get(key) ?? 0) + 1;
+    this.teamRefreshSeq.set(key, seq);
     try {
       const [messages, tasks, threads, assignments] = await Promise.all([
         this.agent.listTeamMessages(channelId, 100, threadId) as Promise<TeamMessage[]>,
@@ -1935,13 +1939,15 @@ export class AgentStore {
         this.agent.listTeamThreads(channelId) as Promise<TeamThread[]>,
         this.agent.listAssignments(channelId, 40).catch(() => this.teamAssignments()[channelId] ?? []) as Promise<Assignment[]>,
       ]);
-      const key = this.teamRoomKey(channelId, threadId);
+      if (this.teamRefreshSeq.get(key) !== seq) return;
       this.teamMessages.update((all) => ({ ...all, [key]: messages }));
       this.tasks.update((all) => ({ ...all, [channelId]: tasks }));
       this.teamThreads.update((all) => ({ ...all, [channelId]: threads }));
       this.teamAssignments.update((all) => ({ ...all, [channelId]: assignments }));
     } catch (error) {
-      this.teamError.set(errorMessage(error));
+      if (this.teamRefreshSeq.get(key) === seq) {
+        this.teamError.set(errorMessage(error));
+      }
     }
   }
 
@@ -2075,6 +2081,9 @@ export class AgentStore {
       statusNote,
     ) as Task;
     await this.loadAllTasks();
+    if (saved.channel_id && this.activeTeamChannelId() === saved.channel_id && this.workMode() === "bot") {
+      await this.refreshTeamChannel(saved.channel_id, this.activeTeamThreadId());
+    }
     if (this.activeTaskDetailId() === saved.task_id) {
       await this.loadTaskComments(saved.task_id);
       if (saved.status === "done" || saved.worktree_id !== task.worktree_id) {
