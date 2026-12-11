@@ -52,6 +52,8 @@
       "bot": "Bot"
     },
     "bots_header": "Bots",
+    "bots_and_channels": "Bots 与频道",
+    "needs_you": "待你处理",
     "tasks": "任务",
     "manage_bots": "管理 Bot",
     "new_bot_chat": "与 {name} 新建对话",
@@ -822,6 +824,36 @@
     "setup": "通过对话配置当前 Bot 的职责与人设指令",
     "setup_label": "Setup"
   },
+  "needs_you": {
+    "title": "待你处理 · Needs You",
+    "description": "汇总跨工作区、跨主机的待审批命令、出口放行、Agent 提问、待验收任务与巡检报告。",
+    "filter": {
+      "all": "全部",
+      "approvals": "审批",
+      "questions": "提问",
+      "tasks": "任务",
+      "routines": "例行任务"
+    },
+    "kind": {
+      "approval": "待审批",
+      "network_egress": "网络出口放行",
+      "plan": "方案审批",
+      "question": "等待回答",
+      "routine": "巡检报告"
+    },
+    "action": {
+      "open_session": "进入会话",
+      "answer": "前往回答",
+      "review_task": "验收任务",
+      "open_diff": "查看 Diff",
+      "open_routine": "查看报告",
+      "dismiss": "忽略"
+    },
+    "empty": {
+      "title": "已全部清空",
+      "description": "当前没有需要你审批、回答或验收的事项。"
+    }
+  },
   "search": {
     "untitled_session": "未命名会话",
     "plugin_command": "插件命令",
@@ -829,6 +861,7 @@
     "clear_label": "清空搜索",
     "placeholder": "搜索项目会话或工作区…",
     "placeholder_bot": "搜索 Bot、群聊、话题或聊天记录…",
+    "placeholder_unified": "搜索工作区、会话、任务、Bots、频道或消息…",
     "no_results": "没有匹配结果",
     "scope": {
       "project": "项目",
@@ -838,7 +871,8 @@
       "all": "全部",
       "workspaces": "工作区",
       "sessions": "会话",
-      "bots": "Bot",
+      "tasks": "任务",
+      "bots": "Bots",
       "channels": "群聊",
       "messages": "消息"
     },
@@ -850,6 +884,10 @@
       "sessions": {
         "one": "会话 {count}",
         "other": "会话 {count}"
+      },
+      "tasks": {
+        "one": "任务 {count}",
+        "other": "任务 {count}"
       },
       "content": {
         "one": "内容匹配 {count}",

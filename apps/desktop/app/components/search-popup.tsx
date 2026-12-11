@@ -5,6 +5,7 @@ import type {
   BotProfile,
   SessionContentHit,
   SessionMeta,
+  Task,
   TeamChannel,
   TeamMessageSearchHit,
   TeamThread,
@@ -15,6 +16,7 @@ import { workspaceName } from "../ui-context";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { Icon } from "./icon";
 import { formatSessionTime } from "./sidebar";
+import { taskRefLabel, taskStatusLabelKey } from "./task-dialog";
 
 export const SEARCH_TABS = ["all", "workspaces", "sessions"] as const;
 export type SearchTab = typeof SEARCH_TABS[number];
@@ -22,13 +24,16 @@ export type SearchTab = typeof SEARCH_TABS[number];
 export const BOT_SEARCH_TABS = ["all", "bots", "channels", "messages"] as const;
 export type BotSearchTab = typeof BOT_SEARCH_TABS[number];
 
+export const UNIFIED_SEARCH_TABS = ["all", "workspaces", "sessions", "tasks", "bots", "messages"] as const;
+export type UnifiedSearchTab = typeof UNIFIED_SEARCH_TABS[number];
+
 export type SearchSnippet = {
   before: string;
   hit: string;
   after: string;
 };
 
-type ProjectSearchResultKind = "workspace" | "session" | "content" | "command";
+type ProjectSearchResultKind = "workspace" | "session" | "task" | "content" | "command";
 type BotSearchResultKind = "bot" | "channel" | "thread" | "bot_session" | "bot_content" | "team_content";
 type SearchResultKind = ProjectSearchResultKind | BotSearchResultKind;
 
@@ -46,6 +51,7 @@ export type SearchResult = {
   threadId?: string | null;
   messageId?: string;
   sessionId?: string;
+  taskId?: string;
 };
 
 type SearchListItem =
@@ -60,6 +66,11 @@ export function nextSearchTab(tab: SearchTab, delta: number): SearchTab {
 export function nextBotSearchTab(tab: BotSearchTab, delta: number): BotSearchTab {
   const index = BOT_SEARCH_TABS.indexOf(tab);
   return BOT_SEARCH_TABS[(index + delta + BOT_SEARCH_TABS.length) % BOT_SEARCH_TABS.length];
+}
+
+export function nextUnifiedSearchTab(tab: UnifiedSearchTab, delta: number): UnifiedSearchTab {
+  const index = UNIFIED_SEARCH_TABS.indexOf(tab);
+  return UNIFIED_SEARCH_TABS[(index + delta + UNIFIED_SEARCH_TABS.length) % UNIFIED_SEARCH_TABS.length];
 }
 
 export function nextSearchSelection(index: number, delta: number, count: number): number {
@@ -294,10 +305,97 @@ export function buildBotSearchResults(options: {
   ];
 }
 
+export function buildUnifiedSearchResults(options: {
+  query: string;
+  tab: UnifiedSearchTab;
+  cwd: string;
+  sessions: SessionMeta[];
+  workspaces: WorkspaceMeta[];
+  tasks: Task[];
+  bots: BotProfile[];
+  channels: TeamChannel[];
+  threadsByChannel: Record<string, TeamThread[]>;
+  contentHits?: SessionContentHit[];
+  teamHits?: TeamMessageSearchHit[];
+  commands?: { instance: string; title: string; commandId: string }[];
+}): SearchResult[] {
+  const query = options.query.trim().toLowerCase();
+  const matches = (value: string) => !query || value.toLowerCase().includes(query);
+
+  const projectResults = options.tab === "all" || options.tab === "workspaces" || options.tab === "sessions" || options.tab === "messages"
+    ? buildSearchResults({
+        query: options.query,
+        tab: options.tab === "workspaces" ? "workspaces" : options.tab === "sessions" || options.tab === "messages" ? "sessions" : "all",
+        cwd: options.cwd,
+        sessions: options.sessions,
+        workspaces: options.workspaces,
+        contentHits: options.contentHits,
+        commands: options.tab === "all" ? options.commands : [],
+      })
+    : [];
+
+  const botTab: BotSearchTab = options.tab === "messages" ? "messages" : "all";
+  const botResults = options.tab === "all" || options.tab === "bots" || options.tab === "sessions" || options.tab === "messages"
+    ? buildBotSearchResults({
+        query: options.query,
+        tab: botTab,
+        bots: options.bots,
+        sessions: options.sessions,
+        channels: options.channels,
+        threadsByChannel: options.threadsByChannel,
+        contentHits: options.contentHits,
+        teamHits: options.teamHits,
+      })
+    : [];
+
+  const taskResults: SearchResult[] = options.tab === "all" || options.tab === "tasks"
+    ? [...options.tasks]
+        .sort((a, b) => b.updated_at_ms - a.updated_at_ms)
+        .filter((task) =>
+          matches(task.title)
+          || matches(task.description)
+          || matches(taskRefLabel(task))
+          || matches(task.workspace_cwd ?? ""),
+        )
+        .slice(0, 30)
+        .map((task): SearchResult => ({
+          id: `task:${task.task_id}`,
+          kind: "task",
+          title: `${taskRefLabel(task)} ${task.title}`,
+          detail: [
+            t(taskStatusLabelKey(task.status)),
+            task.workspace_cwd ? workspaceName(task.workspace_cwd) : "",
+          ].filter(Boolean).join(" · "),
+          path: task.workspace_cwd ?? "",
+          taskId: task.task_id,
+        }))
+    : [];
+
+  if (options.tab === "workspaces") return projectResults.filter((r) => r.kind === "workspace");
+  if (options.tab === "tasks") return taskResults;
+  if (options.tab === "bots") {
+    return botResults.filter((r) => r.kind === "bot" || r.kind === "channel" || r.kind === "thread");
+  }
+  if (options.tab === "sessions") {
+    return [
+      ...projectResults.filter((r) => r.kind === "session" || r.kind === "content"),
+      ...botResults.filter((r) => r.kind === "bot_session" || r.kind === "bot_content"),
+    ];
+  }
+  if (options.tab === "messages") {
+    return [
+      ...projectResults.filter((r) => r.kind === "content"),
+      ...botResults.filter((r) => r.kind === "bot_content" || r.kind === "team_content"),
+    ];
+  }
+  return [...projectResults, ...taskResults, ...botResults];
+}
+
 function groupLabelKey(kind: SearchResultKind) {
   switch (kind) {
     case "workspace": return "search.groups.workspaces" as const;
     case "session": return "search.groups.sessions" as const;
+    case "task": return "search.groups.tasks" as const;
     case "content": return "search.groups.content" as const;
     case "command": return "search.groups.commands" as const;
     case "bot": return "search.groups.bots" as const;
@@ -342,6 +440,9 @@ function ResultIcon(props: UiContext & { result: () => SearchResult }) {
       </If>
       <If when={kind() === "workspace"}>
         <Icon name="folder-closed" size={16} color={token("muted-foreground")} />
+      </If>
+      <If when={kind() === "task"}>
+        <Icon name="list-checks" size={16} color={token("primary")} />
       </If>
       <If when={kind() === "command"}>
         <Icon name="terminal" size={16} color={token("muted-foreground")} />
@@ -430,41 +531,32 @@ function KeyHint(props: { keys: string[]; label: string }) {
 }
 
 export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate?: () => void }) {
-  const isBotMode = () => props.store.workMode() === "bot";
   const query = signal("");
-  const projectTab = signal<SearchTab>("all");
-  const botTab = signal<BotSearchTab>("all");
+  const activeTab = signal<UnifiedSearchTab>("all");
   const selected = signal(0);
   const content = signal<{ query: string; hits: SessionContentHit[] }>({ query: "", hits: [] });
   const teamContent = signal<{ query: string; hits: TeamMessageSearchHit[] }>({ query: "", hits: [] });
   let input: InputRef | undefined;
   let list: ListRef | undefined;
 
-  const activeTabs = () => (isBotMode() ? BOT_SEARCH_TABS : SEARCH_TABS) as readonly string[];
-  const activeTab = () => (isBotMode() ? botTab() : projectTab());
+  const activeTabs = () => UNIFIED_SEARCH_TABS as readonly string[];
 
   const results = (): SearchResult[] => {
     const q = query();
     const sessionHits = content().query === q ? content().hits : [];
-    if (isBotMode()) {
-      return buildBotSearchResults({
-        query: q,
-        tab: botTab(),
-        bots: props.store.bots(),
-        sessions: props.store.sessions(),
-        channels: props.store.teamChannels(),
-        threadsByChannel: props.store.teamThreads(),
-        contentHits: sessionHits,
-        teamHits: teamContent().query === q ? teamContent().hits : [],
-      });
-    }
-    return buildSearchResults({
+    const teamHits = teamContent().query === q ? teamContent().hits : [];
+    return buildUnifiedSearchResults({
       query: q,
-      tab: projectTab(),
+      tab: activeTab(),
       cwd: props.store.cwd(),
       sessions: props.store.sessions(),
       workspaces: props.store.workspaces(),
+      tasks: props.store.allTasks(),
+      bots: props.store.bots(),
+      channels: props.store.teamChannels(),
+      threadsByChannel: props.store.teamThreads(),
       contentHits: sessionHits,
+      teamHits,
       commands: props.store.pluginCommands().map((command) => ({
         instance: command.instance,
         title: command.title,
@@ -473,11 +565,19 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
     });
   };
 
-  const groupOrder = (): readonly SearchResultKind[] => (
-    isBotMode()
-      ? (["bot", "channel", "thread", "bot_session", "bot_content", "team_content"] as const)
-      : (["workspace", "session", "content", "command"] as const)
-  );
+  const groupOrder = (): readonly SearchResultKind[] => ([
+    "workspace",
+    "session",
+    "task",
+    "bot",
+    "channel",
+    "thread",
+    "bot_session",
+    "content",
+    "bot_content",
+    "team_content",
+    "command",
+  ] as const);
 
   const groups = () => groupOrder()
     .map((kind) => ({ kind, results: results().filter((result) => result.kind === kind) }))
@@ -512,6 +612,8 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
       props.store.openSession(result.sessionId ?? result.id);
     } else if (result.kind === "workspace") {
       props.store.newTaskInWorkspace(result.path);
+    } else if (result.kind === "task" && result.taskId) {
+      void props.store.openTasksWorkspace("all", result.taskId);
     } else if (result.kind === "bot" && result.botId) {
       props.store.openBotContact(result.botId);
     } else if ((result.kind === "channel" || result.kind === "thread" || result.kind === "team_content") && result.channelId) {
@@ -522,26 +624,19 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
   };
 
   const setTab = (value: string) => {
-    if (isBotMode()) {
-      botTab.set(value as BotSearchTab);
-    } else {
-      projectTab.set(value as SearchTab);
-    }
+    activeTab.set(value as UnifiedSearchTab);
     input?.focus();
   };
 
   effect(() => {
     query();
-    projectTab();
-    botTab();
-    isBotMode();
+    activeTab();
     selected.set(0);
     list?.scrollToOffset({ offset: 0, animated: false });
   });
 
   effect(() => {
     const value = query();
-    const botMode = isBotMode();
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (Array.from(value.trim()).length < 2) {
@@ -554,15 +649,11 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
         }, () => {
           if (!cancelled) content.set({ query: value, hits: [] });
         });
-        if (botMode) {
-          void props.store.searchTeamMessages(value, 25).then((hits) => {
-            if (!cancelled) teamContent.set({ query: value, hits });
-          }, () => {
-            if (!cancelled) teamContent.set({ query: value, hits: [] });
-          });
-        } else {
-          teamContent.set({ query: "", hits: [] });
-        }
+        void props.store.searchTeamMessages(value, 25).then((hits) => {
+          if (!cancelled) teamContent.set({ query: value, hits });
+        }, () => {
+          if (!cancelled) teamContent.set({ query: value, hits: [] });
+        });
       }, 250);
     }
     return () => {
@@ -582,8 +673,8 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
   effect(() => keymap.bind({
     up: () => selected.update((index) => nextSearchSelection(index, -1, results().length)),
     down: () => selected.update((index) => nextSearchSelection(index, 1, results().length)),
-    tab: () => setTab(isBotMode() ? nextBotSearchTab(botTab(), 1) : nextSearchTab(projectTab(), 1)),
-    "shift+tab": () => setTab(isBotMode() ? nextBotSearchTab(botTab(), -1) : nextSearchTab(projectTab(), -1)),
+    tab: () => setTab(nextUnifiedSearchTab(activeTab(), 1)),
+    "shift+tab": () => setTab(nextUnifiedSearchTab(activeTab(), -1)),
     escape: props.onClose,
   }, { when: "always" }));
 
@@ -609,17 +700,11 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
             if (result) choose(result);
             else props.onClose();
           }}
-          placeholder={t(isBotMode() ? "search.placeholder_bot" : "search.placeholder")}
+          placeholder={t("search.placeholder_unified")}
           returnKeyType="search"
           submitBehavior="submit"
           class="min-w-0 flex-1 px-0 py-0 text-sm text-foreground selection:bg-foreground placeholder:text-muted-foreground"
         />
-        <Text
-          testID="search-scope-badge"
-          class="shrink-0 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-        >
-          {t(isBotMode() ? "search.scope.bot" : "search.scope.project")}
-        </Text>
         <If when={query().length > 0}>
           <Button
             testID="global-search-clear"

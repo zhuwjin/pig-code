@@ -12,8 +12,6 @@ function openApp() {
 
 test("bot contact main thread, side thread switching, and right bot inspector with memory editing", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
 
   // 1. Clicking a Bot contact enters its main thread directly without needing "New task".
@@ -63,8 +61,6 @@ test("bot contact main thread, side thread switching, and right bot inspector wi
 
 test("quick creates a bot from sidebar and bootstraps persona via /setup with inline undo", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-quick-create-bot", { timeout: 10000 });
 
   // Quick create only requires a name (and optional starter template) -> drops directly into chat.
@@ -90,7 +86,7 @@ test("quick creates a bot from sidebar and bootstraps persona via /setup with in
 
 test("manages and runs routines in both Bot Inspector and Project mode right panel", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
+  await app.waitFor("id:right-panel-toggle", { timeout: 10000 });
 
   // 1. Project mode: open workspace Routines from Right Panel "+" tab menu.
   await app.press("id:right-panel-toggle");
@@ -110,7 +106,6 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
   await app.waitFor("Nightly Workspace Check", { timeout: 10000 });
 
   // 2. Bot mode: open Bot Inspector -> Routines tab -> create and Run Now.
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:bot-inspector-tabs-routines", { timeout: 10000 });
@@ -159,8 +154,6 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
 
 test("creates a multi-bot team channel, tracks shared tasks, and runs @mention collaboration", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.waitFor("id:sidebar-create-channel", { timeout: 10000 });
 
@@ -241,7 +234,6 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
 
 test("configures bot default workspace and mounted folders in Bot Inspector", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
   // Project mode: selecting a local workspace exposes the isolated Worktree toggle.
   await app.waitFor("id:hero-cwd", { timeout: 10000 });
   expect(app.count("id:hero-worktree-toggle")).toBe(0);
@@ -254,7 +246,6 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   await app.press("id:hero-worktree-toggle");
 
   // Bot mode: both workspace selector and project worktree toggle stay hidden.
-  await app.press("id:sidebar-mode-bot");
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });

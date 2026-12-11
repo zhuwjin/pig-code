@@ -6,6 +6,7 @@ import { Composer } from "./composer";
 import { EmptyWorkspace } from "./hero";
 import { Icon } from "./icon";
 import { MessageList } from "./messages";
+import { NeedsYouWorkspace } from "./needs-you-workspace";
 import { RoutinesWorkspace } from "./routines-workspace";
 import { TasksWorkspace } from "./tasks-workspace";
 import { TeamWorkspace } from "./team-workspace";
@@ -15,7 +16,8 @@ export function Workspace(props: UiContext) {
   const composerHeight = signal(0);
   const tasksOpen = () => store.tasksWorkspaceOpen();
   const routinesOpen = () => store.routinesWorkspaceOpen();
-  const activeChannel = () => (tasksOpen() || routinesOpen() ? null : store.activeTeamChannel());
+  const needsYouOpen = () => store.needsYouOpen();
+  const activeChannel = () => (tasksOpen() || routinesOpen() || needsYouOpen() ? null : store.activeTeamChannel());
   const items = () => {
     const id = store.current();
     return id ? (store.items()[id] ?? []) : [];
@@ -36,16 +38,19 @@ export function Workspace(props: UiContext) {
   };
   return (
     <View class="relative min-h-0 min-w-0 flex-1 bg-background">
-      <If when={tasksOpen()}>
+      <If when={needsYouOpen()}>
+        <NeedsYouWorkspace {...props} />
+      </If>
+      <If when={!needsYouOpen() && tasksOpen()}>
         <TasksWorkspace {...props} />
       </If>
-      <If when={!tasksOpen() && routinesOpen()}>
+      <If when={!needsYouOpen() && !tasksOpen() && routinesOpen()}>
         <RoutinesWorkspace {...props} />
       </If>
-      <If when={!tasksOpen() && !routinesOpen() && activeChannel() !== null}>
+      <If when={!needsYouOpen() && !tasksOpen() && !routinesOpen() && activeChannel() !== null}>
         <TeamWorkspace {...props} channel={activeChannel()!} />
       </If>
-      <If when={!tasksOpen() && !routinesOpen() && activeChannel() === null}>
+      <If when={!needsYouOpen() && !tasksOpen() && !routinesOpen() && activeChannel() === null}>
       <If when={setupBanner() !== null}>
         <View class="shrink-0 px-4 pt-2">
           <View

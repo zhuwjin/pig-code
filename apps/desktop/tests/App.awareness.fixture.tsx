@@ -1,6 +1,7 @@
 import { mount, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Sidebar } from "../app/components/sidebar";
+import { NeedsYouWorkspace } from "../app/components/needs-you-workspace";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
 import type { BotProfile, Routine, RoutineRun, SessionMeta } from "../app/protocol";
@@ -81,11 +82,27 @@ store.sessions.set(sessions);
 store.current.set("s1");
 store.workMode.set("project");
 
-// Stub openSession network call so fixture clicks update state locally without a daemon.
+// Stub openSession and approval network calls so fixture clicks update state locally without a daemon.
 store.openSession = (sessionId: string) => {
+  store.needsYouOpen.set(false);
   store.markSessionRead(sessionId);
   store.current.set(sessionId);
 };
+store.openBotContact = (botId: string) => {
+  store.needsYouOpen.set(false);
+  store.markBotRoutinesRead(botId);
+  store.workMode.set("bot");
+  store.heroBotId.set(botId);
+};
+store.answerApprovalForSession = (sessionId: string) => {
+  store.approvals.update((all) => {
+    const next = { ...all };
+    delete next[sessionId];
+    return next;
+  });
+};
+store.loadAllTasks = async () => [];
+store.loadAllRoutines = async () => [];
 
 const botRoutine: Routine = {
   routine_id: "rt-digest",
@@ -188,6 +205,35 @@ function App() {
         >
           <Text>Trigger Project Approval</Text>
         </Button>
+        <Button
+          testID="trigger-review-task"
+          onPress={() => {
+            store.tasks.update((all) => ({
+              ...all,
+              "": [
+                {
+                  task_id: "t-review",
+                  channel_id: "",
+                  number: 42,
+                  title: "Review sandbox fix",
+                  description: "Verify diff before merge",
+                  status: "in_review",
+                  workspace_cwd: workspacePath,
+                  execution_mode: "worktree",
+                  created_at_ms: Date.now() - 1000,
+                  updated_at_ms: Date.now(),
+                },
+              ],
+            }));
+          }}
+        >
+          <Text>Trigger Review Task</Text>
+        </Button>
+        <If when={store.needsYouOpen()}>
+          <View class="min-h-0 flex-1 border-t border-border pt-2">
+            <NeedsYouWorkspace store={store} themeStore={themeStore} />
+          </View>
+        </If>
       </View>
     </View>
   );

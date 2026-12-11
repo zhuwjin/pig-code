@@ -2,9 +2,11 @@ import { expect, open, test } from "nsh/test";
 import {
   buildBotSearchResults,
   buildSearchResults,
+  buildUnifiedSearchResults,
   nextBotSearchTab,
   nextSearchSelection,
   nextSearchTab,
+  nextUnifiedSearchTab,
 } from "../app/components/search-popup";
 import type { BotProfile, SessionMeta, TeamChannel, TeamThread, WorkspaceMeta } from "../app/protocol";
 
@@ -33,6 +35,70 @@ test("cycles search scopes and wraps the selected result", () => {
   expect(nextSearchTab("sessions", 1)).toBe("all");
   expect(nextSearchTab("all", -1)).toBe("sessions");
   expect(nextSearchSelection(0, -1, 2)).toBe(1);
+  expect(nextUnifiedSearchTab("all", 1)).toBe("workspaces");
+  expect(nextUnifiedSearchTab("messages", 1)).toBe("all");
+});
+
+test("buildUnifiedSearchResults aggregates workspaces, sessions, tasks, bots, and channels", () => {
+  const results = buildUnifiedSearchResults({
+    query: "release",
+    tab: "all",
+    cwd: ALPHA,
+    sessions: [session("s1", "Release prep", 100)],
+    workspaces,
+    tasks: [
+      {
+        task_id: "t-rel",
+        channel_id: "",
+        number: 7,
+        title: "Verify release checklist",
+        description: "",
+        status: "in_review",
+        workspace_cwd: ALPHA,
+        created_at_ms: 100,
+        updated_at_ms: 200,
+      },
+    ],
+    bots: [
+      {
+        bot_id: "release-bot",
+        name: "Release Bot",
+        description: "Handles releases",
+        system_prompt: "",
+        capabilities: { control_plane: false, mcp: true, skills: true, network: false, browser: false, subagents: false },
+        builtin: false,
+        created_at_ms: 1,
+        updated_at_ms: 1,
+      },
+    ],
+    channels: [],
+    threadsByChannel: {},
+  });
+  expect(results.map((r) => r.kind)).toEqual(["session", "task", "bot"]);
+  const tasksOnly = buildUnifiedSearchResults({
+    query: "#7",
+    tab: "tasks",
+    cwd: ALPHA,
+    sessions: [],
+    workspaces,
+    tasks: [
+      {
+        task_id: "t-rel",
+        channel_id: "",
+        number: 7,
+        title: "Verify release checklist",
+        description: "",
+        status: "in_review",
+        workspace_cwd: ALPHA,
+        created_at_ms: 100,
+        updated_at_ms: 200,
+      },
+    ],
+    bots: [],
+    channels: [],
+    threadsByChannel: {},
+  });
+  expect(tasksOnly.map((r) => r.taskId)).toEqual(["t-rel"]);
   expect(nextSearchSelection(1, 1, 2)).toBe(0);
   expect(nextSearchSelection(0, 1, 0)).toBe(0);
 });
@@ -218,7 +284,7 @@ test("restores search filters, grouped metadata and conversation-content results
   expect(app.count("id:global-search-input")).toBe(0);
 });
 
-test("separates Project global search from Bot/Team global search end-to-end", async () => {
+test("unifies Project, Task, Bot, and Team global search end-to-end", async () => {
   const app = await open("./App.selftest.tsx", {
     network: "live",
     platform: "macos",
@@ -227,9 +293,7 @@ test("separates Project global search from Bot/Team global search end-to-end", a
     height: 800,
   });
 
-  // 1. Switch to Bot mode, create a Bot DM message and a Team Channel message.
-  await app.waitFor("id:sidebar-mode", { timeout: 10000 });
-  await app.press("id:sidebar-mode-bot");
+  // 1. Create a Bot DM message and a Team Channel message directly from the unified sidebar.
   await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-coder");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
@@ -249,13 +313,14 @@ test("separates Project global search from Bot/Team global search end-to-end", a
   await app.press("id:team-composer-send");
   await app.waitFor("id:team-msg-from-pig-coder", { timeout: 25000 });
 
-  // 2. Open Bot-mode Global Search: shows Bot scope + Bot/Channel/Message tabs (never Workspaces).
+  // 2. Open Unified Global Search: shows Workspaces, Sessions, Tasks, Bots, and Messages tabs together.
   await app.press("id:open-search");
   await app.waitFor("id:global-search-input", { timeout: 10000 });
+  expect(app.count("id:search-tab-workspaces")).toBe(1);
+  expect(app.count("id:search-tab-sessions")).toBe(1);
+  expect(app.count("id:search-tab-tasks")).toBe(1);
   expect(app.count("id:search-tab-bots")).toBe(1);
-  expect(app.count("id:search-tab-channels")).toBe(1);
   expect(app.count("id:search-tab-messages")).toBe(1);
-  expect(app.count("id:search-tab-workspaces")).toBe(0);
   expect(app.texts()).toContain("Search War Room");
 
   // Searching team message content finds the channel message hit.
@@ -270,14 +335,10 @@ test("separates Project global search from Bot/Team global search end-to-end", a
   await app.waitFor("id:global-search-dialog", { state: "gone", timeout: 10000 });
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
 
-  // 3. Switch to Project mode: Global Search is cleanly isolated from Bot/Team content.
-  await app.press("id:sidebar-mode-project");
+  // 3. Even after returning to a new Project task, Global Search still finds Bot/Channel items in one unified view.
+  await app.press("id:new-task");
   await app.press("id:open-search");
   await app.waitFor("id:global-search-input", { timeout: 10000 });
-  expect(app.count("id:search-tab-workspaces")).toBe(1);
-  expect(app.count("id:search-tab-sessions")).toBe(1);
-  expect(app.count("id:search-tab-bots")).toBe(0);
-  expect(app.count("id:search-tab-channels")).toBe(0);
   await app.type("id:global-search-input", "bot_isolated_needle_99");
-  await app.waitFor("text:没有匹配结果", { timeout: 5000 });
+  await app.waitFor("id:search-bot_content-header", { timeout: 10000 });
 });
