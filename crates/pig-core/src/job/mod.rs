@@ -85,7 +85,8 @@ pub use sandbox::{
     validate_deny_rule,
 };
 pub(crate) use sandbox::{
-    canonical_root, denial_summary, network_blocked_for, sandbox_profile_for, session_write_roots,
+    DomainApprovalHandler, DomainApprovalOutcome, canonical_root, denial_summary,
+    network_blocked_for, sandbox_profile_for, session_write_roots,
     validate_project_filesystem_entry, within as sandbox_within,
 };
 pub(crate) use shell::*;

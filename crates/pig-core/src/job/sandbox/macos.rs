@@ -116,8 +116,16 @@ pub(crate) fn prepare_command(
         sections.push(write_policy);
     }
 
-    if policy.network == NetworkPolicy::Allow {
-        sections.push("(allow network*)".to_string());
+    match &policy.network {
+        NetworkPolicy::Allow => {
+            sections.push("(allow network*)".to_string());
+        }
+        NetworkPolicy::Block => {}
+        NetworkPolicy::Proxy { port, .. } => {
+            sections.push(format!(
+                "(allow network-outbound (remote ip \"localhost:{port}\"))"
+            ));
+        }
     }
     // Denials come after the grants: a later rule wins in Seatbelt. The
     // carve-outs are the workspace metadata that must stay readable but never
@@ -153,7 +161,11 @@ pub(crate) fn prepare_command(
     args.push(command.program);
     args.extend(command.args);
 
-    Ok(SandboxCommand::new(SANDBOX_EXEC.into(), args))
+    Ok(SandboxCommand {
+        program: SANDBOX_EXEC.into(),
+        args,
+        env: command.env,
+    })
 }
 
 fn access_policy(
@@ -415,6 +427,35 @@ mod tests {
         assert!(sensitive < exceptions);
         assert!(exceptions < anchor);
         assert!(profile.contains("(deny system-fcntl (fcntl-command 80 110))"));
+    }
+
+    #[test]
+    fn proxy_network_mode_restricts_seatbelt_egress_to_loopback_proxy_port_and_preserves_env() {
+        let mut policy = policy();
+        policy.network = NetworkPolicy::Proxy {
+            port: 43128,
+            proxy_url: "http://pig:tok@127.0.0.1:43128".to_string(),
+            unix_socket: None,
+        };
+        let mut inner = SandboxCommand::new("/bin/bash".into(), vec!["-c".into(), "curl".into()]);
+        inner.env.push((
+            OsString::from("HTTP_PROXY"),
+            OsString::from("http://pig:tok@127.0.0.1:43128"),
+        ));
+        let command = prepare_command(inner, &policy).expect("build Seatbelt proxy command");
+        let profile = command.args[1].to_string_lossy();
+        assert!(
+            profile.contains("(allow network-outbound (remote ip \"localhost:43128\"))"),
+            "Seatbelt profile must allow only the loopback proxy port: {profile}"
+        );
+        assert!(
+            !profile.contains("(allow network*)"),
+            "Seatbelt proxy profile must not emit wildcard network allow"
+        );
+        assert!(command
+            .env
+            .iter()
+            .any(|(k, v)| k == "HTTP_PROXY" && v == "http://pig:tok@127.0.0.1:43128"));
     }
 
     /// The seeded groups arrive as configuration and land in the profile as

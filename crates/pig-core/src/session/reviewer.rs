@@ -1,9 +1,85 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::future::BoxFuture;
 use pig_protocol::{ApprovalDecision, Event};
 
 use super::{PendingApprovals, emit_bg};
+
+static NETWORK_APPROVAL_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Bridges embedded sandbox domain-proxy unknown-domain prompts onto the
+/// session's existing `ApprovalRequested` / `PendingApprovals` UI channel.
+pub(crate) struct SessionDomainApprover {
+    session_id: String,
+    pending: PendingApprovals,
+    events: async_channel::Sender<Event>,
+}
+
+impl SessionDomainApprover {
+    pub(crate) fn new(
+        session_id: String,
+        pending: PendingApprovals,
+        events: async_channel::Sender<Event>,
+    ) -> Self {
+        Self {
+            session_id,
+            pending,
+            events,
+        }
+    }
+}
+
+impl crate::job::DomainApprovalHandler for SessionDomainApprover {
+    fn approve(
+        &self,
+        domain: String,
+        port: u16,
+        method: String,
+    ) -> BoxFuture<'static, crate::job::DomainApprovalOutcome> {
+        let session_id = self.session_id.clone();
+        let pending = self.pending.clone();
+        let events = self.events.clone();
+        Box::pin(async move {
+            let seq = NETWORK_APPROVAL_SEQ.fetch_add(1, Ordering::Relaxed);
+            let request_id = format!("{session_id}-net-{seq}");
+            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(request_id.clone(), reply_tx);
+            let _guard = PendingReview {
+                pending: pending.clone(),
+                request_id: request_id.clone(),
+            };
+            emit_bg(&session_id, &events, |sid| Event::ApprovalRequested {
+                session_id: sid,
+                request_id: request_id.clone(),
+                tool: "NetworkEgress".to_string(),
+                detail: format!("{method} {domain}:{port}"),
+                danger_key: None,
+                requested_write_roots: Vec::new(),
+                available_decisions: vec![
+                    ApprovalDecision::Allow,
+                    ApprovalDecision::ApprovedForSession,
+                    ApprovalDecision::Reject,
+                ],
+            });
+            let reply = reply_rx.await;
+            emit_bg(&session_id, &events, |sid| Event::ApprovalResolved {
+                session_id: sid,
+                request_id: request_id.clone(),
+            });
+            match reply {
+                Ok((ApprovalDecision::Allow, _)) => crate::job::DomainApprovalOutcome::AllowOnce,
+                Ok((ApprovalDecision::ApprovedForSession | ApprovalDecision::ApprovedForProject, _)) => {
+                    crate::job::DomainApprovalOutcome::AllowSession
+                }
+                _ => crate::job::DomainApprovalOutcome::Deny,
+            }
+        })
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ApprovalRequest {
@@ -673,5 +749,59 @@ mod tests {
             .await
             .expect("never policy reply");
         assert_eq!(reply.decision, ApprovalDecision::Reject);
+    }
+
+    #[tokio::test]
+    async fn session_domain_approver_routes_through_approval_requested_channel() {
+        use crate::job::{DomainApprovalHandler as _, DomainApprovalOutcome};
+
+        let pending = PendingApprovals::default();
+        let (events, receiver) = async_channel::unbounded();
+        let approver = SessionDomainApprover::new(
+            "sess-proxy".to_string(),
+            pending.clone(),
+            events,
+        );
+
+        let task = tokio::spawn(async move {
+            approver
+                .approve("crates.io".to_string(), 443, "CONNECT".to_string())
+                .await
+        });
+
+        let Event::ApprovalRequested {
+            session_id,
+            request_id,
+            tool,
+            detail,
+            available_decisions,
+            ..
+        } = receiver.recv().await.expect("approval event")
+        else {
+            panic!("expected ApprovalRequested");
+        };
+        assert_eq!(session_id, "sess-proxy");
+        assert!(request_id.starts_with("sess-proxy-net-"));
+        assert_eq!(tool, "NetworkEgress");
+        assert_eq!(detail, "CONNECT crates.io:443");
+        assert!(available_decisions.contains(&ApprovalDecision::ApprovedForSession));
+
+        super::super::resolve_approval(
+            &pending,
+            &request_id,
+            ApprovalDecision::ApprovedForSession,
+            None,
+        );
+        let outcome = task.await.expect("approver task");
+        assert_eq!(outcome, DomainApprovalOutcome::AllowSession);
+
+        let Event::ApprovalResolved {
+            request_id: resolved_id,
+            ..
+        } = receiver.recv().await.expect("resolved event")
+        else {
+            panic!("expected ApprovalResolved");
+        };
+        assert_eq!(resolved_id, request_id);
     }
 }

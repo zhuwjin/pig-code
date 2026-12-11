@@ -98,6 +98,11 @@ pub(crate) fn prepare_command_with_helper(
     // deny globs, joins the configured deny rules and applies the access
     // precedence, exactly as Codex's sandbox does. Only argv and the working
     // directory are resolved here.
+    let (network_allow, network_proxy_port) = match &policy.network {
+        NetworkPolicy::Allow => (true, None),
+        NetworkPolicy::Block => (false, None),
+        NetworkPolicy::Proxy { port, .. } => (false, Some(*port)),
+    };
     let request = transport::LaunchRequest {
         version: transport::VERSION,
         backend,
@@ -116,12 +121,13 @@ pub(crate) fn prepare_command_with_helper(
             .cloned()
             .collect(),
         deny_sensitive_files: policy.deny_sensitive_files,
-        network_allow: policy.network == NetworkPolicy::Allow,
+        network_allow,
+        network_proxy_port,
         deny_groups: policy.deny_groups.clone(),
         credential_dirs: policy.credential_dirs.clone(),
         deny_scan_roots: unicode_paths(&policy.deny_scan_roots)?,
     };
-    let mut env: Vec<(OsString, OsString)> = Vec::new();
+    let mut env: Vec<(OsString, OsString)> = command.env;
     transport::encode(&request, &mut env)?;
 
     let helper = match helper {

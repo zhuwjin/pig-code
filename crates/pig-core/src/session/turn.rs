@@ -142,6 +142,12 @@ impl Session {
             .turn_timing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(timing.clone());
+        self.state
+            .set_domain_approver(Some(Arc::new(reviewer::SessionDomainApprover::new(
+                self.event_session_id().to_string(),
+                self.pending.clone(),
+                tx.clone(),
+            ))));
         self.run_state.timing = timing;
         let started = Instant::now();
         self.run_state.turn_started = Some(started);

@@ -15,6 +15,7 @@ pub(crate) use linux_landlock::helper_main as linux_helper_main;
 #[cfg(target_os = "macos")]
 mod macos;
 mod model;
+pub(crate) mod proxy;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -24,6 +25,8 @@ pub use windows::{
     DenyRuleKind as SandboxDenyRuleKind, WindowsSandboxReadiness as SandboxReadiness,
     classify_deny_rule as sandbox_classify_deny_rule, sandbox_readiness, validate_deny_rule,
 };
+
+pub(crate) use proxy::{DomainApprovalHandler, DomainApprovalOutcome, DomainProxyHandle};
 
 pub(crate) use config_entries::validate_entry as validate_project_filesystem_entry;
 use deny_rules::DenyRuleGroup;
@@ -133,13 +136,20 @@ pub(crate) fn sandbox_profile_for(
 
 /// Network access of a sandboxed command.
 ///
-/// `Block` is enforced by the platform sandbox, not by the command: Seatbelt
-/// simply omits `(allow network*)` under `(deny default)`, and PSEC passes
-/// `NetworkPolicy::Block` to MXC.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// - `Allow`: unrestricted outbound networking.
+/// - `Block`: enforced by the platform sandbox (`sandbox-exec`, `bwrap --unshare-net`,
+///   Landlock/seccomp, MXC PSEC).
+/// - `Proxy`: route outbound HTTP/HTTPS through the session's embedded domain
+///   egress proxy, with kernel loopback-proxy-only egress rules on supported backends.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NetworkPolicy {
     Allow,
     Block,
+    Proxy {
+        port: u16,
+        proxy_url: String,
+        unix_socket: Option<PathBuf>,
+    },
 }
 
 impl NetworkPolicy {
@@ -312,7 +322,7 @@ pub fn platform_sandbox_status() -> PlatformSandboxStatus {
                 write_confine: true,
                 read_deny: true,
                 network_block: true,
-                domain_proxy: false,
+                domain_proxy: true,
             },
             detail: (!full_usable).then(|| {
                 "Windows process security environment (PSEC) is unavailable on this host. \
@@ -333,7 +343,7 @@ pub fn platform_sandbox_status() -> PlatformSandboxStatus {
                 write_confine: true,
                 read_deny: true,
                 network_block: true,
-                domain_proxy: false,
+                domain_proxy: true,
             },
             detail: (!full_usable).then(|| {
                 "/usr/bin/sandbox-exec is unavailable on this host. Set `[sandbox] enabled = false` \
@@ -353,7 +363,7 @@ pub fn platform_sandbox_status() -> PlatformSandboxStatus {
                     write_confine: true,
                     read_deny: true,
                     network_block: true,
-                    domain_proxy: false,
+                    domain_proxy: linux_landlock::helper_path().is_ok(),
                 },
                 detail: None,
             },
@@ -868,8 +878,34 @@ pub(crate) fn prepare_command(
     if sandbox_override == SandboxOverride::EscalatedWithRestrictions {
         overlay.entries.push(SandboxEntry::write_root());
     }
-    let policy = SandboxPolicy::for_session_with_workdir(cwd, command_workdir, state, profile)
+    let mut policy = SandboxPolicy::for_session_with_workdir(cwd, command_workdir, state, profile)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    let mut command = command;
+
+    // When configured for `network_mode = "allowlist"` (and neither the env
+    // override nor a project layer forced `block` or `allow`), start or reuse
+    // this session's embedded localhost domain proxy and wire its env vars.
+    let settings = windows_sandbox_settings();
+    let env_override = std::env::var("PIGCODE_SANDBOX_NETWORK").ok();
+    if policy.network == NetworkPolicy::Allow
+        && env_override.is_none()
+        && settings.network_mode == pig_protocol::SandboxNetworkMode::Allowlist
+    {
+        let proxy = state.ensure_domain_proxy(
+            &settings.allowed_domains,
+            settings.unknown_domain_policy,
+        )?;
+        let proxy_url = proxy.proxy_url().to_string();
+        let unix_socket = proxy.unix_socket().map(Path::to_path_buf);
+        for (key, value) in proxy.env_vars() {
+            command.env.push((OsString::from(key), OsString::from(value)));
+        }
+        policy.network = NetworkPolicy::Proxy {
+            port: proxy.port(),
+            proxy_url,
+            unix_socket,
+        };
+    }
 
     #[cfg(target_os = "macos")]
     {

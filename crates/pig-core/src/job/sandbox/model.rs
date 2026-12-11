@@ -636,7 +636,7 @@ pub(crate) fn resolve(
         deny: literal_deny,
         deny_scan_roots: policy.deny_scan_roots.clone(),
         deny_groups,
-        network: policy.network,
+        network: policy.network.clone(),
         deny_sensitive_files: policy.deny_sensitive_files,
     })
 }

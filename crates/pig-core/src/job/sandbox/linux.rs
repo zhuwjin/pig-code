@@ -140,6 +140,16 @@ pub(crate) fn build_bwrap_args(
     workdir: &Path,
     command: &SandboxCommand,
 ) -> Vec<OsString> {
+    build_bwrap_args_with_proxy_helper(policy, cwd, workdir, command, None)
+}
+
+pub(crate) fn build_bwrap_args_with_proxy_helper(
+    policy: &ResolvedPolicy,
+    cwd: &Path,
+    workdir: &Path,
+    command: &SandboxCommand,
+    proxy_helper: Option<&Path>,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
     let push = |args: &mut Vec<OsString>, values: &[&str]| {
         for v in values {
@@ -171,8 +181,21 @@ pub(crate) fn build_bwrap_args(
         ],
     );
 
-    if policy.network == NetworkPolicy::Block {
-        args.push(OsString::from("--unshare-net"));
+    let mut bwrap_uds_bridge: Option<(&Path, &Path)> = None;
+    match &policy.network {
+        NetworkPolicy::Allow => {}
+        NetworkPolicy::Block => {
+            args.push(OsString::from("--unshare-net"));
+        }
+        NetworkPolicy::Proxy { unix_socket, .. } => {
+            args.push(OsString::from("--unshare-net"));
+            if let (Some(uds), Some(helper)) = (unix_socket.as_deref(), proxy_helper) {
+                args.push(OsString::from("--bind"));
+                args.push(uds.as_os_str().to_os_string());
+                args.push(uds.as_os_str().to_os_string());
+                bwrap_uds_bridge = Some((helper, uds));
+            }
+        }
     }
 
     // Bind explicit writable roots (workspace, temp dir, approved escalations).
@@ -221,6 +244,12 @@ pub(crate) fn build_bwrap_args(
     }
 
     args.push(OsString::from("--"));
+    if let Some((helper, uds)) = bwrap_uds_bridge {
+        args.push(helper.as_os_str().to_os_string());
+        args.push(OsString::from("--bwrap-proxy-bridge"));
+        args.push(uds.as_os_str().to_os_string());
+        args.push(OsString::from("--"));
+    }
     args.push(command.program.clone());
     args.extend(command.args.iter().cloned());
     args
@@ -242,11 +271,61 @@ pub(crate) fn prepare_command(
             format!("command cannot be sandboxed: {detail}"),
         )
     })?;
-    let args = build_bwrap_args(policy, cwd, workdir, &command);
+    let mut env = command.env.clone();
+    let proxy_helper = if let NetworkPolicy::Proxy {
+        proxy_url,
+        unix_socket,
+        ..
+    } = &policy.network
+    {
+        if unix_socket.is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Linux bwrap domain proxy mode requires a session Unix domain socket",
+            ));
+        }
+        let helper = super::linux_landlock::helper_path().map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!("Linux bwrap domain proxy bridge unavailable: {error}"),
+            )
+        })?;
+        // Pass the host proxy URL via an internal env var so the inner bridge
+        // binds 127.0.0.1:<inner_port> inside `--unshare-net` and injects the
+        // rewritten HTTP_PROXY/HTTPS_PROXY/ALL_PROXY variables.
+        env.retain(|(k, _)| {
+            !matches!(
+                k.to_str(),
+                Some(
+                    "HTTP_PROXY"
+                        | "HTTPS_PROXY"
+                        | "ALL_PROXY"
+                        | "http_proxy"
+                        | "https_proxy"
+                        | "all_proxy"
+                        | "PIG_SANDBOX_PROXY_URL"
+                )
+            )
+        });
+        env.push((
+            OsString::from(super::linux_landlock::BWRAP_PROXY_URL_ENV),
+            OsString::from(proxy_url),
+        ));
+        Some(helper)
+    } else {
+        None
+    };
+    let args = build_bwrap_args_with_proxy_helper(
+        policy,
+        cwd,
+        workdir,
+        &command,
+        proxy_helper.as_deref(),
+    );
     Ok(SandboxCommand {
         program: bwrap.into_os_string(),
         args,
-        env: command.env,
+        env,
     })
 }
 
@@ -360,6 +439,54 @@ mod tests {
         let args = as_strings(&build_bwrap_args(&policy, &root, &root, &command));
         assert!(!args.contains(&"--unshare-net".to_string()));
         assert!(args.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bwrap_args_use_unshare_net_and_uds_bridge_in_proxy_mode() {
+        let root = temp_dir("net-proxy");
+        let uds = root.join("proxy.sock");
+        let helper = root.join("pig-linux-sandbox");
+        let policy = ResolvedPolicy {
+            kind: SandboxKind::Restricted,
+            read: vec![PathBuf::from("/")],
+            write: vec![root.clone()],
+            carve_outs: vec![],
+            deny: vec![],
+            deny_scan_roots: vec![],
+            deny_groups: vec![],
+            network: NetworkPolicy::Proxy {
+                port: 43128,
+                proxy_url: "http://pig:secret@127.0.0.1:43128".to_string(),
+                unix_socket: Some(uds.clone()),
+            },
+            deny_sensitive_files: false,
+        };
+        let command = SandboxCommand::new(OsString::from("curl"), vec![OsString::from("https://example.com")]);
+        let args = as_strings(&build_bwrap_args_with_proxy_helper(
+            &policy,
+            &root,
+            &root,
+            &command,
+            Some(&helper),
+        ));
+        let uds_str = uds.to_string_lossy().into_owned();
+        let helper_str = helper.to_string_lossy().into_owned();
+        assert!(args.contains(&"--unshare-net".to_string()));
+        assert!(
+            args.windows(3)
+                .any(|w| w == ["--bind", uds_str.as_str(), uds_str.as_str()])
+        );
+        assert!(args.windows(6).any(|w| {
+            w == [
+                "--",
+                helper_str.as_str(),
+                "--bwrap-proxy-bridge",
+                uds_str.as_str(),
+                "--",
+                "curl",
+            ]
+        }));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

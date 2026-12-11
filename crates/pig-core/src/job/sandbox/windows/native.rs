@@ -9,6 +9,7 @@
 //! fails closed: model Bash is not started unsandboxed.
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -23,8 +24,13 @@ use mxc_sdk::mxc_common::models::ExecutionRequest;
 use mxc_sdk::mxc_common::models::FallbackPolicy;
 use mxc_sdk::mxc_common::models::LifecycleConfig;
 use mxc_sdk::mxc_common::models::NetworkAction;
+use mxc_sdk::mxc_common::models::NetworkCidr;
 use mxc_sdk::mxc_common::models::NetworkEgressPolicy;
 use mxc_sdk::mxc_common::models::NetworkIngressPolicy;
+use mxc_sdk::mxc_common::models::NetworkPeer;
+use mxc_sdk::mxc_common::models::NetworkPort;
+use mxc_sdk::mxc_common::models::NetworkProtocol;
+use mxc_sdk::mxc_common::models::NetworkRule;
 use mxc_sdk::mxc_common::models::UiPolicy;
 use mxc_sdk::mxc_common::sandbox_process::SandboxBackend;
 use mxc_sdk::mxc_common::sandbox_process::StdioMode;
@@ -79,14 +85,59 @@ fn build_request(
         cmdline_from_argv_for_context(&argv, CommandLineContext::WindowsCreateProcess)
             .map_err(|error| format!("cannot build the sandboxed command line: {error}"))?;
     let working_directory = unicode_path(&plan.working_directory)?;
-    // The network policy is two directional defaults: `Block` denies both
-    // directions (and host loopback with them), `Allow` leaves both open. The
-    // old single `default_network_policy` + `allow_local_network` pair no longer
-    // exists in the SDK's policy.
-    let network_action = if plan.network_allow {
-        NetworkAction::Allow
+    // Network policy:
+    // - `network_proxy_port = Some(port)`: deny all egress by default and allow
+    //   only TCP connections to `127.0.0.1:<port>` (embedded domain proxy), with
+    //   host loopback enabled on ingress for return traffic.
+    // - `network_allow = true`: allow both directions.
+    // - otherwise (`Block`): deny both directions including host loopback.
+    let (network_egress, network_ingress) = if let Some(proxy_port) = plan.network_proxy_port {
+        (
+            NetworkEgressPolicy {
+                default: NetworkAction::Deny,
+                allow: vec![NetworkRule {
+                    to: vec![NetworkPeer {
+                        cidr: NetworkCidr {
+                            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                            prefix_length: 32,
+                        },
+                        except: Vec::new(),
+                    }],
+                    ports: vec![NetworkPort {
+                        protocol: NetworkProtocol::Tcp,
+                        port: Some(proxy_port),
+                        end_port: None,
+                    }],
+                }],
+                deny: Vec::new(),
+            },
+            NetworkIngressPolicy {
+                default: NetworkAction::Deny,
+                host_loopback: NetworkAction::Allow,
+            },
+        )
+    } else if plan.network_allow {
+        (
+            NetworkEgressPolicy {
+                default: NetworkAction::Allow,
+                ..Default::default()
+            },
+            NetworkIngressPolicy {
+                default: NetworkAction::Allow,
+                host_loopback: NetworkAction::Allow,
+            },
+        )
     } else {
-        NetworkAction::Deny
+        (
+            NetworkEgressPolicy {
+                default: NetworkAction::Deny,
+                ..Default::default()
+            },
+            NetworkIngressPolicy {
+                default: NetworkAction::Deny,
+                host_loopback: NetworkAction::Deny,
+            },
+        )
     };
     // The parent's environment, passed verbatim (plus sandbox-only Git overrides
     // when `~/.config` is denied so `git` does not spam `Permission denied`
@@ -117,14 +168,8 @@ fn build_request(
             fallback: FallbackPolicy {
                 allow_dacl_mutation: false,
             },
-            network_egress: Some(NetworkEgressPolicy {
-                default: network_action,
-                ..Default::default()
-            }),
-            network_ingress: Some(NetworkIngressPolicy {
-                default: network_action,
-                host_loopback: network_action,
-            }),
+            network_egress: Some(network_egress),
+            network_ingress: Some(network_ingress),
             network_specified: true,
             network_mode_specified: true,
             // PowerShell/cmd need Win32k while their DLLs start; clipboard,
@@ -295,6 +340,7 @@ mod tests {
             denied_paths: Vec::new(),
             metadata_readonly_paths: Vec::new(),
             network_allow: true,
+            network_proxy_port: None,
         };
         let request = build_request(&plan, &BTreeMap::new()).expect("request");
 
@@ -326,6 +372,7 @@ mod tests {
             denied_paths: Vec::new(),
             metadata_readonly_paths: Vec::new(),
             network_allow: false,
+            network_proxy_port: None,
         };
         let request = build_request(&plan, &BTreeMap::new()).expect("request");
         assert_eq!(egress_default(&request), NetworkAction::Deny);
@@ -335,6 +382,19 @@ mod tests {
             NetworkAction::Deny,
             "a blocked network must not leave host loopback open"
         );
+
+        let mut proxied = plan.clone();
+        proxied.network_proxy_port = Some(43128);
+        let request = build_request(&proxied, &BTreeMap::new()).expect("proxied request");
+        assert_eq!(egress_default(&request), NetworkAction::Deny);
+        assert_eq!(ingress_default(&request), NetworkAction::Deny);
+        assert_eq!(host_loopback(&request), NetworkAction::Allow);
+        let egress = request.policy.network_egress.as_ref().unwrap();
+        assert_eq!(egress.allow.len(), 1);
+        assert_eq!(egress.allow[0].to[0].cidr.address, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(egress.allow[0].to[0].cidr.prefix_length, 32);
+        assert_eq!(egress.allow[0].ports[0].protocol, NetworkProtocol::Tcp);
+        assert_eq!(egress.allow[0].ports[0].port, Some(43128));
 
         let mut allowed = plan;
         allowed.network_allow = true;
@@ -386,6 +446,7 @@ mod tests {
             denied_paths: vec![std::env::temp_dir().join("secret")],
             metadata_readonly_paths: Vec::new(),
             network_allow: true,
+            network_proxy_port: None,
         };
         let request = build_request(&plan, &BTreeMap::new()).expect("request");
         assert!(request.policy.readwrite_paths.is_empty());
@@ -411,6 +472,7 @@ mod tests {
             denied_paths: vec![dot_config],
             metadata_readonly_paths: Vec::new(),
             network_allow: false,
+            network_proxy_port: None,
         };
         let mut base = BTreeMap::new();
         base.insert("GIT_CONFIG_COUNT".to_string(), "1".to_string());
