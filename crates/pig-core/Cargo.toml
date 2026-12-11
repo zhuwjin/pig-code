@@ -96,6 +96,10 @@ path = "src/bin/pig-agent-worker.rs"
 name = "pig-windows-sandbox"
 path = "src/bin/pig-windows-sandbox.rs"
 
+[[bin]]
+name = "pig-linux-sandbox"
+path = "src/bin/pig-linux-sandbox.rs"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 dunce = "1"
@@ -163,6 +167,10 @@ path = "tests/repeat_breaker.rs"
 [[test]]
 name = "plugin_sessions"
 path = "tests/plugin_sessions.rs"
+
+[[test]]
+name = "sandbox_landlock"
+path = "tests/sandbox_landlock.rs"
 
 [[test]]
 name = "session"
