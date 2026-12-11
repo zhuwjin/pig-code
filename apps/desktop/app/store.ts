@@ -34,6 +34,9 @@ import {
   GitPrStatus,
   GitPushResult,
   GitStatusSnapshot,
+  HooksConfig,
+  McpServerRecord,
+  McpServerUpsertInput,
   MessageDelivery,
   ModelRegistryInfo,
   NoteItem,
@@ -66,6 +69,7 @@ import {
   RoutineRun,
   RoutineRunStatus,
   SandboxConfig,
+  SecurityConfig,
   TaskDispatchResult,
   TaskReviewAcceptAction,
   TaskReviewAcceptResult,
@@ -81,6 +85,7 @@ import {
   TeamThread,
   ProviderConfig,
   ProviderCredentialStatus,
+  WorkspaceContextInfo,
   QueueItem,
   QueueState,
   SessionConfiguration,
@@ -176,6 +181,13 @@ export class AgentStore {
   readonly draftImages = signal<ComposerImage[]>([]);
   readonly threadSearchOpen = signal(false);
   readonly sessions = signal<SessionMeta[]>([]);
+  readonly archivedSessions = signal<SessionMeta[]>([]);
+  readonly mcpServers = signal<McpServerRecord[]>([]);
+  readonly mcpLoading = signal(false);
+  readonly mcpError = signal("");
+  readonly workspaceContext = signal<WorkspaceContextInfo | null>(null);
+  readonly workspaceContextLoading = signal(false);
+  readonly workspaceContextError = signal("");
   readonly workspaces = signal<WorkspaceMeta[]>([]);
   readonly bots = signal<BotProfile[]>([]);
   readonly workMode = signal<"project" | "bot">("project");
@@ -3254,6 +3266,15 @@ export class AgentStore {
     this.rightPanelRequest.set({ kind: "changes", key: `changes-${Date.now()}` });
   }
 
+  openContext(): void {
+    void this.refreshWorkspaceContext();
+    this.rightPanelRequest.set({ kind: "context", key: `context-${Date.now()}` });
+  }
+
+  openSettingsTarget(target: string): void {
+    this.pluginNavigation.set(target);
+  }
+
   openFile(path: string, line?: number): void {
     this.rightPanelRequest.set({
       kind: "file",
@@ -3540,6 +3561,92 @@ export class AgentStore {
   saveBrowserOptions(options: Partial<BrowserConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, browser: { ...config.browser, ...options } });
+  }
+
+  saveSecurityOptions(options: Partial<SecurityConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, security: { ...config.security, ...options } });
+  }
+
+  removeTrustedProject(path: string): void {
+    const config = this.config();
+    if (!config) return;
+    const current = config.security?.trusted_projects ?? [];
+    const next = current.filter((item) => item !== path);
+    this.saveSecurityOptions({ trusted_projects: next });
+  }
+
+  saveHooksOptions(options: Partial<HooksConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, hooks: { ...config.hooks, ...options } });
+  }
+
+  async refreshMcpServers(cwd?: string | null): Promise<void> {
+    this.mcpLoading.set(true);
+    this.mcpError.set("");
+    try {
+      const targetCwd = cwd ?? this.cwd();
+      const servers = await this.agent.mcpList(targetCwd);
+      this.mcpServers.set(servers);
+    } catch (error) {
+      this.mcpError.set(errorMessage(error));
+    } finally {
+      this.mcpLoading.set(false);
+    }
+  }
+
+  async upsertMcpServer(input: McpServerUpsertInput): Promise<McpServerRecord | null> {
+    this.mcpError.set("");
+    try {
+      const record = await this.agent.mcpUpsert(input);
+      await this.refreshMcpServers();
+      if (this.workspaceContext()) void this.refreshWorkspaceContext();
+      return record;
+    } catch (error) {
+      this.mcpError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async deleteMcpServer(name: string): Promise<boolean> {
+    this.mcpError.set("");
+    try {
+      const removed = await this.agent.mcpDelete(name);
+      await this.refreshMcpServers();
+      if (this.workspaceContext()) void this.refreshWorkspaceContext();
+      return removed;
+    } catch (error) {
+      this.mcpError.set(errorMessage(error));
+      return false;
+    }
+  }
+
+  async setMcpServerDisabled(name: string, disabled: boolean): Promise<boolean> {
+    this.mcpError.set("");
+    try {
+      await this.agent.mcpSetDisabled(name, disabled);
+      await this.refreshMcpServers();
+      if (this.workspaceContext()) void this.refreshWorkspaceContext();
+      return true;
+    } catch (error) {
+      this.mcpError.set(errorMessage(error));
+      return false;
+    }
+  }
+
+  async refreshWorkspaceContext(cwd?: string | null): Promise<void> {
+    this.workspaceContextLoading.set(true);
+    this.workspaceContextError.set("");
+    try {
+      const targetCwd = cwd ?? this.cwd();
+      const info = await this.agent.workspaceContextInfo(targetCwd);
+      this.workspaceContext.set(info);
+      this.mcpServers.set(info.mcp_servers);
+    } catch (error) {
+      this.workspaceContextError.set(errorMessage(error));
+    } finally {
+      this.workspaceContextLoading.set(false);
+    }
   }
 
   refreshSandboxStatus(): void {
@@ -4222,8 +4329,13 @@ export class AgentStore {
         break;
       }
       case "SessionList": {
-        const sessions = (data.sessions as SessionMeta[]).filter((item) => !item.archived);
+        const all = data.sessions as SessionMeta[];
+        const sessions = all.filter((item) => !item.archived);
+        const archived = all
+          .filter((item) => item.archived)
+          .sort((a, b) => b.updated_at - a.updated_at);
         this.sessions.set(sessions);
+        this.archivedSessions.set(archived);
         const nextChannelMap: Record<string, string> = {};
         for (const item of sessions) {
           if (item.channel_id) nextChannelMap[item.id] = item.channel_id;

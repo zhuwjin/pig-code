@@ -51,7 +51,9 @@ test("loads the built-in official marketplace without network in selftest", asyn
     height: 800,
   });
   await app.press("id:settings-open");
-  await app.press("id:settings-marketplace");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-marketplace");
+  await app.press("id:extensions-tab-marketplace");
   await app.waitFor("id:plugin-marketplace-page");
   await app.waitFor("id:marketplace-no-packages", { timeout: 10000 });
   expect(app.count("id:marketplace-source-official")).toBe(1);
@@ -61,7 +63,7 @@ test("loads the built-in official marketplace without network in selftest", asyn
   expect(app.count("id:marketplace-url-input")).toBe(1);
   expect(app.count("id:plugin-package-path")).toBe(0);
 
-  await app.press("id:settings-plugins");
+  await app.press("id:extensions-tab-plugins");
   await app.waitFor("id:plugin-manager-page");
   expect(app.count("id:plugin-package-path")).toBe(1);
   expect(app.count("id:plugin-root-path")).toBe(1);

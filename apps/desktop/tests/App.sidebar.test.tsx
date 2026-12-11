@@ -264,6 +264,11 @@ test("renames, pins, archives and deletes sessions through row actions", async (
   await app.hover("id:pinned-sessions >> text:Renamed session");
   await app.press("label:归档");
   await app.waitFor("id:pinned-sessions", { state: "gone" });
+  await app.waitFor("id:sidebar-archived-toggle", { timeout: 10000 });
+  await app.press("id:sidebar-archived-toggle");
+  await app.waitFor("id:sidebar-archived-section >> text:Renamed session", { timeout: 10000 });
+  await app.press("label:恢复");
+  await app.waitFor("id:pinned-sessions >> text:Renamed session", { timeout: 10000 });
 
   await app.press("id:new-task");
   await app.type("id:composer-input", "read the mock file");

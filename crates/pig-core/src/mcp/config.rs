@@ -387,6 +387,387 @@ fn http_transport(raw: RawServer) -> Result<McpTransport, McpEntryError> {
     }))
 }
 
+/// Serializable summary of one configured MCP server for UI management and
+/// workspace context inspection. Secret values (`env`, `headers`, `oauth`) are
+/// represented as key lists / presence flags so credentials are not needlessly
+/// echoed into read-only views.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct McpServerRecord {
+    pub name: String,
+    pub scope: String,
+    pub transport: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    pub timeout_ms: u64,
+    pub disabled: bool,
+    pub has_env: bool,
+    pub env_keys: Vec<String>,
+    pub has_headers: bool,
+    pub header_keys: Vec<String>,
+    pub has_oauth: bool,
+    pub trusted: bool,
+    pub error: Option<String>,
+}
+
+/// Input payload for creating or updating one user-level MCP server entry in
+/// `<data_dir>/mcp.json`.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct McpServerUpsertInput {
+    pub name: String,
+    #[serde(default)]
+    pub original_name: Option<String>,
+    pub transport: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+fn record_from_value(
+    name: &str,
+    scope: &str,
+    trusted: bool,
+    value: &serde_json::Value,
+) -> McpServerRecord {
+    match validate_server(value) {
+        Ok(shape) => match shape.transport {
+            McpTransport::Stdio(stdio) => {
+                let mut env_keys: Vec<String> = stdio.env.keys().cloned().collect();
+                env_keys.sort();
+                McpServerRecord {
+                    name: name.to_string(),
+                    scope: scope.to_string(),
+                    transport: "stdio".to_string(),
+                    command: Some(stdio.command),
+                    args: stdio.args,
+                    url: None,
+                    timeout_ms: shape.timeout.as_millis() as u64,
+                    disabled: shape.disabled,
+                    has_env: !env_keys.is_empty(),
+                    env_keys,
+                    has_headers: false,
+                    header_keys: Vec::new(),
+                    has_oauth: false,
+                    trusted,
+                    error: None,
+                }
+            }
+            McpTransport::Http(http) => {
+                let mut header_keys: Vec<String> = http.headers.keys().cloned().collect();
+                header_keys.sort();
+                McpServerRecord {
+                    name: name.to_string(),
+                    scope: scope.to_string(),
+                    transport: "http".to_string(),
+                    command: None,
+                    args: Vec::new(),
+                    url: Some(http.url),
+                    timeout_ms: shape.timeout.as_millis() as u64,
+                    disabled: shape.disabled,
+                    has_env: false,
+                    env_keys: Vec::new(),
+                    has_headers: !header_keys.is_empty(),
+                    header_keys,
+                    has_oauth: http.oauth.is_some(),
+                    trusted,
+                    error: None,
+                }
+            }
+        },
+        Err(err) => {
+            let transport = value
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if value.get("url").is_some() {
+                        "http".to_string()
+                    } else {
+                        "stdio".to_string()
+                    }
+                });
+            let disabled = value
+                .get("disabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            McpServerRecord {
+                name: name.to_string(),
+                scope: scope.to_string(),
+                transport,
+                command: value
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                args: value
+                    .get("args")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                url: value.get("url").and_then(|v| v.as_str()).map(str::to_string),
+                timeout_ms: value
+                    .get("timeoutMs")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&ms| ms > 0)
+                    .unwrap_or(DEFAULT_TIMEOUT.as_millis() as u64),
+                disabled,
+                has_env: false,
+                env_keys: Vec::new(),
+                has_headers: false,
+                header_keys: Vec::new(),
+                has_oauth: value.get("oauth").is_some(),
+                trusted,
+                error: Some(err.detail()),
+            }
+        }
+    }
+}
+
+fn read_records_from_file(path: &Path, scope: &str, trusted: bool) -> Vec<McpServerRecord> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(_) => return Vec::new(),
+    };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(servers) = file.get("mcpServers").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut records: Vec<McpServerRecord> = servers
+        .iter()
+        .map(|(name, value)| record_from_value(name, scope, trusted, value))
+        .collect();
+    records.sort_by(|a, b| a.name.cmp(&b.name));
+    records
+}
+
+/// List all user-level (`<data_dir>/mcp.json`) and optional project-level
+/// (`<workspace>/.pigcode/mcp.json`) MCP server entries for Settings and the
+/// right-panel Context view.
+pub fn list_configured_servers(
+    data_dir: &Path,
+    workspace_root: Option<&Path>,
+    workspace_trusted: bool,
+) -> Vec<McpServerRecord> {
+    let mut out = read_records_from_file(&data_dir.join("mcp.json"), "user", true);
+    if let Some(root) = workspace_root {
+        let project_path = root.join(".pigcode").join("mcp.json");
+        out.extend(read_records_from_file(
+            &project_path,
+            "project",
+            workspace_trusted,
+        ));
+    }
+    out
+}
+
+fn load_user_mcp_json(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => {
+            if raw.trim().is_empty() {
+                return Ok(serde_json::Map::new());
+            }
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|error| format!("failed to parse {}: {error}", path.display()))?;
+            parsed
+                .as_object()
+                .cloned()
+                .ok_or_else(|| format!("{} must contain a JSON object at top level", path.display()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(error) => Err(format!("failed to read {}: {error}", path.display())),
+    }
+}
+
+fn write_user_mcp_json(
+    data_dir: &Path,
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    crate::config::ensure_private_data_dir(data_dir)
+        .map_err(|error| format!("failed to prepare data dir: {error:?}"))?;
+    let path = data_dir.join("mcp.json");
+    let mut bytes = serde_json::to_vec_pretty(&serde_json::Value::Object(root.clone()))
+        .map_err(|error| format!("failed to encode mcp.json: {error}"))?;
+    bytes.push(b'\n');
+    crate::config::write_settings_file(&path, &bytes)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
+/// Create or update one user-level MCP server entry in `<data_dir>/mcp.json`.
+pub fn upsert_user_server(
+    data_dir: &Path,
+    input: McpServerUpsertInput,
+) -> Result<McpServerRecord, String> {
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("MCP server name cannot be empty".to_string());
+    }
+    let path = data_dir.join("mcp.json");
+    let mut root = load_user_mcp_json(&path)?;
+    let servers = root
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let servers_map = servers
+        .as_object_mut()
+        .ok_or_else(|| "mcpServers in mcp.json must be a JSON object".to_string())?;
+
+    let existing_key = input
+        .original_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&name);
+    let existing = servers_map.get(existing_key).and_then(|v| v.as_object());
+
+    let mut entry = serde_json::Map::new();
+    let transport = input.transport.trim().to_ascii_lowercase();
+    match transport.as_str() {
+        "stdio" => {
+            entry.insert("type".to_string(), serde_json::Value::String("stdio".to_string()));
+            let command = input.command.unwrap_or_default().trim().to_string();
+            entry.insert("command".to_string(), serde_json::Value::String(command));
+            if !input.args.is_empty() {
+                entry.insert(
+                    "args".to_string(),
+                    serde_json::Value::Array(
+                        input
+                            .args
+                            .into_iter()
+                            .map(serde_json::Value::String)
+                            .collect(),
+                    ),
+                );
+            }
+            if let Some(env) = input.env {
+                if !env.is_empty() {
+                    let mut map = serde_json::Map::new();
+                    for (k, v) in env {
+                        if !k.trim().is_empty() {
+                            map.insert(k.trim().to_string(), serde_json::Value::String(v));
+                        }
+                    }
+                    if !map.is_empty() {
+                        entry.insert("env".to_string(), serde_json::Value::Object(map));
+                    }
+                }
+            } else if let Some(prev_env) = existing.and_then(|obj| obj.get("env")) {
+                entry.insert("env".to_string(), prev_env.clone());
+            }
+        }
+        "http" | "streamable-http" => {
+            entry.insert("type".to_string(), serde_json::Value::String("http".to_string()));
+            let url = input.url.unwrap_or_default().trim().to_string();
+            entry.insert("url".to_string(), serde_json::Value::String(url));
+            if let Some(headers) = input.headers {
+                if !headers.is_empty() {
+                    let mut map = serde_json::Map::new();
+                    for (k, v) in headers {
+                        if !k.trim().is_empty() {
+                            map.insert(k.trim().to_string(), serde_json::Value::String(v));
+                        }
+                    }
+                    if !map.is_empty() {
+                        entry.insert("headers".to_string(), serde_json::Value::Object(map));
+                    }
+                }
+            } else if let Some(prev_headers) = existing.and_then(|obj| obj.get("headers")) {
+                entry.insert("headers".to_string(), prev_headers.clone());
+            }
+            if let Some(prev_oauth) = existing.and_then(|obj| obj.get("oauth")) {
+                entry.insert("oauth".to_string(), prev_oauth.clone());
+            }
+        }
+        other => {
+            return Err(format!("unsupported MCP transport: {other}"));
+        }
+    }
+
+    if let Some(timeout_ms) = input.timeout_ms.filter(|&ms| ms > 0) {
+        entry.insert(
+            "timeoutMs".to_string(),
+            serde_json::Value::Number(serde_json::Number::from(timeout_ms)),
+        );
+    }
+    if input.disabled {
+        entry.insert("disabled".to_string(), serde_json::Value::Bool(true));
+    }
+
+    let entry_value = serde_json::Value::Object(entry);
+    validate_server(&entry_value).map_err(|error| error.detail())?;
+
+    if let Some(original) = input
+        .original_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|orig| !orig.is_empty() && *orig != name)
+    {
+        servers_map.remove(original);
+    }
+    servers_map.insert(name.clone(), entry_value.clone());
+    write_user_mcp_json(data_dir, &root)?;
+    Ok(record_from_value(&name, "user", true, &entry_value))
+}
+
+/// Delete one user-level MCP server entry from `<data_dir>/mcp.json`.
+pub fn delete_user_server(data_dir: &Path, name: &str) -> Result<bool, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let path = data_dir.join("mcp.json");
+    let mut root = load_user_mcp_json(&path)?;
+    let Some(servers_map) = root.get_mut("mcpServers").and_then(|v| v.as_object_mut()) else {
+        return Ok(false);
+    };
+    let removed = servers_map.remove(trimmed).is_some();
+    if removed {
+        write_user_mcp_json(data_dir, &root)?;
+    }
+    Ok(removed)
+}
+
+/// Enable or disable one user-level MCP server entry in `<data_dir>/mcp.json`.
+pub fn set_user_server_disabled(
+    data_dir: &Path,
+    name: &str,
+    disabled: bool,
+) -> Result<McpServerRecord, String> {
+    let trimmed = name.trim();
+    let path = data_dir.join("mcp.json");
+    let mut root = load_user_mcp_json(&path)?;
+    let servers_map = root
+        .get_mut("mcpServers")
+        .and_then(|v| v.as_object_mut())
+        .ok_or_else(|| format!("MCP server `{trimmed}` not found"))?;
+    let entry = servers_map
+        .get_mut(trimmed)
+        .and_then(|v| v.as_object_mut())
+        .ok_or_else(|| format!("MCP server `{trimmed}` not found"))?;
+    if disabled {
+        entry.insert("disabled".to_string(), serde_json::Value::Bool(true));
+    } else {
+        entry.remove("disabled");
+    }
+    let updated = serde_json::Value::Object(entry.clone());
+    write_user_mcp_json(data_dir, &root)?;
+    Ok(record_from_value(trimmed, "user", true, &updated))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -722,5 +1103,103 @@ mod tests {
             vec!["user"],
             "a token for another root must not admit this workspace"
         );
+    }
+
+    #[test]
+    fn user_mcp_crud_roundtrip_and_preserves_secrets() {
+        let tmp = TempDir::new("crud");
+        let data = tmp.0.join("data");
+        let ws = tmp.0.join("ws");
+        std::fs::create_dir_all(ws.join(".pigcode")).expect("project dir");
+        std::fs::write(
+            ws.join(".pigcode/mcp.json"),
+            r#"{"mcpServers": {"proj": {"url": "https://proj.example.com/mcp"}}}"#,
+        )
+        .expect("project mcp");
+
+        let mut env = HashMap::new();
+        env.insert("API_TOKEN".to_string(), "secret".to_string());
+        let created = upsert_user_server(
+            &data,
+            McpServerUpsertInput {
+                name: "github".to_string(),
+                original_name: None,
+                transport: "stdio".to_string(),
+                command: Some("npx".to_string()),
+                args: vec!["-y".to_string(), "@modelcontextprotocol/server-github".to_string()],
+                env: Some(env),
+                url: None,
+                headers: None,
+                timeout_ms: Some(45_000),
+                disabled: false,
+            },
+        )
+        .expect("create stdio server");
+        assert_eq!(created.name, "github");
+        assert_eq!(created.scope, "user");
+        assert_eq!(created.transport, "stdio");
+        assert_eq!(created.timeout_ms, 45_000);
+        assert!(created.has_env);
+        assert_eq!(created.env_keys, vec!["API_TOKEN"]);
+
+        // Updating without env preserves existing env keys.
+        let updated = upsert_user_server(
+            &data,
+            McpServerUpsertInput {
+                name: "github-main".to_string(),
+                original_name: Some("github".to_string()),
+                transport: "stdio".to_string(),
+                command: Some("npx".to_string()),
+                args: vec!["-y".to_string(), "@modelcontextprotocol/server-github".to_string()],
+                env: None,
+                url: None,
+                headers: None,
+                timeout_ms: None,
+                disabled: false,
+            },
+        )
+        .expect("rename stdio server");
+        assert_eq!(updated.name, "github-main");
+        assert!(updated.has_env);
+
+        let toggled = set_user_server_disabled(&data, "github-main", true).expect("disable");
+        assert!(toggled.disabled);
+
+        let listed = list_configured_servers(&data, Some(&ws), false);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "github-main");
+        assert_eq!(listed[0].scope, "user");
+        assert!(listed[0].disabled);
+        assert_eq!(listed[1].name, "proj");
+        assert_eq!(listed[1].scope, "project");
+        assert!(!listed[1].trusted);
+
+        assert!(delete_user_server(&data, "github-main").expect("delete"));
+        assert!(!delete_user_server(&data, "github-main").expect("delete missing"));
+        let remaining = list_configured_servers(&data, Some(&ws), true);
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining[0].trusted);
+    }
+
+    #[test]
+    fn upsert_rejects_invalid_http_url() {
+        let tmp = TempDir::new("badurl");
+        let err = upsert_user_server(
+            &tmp.0,
+            McpServerUpsertInput {
+                name: "bad".to_string(),
+                original_name: None,
+                transport: "http".to_string(),
+                command: None,
+                args: vec![],
+                env: None,
+                url: Some("ftp://example.com".to_string()),
+                headers: None,
+                timeout_ms: None,
+                disabled: false,
+            },
+        )
+        .expect_err("invalid url rejected");
+        assert!(err.contains("http://"));
     }
 }

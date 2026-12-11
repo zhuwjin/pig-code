@@ -60,10 +60,13 @@ export function ApprovalCard(props: UiContext & {
       escape: () => answer("Reject"),
     }, { when: "always" });
   });
+  // Security-critical approval prompts intentionally bypass plugin theme slot
+  // overrides so third-party style packs cannot spoof, hide, or disguise
+  // approval boundaries or action buttons.
   return (
     <View
       testID="approval-card"
-      class={props.themeStore.classes("approval.root", "gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4")}
+      class="gap-3 rounded-xl border-2 border-warning/60 bg-card p-4 shadow-sm"
     >
       <View class="flex-row items-center gap-2">
         <View class="h-2 w-2 rounded-full bg-warning" />

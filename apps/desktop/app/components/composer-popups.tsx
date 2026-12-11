@@ -13,6 +13,7 @@ import { formatTokens } from "../conversation";
 const EXEC_MODES: { id: ExecMode; labelKey: MessageKey; descriptionKey: MessageKey; icon: IconName }[] = [
   { id: "read-only", labelKey: "permissions.mode.read_only", descriptionKey: "permissions.mode.read_only_description", icon: "eye" },
   { id: "auto", labelKey: "permissions.mode.auto", descriptionKey: "permissions.mode.auto_description", icon: "shield-check" },
+  { id: "guardian", labelKey: "permissions.mode.guardian", descriptionKey: "permissions.mode.guardian_description", icon: "bot" },
   { id: "full", labelKey: "permissions.mode.full", descriptionKey: "permissions.mode.full_description", icon: "shield-alert" },
 ];
 
@@ -49,8 +50,32 @@ export function PermissionPicker(props: UiContext) {
         popupClass="w-80 rounded-xl border border-border bg-popover p-2 shadow-xl"
         trigger={
           <View role="button" testID="exec-mode" class="flex-row items-center gap-1 rounded-full px-3 py-1 hover:bg-accent">
-            <Icon name={EXEC_MODES.find((item) => item.id === mode())?.icon ?? "shield-check"} size={16} color={token(mode() === "full" ? "destructive" : mode() === "auto" ? "warning" : "muted-foreground")} />
-            <Text class={mode() === "full" ? "text-sm text-destructive" : mode() === "auto" ? "text-sm text-warning" : "text-sm text-muted-foreground"}>{label()}</Text>
+            <Icon
+              name={EXEC_MODES.find((item) => item.id === mode())?.icon ?? "shield-check"}
+              size={16}
+              color={token(
+                mode() === "full"
+                  ? "destructive"
+                  : mode() === "guardian"
+                    ? "info"
+                    : mode() === "auto"
+                      ? "warning"
+                      : "muted-foreground",
+              )}
+            />
+            <Text
+              class={
+                mode() === "full"
+                  ? "text-sm text-destructive"
+                  : mode() === "guardian"
+                    ? "text-sm text-info"
+                    : mode() === "auto"
+                      ? "text-sm text-warning"
+                      : "text-sm text-muted-foreground"
+              }
+            >
+              {label()}
+            </Text>
             <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
           </View>
         }

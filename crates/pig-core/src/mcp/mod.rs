@@ -22,8 +22,9 @@ pub use capabilities::{
 };
 pub use client::{McpClient, McpToolSpec};
 pub use config::{
-    McpEntryError, McpEntryShape, McpHttpConfig, McpOAuthConfig, McpServerConfig, McpStdioConfig,
-    McpTransport, validate_server,
+    McpEntryError, McpEntryShape, McpHttpConfig, McpOAuthConfig, McpServerConfig,
+    McpServerRecord, McpServerUpsertInput, McpStdioConfig, McpTransport, delete_user_server,
+    list_configured_servers, set_user_server_disabled, upsert_user_server, validate_server,
 };
 pub(crate) use elicitation::build_session_elicitation_handler;
 pub use meta_tools::{

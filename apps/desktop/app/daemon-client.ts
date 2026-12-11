@@ -2,7 +2,13 @@ import fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess } from "process";
 import websocket, { type WebSocketConnection } from "websocket";
-import type { TeamActivityStep, TeamStreamUpdate } from "./protocol";
+import type {
+  McpServerRecord,
+  McpServerUpsertInput,
+  TeamActivityStep,
+  TeamStreamUpdate,
+  WorkspaceContextInfo,
+} from "./protocol";
 
 export interface DaemonEndpoint {
   protocol: number;
@@ -1586,6 +1592,26 @@ export class DaemonAgent {
 
   connectRemoteDevice(id: string): Promise<RemoteDeviceRecord> {
     return this.rpc<RemoteDeviceRecord>("remote_devices.connect", { id });
+  }
+
+  mcpList(cwd?: string | null): Promise<McpServerRecord[]> {
+    return this.rpc<McpServerRecord[]>("mcp.list", cwd ? { cwd } : {});
+  }
+
+  mcpUpsert(input: McpServerUpsertInput): Promise<McpServerRecord> {
+    return this.rpc<McpServerRecord>("mcp.upsert", input as unknown as Record<string, unknown>);
+  }
+
+  mcpDelete(name: string): Promise<boolean> {
+    return this.rpc<boolean>("mcp.delete", { name });
+  }
+
+  mcpSetDisabled(name: string, disabled: boolean): Promise<McpServerRecord> {
+    return this.rpc<McpServerRecord>("mcp.set_disabled", { name, disabled });
+  }
+
+  workspaceContextInfo(cwd?: string | null): Promise<WorkspaceContextInfo> {
+    return this.rpc<WorkspaceContextInfo>("workspace.context_info", cwd ? { cwd } : {});
   }
 
   dispose(): void {

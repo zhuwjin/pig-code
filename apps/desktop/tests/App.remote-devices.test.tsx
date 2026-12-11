@@ -14,8 +14,10 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   const app = await openApp();
   await app.waitFor("id:settings-open", { timeout: 10000 });
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-remote_devices", { timeout: 10000 });
-  await app.press("id:settings-remote_devices");
+  await app.waitFor("id:settings-hosts", { timeout: 10000 });
+  await app.press("id:settings-hosts");
+  await app.waitFor("id:hosts-tab-devices", { timeout: 10000 });
+  await app.press("id:hosts-tab-devices");
   await app.waitFor("id:remote-devices-settings", { timeout: 10000 });
   await app.waitFor("id:remote-devices-empty", { timeout: 10000 });
 

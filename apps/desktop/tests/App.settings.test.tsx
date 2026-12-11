@@ -52,7 +52,9 @@ test("uses dedicated pages for models, appearance and plugin management", async 
   await app.waitFor("id:theme-picker");
   expect(app.count("id:plugin-package-path")).toBe(0);
 
-  await app.press("id:settings-plugins");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-plugins");
+  await app.press("id:extensions-tab-plugins");
   await app.waitFor("id:plugin-manager-page");
   expect(app.count("id:theme-picker")).toBe(0);
   expect(app.count("id:plugin-package-path")).toBe(1);
@@ -69,10 +71,11 @@ test("toggles the developer resource HUD", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-navigation");
-  await app.waitFor("id:settings-developer");
-  await app.press("id:settings-developer");
-  await app.waitFor("id:developer-settings");
-  expect(app.texts()).toContain("开发者选项");
+  await app.waitFor("id:settings-appearance");
+  await app.press("id:settings-appearance");
+  await app.waitFor("id:appearance-diagnostics-toggle");
+  await app.press("id:appearance-diagnostics-toggle");
+  await app.waitFor("id:developer-show-fps");
   expect(app.texts()).toContain("显示性能 HUD");
   expect(app.count("id:fps-meter")).toBe(0);
 
@@ -104,9 +107,9 @@ test("toggles the OS sandbox switch in developer settings", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-navigation");
-  await app.waitFor("id:settings-developer");
-  await app.press("id:settings-developer");
-  await app.waitFor("id:developer-settings");
+  await app.waitFor("id:settings-security");
+  await app.press("id:settings-security");
+  await app.waitFor("id:security-settings");
   expect(app.texts()).toContain("启用系统沙盒");
 
   await app.waitUntil(() => app.enabled("id:developer-sandbox-enabled"), { timeout: 10000 });
@@ -257,8 +260,10 @@ test("stores and clears provider keys without exposing them in the page", async 
 test("opens remote control settings with account login and device-code pairing", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-remote");
-  await app.press("id:settings-remote");
+  await app.waitFor("id:settings-hosts");
+  await app.press("id:settings-hosts");
+  await app.waitFor("id:hosts-tab-sync");
+  await app.press("id:hosts-tab-sync");
   await app.waitFor("id:remote-settings");
   expect(app.texts()).toContain("远程控制与账号");
   expect(app.texts()).toContain("设备码配对登录");
@@ -303,8 +308,8 @@ test("configures browser automation defaults in developer settings", async () =>
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-navigation");
-  await app.waitFor("id:settings-developer");
-  await app.press("id:settings-developer");
+  await app.waitFor("id:settings-security");
+  await app.press("id:settings-security");
   await app.waitFor("id:developer-browser-section");
   expect(app.texts()).toContain("浏览器自动化");
   expect(app.count("id:developer-browser-cdp-url")).toBe(0);
@@ -322,8 +327,10 @@ test("configures browser automation defaults in developer settings", async () =>
 test("views and maintains user skills with project trust boundaries", async () => {
   const app = await openApp(false, true);
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-skills");
-  await app.press("id:settings-skills");
+  await app.waitFor("id:settings-extensions");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-skills");
+  await app.press("id:extensions-tab-skills");
   await app.waitFor("id:skills-settings");
   expect(app.texts()).toContain("技能");
 
@@ -394,8 +401,10 @@ test("views and maintains user skills with project trust boundaries", async () =
   expect(app.value("id:composer-input")).toBe("seed project workspace");
   expect(app.texts()).not.toContain("Conclusion: MOCK_REPLY_OK");
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-skills");
-  await app.press("id:settings-skills");
+  await app.waitFor("id:settings-extensions");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-skills");
+  await app.press("id:extensions-tab-skills");
   await app.press("id:skills-scope-project");
   await app.waitFor("id:skills-untrusted", { timeout: 10000 });
   await app.waitFor("id:skills-trust-workspace");
@@ -429,7 +438,9 @@ test("views and maintains user skills with project trust boundaries", async () =
 test("skills settings works with reduced motion and a narrower viewport", async () => {
   const app = await openApp(true);
   await app.press("id:settings-open");
-  await app.press("id:settings-skills");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-skills");
+  await app.press("id:extensions-tab-skills");
   await app.waitFor("id:skills-settings");
   await app.press("id:skills-create");
   await app.waitFor("id:skill-editor");
@@ -476,8 +487,10 @@ test("prompts for workspace trust and applies the approved decision", async () =
   await app.waitFor("id:workspace-row");
 
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-skills");
-  await app.press("id:settings-skills");
+  await app.waitFor("id:settings-extensions");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-skills");
+  await app.press("id:extensions-tab-skills");
   await app.waitFor("id:skills-settings", { timeout: 10000 });
   await app.press("id:skills-scope-project");
   await app.waitUntil(() => app.enabled("id:skills-create"), { timeout: 10000 });

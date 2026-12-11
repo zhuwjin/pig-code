@@ -38,12 +38,21 @@ export function permissionsForMode(mode: ExecMode): PermissionSettings {
       return { sandbox: { mode: "read_only" }, approval: "on_request", reviewer: "user" };
     case "auto":
       return { sandbox: { mode: "workspace_write" }, approval: "on_request", reviewer: "user" };
+    case "guardian":
+      return { sandbox: { mode: "workspace_write" }, approval: "on_request", reviewer: "agent" };
     case "full":
       return { sandbox: { mode: "danger_full_access" }, approval: "never", reviewer: "user" };
   }
 }
 
 export function modeForPermissions(permissions: PermissionSettings): ExecMode | null {
+  if (
+    permissions.reviewer === "agent"
+    && permissions.sandbox.mode === "workspace_write"
+    && permissions.approval === "on_request"
+  ) {
+    return "guardian";
+  }
   if (permissions.reviewer !== "user") return null;
   if (permissions.sandbox.mode === "read_only" && permissions.approval === "on_request") {
     return "read-only";

@@ -1367,6 +1367,145 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
+        "mcp.list" => {
+            let data_dir = ctx.data_dir.clone();
+            let workspace = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != ".")
+                .map(PathBuf::from)
+                .or_else(|| Some(ctx.cwd.clone()));
+            let records = tokio::task::spawn_blocking(move || {
+                let trusted = workspace.as_deref().is_some_and(|ws| {
+                    pig_core::config::load(&data_dir.join("config.toml"))
+                        .map(|cfg| pig_core::config::config_trusts_workspace(&cfg, ws))
+                        .unwrap_or(false)
+                });
+                pig_core::mcp::list_configured_servers(&data_dir, workspace.as_deref(), trusted)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            serde_json::to_value(records).map_err(|error| error.to_string())
+        }
+        "mcp.upsert" => {
+            let input: pig_core::mcp::McpServerUpsertInput =
+                serde_json::from_value(params).map_err(|error| format!("invalid mcp server input: {error}"))?;
+            let data_dir = ctx.data_dir.clone();
+            let record = tokio::task::spawn_blocking(move || {
+                pig_core::mcp::upsert_user_server(&data_dir, input)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(record).map_err(|error| error.to_string())
+        }
+        "mcp.delete" => {
+            let name = required_str(&params, "name")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let removed = tokio::task::spawn_blocking(move || {
+                pig_core::mcp::delete_user_server(&data_dir, &name)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(Value::Bool(removed))
+        }
+        "mcp.set_disabled" => {
+            let name = required_str(&params, "name")?.to_string();
+            let disabled = params
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "missing bool parameter `disabled`".to_string())?;
+            let data_dir = ctx.data_dir.clone();
+            let record = tokio::task::spawn_blocking(move || {
+                pig_core::mcp::set_user_server_disabled(&data_dir, &name, disabled)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(record).map_err(|error| error.to_string())
+        }
+        "workspace.context_info" => {
+            let data_dir = ctx.data_dir.clone();
+            let cwd = params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != ".")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let info = tokio::task::spawn_blocking(move || {
+                let config = pig_core::config::load(&data_dir.join("config.toml"))
+                    .unwrap_or_default();
+                let trusted = pig_core::config::config_trusts_workspace(&config, &cwd);
+                let agents_md: Vec<Value> = pig_core::list_agents_md_entries(&data_dir, &cwd)
+                    .into_iter()
+                    .map(|(label, path)| {
+                        json!({
+                            "label": label,
+                            "path": path.display().to_string(),
+                        })
+                    })
+                    .collect();
+                let mem_path = pig_core::memory::workspace_memory_dir(&data_dir, &cwd).join("MEMORY.md");
+                let (mem_exists, mem_lines, mem_preview) = match std::fs::read_to_string(&mem_path) {
+                    Ok(content) => {
+                        let lines: Vec<&str> = content.lines().collect();
+                        let mut preview: String = lines
+                            .iter()
+                            .take(40)
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if preview.len() > 4000 {
+                            let boundary = preview.floor_char_boundary(4000);
+                            preview.truncate(boundary);
+                            preview.push_str("\n...");
+                        }
+                        (true, lines.len(), preview)
+                    }
+                    Err(_) => (false, 0, String::new()),
+                };
+                let mcp_servers =
+                    pig_core::mcp::list_configured_servers(&data_dir, Some(&cwd), trusted);
+                let hooks = &config.hooks;
+                let hook_counts = json!({
+                    "session_start": hooks.session_start.len(),
+                    "user_prompt_submit": hooks.user_prompt_submit.len(),
+                    "pre_tool_use": hooks.pre_tool_use.len(),
+                    "permission_request": hooks.permission_request.len(),
+                    "post_tool_use": hooks.post_tool_use.len(),
+                    "post_tool_use_failure": hooks.post_tool_use_failure.len(),
+                    "stop": hooks.stop.len(),
+                });
+                let hook_total = hooks.session_start.len()
+                    + hooks.user_prompt_submit.len()
+                    + hooks.pre_tool_use.len()
+                    + hooks.permission_request.len()
+                    + hooks.post_tool_use.len()
+                    + hooks.post_tool_use_failure.len()
+                    + hooks.stop.len();
+                json!({
+                    "cwd": cwd.display().to_string(),
+                    "trusted": trusted,
+                    "agents_md": agents_md,
+                    "memory": {
+                        "path": mem_path.display().to_string(),
+                        "exists": mem_exists,
+                        "lines": mem_lines,
+                        "max_lines": pig_core::memory::MEMORY_MAX_LINES,
+                        "preview": mem_preview,
+                    },
+                    "mcp_servers": mcp_servers,
+                    "hooks": {
+                        "enabled": hooks.enabled,
+                        "total": hook_total,
+                        "counts": hook_counts,
+                    }
+                })
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            Ok(info)
+        }
         other => Err(format!("unknown daemon rpc method: {other}")),
     }
 }

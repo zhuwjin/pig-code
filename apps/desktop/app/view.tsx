@@ -14,7 +14,13 @@ import { TerminalPanel } from "./components/terminal-panel";
 import { SearchPopup } from "./components/search-popup";
 import { FpsMeter } from "./components/fps-meter";
 import { TITLE_BAR_HEIGHT, WindowControls, WindowResizeEdges } from "./components/window-controls";
-import { SettingsPage, type SettingsPageId } from "./components/settings/settings-page";
+import {
+  resolveSettingsTarget,
+  SettingsPage,
+  type ExtensionsTabId,
+  type HostsTabId,
+  type SettingsPageId,
+} from "./components/settings/settings-page";
 import { ConfirmDialog } from "./ui/dialog";
 
 function ThemeBackground(props: UiContext) {
@@ -132,6 +138,8 @@ function App(props: UiContext) {
   const terminalStarted = signal(false);
   const settingsVisible = signal(false);
   const settingsPage = signal<SettingsPageId>("models");
+  const extensionsTab = signal<ExtensionsTabId>("mcp");
+  const hostsTab = signal<HostsTabId>("devices");
   const searchVisible = signal(false);
   const projectTrust = () => {
     const hooks = store.projectHooks();
@@ -206,8 +214,17 @@ function App(props: UiContext) {
   effect(() => {
     const target = store.pluginNavigation();
     if (!target) return;
-    if (target !== "main") settingsPage.set(target as SettingsPageId);
-    settingsVisible.set(target !== "main");
+    if (target === "main") {
+      settingsVisible.set(false);
+    } else {
+      const resolved = resolveSettingsTarget(target);
+      if (resolved) {
+        settingsPage.set(resolved.page);
+        if (resolved.extensionsTab) extensionsTab.set(resolved.extensionsTab);
+        if (resolved.hostsTab) hostsTab.set(resolved.hostsTab);
+        settingsVisible.set(true);
+      }
+    }
     store.pluginNavigation.set(null);
   });
   effect(() => {
@@ -240,6 +257,19 @@ function App(props: UiContext) {
       searchVisible.set(false);
       settingsVisible.set(false);
       store.newTask();
+    },
+    "mod+b": () => sidebarVisible.update((visible) => !visible),
+    "mod+j": () => {
+      if (settingsVisible()) settingsVisible.set(false);
+      toggleRight();
+    },
+    "ctrl+`": () => {
+      if (settingsVisible()) settingsVisible.set(false);
+      toggleTerminal();
+    },
+    "mod+,": () => {
+      searchVisible.set(false);
+      settingsVisible.update((visible) => !visible);
     },
   }, { when: "always" }));
   return (
@@ -306,6 +336,10 @@ function App(props: UiContext) {
                       <SettingsPage
                         {...props}
                         page={settingsPage()}
+                        extensionsTab={extensionsTab()}
+                        hostsTab={hostsTab()}
+                        onSelectExtensionsTab={(tab) => extensionsTab.set(tab)}
+                        onSelectHostsTab={(tab) => hostsTab.set(tab)}
                       />
                     </If>
                   </View>

@@ -31,8 +31,10 @@ async function openApp() {
 
 async function installMoon(app: Awaited<ReturnType<typeof openApp>>) {
   await app.press("id:settings-open");
-  await app.waitFor("id:settings-plugins");
-  await app.press("id:settings-plugins");
+  await app.waitFor("id:settings-extensions");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-plugins");
+  await app.press("id:extensions-tab-plugins");
   await app.waitFor("id:plugin-package-path");
   await app.type("id:plugin-package-path", "target/test-tmp/moon-plugin/moon.pigpkg");
   await app.type("id:plugin-root-path", "target/test-tmp/moon-plugin/root.pub");
@@ -360,8 +362,11 @@ test("renders the main shell in English for en-US", async () => {
   await app.press("id:settings-open");
   const settings = app.texts();
   expect(settings).toContain("Models");
+  expect(settings).toContain("Security & Sandbox");
+  expect(settings).toContain("Extensions");
+  expect(settings).toContain("Bots");
+  expect(settings).toContain("Hosts & Sync");
   expect(settings).toContain("Appearance");
-  expect(settings).toContain("Plugins");
 });
 
 test("renders the theme page in English for en-US", async () => {
@@ -389,7 +394,9 @@ test("loads, applies, disables and restores plugin themes", async () => {
   await app.press("id:theme-option-moon");
   expect(app.texts()).toContain("Moon Glass");
 
-  await app.press("id:settings-plugins");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-plugins");
+  await app.press("id:extensions-tab-plugins");
   await app.press("id:theme-package-com.pigcode.plugins.moon");
   await app.waitFor("label:启用插件 月亮 Agent");
   await app.waitFor("id:theme-option-moon", { state: "gone" });
@@ -404,7 +411,9 @@ test("saves numeric enum plugin configuration without changing its JSON type", a
   const app = await openApp();
   await installMoon(app);
   await app.press("id:settings-open");
-  await app.press("id:settings-plugins");
+  await app.press("id:settings-extensions");
+  await app.waitFor("id:extensions-tab-plugins");
+  await app.press("id:extensions-tab-plugins");
   await app.press("id:plugin-config-com.pigcode.plugins.moon");
   await app.press("id:plugin-config-select-com.pigcode.plugins.moon-max_results");
   await app.press("id:plugin-config-option-com.pigcode.plugins.moon-max_results-2");

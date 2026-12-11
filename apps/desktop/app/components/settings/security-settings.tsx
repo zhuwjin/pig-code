@@ -1,5 +1,5 @@
-import { Scroll, Text, View, effect, signal } from "nsh";
-import { Input, Switch } from "nsh/base";
+import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Button, Input, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type {
   BrowserMode,
@@ -8,6 +8,7 @@ import type {
 } from "../../protocol";
 import { ConfirmDialog } from "../../ui/dialog";
 import type { UiContext } from "../../ui-context";
+import { Icon } from "../icon";
 import { Segmented } from "../segmented";
 
 function parseDomainList(raw: string): string[] {
@@ -22,14 +23,12 @@ function parseDomainList(raw: string): string[] {
   return out;
 }
 
-export function DeveloperSettings(props: UiContext) {
+export function SecuritySettings(props: UiContext) {
   const config = () => props.store.config();
-  const showFps = () => config()?.developer?.show_fps ?? false;
   const sandboxEnabled = () => config()?.sandbox?.enabled ?? true;
   const allowDegraded = () => config()?.sandbox?.allow_degraded ?? false;
   const degradedConfirmOpen = signal(false);
   const sandboxStatus = () => {
-    // Re-evaluate whenever config updates after SaveConfig.
     config();
     return props.store.sandboxStatus();
   };
@@ -95,6 +94,28 @@ export function DeveloperSettings(props: UiContext) {
     { value: "headed" as const, label: t("settings.developer.browser.mode_headed") },
   ];
 
+  const guardianValue = () => {
+    const provider = config()?.security?.guardian_provider_id?.trim() ?? "";
+    const model = config()?.security?.guardian_model_id?.trim() ?? "";
+    return provider && model ? `${provider}::${model}` : "";
+  };
+
+  const guardianItems = () => [
+    { value: "", title: t("settings.security.guardian.follow_session") },
+    ...props.store.modelOptions().map(({ provider, model }) => ({
+      value: `${provider.id}::${model.id}`,
+      title: `${provider.name} / ${model.name ?? model.id}`,
+    })),
+  ];
+
+  const guardianTitle = () => {
+    const val = guardianValue();
+    if (!val) return t("settings.security.guardian.follow_session");
+    return guardianItems().find((item) => item.value === val)?.title ?? val.replace("::", " / ");
+  };
+
+  const trustedProjects = () => config()?.security?.trusted_projects ?? [];
+
   const statusText = () => {
     const status = sandboxStatus();
     if (!status) return "";
@@ -131,13 +152,14 @@ export function DeveloperSettings(props: UiContext) {
       : "rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground/70";
 
   return (
-    <View testID="developer-settings" class="relative min-w-0 flex-1 bg-background">
+    <View testID="security-settings" class="relative min-w-0 flex-1 bg-background">
       <Scroll class="flex-1">
         <View class="w-full max-w-[960px] gap-6 p-6">
           <View class="gap-2 border-b border-border pb-4">
-            <Text class="text-xl font-semibold text-foreground">{t("settings.developer.title")}</Text>
-            <Text class="text-sm text-muted-foreground">{t("settings.developer.description")}</Text>
+            <Text class="text-xl font-semibold text-foreground">{t("settings.security.title")}</Text>
+            <Text class="text-sm text-muted-foreground">{t("settings.security.description")}</Text>
           </View>
+
           <View class="rounded-xl border border-border">
             <View class="gap-3 border-b border-border p-4">
               <View class="flex-row items-center gap-4">
@@ -250,7 +272,7 @@ export function DeveloperSettings(props: UiContext) {
                   thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
                 />
               </View>
-              <View testID="developer-sandbox-network-section" class="gap-4 border-b border-border p-4">
+              <View testID="developer-sandbox-network-section" class="gap-4 p-4">
                 <View class="flex-row items-center justify-between gap-4">
                   <Text class="text-sm font-medium text-foreground">
                     {t("settings.developer.sandbox.network_mode_label")}
@@ -294,22 +316,67 @@ export function DeveloperSettings(props: UiContext) {
                 </If>
               </View>
             </If>
-            <View class="flex-row items-center gap-4 p-4">
+          </View>
+
+          <View testID="security-guardian-section" class="rounded-xl border border-border">
+            <View class="gap-1 border-b border-border p-4">
+              <Text class="text-sm font-medium text-foreground">{t("settings.security.guardian.title")}</Text>
+              <Text class="text-xs leading-5 text-muted-foreground">{t("settings.security.guardian.description")}</Text>
+            </View>
+            <View class="flex-row items-center justify-between gap-4 p-4">
               <View class="min-w-0 flex-1 gap-0.5">
-                <Text class="text-sm font-medium text-foreground">{t("settings.developer.show_fps.label")}</Text>
-                <Text class="text-xs text-muted-foreground">{t("settings.developer.show_fps.description")}</Text>
+                <Text class="text-sm font-medium text-foreground">{t("settings.security.guardian.model_label")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.security.guardian.model_hint")}</Text>
               </View>
-              <Switch
-                testID="developer-show-fps"
-                checked={showFps()}
-                disabled={!config()}
-                accessibilityLabel={t("settings.developer.show_fps.label")}
-                onChange={({ checked }) => props.store.saveDeveloperOptions({ show_fps: checked })}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+              <Select
+                items={guardianItems()}
+                value={guardianValue()}
+                onChange={({ value }) => {
+                  const raw = value ?? "";
+                  if (!raw) {
+                    props.store.saveSecurityOptions({
+                      guardian_provider_id: null,
+                      guardian_model_id: null,
+                    });
+                    return;
+                  }
+                  const sep = raw.indexOf("::");
+                  if (sep > 0) {
+                    props.store.saveSecurityOptions({
+                      guardian_provider_id: raw.slice(0, sep),
+                      guardian_model_id: raw.slice(sep + 2),
+                    });
+                  }
+                }}
+                accessibilityLabel={t("settings.security.guardian.model_label")}
+                placement="bottom"
+                align="end"
+                popupClass="max-h-72 w-80 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                itemClass="rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent/60"
+                renderItem={(item) => (
+                  <View testID={item.value ? `guardian-model-${item.value}` : "guardian-model-default"} class="flex-row items-center gap-2">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">{item.title}</Text>
+                    <If when={guardianValue() === item.value}>
+                      <Icon name="check" size={13} color={token("primary")} />
+                    </If>
+                  </View>
+                )}
+                trigger={
+                  <View
+                    role="button"
+                    testID="security-guardian-model"
+                    class="h-9 w-72 cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent"
+                  >
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                      {guardianTitle()}
+                    </Text>
+                    <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
+                  </View>
+                }
               />
             </View>
           </View>
+
           <View testID="developer-browser-section" class="rounded-xl border border-border">
             <View class="gap-1 border-b border-border p-4">
               <Text class="text-sm font-medium text-foreground">{t("settings.developer.browser.title")}</Text>
@@ -354,6 +421,39 @@ export function DeveloperSettings(props: UiContext) {
               </View>
             </View>
           </View>
+
+          <View testID="security-trusted-projects" class="rounded-xl border border-border">
+            <View class="gap-1 border-b border-border p-4">
+              <Text class="text-sm font-medium text-foreground">{t("settings.security.trusted_projects.title")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings.security.trusted_projects.description")}</Text>
+            </View>
+            <If when={trustedProjects().length === 0}>
+              <View class="p-4">
+                <Text class="text-xs text-muted-foreground">{t("settings.security.trusted_projects.empty")}</Text>
+              </View>
+            </If>
+            <If when={trustedProjects().length > 0}>
+              <View>
+                <Each of={trustedProjects()} key={(path) => path}>
+                  {(path) => (
+                    <View class="flex-row items-center gap-3 border-b border-border px-4 py-2.5 last:border-b-0">
+                      <Icon name="folder" size={14} color={token("muted-foreground")} />
+                      <Text style={{ numberOfLines: 1, userSelect: "text" }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                        {path()}
+                      </Text>
+                      <Button
+                        testID={`trusted-project-revoke-${path()}`}
+                        class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-destructive/10"
+                        onPress={() => props.store.removeTrustedProject(path())}
+                      >
+                        <Text class="text-xs text-destructive">{t("settings.security.trusted_projects.revoke")}</Text>
+                      </Button>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
         </View>
       </Scroll>
       <If when={degradedConfirmOpen()}>
@@ -361,13 +461,13 @@ export function DeveloperSettings(props: UiContext) {
           testID="developer-sandbox-degraded-confirm"
           title={t("settings.developer.sandbox.degraded_confirm_title")}
           description={t("settings.developer.sandbox.degraded_confirm_description")}
-          cancelLabel={t("settings.developer.sandbox.degraded_confirm_cancel")}
           confirmLabel={t("settings.developer.sandbox.degraded_confirm_accept")}
-          onCancel={() => degradedConfirmOpen.set(false)}
+          cancelLabel={t("settings.developer.sandbox.degraded_confirm_cancel")}
           onConfirm={() => {
             degradedConfirmOpen.set(false);
             props.store.saveSandboxOptions({ allow_degraded: true });
           }}
+          onCancel={() => degradedConfirmOpen.set(false)}
         />
       </If>
     </View>

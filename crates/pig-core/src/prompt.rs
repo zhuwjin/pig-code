@@ -137,6 +137,32 @@ fn agents_md_chain(cwd: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Inspect the baseline `AGENTS.md` files that apply to `cwd` (global
+/// `{data_dir}/AGENTS.md` plus ancestor chain from git root down to `cwd`),
+/// returning `(label, path)` pairs in precedence order.
+pub fn list_agents_md_entries(data_dir: &Path, cwd: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let global_path = data_dir.join("AGENTS.md");
+    if global_path.is_file() {
+        seen.push(global_path.canonicalize().unwrap_or_else(|_| global_path.clone()));
+        out.push(("Global".to_string(), global_path));
+    }
+    if cwd.is_dir() {
+        for (label, path) in agents_md_chain(cwd) {
+            if !path.is_file() {
+                continue;
+            }
+            let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if !seen.contains(&canon) {
+                seen.push(canon);
+                out.push((label, path));
+            }
+        }
+    }
+    out
+}
+
 /// Canonical paths of the baseline `AGENTS.md` files loaded at session start
 /// (global `{data_dir}/AGENTS.md` + ancestor chain from git root down to `cwd`).
 pub(crate) fn baseline_agents_md_paths(data_dir: &Path, cwd: &Path) -> Vec<PathBuf> {
