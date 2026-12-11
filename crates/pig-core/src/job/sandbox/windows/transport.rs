@@ -79,6 +79,10 @@ pub(crate) struct LaunchRequest {
     pub(crate) entries: Vec<SandboxEntry>,
     pub(crate) deny_sensitive_files: bool,
     pub(crate) network_allow: bool,
+    /// Localhost TCP port of the embedded domain egress proxy when
+    /// `[sandbox] network_mode = "allowlist"` is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) network_proxy_port: Option<u16>,
     /// The compiled read-deny rules, as scoped groups (globs + that group's own
     /// exceptions). The parent normalizes configuration against the workspace;
     /// the helper only compiles and walks. Both backends enforce the same set.
@@ -273,6 +277,7 @@ mod tests {
             ],
             deny_sensitive_files: true,
             network_allow: true,
+            network_proxy_port: None,
             deny_groups: Vec::new(),
             credential_dirs: None,
             deny_scan_roots: Vec::new(),

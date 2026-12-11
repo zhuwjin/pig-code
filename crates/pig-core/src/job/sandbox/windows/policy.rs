@@ -54,6 +54,9 @@ pub(crate) struct LaunchPlan {
     /// plan lets them win.
     pub(crate) metadata_readonly_paths: Vec<PathBuf>,
     pub(crate) network_allow: bool,
+    /// When `Some(port)`, PSEC restricts egress to `127.0.0.1:<port>/tcp` and
+    /// Restricted Token allows launching with proxy env vars.
+    pub(crate) network_proxy_port: Option<u16>,
 }
 
 impl LaunchPlan {
@@ -315,6 +318,7 @@ pub(crate) fn build_plan(request: &LaunchRequest) -> Result<LaunchPlan, String> 
         denied_paths: denied,
         metadata_readonly_paths: metadata_readonly,
         network_allow: resolved.network == NetworkPolicy::Allow,
+        network_proxy_port: request.network_proxy_port,
     })
 }
 
@@ -546,6 +550,7 @@ mod tests {
             ],
             deny_sensitive_files: true,
             network_allow: true,
+            network_proxy_port: None,
             deny_groups: super::super::super::deny_rules::compile(&seeded_groups(), &[], work)
                 .expect("rules")
                 .groups,

@@ -1077,7 +1077,7 @@ fn spawn_and_wait(
 /// Launch `plan` under the degraded Windows Restricted Token + Low Integrity
 /// sandbox and return the child's exit code.
 pub(crate) fn launch(plan: &LaunchPlan, env: &BTreeMap<String, String>) -> Result<i32, String> {
-    if !plan.network_allow {
+    if !plan.network_allow && plan.network_proxy_port.is_none() {
         return Err(
             "Windows restricted-token degraded sandbox cannot enforce network blocking; \
              set `[sandbox] network_mode = \"allow\"` or run on a Windows build supporting PSEC"

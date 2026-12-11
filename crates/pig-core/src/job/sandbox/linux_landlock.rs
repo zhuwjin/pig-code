@@ -40,6 +40,8 @@ pub(crate) const LAUNCHER_ERROR_PREFIX: &str = "pig-linux-sandbox: ";
 
 const TRANSPORT_VERSION: u32 = 1;
 const TRANSPORT_ENV_KEY: &str = "PIG_LINUX_SANDBOX_REQUEST";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const BWRAP_PROXY_URL_ENV: &str = "PIG_SANDBOX_PROXY_URL";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 
 // Landlock FS access flags (`<linux/landlock.h>`, ABI v1..v5).
@@ -280,9 +282,20 @@ pub(crate) fn build_request(
         }
         roots
     };
-    let network_mode = match policy.network {
-        NetworkPolicy::Allow => LinuxLandlockNetworkMode::Allow,
-        NetworkPolicy::Block => LinuxLandlockNetworkMode::Block,
+    let (network_mode, proxy_port) = match &policy.network {
+        NetworkPolicy::Allow => (LinuxLandlockNetworkMode::Allow, None),
+        NetworkPolicy::Block => (LinuxLandlockNetworkMode::Block, None),
+        NetworkPolicy::Proxy { port, .. } => {
+            #[cfg(target_os = "linux")]
+            let supports_net_tcp = probe_kernel_abi().unwrap_or(0) >= 4;
+            #[cfg(not(target_os = "linux"))]
+            let supports_net_tcp = true;
+            if supports_net_tcp {
+                (LinuxLandlockNetworkMode::ProxyPortOnly, Some(*port))
+            } else {
+                (LinuxLandlockNetworkMode::Allow, None)
+            }
+        }
     };
     Ok(LinuxLandlockRequest {
         version: TRANSPORT_VERSION,
@@ -292,7 +305,7 @@ pub(crate) fn build_request(
         kind: policy.kind,
         writable_roots,
         network_mode,
-        proxy_port: None,
+        proxy_port,
     })
 }
 
@@ -410,14 +423,14 @@ pub(crate) fn prepare_command(
 
 /// Capabilities reported by the Linux Landlock degraded backend for a given kernel ABI.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn capabilities_for_abi(_abi: u32) -> SandboxCapabilities {
+pub(crate) fn capabilities_for_abi(abi: u32) -> SandboxCapabilities {
     SandboxCapabilities {
         write_confine: true,
         read_deny: false,
         // seccomp-BPF enforces full network blocking across all Linux 5.13+ kernels.
         network_block: true,
-        // Remains false until Phase 4 connects the embedded domain egress proxy.
-        domain_proxy: false,
+        // Landlock ABI v4+ (Linux 6.7+) enforces loopback TCP proxy port restriction in-kernel.
+        domain_proxy: abi >= 4,
     }
 }
 
@@ -1184,7 +1197,108 @@ mod linux_runtime {
         Err(format!("execvp({}) failed: {err}", request.program))
     }
 
+    fn rewrite_proxy_url_port(host_url: &str, inner_port: u16) -> Result<String, String> {
+        let Some(rest) = host_url.strip_prefix("http://") else {
+            return Err("invalid proxy URL scheme".to_string());
+        };
+        let Some((userinfo, _host_port)) = rest.split_once('@') else {
+            return Err("proxy URL missing credentials".to_string());
+        };
+        Ok(format!("http://{userinfo}@127.0.0.1:{inner_port}"))
+    }
+
+    fn run_bwrap_proxy_bridge(args: &[String]) -> Result<i32, String> {
+        // Expected: ["--bwrap-proxy-bridge", <uds_path>, "--", <program>, <args...>]
+        let uds_path = args
+            .get(1)
+            .ok_or_else(|| "missing Unix socket path after --bwrap-proxy-bridge".to_string())?;
+        if args.get(2).map(String::as_str) != Some("--") {
+            return Err("expected `--` after --bwrap-proxy-bridge <uds_path>".to_string());
+        }
+        let program = args
+            .get(3)
+            .ok_or_else(|| "missing target program after `--`".to_string())?;
+        let child_args = &args[4..];
+
+        let host_proxy_url = std::env::var(BWRAP_PROXY_URL_ENV)
+            .map_err(|_| format!("missing {BWRAP_PROXY_URL_ENV} environment variable"))?;
+        unsafe {
+            std::env::remove_var(BWRAP_PROXY_URL_ENV);
+        }
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|e| format!("bind inner loopback proxy listener failed: {e}"))?;
+        let inner_port = listener
+            .local_addr()
+            .map_err(|e| format!("query inner listener address failed: {e}"))?
+            .port();
+        let inner_proxy_url = rewrite_proxy_url_port(&host_proxy_url, inner_port)?;
+
+        let uds_target = PathBuf::from(uds_path);
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_bg = stop.clone();
+        std::thread::spawn(move || {
+            use std::os::unix::net::UnixStream;
+            use std::sync::atomic::Ordering;
+            const MAX_BRIDGE_CONNS: usize = 64;
+
+            for incoming in listener.incoming() {
+                if stop_bg.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(tcp) = incoming else {
+                    continue;
+                };
+                if active.load(Ordering::Relaxed) >= MAX_BRIDGE_CONNS {
+                    drop(tcp);
+                    continue;
+                }
+                let active_conn = active.clone();
+                let target = uds_target.clone();
+                active_conn.fetch_add(1, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    if let Ok(uds) = UnixStream::connect(&target) {
+                        if let (Ok(mut tcp_r), Ok(mut uds_w)) = (tcp.try_clone(), uds.try_clone()) {
+                            let mut tcp_w = tcp;
+                            let mut uds_r = uds;
+                            let t = std::thread::spawn(move || {
+                                let _ = io::copy(&mut tcp_r, &mut uds_w);
+                                let _ = uds_w.shutdown(std::net::Shutdown::Write);
+                            });
+                            let _ = io::copy(&mut uds_r, &mut tcp_w);
+                            let _ = tcp_w.shutdown(std::net::Shutdown::Write);
+                            let _ = t.join();
+                        }
+                    }
+                    active_conn.fetch_sub(1, Ordering::Relaxed);
+                });
+            }
+        });
+
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(child_args);
+        for (key, val) in super::super::proxy::proxy_env_vars_for_url(&inner_proxy_url) {
+            cmd.env(key, val);
+        }
+        let status = cmd
+            .status()
+            .map_err(|e| format!("spawn {program} inside bwrap proxy bridge failed: {e}"))?;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(status.code().unwrap_or(1))
+    }
+
     pub(super) fn run_helper() -> i32 {
+        let cli_args: Vec<String> = std::env::args().skip(1).collect();
+        if cli_args.first().map(String::as_str) == Some("--bwrap-proxy-bridge") {
+            return match run_bwrap_proxy_bridge(&cli_args) {
+                Ok(code) => code,
+                Err(detail) => {
+                    eprintln!("{LAUNCHER_ERROR_PREFIX}{detail}");
+                    LAUNCHER_FAILURE_EXIT
+                }
+            };
+        }
         let raw = std::env::var(TRANSPORT_ENV_KEY).unwrap_or_default();
         // Scrub transport env before applying confinement or execing the command.
         unsafe {
