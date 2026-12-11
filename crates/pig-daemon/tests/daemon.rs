@@ -721,6 +721,13 @@ async fn selftest_cli_and_rpc_methods_work_over_websocket() {
 
     let sandbox = call_rpc(&mut ws, "5", "system.sandbox_status", serde_json::json!({})).await;
     assert!(sandbox["backend"].is_string());
+    assert!(sandbox["capabilities"]["write_confine"].is_boolean());
+    assert!(sandbox["capabilities"]["read_deny"].is_boolean());
+    assert!(sandbox["capabilities"]["network_block"].is_boolean());
+    assert!(sandbox["capabilities"]["domain_proxy"].is_boolean());
+    assert!(sandbox["allow_degraded"].is_boolean());
+    assert!(sandbox["full_supported"].is_boolean());
+    assert!(sandbox["degraded_available"].is_boolean());
 
     let term = call_rpc(
         &mut ws,

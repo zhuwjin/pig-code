@@ -195,90 +195,185 @@ pub fn init_sandbox_network(block: bool) {
     SANDBOX_NETWORK_BLOCK.store(block, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Cross-platform read-only sandbox availability & configuration snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PlatformSandboxStatus {
-    /// Whether `[sandbox] enabled` is currently true in user/system config.
-    pub enabled: bool,
-    /// Whether this host supports enforcing the OS sandbox backend.
-    pub supported: bool,
-    /// Active platform backend label (`windows-psec`, `macos-seatbelt`, `linux-bwrap`, `unsupported`).
-    pub backend: String,
-    /// Actionable diagnostic when `supported` is false.
-    pub detail: Option<String>,
+pub use pig_protocol::{PlatformSandboxStatus, SandboxCapabilities, SandboxEnforcement};
+
+#[derive(Clone, Debug)]
+struct BackendProbe {
+    backend: &'static str,
+    available: bool,
+    capabilities: SandboxCapabilities,
+    detail: Option<String>,
 }
 
-/// Inspect current OS sandbox enablement and host support without mutating state.
+/// Resolve the cross-platform sandbox status from configured flags and host
+/// backend probes.
+///
+/// Full backends always take precedence. When the full backend is unavailable,
+/// the host stays fail-closed unless `allow_degraded` is explicitly true AND a
+/// degraded write-confine-only backend is usable on this host.
+fn resolve_platform_sandbox_status(
+    enabled: bool,
+    allow_degraded: bool,
+    full: BackendProbe,
+    degraded: Option<BackendProbe>,
+) -> PlatformSandboxStatus {
+    let degraded_available = degraded.as_ref().is_some_and(|probe| probe.available);
+    let degraded_backend = degraded.as_ref().map(|probe| probe.backend.to_string());
+    let degraded_detail = degraded.as_ref().and_then(|probe| probe.detail.clone());
+
+    if full.available {
+        return PlatformSandboxStatus {
+            enabled,
+            supported: true,
+            backend: full.backend.to_string(),
+            detail: None,
+            enforcement: enabled.then_some(SandboxEnforcement::Full),
+            capabilities: full.capabilities,
+            allow_degraded,
+            full_supported: true,
+            degraded_available,
+            degraded_backend,
+            degraded_detail,
+        };
+    }
+
+    if let Some(degraded) = degraded
+        && degraded.available
+        && allow_degraded
+    {
+        return PlatformSandboxStatus {
+            enabled,
+            supported: true,
+            backend: degraded.backend.to_string(),
+            detail: degraded.detail.clone().or_else(|| {
+                Some(format!(
+                    "Running in degraded write-confine-only sandbox mode ({}). \
+                     Shell subprocesses are prevented from writing outside authorized \
+                     roots, but kernel-level read denial is unavailable.",
+                    degraded.backend
+                ))
+            }),
+            enforcement: enabled.then_some(SandboxEnforcement::Partial),
+            capabilities: degraded.capabilities,
+            allow_degraded,
+            full_supported: false,
+            degraded_available: true,
+            degraded_backend: Some(degraded.backend.to_string()),
+            degraded_detail: degraded.detail,
+        };
+    }
+
+    let detail = if degraded_available && !allow_degraded {
+        let base = full.detail.unwrap_or_else(|| {
+            format!("Full OS sandbox backend ({}) is unavailable on this host.", full.backend)
+        });
+        let degraded_name = degraded_backend.as_deref().unwrap_or("degraded");
+        Some(format!(
+            "{base} A write-confine-only degraded backend ({degraded_name}) is available; \
+             enable `[sandbox] allow_degraded = true` to explicitly opt in."
+        ))
+    } else {
+        full.detail
+    };
+
+    PlatformSandboxStatus {
+        enabled,
+        supported: false,
+        backend: full.backend.to_string(),
+        detail,
+        enforcement: None,
+        capabilities: SandboxCapabilities::default(),
+        allow_degraded,
+        full_supported: false,
+        degraded_available,
+        degraded_backend,
+        degraded_detail,
+    }
+}
+
+/// Inspect current OS sandbox enablement, enforcement tier, and host support
+/// without mutating state.
 pub fn platform_sandbox_status() -> PlatformSandboxStatus {
-    let enabled = windows_sandbox_settings().enabled;
+    let settings = windows_sandbox_settings();
+    let enabled = settings.enabled;
+    let allow_degraded = settings.allow_degraded;
     #[cfg(target_os = "windows")]
     {
         let readiness = windows::sandbox_readiness();
-        let supported = readiness.usable();
-        let detail = if supported {
-            None
-        } else {
-            Some(
+        let full_usable = readiness.usable();
+        let full = BackendProbe {
+            backend: "windows-psec",
+            available: full_usable,
+            capabilities: SandboxCapabilities {
+                write_confine: true,
+                read_deny: true,
+                network_block: true,
+                domain_proxy: false,
+            },
+            detail: (!full_usable).then(|| {
                 "Windows process security environment (PSEC) is unavailable on this host. \
                  Set `[sandbox] enabled = false` to explicitly opt out of OS sandboxing."
-                    .to_string(),
-            )
+                    .to_string()
+            }),
         };
-        PlatformSandboxStatus {
-            enabled,
-            supported,
-            backend: "windows-psec".to_string(),
-            detail,
-        }
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
     }
     #[cfg(target_os = "macos")]
     {
-        let supported = macos::is_available();
-        let detail = if supported {
-            None
-        } else {
-            Some(
+        let full_usable = macos::is_available();
+        let full = BackendProbe {
+            backend: "macos-seatbelt",
+            available: full_usable,
+            capabilities: SandboxCapabilities {
+                write_confine: true,
+                read_deny: true,
+                network_block: true,
+                domain_proxy: false,
+            },
+            detail: (!full_usable).then(|| {
                 "/usr/bin/sandbox-exec is unavailable on this host. Set `[sandbox] enabled = false` \
                  to explicitly opt out of OS sandboxing."
-                    .to_string(),
-            )
+                    .to_string()
+            }),
         };
-        PlatformSandboxStatus {
-            enabled,
-            supported,
-            backend: "macos-seatbelt".to_string(),
-            detail,
-        }
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
     }
     #[cfg(target_os = "linux")]
     {
-        match linux::probe() {
-            Ok(_) => PlatformSandboxStatus {
-                enabled,
-                supported: true,
-                backend: "linux-bwrap".to_string(),
+        let full = match linux::probe() {
+            Ok(_) => BackendProbe {
+                backend: "linux-bwrap",
+                available: true,
+                capabilities: SandboxCapabilities {
+                    write_confine: true,
+                    read_deny: true,
+                    network_block: true,
+                    domain_proxy: false,
+                },
                 detail: None,
             },
-            Err(detail) => PlatformSandboxStatus {
-                enabled,
-                supported: false,
-                backend: "linux-bwrap".to_string(),
+            Err(detail) => BackendProbe {
+                backend: "linux-bwrap",
+                available: false,
+                capabilities: SandboxCapabilities::default(),
                 detail: Some(detail),
             },
-        }
+        };
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
-        PlatformSandboxStatus {
-            enabled,
-            supported: false,
-            backend: "unsupported".to_string(),
+        let full = BackendProbe {
+            backend: "unsupported",
+            available: false,
+            capabilities: SandboxCapabilities::default(),
             detail: Some(
                 "This platform does not have a supported OS sandbox backend. Set \
                  `[sandbox] enabled = false` to explicitly opt out of OS sandboxing."
                     .to_string(),
             ),
-        }
+        };
+        resolve_platform_sandbox_status(enabled, allow_degraded, full, None)
     }
 }
 
@@ -309,6 +404,14 @@ static SANDBOX_DENY_SETTINGS: std::sync::RwLock<Option<SandboxSettings>> =
 pub struct SandboxSettings {
     /// `[sandbox] enabled`: master toggle for OS command sandboxing across all platforms.
     pub(crate) enabled: bool,
+    /// `[sandbox] allow_degraded`: explicit opt-in to write-confine-only degraded backends.
+    pub(crate) allow_degraded: bool,
+    /// Effective cross-platform network egress mode (`allow`, `block`, `allowlist`).
+    pub(crate) network_mode: pig_protocol::SandboxNetworkMode,
+    /// Configured allowed domains when `network_mode == Allowlist`.
+    pub(crate) allowed_domains: Vec<String>,
+    /// Policy for domains not listed in `allowed_domains`.
+    pub(crate) unknown_domain_policy: pig_protocol::SandboxUnknownDomainPolicy,
     /// `[sandbox] deny_read`: simple rules (a literal path or a glob).
     pub(crate) deny_read: Vec<String>,
     /// `[[sandbox.deny]]`: structured groups with their own exceptions. A
@@ -325,6 +428,10 @@ impl Default for SandboxSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            allow_degraded: false,
+            network_mode: pig_protocol::SandboxNetworkMode::Allow,
+            allowed_domains: Vec::new(),
+            unknown_domain_policy: pig_protocol::SandboxUnknownDomainPolicy::Deny,
             deny_read: Vec::new(),
             deny: Vec::new(),
             filesystem: std::collections::BTreeMap::new(),
@@ -346,6 +453,16 @@ impl SandboxSettings {
         self
     }
 
+    pub fn with_allow_degraded(mut self, allow_degraded: bool) -> Self {
+        self.allow_degraded = allow_degraded;
+        self
+    }
+
+    pub fn with_network_mode(mut self, network_mode: pig_protocol::SandboxNetworkMode) -> Self {
+        self.network_mode = network_mode;
+        self
+    }
+
     /// The structured deny groups (`[[sandbox.deny]]`).
     pub fn with_deny_groups(mut self, groups: Vec<DenyRuleGroup>) -> Self {
         self.deny = groups;
@@ -356,6 +473,10 @@ impl SandboxSettings {
     pub fn from_config(config: &pig_protocol::AppConfig) -> Self {
         Self {
             enabled: config.sandbox.enabled,
+            allow_degraded: config.sandbox.allow_degraded,
+            network_mode: config.effective_sandbox_network_mode(),
+            allowed_domains: config.sandbox.allowed_domains.clone(),
+            unknown_domain_policy: config.sandbox.unknown_domain_policy,
             deny_read: config.effective_deny_read(),
             deny: config
                 .sandbox
@@ -1556,5 +1677,137 @@ mod tests {
             "a compilable table keeps answering per path"
         );
         let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn platform_sandbox_status_prefers_full_and_requires_explicit_degraded_opt_in() {
+        let full_caps = SandboxCapabilities {
+            write_confine: true,
+            read_deny: true,
+            network_block: true,
+            domain_proxy: true,
+        };
+        let degraded_caps = SandboxCapabilities {
+            write_confine: true,
+            read_deny: false,
+            network_block: false,
+            domain_proxy: false,
+        };
+
+        // 1. Full backend available always takes precedence even if allow_degraded is true.
+        let full_active = resolve_platform_sandbox_status(
+            true,
+            true,
+            BackendProbe {
+                backend: "linux-bwrap",
+                available: true,
+                capabilities: full_caps,
+                detail: None,
+            },
+            Some(BackendProbe {
+                backend: "linux-landlock",
+                available: true,
+                capabilities: degraded_caps,
+                detail: None,
+            }),
+        );
+        assert!(full_active.supported);
+        assert!(full_active.full_supported);
+        assert!(full_active.degraded_available);
+        assert_eq!(full_active.backend, "linux-bwrap");
+        assert_eq!(full_active.enforcement, Some(SandboxEnforcement::Full));
+        assert_eq!(full_active.capabilities, full_caps);
+
+        // 2. Full unavailable + degraded available + allow_degraded=false stays fail-closed.
+        let fail_closed = resolve_platform_sandbox_status(
+            true,
+            false,
+            BackendProbe {
+                backend: "windows-psec",
+                available: false,
+                capabilities: SandboxCapabilities::default(),
+                detail: Some("PSEC unavailable".into()),
+            },
+            Some(BackendProbe {
+                backend: "windows-restricted-token",
+                available: true,
+                capabilities: degraded_caps,
+                detail: None,
+            }),
+        );
+        assert!(!fail_closed.supported);
+        assert!(!fail_closed.full_supported);
+        assert!(fail_closed.degraded_available);
+        assert_eq!(
+            fail_closed.degraded_backend.as_deref(),
+            Some("windows-restricted-token")
+        );
+        assert_eq!(fail_closed.enforcement, None);
+        assert_eq!(fail_closed.capabilities, SandboxCapabilities::default());
+        assert!(
+            fail_closed
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("allow_degraded")),
+            "{:?}",
+            fail_closed.detail
+        );
+
+        // 3. Full unavailable + degraded available + allow_degraded=true activates Partial tier.
+        let degraded_active = resolve_platform_sandbox_status(
+            true,
+            true,
+            BackendProbe {
+                backend: "windows-psec",
+                available: false,
+                capabilities: SandboxCapabilities::default(),
+                detail: Some("PSEC unavailable".into()),
+            },
+            Some(BackendProbe {
+                backend: "windows-restricted-token",
+                available: true,
+                capabilities: degraded_caps,
+                detail: None,
+            }),
+        );
+        assert!(degraded_active.supported);
+        assert!(!degraded_active.full_supported);
+        assert!(degraded_active.degraded_available);
+        assert_eq!(degraded_active.backend, "windows-restricted-token");
+        assert_eq!(
+            degraded_active.enforcement,
+            Some(SandboxEnforcement::Partial)
+        );
+        assert_eq!(degraded_active.capabilities, degraded_caps);
+
+        // 4. Full unavailable + no degraded backend stays fail-closed even when allow_degraded=true.
+        let none_available = resolve_platform_sandbox_status(
+            true,
+            true,
+            BackendProbe {
+                backend: "windows-psec",
+                available: false,
+                capabilities: SandboxCapabilities::default(),
+                detail: Some("PSEC unavailable".into()),
+            },
+            None,
+        );
+        assert!(!none_available.supported);
+        assert_eq!(none_available.enforcement, None);
+
+        // 5. Disabled reports enabled=false and enforcement=None.
+        let disabled = resolve_platform_sandbox_status(
+            false,
+            false,
+            BackendProbe {
+                backend: "macos-seatbelt",
+                available: true,
+                capabilities: full_caps,
+                detail: None,
+            },
+            None,
+        );
+        assert!(!disabled.enabled);
+        assert_eq!(disabled.enforcement, None);
     }
 }

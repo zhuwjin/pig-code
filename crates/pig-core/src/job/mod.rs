@@ -61,6 +61,8 @@ pub use sandbox::AdditionalPermissions;
 pub use sandbox::MissingPathBehavior;
 pub use sandbox::PlatformSandboxStatus;
 pub use sandbox::SandboxAccess;
+pub use sandbox::SandboxCapabilities;
+pub use sandbox::SandboxEnforcement;
 pub use sandbox::SandboxEntry;
 pub use sandbox::SandboxKind;
 pub use sandbox::SandboxOverride;

@@ -85,8 +85,8 @@ fn with_plugin_providers(
 /// on the session state, applied on top at launch time.
 pub(super) fn install_sandbox_settings(config: &AppConfig) {
     crate::job::init_sandbox_network(matches!(
-        config.windows.sandbox_network,
-        pig_protocol::WindowsSandboxNetworkChoice::Block
+        config.effective_sandbox_network_mode(),
+        pig_protocol::SandboxNetworkMode::Block
     ));
     crate::job::init_sandbox_settings(crate::job::SandboxSettings::from_config(config));
 }

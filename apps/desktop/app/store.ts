@@ -3362,11 +3362,39 @@ export class AgentStore {
         typeof status.supported === "boolean" &&
         typeof status.backend === "string"
       ) {
+        const caps = status.capabilities;
         this.sandboxStatusState.set({
           enabled: status.enabled,
           supported: status.supported,
           backend: status.backend,
           detail: status.detail ?? null,
+          enforcement: status.enforcement === "full" || status.enforcement === "partial"
+            ? status.enforcement
+            : null,
+          capabilities: caps && typeof caps === "object"
+            ? {
+                write_confine: Boolean(caps.write_confine),
+                read_deny: Boolean(caps.read_deny),
+                network_block: Boolean(caps.network_block),
+                domain_proxy: Boolean(caps.domain_proxy),
+              }
+            : {
+                write_confine: false,
+                read_deny: false,
+                network_block: false,
+                domain_proxy: false,
+              },
+          allow_degraded: Boolean(status.allow_degraded),
+          full_supported: typeof status.full_supported === "boolean"
+            ? status.full_supported
+            : status.supported,
+          degraded_available: Boolean(status.degraded_available),
+          degraded_backend: typeof status.degraded_backend === "string"
+            ? status.degraded_backend
+            : null,
+          degraded_detail: typeof status.degraded_detail === "string"
+            ? status.degraded_detail
+            : null,
         });
       }
     }, () => {

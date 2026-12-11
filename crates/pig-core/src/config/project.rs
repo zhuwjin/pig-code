@@ -46,12 +46,48 @@ impl ProjectSandboxLayer {
     /// keeps only additive restrictions (the user-level value stays in force).
     pub fn parse(root: &toml::Value, workspace: &Path) -> Self {
         let mut entries: BTreeMap<String, SandboxFsPermission> = BTreeMap::new();
+        let mut sandbox_network_block: Option<bool> = None;
         if let Some(table) = root.get("sandbox").and_then(toml::Value::as_table) {
             if table.contains_key("enabled") {
                 tracing::warn!(
                     "ignoring `[sandbox] enabled` from a project config: enabling or disabling \
                      the OS sandbox is a machine-level decision"
                 );
+            }
+            if table.contains_key("allow_degraded") {
+                tracing::warn!(
+                    "ignoring `[sandbox] allow_degraded` from a project config: allowing a \
+                     degraded sandbox backend is a machine-level decision"
+                );
+            }
+            if table.contains_key("allowed_domains") {
+                tracing::warn!(
+                    "ignoring `[sandbox] allowed_domains` from a project config: network domain \
+                     allowlists are managed in user/system configuration"
+                );
+            }
+            if table.contains_key("unknown_domain_policy") {
+                tracing::warn!(
+                    "ignoring `[sandbox] unknown_domain_policy` from a project config: network \
+                     egress policy is managed in user/system configuration"
+                );
+            }
+            if let Some(choice) = table.get("network_mode").and_then(toml::Value::as_str) {
+                if choice.eq_ignore_ascii_case("block") {
+                    sandbox_network_block = Some(true);
+                } else if choice.eq_ignore_ascii_case("allow")
+                    || choice.eq_ignore_ascii_case("allowlist")
+                {
+                    tracing::warn!(
+                        "ignoring `[sandbox] network_mode = \"{choice}\"` from a project config: \
+                         a project can block network access, never relax it"
+                    );
+                } else {
+                    tracing::warn!(
+                        "ignoring the project `[sandbox] network_mode` value `{choice}`: expected \
+                         \"block\", \"allowlist\", or \"allow\""
+                    );
+                }
             }
             if table.contains_key("deny") {
                 tracing::warn!(
@@ -91,7 +127,7 @@ impl ProjectSandboxLayer {
                 }
             }
         }
-        let network_block = match root
+        let legacy_network_block = match root
             .get("windows")
             .and_then(toml::Value::as_table)
             .and_then(|windows| windows.get("sandbox_network"))
@@ -114,6 +150,7 @@ impl ProjectSandboxLayer {
             }
             None => None,
         };
+        let network_block = sandbox_network_block.or(legacy_network_block);
         let filesystem = (!entries.is_empty()).then_some(entries);
         Self {
             filesystem,
