@@ -523,11 +523,22 @@ async fn websocket_ping_frames_stay_connected_and_client_reconnects_after_daemon
     ws.send(Message::Ping(b"post".to_vec().into()))
         .await
         .expect("send post-subscribe ping");
-    let pong = tokio::time::timeout(Duration::from_secs(5), ws.next())
-        .await
-        .expect("post pong timeout")
-        .expect("ws open")
-        .expect("post pong frame");
+    // Startup/subscription broadcasts may interleave Text frames ahead of the Pong.
+    let pong = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws
+                .next()
+                .await
+                .expect("ws open")
+                .expect("post pong frame")
+            {
+                Message::Text(_) => continue,
+                frame => break frame,
+            }
+        }
+    })
+    .await
+    .expect("post pong timeout");
     assert!(matches!(pong, Message::Pong(payload) if payload.as_ref() == b"post"));
     drop(ws);
 
