@@ -178,6 +178,19 @@ pub fn is_memory_io_tool(name: &str) -> bool {
     matches!(name, "Read" | "Write" | "Edit")
 }
 
+/// Capability profile for ordinary project coding sessions (`bot_id == None`):
+/// full workspace and subagent tooling, without Bot session-dispatch or global
+/// control-plane admin tools.
+const PROJECT_SESSION_CAPABILITIES: BotCapabilities = BotCapabilities {
+    session_dispatch: false,
+    control_plane: false,
+    mcp: true,
+    skills: true,
+    network: true,
+    browser: true,
+    subagents: true,
+};
+
 /// Enforce a Bot's explicit capability boundary and global-session workspace
 /// isolation inside the execution gate.
 pub fn check_tool_capability(
@@ -187,7 +200,7 @@ pub fn check_tool_capability(
     global_session: bool,
     target_in_memory_root: bool,
 ) -> Result<(), String> {
-    let caps = capabilities.copied().unwrap_or_default();
+    let caps = capabilities.copied().unwrap_or(PROJECT_SESSION_CAPABILITIES);
 
     if is_session_dispatch_tool(tool_name) && !caps.can_dispatch_sessions() {
         return Err(format!(
@@ -623,6 +636,17 @@ mod tests {
         );
         assert!(
             check_tool_capability("Agent", false, Some(&orch), false, false).is_err()
+        );
+
+        // Ordinary project sessions (capabilities == None) allow Agent/AgentSwarm
+        // and block Bot session-dispatch / global control-plane admin tools.
+        assert!(check_tool_capability("Agent", false, None, false, false).is_ok());
+        assert!(check_tool_capability("AgentSwarm", false, None, false, false).is_ok());
+        assert!(
+            check_tool_capability("ControlPlaneSessionCreate", false, None, false, false).is_err()
+        );
+        assert!(
+            check_tool_capability("ControlPlaneDevicesList", false, None, false, false).is_err()
         );
     }
 
