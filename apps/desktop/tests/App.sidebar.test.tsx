@@ -325,11 +325,11 @@ test("renders unified sidebar with Needs You, Workspaces, and collapsible Bots &
   await app.waitFor("id:bot-list", { timeout: 10000 });
   expect(app.count("id:sidebar-mode")).toBe(0);
   expect(app.count("id:workspace-row")).toBe(0);
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
   expect(app.shows("id:sidebar-bot-pig-architect")).toBe(true);
   expect(app.shows("id:sidebar-bot-pig-orchestrator")).toBe(true);
 
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:hero-active-bot", { timeout: 10000 });
   await app.type("id:composer-input", "bot mode hello");
   await app.press("id:send-button");

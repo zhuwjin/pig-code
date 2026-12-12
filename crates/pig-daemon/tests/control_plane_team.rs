@@ -66,7 +66,7 @@ fn assignment_restart_recovery_never_replays_external_side_effect() {
         device_id: None,
         target_session_id: Some("sess-1".to_string()),
         source_bot_id: None,
-        target_bot_id: Some("pig-coder".to_string()),
+        target_bot_id: Some("pig-architect".to_string()),
         prompt: "Deploy build".to_string(),
         status: AssignmentStatus::Queued,
         depth: 0,
@@ -181,7 +181,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             channel_id: "ch-bad".to_string(),
             name: "Bad".to_string(),
             description: String::new(),
-            member_bot_ids: vec!["pig-coder".to_string()],
+            member_bot_ids: vec!["pig-architect".to_string()],
             lead_bot_id: None,
             workspaces: vec![TeamWorkspaceBinding {
                 device_id: None,
@@ -201,7 +201,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             channel_id: "ch-release".to_string(),
             name: "Release War Room".to_string(),
             description: "Coordinate coding and architecture review.".to_string(),
-            member_bot_ids: vec!["pig-coder".to_string(), "pig-architect".to_string()],
+            member_bot_ids: vec!["pig-orchestrator".to_string(), "pig-architect".to_string()],
             lead_bot_id: None,
             workspaces: vec![TeamWorkspaceBinding {
                 device_id: None,
@@ -225,7 +225,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             number: 0,
             title: "Ship checklist".to_string(),
             description: "Complete release checklist items".to_string(),
-            assignee_bot_id: Some("pig-coder".to_string()),
+            assignee_bot_id: Some("pig-orchestrator".to_string()),
             status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,
@@ -303,13 +303,13 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
                         .cloned()
                         .unwrap_or_default();
                     let reply = match (bot.as_str(), turn_count) {
-                        ("pig-coder", 1) => {
+                        ("pig-orchestrator", 1) => {
                             "Implemented release checklist.\n[TASK_UPDATE: id=t1 status=done summary=All checks passed]\n@pig-architect please review."
                         }
                         ("pig-architect", 2) => {
-                            "Reviewed checklist; one tweak needed. @pig-coder please verify."
+                            "Reviewed checklist; one tweak needed. @pig-orchestrator please verify."
                         }
-                        ("pig-coder", 3) => {
+                        ("pig-orchestrator", 3) => {
                             // Hop 2 -> mentions @pig-architect again, which must hit max_mention_hops=2 and halt!
                             "Verified tweak. @pig-architect final signoff?"
                         }
@@ -336,15 +336,15 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
     let outcome: TeamSendOutcome = manager
         .send_human_message(
             "ch-release".to_string(),
-            "@pig-coder please complete the release checklist".to_string(),
+            "@pig-orchestrator please complete the release checklist".to_string(),
         )
         .await
         .expect("send human message");
 
     assert_eq!(outcome.bot_messages.len(), 3, "expected hop 0 + hop 1 + hop 2");
-    assert_eq!(outcome.bot_messages[0].sender_id, "pig-coder");
+    assert_eq!(outcome.bot_messages[0].sender_id, "pig-orchestrator");
     assert_eq!(outcome.bot_messages[1].sender_id, "pig-architect");
-    assert_eq!(outcome.bot_messages[2].sender_id, "pig-coder");
+    assert_eq!(outcome.bot_messages[2].sender_id, "pig-orchestrator");
     assert!(
         outcome
             .halted_reason
@@ -390,7 +390,7 @@ async fn team_channel_mention_handoff_hop_limit_and_task_board() {
             number: 0,
             title: "Run staging smoke".to_string(),
             description: String::new(),
-            assignee_bot_id: Some("pig-coder".to_string()),
+            assignee_bot_id: Some("pig-orchestrator".to_string()),
             status: TaskStatus::InProgress,
             result_summary: None,
             assignment_id: None,
@@ -654,7 +654,7 @@ max_output_tokens = 8192
         "control_plane.session_create",
         json!({
             "cwd": workspace.display().to_string(),
-            "bot_id": "pig-coder",
+            "bot_id": "pig-architect",
             "title": "Orchestrated Worker"
         }),
     )
@@ -745,7 +745,7 @@ max_output_tokens = 8192
                     "channel_id": "ch-e2e",
                     "name": "Engineering Sync",
                     "description": "Multi-bot engineering channel",
-                    "member_bot_ids": ["pig-coder", "pig-architect"],
+                    "member_bot_ids": ["pig-orchestrator", "pig-architect"],
                     "workspaces": [{ "cwd": workspace.display().to_string() }],
                     "max_mention_hops": 3,
                     "max_turns_per_trigger": 6
@@ -777,7 +777,7 @@ max_output_tokens = 8192
                     "title": "Audit API surface",
                     "description": "Focus on RPC schema",
                     "status": "todo",
-                    "assignee_bot_id": "pig-coder"
+                    "assignee_bot_id": "pig-orchestrator"
                 }
             }),
         )
@@ -793,7 +793,7 @@ max_output_tokens = 8192
             "team.message.send",
             json!({
                 "channel_id": "ch-e2e",
-                "content": "@pig-coder hello team!",
+                "content": "@pig-orchestrator hello team!",
                 "wait": true
             }),
         )
@@ -805,7 +805,7 @@ max_output_tokens = 8192
     assert!(!send_out.queued);
     assert!(
         !send_out.bot_messages.is_empty(),
-        "expected @pig-coder to respond"
+        "expected @pig-orchestrator to respond"
     );
 
     let messages: Vec<TeamMessage> = serde_json::from_value(
@@ -1001,7 +1001,7 @@ fn start_scripted_orchestrator_server(
                                         "channel_id": "ch-orch-room",
                                         "name": "Review Room",
                                         "description": "Multi-bot review channel",
-                                        "member_bot_ids": ["pig-coder", custom_bot_id]
+                                        "member_bot_ids": ["pig-architect", custom_bot_id]
                                     }),
                                 ),
                                 ("call_cp_5", "ControlPlaneChannelsList", json!({})),
@@ -1435,7 +1435,7 @@ max_output_tokens = 4096
                 "channel_id": "ch-trace",
                 "name": "Trace Room",
                 "description": "Verify process step capture",
-                "member_bot_ids": ["pig-coder"],
+                "member_bot_ids": ["pig-architect"],
                 "workspaces": [{ "cwd": workspace.display().to_string() }]
             }
         }),
@@ -1451,7 +1451,7 @@ max_output_tokens = 4096
             "team.message.send".to_string(),
             json!({
                 "channel_id": "ch-trace",
-                "content": "@pig-coder please read README.md",
+                "content": "@pig-architect please read README.md",
                 "wait": true
             }),
         )
@@ -1977,7 +1977,7 @@ async fn channel_task_dispatch_isolated_session_milestone_cards_and_loop_guard()
             channel_id: "ch-dev".to_string(),
             name: "Dev Channel".to_string(),
             description: String::new(),
-            member_bot_ids: vec!["pig-coder".to_string()],
+            member_bot_ids: vec!["pig-architect".to_string()],
             lead_bot_id: Some("pig-coder".to_string()),
             workspaces: vec![TeamWorkspaceBinding {
                 device_id: None,
@@ -2000,7 +2000,7 @@ async fn channel_task_dispatch_isolated_session_milestone_cards_and_loop_guard()
             number: 0,
             title: "Build isolated task dispatch".to_string(),
             description: "Implement dedicated session execution in worktree".to_string(),
-            assignee_bot_id: Some("pig-coder".to_string()),
+            assignee_bot_id: Some("pig-orchestrator".to_string()),
             status: TaskStatus::Todo,
             result_summary: None,
             assignment_id: None,

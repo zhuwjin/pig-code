@@ -1,6 +1,7 @@
 export type Payload = Record<string, any>;
 
 export interface BotCapabilities {
+  session_dispatch: boolean;
   control_plane: boolean;
   mcp: boolean;
   skills: boolean;
@@ -382,6 +383,13 @@ export type NotificationSource =
     changed_files?: number | null;
   }
   | {
+    kind: "dispatched_session_question";
+    target_session_id: string;
+    request_id: string;
+    cwd?: string | null;
+    worktree_branch?: string | null;
+  }
+  | {
     kind: "external";
     source_kind: string;
     source_id: string;
@@ -551,6 +559,23 @@ export type ApprovalDecision =
   | "DeferToUser"
   | "Abort";
 
+export interface DispatchProvenance {
+  assignment_id: string;
+  origin_session_id: string;
+  origin_bot_id?: string | null;
+  origin_bot_name?: string | null;
+  task_summary: string;
+}
+
+export interface DispatchSessionState {
+  session_id: string;
+  provenance?: DispatchProvenance | null;
+  human_taken_over: boolean;
+  awaiting_dispatcher_question_ids: string[];
+  escalated_question_id?: string | null;
+  escalated_reason?: string | null;
+}
+
 export interface PendingApproval {
   requestId: string;
   tool: string;
@@ -558,6 +583,7 @@ export interface PendingApproval {
   dangerKey?: string | null;
   requestedWriteRoots: string[];
   availableDecisions: ApprovalDecision[];
+  dispatchProvenance?: DispatchProvenance | null;
 }
 
 export interface QuestionOption {
@@ -575,6 +601,9 @@ export interface QuestionItem {
 export interface PendingQuestion {
   requestId: string;
   questions: QuestionItem[];
+  dispatchProvenance?: DispatchProvenance | null;
+  awaitingDispatcher?: boolean;
+  escalatedReason?: string | null;
 }
 
 export interface QueueItem {

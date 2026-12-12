@@ -27,6 +27,8 @@ import {
   ContextBreakdown,
   ContextUsage,
   DeveloperConfig,
+  DispatchProvenance,
+  DispatchSessionState,
   EditDiff,
   ExpertStreamUpdate,
   HeldDisposition,
@@ -143,6 +145,7 @@ export type NeedsYouItem =
       botName: string | null;
       channelId: string | null;
       approval: PendingApproval;
+      dispatchProvenance?: DispatchProvenance | null;
       urgent: boolean;
     }
   | {
@@ -155,6 +158,7 @@ export type NeedsYouItem =
       botName: string | null;
       channelId: string | null;
       question: PendingQuestion;
+      dispatchProvenance?: DispatchProvenance | null;
       urgent: boolean;
     }
   | {
@@ -239,6 +243,7 @@ export class AgentStore {
   readonly botMemories = signal<Record<string, BotMemoryInspection>>({});
   readonly botParticipations = signal<Record<string, BotParticipation[]>>({});
   readonly expertStreams = signal<Record<string, ExpertStreamUpdate>>({});
+  readonly dispatchStates = signal<Record<string, DispatchSessionState>>({});
   readonly botPromptHistory = signal<Record<string, string[]>>({});
   readonly botSetupBanner = signal<{ botId: string; sessionId: string | null; previousPrompt: string; botName: string } | null>(null);
   readonly routines = signal<Record<string, Routine[]>>({});
@@ -527,6 +532,9 @@ export class AgentStore {
         }
         return { ...all, [update.session_id]: update };
       });
+    });
+    this.agent.onDispatchState((state) => {
+      this.applyDispatchState(state);
     });
     void this.agent.listenPlugins((raw) => {
       try {
@@ -986,13 +994,14 @@ export class AgentStore {
           botName,
           channelId,
           approval,
+          dispatchProvenance: approval.dispatchProvenance ?? this.dispatchStates()[sessionId]?.provenance ?? null,
           urgent: true,
         });
       }
     }
 
     for (const [sessionId, question] of Object.entries(this.questions())) {
-      if (!question) continue;
+      if (!question || question.awaitingDispatcher) continue;
       const meta = sessionsById.get(sessionId);
       const botId = meta?.bot_id ?? this.configurations()[sessionId]?.botId ?? null;
       const botName = botId ? (this.botById(botId)?.name ?? botId) : null;
@@ -1008,6 +1017,7 @@ export class AgentStore {
         botName,
         channelId,
         question,
+        dispatchProvenance: question.dispatchProvenance ?? this.dispatchStates()[sessionId]?.provenance ?? null,
         urgent: true,
       });
     }
@@ -1189,9 +1199,82 @@ export class AgentStore {
     }
   }
 
+  applyDispatchState(state: DispatchSessionState): void {
+    const sid = state.session_id;
+    this.dispatchStates.update((all) => {
+      if (!state.provenance) {
+        if (!(sid in all)) return all;
+        const next = { ...all };
+        delete next[sid];
+        return next;
+      }
+      return { ...all, [sid]: state };
+    });
+
+    const existingApprovals = this.approvals()[sid];
+    if (existingApprovals && existingApprovals.length > 0) {
+      this.approvals.update((all) => ({
+        ...all,
+        [sid]: (all[sid] ?? []).map((item) => ({
+          ...item,
+          dispatchProvenance: state.provenance ?? item.dispatchProvenance ?? null,
+        })),
+      }));
+    }
+
+    const existingQuestion = this.questions()[sid];
+    if (existingQuestion) {
+      const wasAwaiting = Boolean(existingQuestion.awaitingDispatcher);
+      const nowAwaiting = state.awaiting_dispatcher_question_ids.includes(existingQuestion.requestId);
+      const escalatedReason =
+        state.escalated_question_id === existingQuestion.requestId
+          ? state.escalated_reason ?? existingQuestion.escalatedReason ?? null
+          : existingQuestion.escalatedReason ?? null;
+      const nextProvenance = state.provenance ?? existingQuestion.dispatchProvenance ?? null;
+      if (
+        wasAwaiting !== nowAwaiting
+        || escalatedReason !== (existingQuestion.escalatedReason ?? null)
+        || nextProvenance !== (existingQuestion.dispatchProvenance ?? null)
+      ) {
+        this.questions.update((all) => ({
+          ...all,
+          [sid]: all[sid]
+            ? {
+                ...all[sid]!,
+                dispatchProvenance: nextProvenance,
+                awaitingDispatcher: nowAwaiting,
+                escalatedReason,
+              }
+            : null,
+        }));
+      }
+      if (
+        wasAwaiting
+        && !nowAwaiting
+        && !this.appForeground()
+        && !this.notifiedRequests.has(existingQuestion.requestId)
+      ) {
+        this.notifiedRequests.add(existingQuestion.requestId);
+        const name = this.sessionDisplayName(sid);
+        const firstQuestion = existingQuestion.questions[0]?.question
+          ? String(existingQuestion.questions[0].question)
+          : "";
+        this.notifications.notify(
+          { kind: "session", sessionId: sid },
+          {
+            title: t("notifications.question.title", { name }),
+            body: compactNotificationBody(firstQuestion),
+            critical: true,
+          },
+        );
+      }
+    }
+  }
+
   sessionPendingAttention(sessionId: string): number {
     const approvals = this.approvals()[sessionId]?.length ?? 0;
-    const question = this.questions()[sessionId] ? 1 : 0;
+    const q = this.questions()[sessionId];
+    const question = q && !q.awaitingDispatcher ? 1 : 0;
     return approvals + question;
   }
 
@@ -2427,12 +2510,13 @@ export class AgentStore {
       model_id: null,
       reasoning_level: null,
       capabilities: input.capabilities ?? {
+        session_dispatch: true,
         control_plane: false,
         mcp: true,
         skills: true,
         network: true,
         browser: true,
-        subagents: true,
+        subagents: false,
       },
       builtin: false,
       created_at_ms: now,
@@ -4955,6 +5039,8 @@ export class AgentStore {
                 dangerKey: data.danger_key ?? null,
                 requestedWriteRoots: data.requested_write_roots ?? [],
                 availableDecisions: data.available_decisions ?? [],
+                dispatchProvenance:
+                  data.dispatch_provenance ?? this.dispatchStates()[sessionId!]?.provenance ?? null,
               },
             ],
           };
@@ -4999,12 +5085,28 @@ export class AgentStore {
       case "QuestionRequested": {
         this.clearRetry(sessionId!);
         const previousId = this.questions()[sessionId!]?.requestId;
+        const dispatchState = this.dispatchStates()[sessionId!];
+        const awaitingDispatcher = Boolean(
+          data.awaiting_dispatcher
+          ?? dispatchState?.awaiting_dispatcher_question_ids.includes(data.request_id),
+        );
+        const dispatchProvenance = data.dispatch_provenance ?? dispatchState?.provenance ?? null;
+        const escalatedReason =
+          data.escalated_reason
+          ?? (dispatchState?.escalated_question_id === data.request_id ? dispatchState.escalated_reason ?? null : null);
         this.questions.update((all) => ({
           ...all,
-          [sessionId!]: { requestId: data.request_id, questions: data.questions },
+          [sessionId!]: {
+            requestId: data.request_id,
+            questions: data.questions,
+            dispatchProvenance,
+            awaitingDispatcher,
+            escalatedReason,
+          },
         }));
         if (
           previousId !== data.request_id
+          && !awaitingDispatcher
           && !this.isSnapshotBatch
           && !this.appForeground()
           && !this.notifiedRequests.has(data.request_id)

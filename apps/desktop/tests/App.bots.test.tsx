@@ -12,19 +12,19 @@ function openApp() {
 
 test("bot contact main thread, side thread switching, and right bot inspector with memory editing", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:sidebar-bot-pig-orchestrator", { timeout: 10000 });
 
   // 1. Clicking a Bot contact enters its main thread directly without needing "New task".
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.press("id:sidebar-bot-pig-orchestrator");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
   await app.type("id:composer-input", "main thread check");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
 
-  // Switching to another Bot and back restores pig-coder's persistent main thread.
+  // Switching to another Bot and back restores pig-orchestrator's persistent main thread.
   await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:hero-active-bot >> text:Architect", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.press("id:sidebar-bot-pig-orchestrator");
   await app.waitFor("main thread check", { timeout: 10000 });
 
   // 2. Branch a side thread from the TitleBar and switch back to Main.
@@ -35,7 +35,7 @@ test("bot contact main thread, side thread switching, and right bot inspector wi
 
   // 3. Open the Right Bot Inspector via the global right-panel toggle (Profile + Capabilities + Memory).
   await app.press("id:right-panel-toggle");
-  await app.waitFor("id:bot-inspector-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:bot-inspector-pig-orchestrator", { timeout: 10000 });
 
   // Edit persona prompt -> Save -> Rollback button appears and works.
   await app.type("id:inspector-bot-prompt", " Always summarize diffs first.");
@@ -106,8 +106,8 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
   await app.waitFor("Nightly Workspace Check", { timeout: 10000 });
 
   // 2. Bot mode: open Bot Inspector -> Routines tab -> create and Run Now.
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-inspector-tabs-routines", { timeout: 10000 });
   await app.press("id:bot-inspector-tabs-routines");
   await app.waitFor("Bot 例行任务", { timeout: 10000 });
@@ -154,13 +154,14 @@ test("manages and runs routines in both Bot Inspector and Project mode right pan
 
 test("creates a multi-bot team channel, tracks shared tasks, and runs @mention collaboration", async () => {
   const app = await openApp();
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:sidebar-bot-pig-orchestrator", { timeout: 10000 });
   await app.waitFor("id:sidebar-create-channel", { timeout: 10000 });
 
   // 1. Create a Team Channel from the Bot-mode sidebar.
   await app.press("id:sidebar-create-channel");
   await app.waitFor("id:team-create-dialog", { timeout: 10000 });
-  await app.waitFor("id:team-create-member-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:team-create-member-pig-orchestrator", { timeout: 10000 });
+  await app.press("id:team-create-member-pig-orchestrator");
   await app.type("id:team-create-name", "Release Room");
   await app.type("id:team-create-description", "Coordinate coder and architect");
   await app.press("id:team-create-submit");
@@ -179,14 +180,14 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.waitFor("id:team-task-board >> text:进行中", { timeout: 10000 });
 
   // 3. Click @mention chip, send a message, and receive a real Bot reply from pig-daemon.
-  await app.press("id:team-mention-chip-pig-coder");
+  await app.press("id:team-mention-chip-pig-orchestrator");
   await app.type("id:team-composer-input", "please check status");
   await app.press("id:team-composer-send");
-  await app.waitFor("id:team-msg-from-pig-coder", { timeout: 25000 });
+  await app.waitFor("id:team-msg-from-pig-orchestrator", { timeout: 25000 });
   expect(app.texts().some((text) => text.includes("MOCK_REPLY_OK"))).toBe(true);
 
   // Channel turns must stay isolated and never pollute the Bot DM sidebar with unread badges.
-  expect(app.count("id:sidebar-bot-unread-pig-coder")).toBe(0);
+  expect(app.count("id:sidebar-bot-unread-pig-orchestrator")).toBe(0);
 
   // 4. Open Channel Settings from the right panel, assign an explicit Lead Bot, and save.
   await app.press("id:team-settings-btn");
@@ -199,7 +200,7 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.press("id:team-new-thread");
   await app.waitFor("id:team-thread-main", { timeout: 10000 });
   await app.press("id:team-thread-main");
-  await app.waitFor("id:team-msg-from-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:team-msg-from-pig-orchestrator", { timeout: 10000 });
 
   // 6. Global RightPanel close + reopen toggles the Team Channel panel (never Project file changes).
   await app.press("id:right-panel-close");
@@ -226,10 +227,10 @@ test("creates a multi-bot team channel, tracks shared tasks, and runs @mention c
   await app.waitFor("[Routine: Release Readiness Check]", { timeout: 10000 });
 
   // 7. Switching back to a single Bot switches the global RightPanel to that Bot's Inspector cleanly.
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.press("id:sidebar-bot-pig-orchestrator");
   await app.waitFor("id:team-workspace", { state: "gone", timeout: 10000 });
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
-  await app.waitFor("id:bot-inspector-pig-coder", { timeout: 10000 });
+  await app.waitFor("id:bot-inspector-pig-orchestrator", { timeout: 10000 });
 });
 
 test("configures bot default workspace and mounted folders in Bot Inspector", async () => {
@@ -246,8 +247,8 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   await app.press("id:hero-worktree-toggle");
 
   // Bot mode: both workspace selector and project worktree toggle stay hidden.
-  await app.waitFor("id:sidebar-bot-pig-coder", { timeout: 10000 });
-  await app.press("id:sidebar-bot-pig-coder");
+  await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
+  await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
   expect(app.shows("id:hero-active-bot")).toBe(true);
   expect(app.count("id:hero-cwd")).toBe(0);

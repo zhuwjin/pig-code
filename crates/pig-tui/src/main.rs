@@ -626,6 +626,7 @@ async fn run(mut tui: Tui) -> Result<(), String> {
                         | DaemonMessage::TeamUpdated { .. }
                         | DaemonMessage::TeamStream(_)
                         | DaemonMessage::ExpertStream(_)
+                        | DaemonMessage::DispatchState(_)
                         | DaemonMessage::TerminalOutput { .. }
                         | DaemonMessage::TerminalExit { .. },
                     ) => {}

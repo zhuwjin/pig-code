@@ -7,17 +7,19 @@ import { BotAvatar, BotAvatarPicker } from "../bot-avatar";
 import { Icon } from "../icon";
 
 const DEFAULT_CAPABILITIES: BotCapabilities = {
+  session_dispatch: true,
   control_plane: false,
   mcp: true,
   skills: true,
   network: true,
   browser: true,
-  subagents: true,
+  subagents: false,
 };
 
 const CAPABILITY_KEYS: Array<{
   key: keyof BotCapabilities;
   labelKey:
+    | "settings.bots.cap.session_dispatch"
     | "settings.bots.cap.control_plane"
     | "settings.bots.cap.mcp"
     | "settings.bots.cap.skills"
@@ -25,6 +27,7 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.browser"
     | "settings.bots.cap.subagents";
   descKey:
+    | "settings.bots.cap.session_dispatch_desc"
     | "settings.bots.cap.control_plane_desc"
     | "settings.bots.cap.mcp_desc"
     | "settings.bots.cap.skills_desc"
@@ -32,6 +35,11 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.browser_desc"
     | "settings.bots.cap.subagents_desc";
 }> = [
+  {
+    key: "session_dispatch",
+    labelKey: "settings.bots.cap.session_dispatch",
+    descKey: "settings.bots.cap.session_dispatch_desc",
+  },
   {
     key: "control_plane",
     labelKey: "settings.bots.cap.control_plane",

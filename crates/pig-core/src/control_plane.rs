@@ -62,6 +62,26 @@ pub struct ControlPlaneSessionSendParams {
     pub caller_bot_id: Option<String>,
 }
 
+/// Structured parameters for `ControlPlaneProvider::question_reply`.
+#[derive(Clone, Debug, Default)]
+pub struct ControlPlaneQuestionReplyParams {
+    pub session_id: String,
+    pub request_id: String,
+    pub answers: Vec<Vec<String>>,
+    pub caller_session_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+}
+
+/// Structured parameters for `ControlPlaneProvider::question_escalate`.
+#[derive(Clone, Debug, Default)]
+pub struct ControlPlaneQuestionEscalateParams {
+    pub session_id: String,
+    pub request_id: String,
+    pub reason: Option<String>,
+    pub caller_session_id: Option<String>,
+    pub caller_bot_id: Option<String>,
+}
+
 /// Caller identity bound to ControlPlane* tools inside an active session.
 #[derive(Clone, Default)]
 pub struct ControlPlaneToolScope {
@@ -104,6 +124,22 @@ pub trait ControlPlaneProvider: Send + Sync {
         device_id: Option<String>,
         session_id: String,
     ) -> BoxFuture<'_, Result<Value, String>>;
+    fn question_reply(
+        &self,
+        _params: ControlPlaneQuestionReplyParams,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async {
+            Err("ControlPlaneQuestionReply is not supported by this runtime".into())
+        })
+    }
+    fn question_escalate(
+        &self,
+        _params: ControlPlaneQuestionEscalateParams,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async {
+            Err("ControlPlaneQuestionEscalate is not supported by this runtime".into())
+        })
+    }
 
     fn bots_list(&self) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async { Err("ControlPlaneBotsList is not supported by this runtime".into()) })
@@ -986,20 +1022,160 @@ impl Tool for ControlPlaneChannelTasks {
     }
 }
 
-/// Build the full set of Control-Plane meta-tools bound to `scope`.
-/// Callers must only expose these when `BotCapabilities::control_plane == true`.
-pub fn control_plane_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<dyn Tool>> {
+struct ControlPlaneQuestionReply(ControlPlaneToolScope);
+impl Tool for ControlPlaneQuestionReply {
+    fn name(&self) -> &str {
+        "ControlPlaneQuestionReply"
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Answer a pending AskUserQuestion routed to you from a project session you dispatched. Use this when you can answer confidently from your context or memory so the dispatched session continues in the same turn without interrupting the user.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "session_id": { "type": "string", "description": "Dispatched target session_id waiting on the question." },
+                        "request_id": { "type": "string", "description": "Pending AskUserQuestion request_id." },
+                        "answers": {
+                            "type": "array",
+                            "description": "Answers aligned with the pending questions: either an array of selected option arrays (string[][]) or an array of single answer strings (string[]).",
+                            "items": {
+                                "oneOf": [
+                                    { "type": "string" },
+                                    { "type": "array", "items": { "type": "string" } }
+                                ]
+                            }
+                        }
+                    },
+                    "required": ["session_id", "request_id", "answers"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0.handle)?;
+            let session_id = req_str(&args, "session_id")?;
+            let request_id = req_str(&args, "request_id")?;
+            let raw_answers = args
+                .get("answers")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "missing required array parameter `answers`".to_string())?;
+            let mut answers: Vec<Vec<String>> = Vec::with_capacity(raw_answers.len());
+            for entry in raw_answers {
+                if let Some(s) = entry.as_str() {
+                    let trimmed = s.trim();
+                    answers.push(if trimmed.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![trimmed.to_string()]
+                    });
+                } else if let Some(arr) = entry.as_array() {
+                    let vals = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    answers.push(vals);
+                } else {
+                    return Err("each entry in `answers` must be a string or array of strings".into());
+                }
+            }
+            let res = provider
+                .question_reply(ControlPlaneQuestionReplyParams {
+                    session_id,
+                    request_id,
+                    answers,
+                    caller_session_id: self.0.caller_session_id.clone(),
+                    caller_bot_id: self.0.caller_bot_id.clone(),
+                })
+                .await?;
+            Ok(format_json_result(res))
+        })
+    }
+}
+
+struct ControlPlaneQuestionEscalate(ControlPlaneToolScope);
+impl Tool for ControlPlaneQuestionEscalate {
+    fn name(&self) -> &str {
+        "ControlPlaneQuestionEscalate"
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Escalate a pending AskUserQuestion from a dispatched project session to the user in Needs You when you are unsure or human judgment is required.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "session_id": { "type": "string", "description": "Dispatched target session_id waiting on the question." },
+                        "request_id": { "type": "string", "description": "Pending AskUserQuestion request_id." },
+                        "reason": { "type": "string", "description": "Short explanation or recommendation shown to the user." }
+                    },
+                    "required": ["session_id", "request_id"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0.handle)?;
+            let session_id = req_str(&args, "session_id")?;
+            let request_id = req_str(&args, "request_id")?;
+            let reason = opt_str(&args, "reason");
+            let res = provider
+                .question_escalate(ControlPlaneQuestionEscalateParams {
+                    session_id,
+                    request_id,
+                    reason,
+                    caller_session_id: self.0.caller_session_id.clone(),
+                    caller_bot_id: self.0.caller_bot_id.clone(),
+                })
+                .await?;
+            Ok(format_json_result(res))
+        })
+    }
+}
+
+/// Session-dispatch & dispatched-question triage tools granted to Bots with
+/// `BotCapabilities::session_dispatch || BotCapabilities::control_plane`.
+pub fn session_dispatch_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<dyn Tool>> {
     let handle = scope.handle.clone();
     vec![
-        Box::new(ControlPlaneDevicesList(handle.clone())),
         Box::new(ControlPlaneWorkspacesList(handle.clone())),
         Box::new(ControlPlaneWorktreesList(handle.clone())),
         Box::new(ControlPlaneSessionsList(handle.clone())),
         Box::new(ControlPlaneSessionCreate(scope.clone())),
-        Box::new(ControlPlaneSessionSend(scope)),
+        Box::new(ControlPlaneSessionSend(scope.clone())),
         Box::new(ControlPlaneSessionRead(handle.clone())),
         Box::new(ControlPlaneSessionWait(handle.clone())),
-        Box::new(ControlPlaneSessionStop(handle.clone())),
+        Box::new(ControlPlaneSessionStop(handle)),
+        Box::new(ControlPlaneQuestionReply(scope.clone())),
+        Box::new(ControlPlaneQuestionEscalate(scope)),
+    ]
+}
+
+/// Global control-plane administration tools granted ONLY when
+/// `BotCapabilities::control_plane == true`.
+pub fn control_plane_admin_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<dyn Tool>> {
+    let handle = scope.handle;
+    vec![
+        Box::new(ControlPlaneDevicesList(handle.clone())),
         Box::new(ControlPlaneBotsList(handle.clone())),
         Box::new(ControlPlaneBotUpsert(handle.clone())),
         Box::new(ControlPlaneBotDelete(handle.clone())),
@@ -1010,6 +1186,13 @@ pub fn control_plane_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<d
         Box::new(ControlPlaneChannelSend(handle.clone())),
         Box::new(ControlPlaneChannelTasks(handle)),
     ]
+}
+
+/// Build the full set of Control-Plane meta-tools bound to `scope`.
+pub fn control_plane_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Box<dyn Tool>> {
+    let mut tools = session_dispatch_tools_with_scope(scope.clone());
+    tools.extend(control_plane_admin_tools_with_scope(scope));
+    tools
 }
 
 /// Build the full set of Control-Plane meta-tools without a bound caller session.
@@ -1310,7 +1493,7 @@ mod tests {
             model_id: None,
             reasoning_level: None,
             allowed_folders: Vec::new(),
-            capabilities: BotCapabilities::coding(),
+            capabilities: BotCapabilities::specialist(),
             builtin: false,
             created_at_ms: 1,
             updated_at_ms: 1,

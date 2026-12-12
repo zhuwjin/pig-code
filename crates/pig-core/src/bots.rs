@@ -23,24 +23,6 @@ pub fn builtin_bots() -> Vec<BotProfile> {
     let ts = 1_u64;
     vec![
         BotProfile {
-            bot_id: "pig-coder".into(),
-            name: "Pig Coder".into(),
-            avatar: Some("code".into()),
-            description: "General-purpose software engineering bot with full workspace tools and personal memory.".into(),
-            system_prompt: "You are Pig Coder, a pragmatic full-stack software engineer. \
-                Read code before editing, write clean idiomatic implementations, verify changes \
-                with builds and tests, and record durable user preferences in your personal memory."
-                .into(),
-            provider_id: None,
-            model_id: None,
-            reasoning_level: None,
-            allowed_folders: Vec::new(),
-            capabilities: BotCapabilities::coding(),
-            builtin: true,
-            created_at_ms: ts,
-            updated_at_ms: ts,
-        },
-        BotProfile {
             bot_id: "pig-architect".into(),
             name: "Architect".into(),
             avatar: Some("brain".into()),
@@ -53,7 +35,7 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             model_id: None,
             reasoning_level: None,
             allowed_folders: Vec::new(),
-            capabilities: BotCapabilities::coding(),
+            capabilities: BotCapabilities::specialist(),
             builtin: true,
             created_at_ms: ts,
             updated_at_ms: ts,
@@ -70,7 +52,10 @@ pub fn builtin_bots() -> Vec<BotProfile> {
                 For coding work inside a local Git repository, prefer creating an isolated project session via \
                 `ControlPlaneSessionCreate(cwd=..., worktree=true)` (leaving `bot_id` unset so the project coding agent runs it) \
                 and dispatching via `ControlPlaneSessionSend(notify_on_complete=true)` so the user can keep chatting with you \
-                while the background worktree session runs and notifies you automatically upon completion."
+                while the background worktree session runs and notifies you automatically upon completion. \
+                If a dispatched project session asks a structured question routed to you, answer confidently with \
+                `ControlPlaneQuestionReply` when you already know the answer, or call `ControlPlaneQuestionEscalate` \
+                so the user can decide in Needs You."
                 .into(),
             provider_id: None,
             model_id: None,
@@ -147,8 +132,28 @@ pub fn normalize_bot_profile(mut bot: BotProfile) -> Result<BotProfile, String> 
     Ok(bot)
 }
 
+pub fn is_session_dispatch_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "ControlPlaneWorkspacesList"
+            | "ControlPlaneWorktreesList"
+            | "ControlPlaneSessionsList"
+            | "ControlPlaneSessionCreate"
+            | "ControlPlaneSessionSend"
+            | "ControlPlaneSessionRead"
+            | "ControlPlaneSessionWait"
+            | "ControlPlaneSessionStop"
+            | "ControlPlaneQuestionReply"
+            | "ControlPlaneQuestionEscalate"
+    )
+}
+
 pub fn is_control_plane_tool(name: &str) -> bool {
     name.starts_with("ControlPlane") || name.starts_with("control_plane__")
+}
+
+pub fn is_control_plane_admin_tool(name: &str) -> bool {
+    is_control_plane_tool(name) && !is_session_dispatch_tool(name)
 }
 
 pub fn is_workspace_tool(name: &str) -> bool {
@@ -173,6 +178,19 @@ pub fn is_memory_io_tool(name: &str) -> bool {
     matches!(name, "Read" | "Write" | "Edit")
 }
 
+/// Capability profile for ordinary project coding sessions (`bot_id == None`):
+/// full workspace and subagent tooling, without Bot session-dispatch or global
+/// control-plane admin tools.
+const PROJECT_SESSION_CAPABILITIES: BotCapabilities = BotCapabilities {
+    session_dispatch: false,
+    control_plane: false,
+    mcp: true,
+    skills: true,
+    network: true,
+    browser: true,
+    subagents: true,
+};
+
 /// Enforce a Bot's explicit capability boundary and global-session workspace
 /// isolation inside the execution gate.
 pub fn check_tool_capability(
@@ -182,9 +200,14 @@ pub fn check_tool_capability(
     global_session: bool,
     target_in_memory_root: bool,
 ) -> Result<(), String> {
-    let caps = capabilities.copied().unwrap_or_default();
+    let caps = capabilities.copied().unwrap_or(PROJECT_SESSION_CAPABILITIES);
 
-    if is_control_plane_tool(tool_name) && !caps.control_plane {
+    if is_session_dispatch_tool(tool_name) && !caps.can_dispatch_sessions() {
+        return Err(format!(
+            "Blocked: tool `{tool_name}` requires the `session_dispatch` capability, which is not granted to this bot."
+        ));
+    }
+    if is_control_plane_admin_tool(tool_name) && !caps.control_plane {
         return Err(format!(
             "Blocked: tool `{tool_name}` requires the `control_plane` capability, which is not granted to this bot."
         ));
@@ -481,6 +504,9 @@ pub fn bot_persona_section(bot: &BotProfile) -> String {
 pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&Path>) -> String {
     let caps = bot.capabilities;
     let mut granted = Vec::new();
+    if caps.can_dispatch_sessions() {
+        granted.push("session_dispatch");
+    }
     if caps.control_plane {
         granted.push("control_plane");
     }
@@ -572,25 +598,61 @@ mod tests {
     }
 
     #[test]
-    fn normal_bot_cannot_invoke_control_plane_tools() {
-        let normal = BotCapabilities::coding();
+    fn specialist_bot_can_dispatch_sessions_but_cannot_invoke_global_control_plane_admin_tools() {
+        let specialist = BotCapabilities::specialist();
         assert!(
-            check_tool_capability("ControlPlaneDispatch", false, Some(&normal), false, false)
+            check_tool_capability("ControlPlaneSessionCreate", false, Some(&specialist), false, false)
+                .is_ok()
+        );
+        assert!(
+            check_tool_capability("ControlPlaneQuestionReply", false, Some(&specialist), false, false)
+                .is_ok()
+        );
+        assert!(
+            check_tool_capability("ControlPlaneDevicesList", false, Some(&specialist), false, false)
                 .is_err()
         );
         assert!(
-            check_tool_capability("control_plane__list_devices", false, Some(&normal), false, false)
+            check_tool_capability("ControlPlaneBotDelete", false, Some(&specialist), false, false)
                 .is_err()
         );
+        assert!(
+            check_tool_capability("control_plane__list_devices", false, Some(&specialist), false, false)
+                .is_err()
+        );
+
+        let assistant = BotCapabilities::global_assistant();
+        assert!(
+            check_tool_capability("ControlPlaneSessionCreate", false, Some(&assistant), false, false)
+                .is_err()
+        );
+
         let orch = BotCapabilities::orchestrator();
         assert!(
-            check_tool_capability("ControlPlaneDispatch", false, Some(&orch), true, false).is_ok()
+            check_tool_capability("ControlPlaneDevicesList", false, Some(&orch), true, false).is_ok()
+        );
+        assert!(
+            check_tool_capability("ControlPlaneSessionCreate", false, Some(&orch), true, false).is_ok()
+        );
+        assert!(
+            check_tool_capability("Agent", false, Some(&orch), false, false).is_err()
+        );
+
+        // Ordinary project sessions (capabilities == None) allow Agent/AgentSwarm
+        // and block Bot session-dispatch / global control-plane admin tools.
+        assert!(check_tool_capability("Agent", false, None, false, false).is_ok());
+        assert!(check_tool_capability("AgentSwarm", false, None, false, false).is_ok());
+        assert!(
+            check_tool_capability("ControlPlaneSessionCreate", false, None, false, false).is_err()
+        );
+        assert!(
+            check_tool_capability("ControlPlaneDevicesList", false, None, false, false).is_err()
         );
     }
 
     #[test]
     fn global_session_blocks_workspace_tools_except_personal_memory_io() {
-        let caps = BotCapabilities::coding();
+        let caps = BotCapabilities::specialist();
         assert!(check_tool_capability("ExecCommand", false, Some(&caps), true, false).is_err());
         assert!(check_tool_capability("Read", false, Some(&caps), true, false).is_err());
         assert!(check_tool_capability("Read", false, Some(&caps), true, true).is_ok());
@@ -599,7 +661,7 @@ mod tests {
 
     #[test]
     fn fine_grained_capabilities_enforce_network_skills_mcp_and_subagents() {
-        let mut caps = BotCapabilities::coding();
+        let mut caps = BotCapabilities::specialist();
         caps.network = false;
         caps.browser = false;
         caps.skills = false;

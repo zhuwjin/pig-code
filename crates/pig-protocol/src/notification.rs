@@ -109,6 +109,16 @@ pub enum NotificationSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         changed_files: Option<u32>,
     },
+    /// A dispatched project session asked a structured `AskUserQuestion`
+    /// routed to its origin Bot for first-look triage before escalating to the user.
+    DispatchedSessionQuestion {
+        target_session_id: String,
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worktree_branch: Option<String>,
+    },
     /// Any other host- or external-originated asynchronous event.
     External {
         source_kind: String,
@@ -139,6 +149,7 @@ impl SessionNotification {
             NotificationSource::DispatchedSession {
                 target_session_id, ..
             } => target_session_id,
+            NotificationSource::DispatchedSessionQuestion { request_id, .. } => request_id,
             NotificationSource::External { source_id, .. } => source_id,
         }
     }

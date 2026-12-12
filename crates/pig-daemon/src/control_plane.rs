@@ -4,15 +4,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pig_core::bots::{is_path_allowed_for_bot, normalize_bot_profile, validate_bot_id};
 use pig_core::control_plane::{
-    BoxFuture, ControlPlaneProvider, ControlPlaneSessionCreateParams,
+    BoxFuture, ControlPlaneProvider, ControlPlaneQuestionEscalateParams,
+    ControlPlaneQuestionReplyParams, ControlPlaneSessionCreateParams,
     ControlPlaneSessionSendParams,
 };
 use pig_core::store::Store;
 use pig_protocol::{
     Assignment, AssignmentKind, AssignmentStatus, BotCapabilities, BotProfile, ControlPlaneLimits,
-    DaemonMessage, Event, ExecMode, MessageDelivery, NotificationOutput, NotificationSeverity,
-    NotificationSource, NotificationStatus, Op, SessionNotification, TeamChannel,
-    TeamWorkspaceBinding,
+    DaemonMessage, DispatchProvenance, Event, ExecMode, MessageDelivery, NotificationOutput,
+    NotificationSeverity, NotificationSource, NotificationStatus, Op, QuestionItem,
+    SessionNotification, TeamChannel, TeamWorkspaceBinding,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -27,6 +28,45 @@ const SESSION_CREATE_TIMEOUT: Duration = Duration::from_secs(15);
 const BOT_MUTATION_TIMEOUT: Duration = Duration::from_secs(10);
 const REMOTE_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 const DISPATCH_WATCH_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+const DISPATCH_QUESTION_ESCALATE_TIMEOUT: Duration = Duration::from_secs(90);
+
+fn format_dispatched_questions_body(
+    target_session_id: &str,
+    request_id: &str,
+    questions: &[QuestionItem],
+    branch: Option<&str>,
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(branch_name) = branch {
+        lines.push(format!("Worktree branch: {branch_name}"));
+    }
+    lines.push(format!(
+        "Dispatched session `{target_session_id}` paused on AskUserQuestion (`request_id`: `{request_id}`):"
+    ));
+    for (idx, item) in questions.iter().enumerate() {
+        let header = match item.header.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(h) => format!("Q{} [{h}]", idx + 1),
+            None => format!("Q{}", idx + 1),
+        };
+        let multi = if item.multi_select { " (multi-select)" } else { "" };
+        lines.push(format!("{header}{multi}: {}", item.question.trim()));
+        for opt in &item.options {
+            match opt
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(desc) => lines.push(format!("  - {}: {desc}", opt.label.trim())),
+                None => lines.push(format!("  - {}", opt.label.trim())),
+            }
+        }
+    }
+    lines.push(format!(
+        "If you know the answer from your context or memory, call `ControlPlaneQuestionReply(session_id=\"{target_session_id}\", request_id=\"{request_id}\", answers=[...])` so the session continues immediately. If human judgment is needed or you are unsure, call `ControlPlaneQuestionEscalate(session_id=\"{target_session_id}\", request_id=\"{request_id}\", reason=\"...\")` so it surfaces in Needs You."
+    ));
+    lines.join("\n")
+}
 
 fn summarize_reply_preview(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
@@ -487,6 +527,7 @@ impl ControlPlaneService {
                 })
                 .map(|s| {
                     let (running, approvals, questions) = guard.session_live_status(&s.id);
+                    let dispatch_state = guard.dispatch_session_state(&s.id);
                     json!({
                         "session_id": s.id,
                         "title": s.title,
@@ -496,8 +537,11 @@ impl ControlPlaneService {
                         "remote_device_id": s.remote_device_id,
                         "updated_at": s.updated_at,
                         "running": running,
+                        "waiting_approval": !approvals.is_empty(),
+                        "waiting_question": !questions.is_empty(),
                         "pending_approvals": approvals.len(),
                         "pending_questions": questions.len(),
+                        "dispatch_state": dispatch_state,
                     })
                 })
                 .collect();
@@ -851,6 +895,35 @@ impl ControlPlaneService {
                     .map(str::to_string)
             })
             .flatten();
+        // Register active dispatch provenance BEFORE Op::SendMessage so any subsequent
+        // ApprovalRequested or QuestionRequested event is enriched atomically.
+        if let Some(caller_sid) = watch_caller.as_ref() {
+            let origin_bot_name = if let Some(bot_id) = caller_bot_id.clone() {
+                let data_dir = self.data_dir.clone();
+                tokio::task::spawn_blocking(move || {
+                    Store::open(&data_dir)
+                        .ok()
+                        .and_then(|store| store.get_bot(&bot_id))
+                        .map(|bot| bot.name)
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            let provenance = DispatchProvenance {
+                assignment_id: assignment_id.clone(),
+                origin_session_id: caller_sid.clone(),
+                origin_bot_id: caller_bot_id.clone(),
+                origin_bot_name,
+                task_summary: summarize_prompt_title(&content),
+            };
+            self.state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .register_dispatch(session_id.clone(), provenance);
+        }
         // Subscribe BEFORE dispatching Op::SendMessage so fast completions are never missed.
         let watcher_rx = watch_caller.as_ref().map(|_| self.events.subscribe());
 
@@ -919,6 +992,7 @@ impl ControlPlaneService {
         let data_dir = self.data_dir.clone();
         let agent_ops = self.agent_ops.clone();
         let state = self.state.clone();
+        let events_tx = self.events.clone();
         let started_at = Instant::now();
         tokio::spawn(async move {
             let deadline = tokio::time::Instant::now() + DISPATCH_WATCH_TIMEOUT;
@@ -934,6 +1008,165 @@ impl ControlPlaneService {
                     );
                 }
                 match tokio::time::timeout(remaining, rx.recv()).await {
+                    Ok(Ok(Event::QuestionRequested {
+                        session_id: sid,
+                        request_id,
+                        questions,
+                    })) if sid == target_session_id => {
+                        let should_route = state
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .should_route_question_to_dispatcher(&target_session_id);
+                        if should_route {
+                            let notification_id = format!(
+                                "dispatched-question:{caller_session_id}:{target_session_id}:{request_id}"
+                            );
+                            let summary_q = questions
+                                .first()
+                                .map(|q| summarize_prompt_title(&q.question))
+                                .unwrap_or_else(|| "Dispatched session needs a decision".to_string());
+                            let body = format_dispatched_questions_body(
+                                &target_session_id,
+                                &request_id,
+                                &questions,
+                                initial_branch.as_deref(),
+                            );
+                            let notification = SessionNotification {
+                                id: notification_id.clone(),
+                                source: NotificationSource::DispatchedSessionQuestion {
+                                    target_session_id: target_session_id.clone(),
+                                    request_id: request_id.clone(),
+                                    cwd: (!target_cwd.as_os_str().is_empty())
+                                        .then_some(target_cwd.clone()),
+                                    worktree_branch: initial_branch.clone(),
+                                },
+                                status: NotificationStatus::Completed,
+                                severity: NotificationSeverity::Info,
+                                description: summary_q,
+                                title: "Dispatched session asked a question".to_string(),
+                                body,
+                                duration_ms: None,
+                                output: None,
+                            };
+                            let mut monitor_rx = events_tx.subscribe();
+                            let _ = agent_ops
+                                .send(Op::EnqueueSessionNotification {
+                                    session_id: caller_session_id.clone(),
+                                    notification,
+                                    wake: true,
+                                })
+                                .await;
+                            let monitor_state = state.clone();
+                            let monitor_caller = caller_session_id.clone();
+                            let monitor_target = target_session_id.clone();
+                            let monitor_req = request_id.clone();
+                            let monitor_notif_id = notification_id;
+                            tokio::spawn(async move {
+                                let esc_deadline = tokio::time::Instant::now()
+                                    + DISPATCH_QUESTION_ESCALATE_TIMEOUT;
+                                let mut saw_caller_batch = false;
+                                loop {
+                                    let left = esc_deadline
+                                        .saturating_duration_since(tokio::time::Instant::now());
+                                    if left.is_zero() {
+                                        let mut guard = monitor_state
+                                            .lock()
+                                            .unwrap_or_else(|p| p.into_inner());
+                                        if guard.is_question_awaiting_dispatcher(
+                                            &monitor_target,
+                                            &monitor_req,
+                                        ) {
+                                            guard.escalate_dispatched_question(
+                                                &monitor_target,
+                                                &monitor_req,
+                                                Some(
+                                                    "Timed out waiting for origin Bot triage; escalated to you."
+                                                        .to_string(),
+                                                ),
+                                            );
+                                        }
+                                        return;
+                                    }
+                                    match tokio::time::timeout(left, monitor_rx.recv()).await {
+                                        Ok(Ok(Event::QuestionResolved {
+                                            session_id,
+                                            request_id,
+                                        })) if session_id == monitor_target
+                                            && request_id == monitor_req =>
+                                        {
+                                            return;
+                                        }
+                                        Ok(Ok(Event::TurnAborted { session_id, .. }))
+                                            if session_id == monitor_target =>
+                                        {
+                                            return;
+                                        }
+                                        Ok(Ok(Event::SessionNotificationBatch {
+                                            session_id,
+                                            notifications,
+                                            ..
+                                        })) if session_id == monitor_caller
+                                            && notifications
+                                                .iter()
+                                                .any(|n| n.id == monitor_notif_id) =>
+                                        {
+                                            saw_caller_batch = true;
+                                        }
+                                        Ok(Ok(
+                                            Event::TurnComplete { session_id, .. }
+                                            | Event::TurnAborted { session_id, .. },
+                                        )) if saw_caller_batch && session_id == monitor_caller => {
+                                            let mut guard = monitor_state
+                                                .lock()
+                                                .unwrap_or_else(|p| p.into_inner());
+                                            if guard.is_question_awaiting_dispatcher(
+                                                &monitor_target,
+                                                &monitor_req,
+                                            ) {
+                                                guard.escalate_dispatched_question(
+                                                    &monitor_target,
+                                                    &monitor_req,
+                                                    Some(
+                                                        "Origin Bot did not answer directly; escalated to you."
+                                                            .to_string(),
+                                                    ),
+                                                );
+                                            }
+                                            return;
+                                        }
+                                        Ok(Ok(Event::Error {
+                                            session_id: Some(session_id),
+                                            ..
+                                        })) if saw_caller_batch && session_id == monitor_caller => {
+                                            let mut guard = monitor_state
+                                                .lock()
+                                                .unwrap_or_else(|p| p.into_inner());
+                                            if guard.is_question_awaiting_dispatcher(
+                                                &monitor_target,
+                                                &monitor_req,
+                                            ) {
+                                                guard.escalate_dispatched_question(
+                                                    &monitor_target,
+                                                    &monitor_req,
+                                                    Some(
+                                                        "Origin Bot encountered an error; escalated to you."
+                                                            .to_string(),
+                                                    ),
+                                                );
+                                            }
+                                            return;
+                                        }
+                                        Ok(Ok(_))
+                                        | Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
+                                            continue;
+                                        }
+                                        Ok(Err(broadcast::error::RecvError::Closed)) => return,
+                                        Err(_) => continue,
+                                    }
+                                }
+                            });
+                        }
+                    }
                     Ok(Ok(Event::TextDone {
                         session_id: sid,
                         full_text,
@@ -991,6 +1224,37 @@ impl ControlPlaneService {
                     }
                 }
             };
+
+            let human_taken_over = {
+                let mut guard = state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let taken = guard.is_human_taken_over(&target_session_id);
+                guard.clear_dispatch(&target_session_id, &assignment_id);
+                taken
+            };
+
+            if human_taken_over {
+                let data_dir_asg = data_dir.clone();
+                let asg_id = assignment_id.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(mut store) = Store::open(&data_dir_asg) {
+                        let ended = now_ms();
+                        let _ = store.transition_assignment(
+                            &asg_id,
+                            AssignmentStatus::Completed,
+                            ended,
+                            "Dispatched session taken over by user",
+                            |asg| {
+                                asg.summary = "Taken over by user".to_string();
+                                asg.ended_at_ms = Some(ended);
+                            },
+                        );
+                    }
+                })
+                .await;
+                return;
+            }
 
             if reply_text.trim().is_empty() {
                 let guard = state
@@ -1153,21 +1417,25 @@ impl ControlPlaneService {
                 )
                 .await;
         }
-        let (running, approvals, questions, snapshot_items) = {
+        let (running, approvals, questions, dispatch_state, snapshot_items) = {
             let guard = self
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let (running, approvals, questions) = guard.session_live_status(&session_id);
+            let dispatch_state = guard.dispatch_session_state(&session_id);
             let items = guard.recent_session_messages(&session_id, limit.clamp(1, 100));
-            (running, approvals, questions, items)
+            (running, approvals, questions, dispatch_state, items)
         };
         Ok(json!({
             "device_id": self.relay.status().device_id.unwrap_or_else(|| "local".to_string()),
             "session_id": session_id,
             "running": running,
+            "waiting_approval": !approvals.is_empty(),
+            "waiting_question": !questions.is_empty(),
             "pending_approvals": approvals,
             "pending_questions": questions,
+            "dispatch_state": dispatch_state,
             "messages": snapshot_items,
         }))
     }
@@ -1360,6 +1628,97 @@ impl ControlPlaneService {
         }))
     }
 
+    async fn load_session_meta(&self, session_id: &str) -> Option<pig_protocol::SessionMeta> {
+        let data_dir = self.data_dir.clone();
+        let sid = session_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            Store::open(&data_dir)
+                .ok()
+                .and_then(|store| store.get_session(&sid))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    pub async fn question_reply_json(
+        &self,
+        params: ControlPlaneQuestionReplyParams,
+    ) -> Result<Value, String> {
+        let ControlPlaneQuestionReplyParams {
+            session_id,
+            request_id,
+            answers,
+            caller_session_id: _,
+            caller_bot_id,
+        } = params;
+        if let Some(meta) = self.load_session_meta(&session_id).await {
+            let check_root = meta.worktree_repo_root.as_deref().unwrap_or(&meta.cwd);
+            self.check_allowed_folders(caller_bot_id.as_deref(), check_root)
+                .await?;
+        }
+        let recorded = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.record_bot_question_reply(&session_id, &request_id)?
+        };
+        if !recorded {
+            return Ok(json!({
+                "accepted": false,
+                "already_resolved": true,
+                "session_id": session_id,
+                "request_id": request_id,
+                "message": "Question was already answered (for example by the user directly).",
+            }));
+        }
+        self.agent_ops
+            .send(Op::QuestionReply {
+                request_id: request_id.clone(),
+                answers: Some(answers),
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(json!({
+            "accepted": true,
+            "session_id": session_id,
+            "request_id": request_id,
+        }))
+    }
+
+    pub async fn question_escalate_json(
+        &self,
+        params: ControlPlaneQuestionEscalateParams,
+    ) -> Result<Value, String> {
+        let ControlPlaneQuestionEscalateParams {
+            session_id,
+            request_id,
+            reason,
+            caller_session_id: _,
+            caller_bot_id,
+        } = params;
+        if let Some(meta) = self.load_session_meta(&session_id).await {
+            let check_root = meta.worktree_repo_root.as_deref().unwrap_or(&meta.cwd);
+            self.check_allowed_folders(caller_bot_id.as_deref(), check_root)
+                .await?;
+        }
+        let escalated = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.escalate_dispatched_question(&session_id, &request_id, reason.clone())
+        };
+        Ok(json!({
+            "escalated": escalated,
+            "already_resolved": !escalated,
+            "session_id": session_id,
+            "request_id": request_id,
+            "reason": reason,
+        }))
+    }
+
     pub async fn bots_list_json(&self) -> Result<Value, String> {
         let data_dir = self.data_dir.clone();
         let bots = tokio::task::spawn_blocking(move || -> Result<Vec<BotProfile>, String> {
@@ -1411,7 +1770,7 @@ impl ControlPlaneService {
             model_id: None,
             reasoning_level: None,
             allowed_folders: Vec::new(),
-            capabilities: BotCapabilities::coding(),
+            capabilities: BotCapabilities::specialist(),
             builtin: false,
             created_at_ms: 0,
             updated_at_ms: 0,
@@ -1749,6 +2108,20 @@ impl ControlPlaneProvider for ControlPlaneService {
         session_id: String,
     ) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move { self.session_stop_json(device_id, session_id).await })
+    }
+
+    fn question_reply(
+        &self,
+        params: ControlPlaneQuestionReplyParams,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.question_reply_json(params).await })
+    }
+
+    fn question_escalate(
+        &self,
+        params: ControlPlaneQuestionEscalateParams,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async move { self.question_escalate_json(params).await })
     }
 
     fn bots_list(&self) -> BoxFuture<'_, Result<Value, String>> {

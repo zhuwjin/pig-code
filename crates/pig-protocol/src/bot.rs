@@ -8,13 +8,20 @@ fn default_true() -> bool {
 
 /// Explicit capability boundary granted to a persistent Bot.
 ///
-/// Ordinary bots have `control_plane = false` by default. Every capability is
-/// enforced both when projecting model tool schemas and inside the execution
-/// gate (`exec_tool_gated_ctx`).
+/// Every Bot can dispatch authorized project worktree sessions by default
+/// (`session_dispatch = true`, subject to `allowed_folders`), while global
+/// control-plane administration (`control_plane = false`) and nested subagents
+/// (`subagents = false`) are explicit opt-in capabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotCapabilities {
-    /// Cross-device / cross-session orchestration tools (explicitly granted
-    /// only to orchestrator bots; defaults to false).
+    /// Dispatch and drive project worktree sessions within `allowed_folders`
+    /// (`ControlPlaneWorkspacesList`, `ControlPlaneWorktreesList`,
+    /// `ControlPlaneSessionsList`, `ControlPlaneSessionCreate/Send/Read/Wait/Stop`,
+    /// `ControlPlaneQuestionReply/Escalate`). Defaults to `true`.
+    #[serde(default = "default_true")]
+    pub session_dispatch: bool,
+    /// Global control-plane administration across devices, Bot CRUD, and team
+    /// channels (explicitly granted only to orchestrator bots; defaults to false).
     #[serde(default)]
     pub control_plane: bool,
     /// MCP server tools (`ToolSearch` / `CallTool` targeting `mcp__*`).
@@ -29,31 +36,34 @@ pub struct BotCapabilities {
     /// Interactive headless CDP browser automation (`Browser`).
     #[serde(default = "default_true")]
     pub browser: bool,
-    /// Subagent delegation (`Agent`, `AgentSwarm`).
-    #[serde(default = "default_true")]
+    /// Subagent delegation (`Agent`, `AgentSwarm`). Defaults to `false` so Bots
+    /// dispatch project worktree sessions cleanly unless explicitly enabled.
+    #[serde(default)]
     pub subagents: bool,
 }
 
 impl Default for BotCapabilities {
     fn default() -> Self {
-        Self::coding()
+        Self::specialist()
     }
 }
 
 impl BotCapabilities {
-    pub const fn coding() -> Self {
+    pub const fn specialist() -> Self {
         Self {
+            session_dispatch: true,
             control_plane: false,
             mcp: true,
             skills: true,
             network: true,
             browser: true,
-            subagents: true,
+            subagents: false,
         }
     }
 
     pub const fn global_assistant() -> Self {
         Self {
+            session_dispatch: false,
             control_plane: false,
             mcp: true,
             skills: true,
@@ -65,13 +75,19 @@ impl BotCapabilities {
 
     pub const fn orchestrator() -> Self {
         Self {
+            session_dispatch: true,
             control_plane: true,
             mcp: true,
             skills: true,
             network: true,
             browser: true,
-            subagents: true,
+            subagents: false,
         }
+    }
+
+    /// True when the Bot can dispatch and drive project sessions.
+    pub const fn can_dispatch_sessions(self) -> bool {
+        self.session_dispatch || self.control_plane
     }
 }
 
@@ -212,25 +228,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bot_capabilities_default_disables_control_plane() {
+    fn bot_capabilities_default_enables_session_dispatch_and_disables_control_plane_and_subagents() {
         let caps = BotCapabilities::default();
+        assert!(caps.session_dispatch);
+        assert!(caps.can_dispatch_sessions());
         assert!(!caps.control_plane);
         assert!(caps.mcp);
         assert!(caps.skills);
         assert!(caps.network);
-        assert!(caps.subagents);
+        assert!(!caps.subagents);
 
         let orchestrator = BotCapabilities::orchestrator();
+        assert!(orchestrator.session_dispatch);
         assert!(orchestrator.control_plane);
+        assert!(!orchestrator.subagents);
+
+        let assistant = BotCapabilities::global_assistant();
+        assert!(!assistant.session_dispatch);
+        assert!(!assistant.control_plane);
+        assert!(!assistant.subagents);
 
         // Legacy persisted JSON containing retired `workspace_tools` still deserializes cleanly.
         let legacy: BotCapabilities = serde_json::from_str(
             r#"{"workspace_tools":false,"control_plane":true,"mcp":true,"skills":false,"network":true,"browser":false,"subagents":true}"#,
         )
         .expect("deserialize legacy capabilities");
+        assert!(legacy.session_dispatch);
         assert!(legacy.control_plane);
         assert!(!legacy.skills);
         assert!(!legacy.browser);
+        assert!(legacy.subagents);
     }
 
     #[test]
@@ -245,7 +272,7 @@ mod tests {
             model_id: Some("gpt-5".into()),
             reasoning_level: Some("high".into()),
             allowed_folders: vec!["/work/design-tokens".into()],
-            capabilities: BotCapabilities::coding(),
+            capabilities: BotCapabilities::specialist(),
             builtin: false,
             created_at_ms: 1000,
             updated_at_ms: 2000,

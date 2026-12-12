@@ -567,7 +567,7 @@ export function GroupAvatarStack(props: {
   const box = () => props.size ?? 36;
   const list = () => props.members;
   const count = () => list().length;
-  const first = () => list()[0] ?? { bot_id: "pig-coder", name: "Pig Coder" };
+  const first = () => list()[0] ?? { bot_id: "pig-architect", name: "Architect" };
   const second = () => list()[1] ?? first();
   const third = () => list()[2] ?? second();
   const extraCount = () => Math.max(0, count() - 3);

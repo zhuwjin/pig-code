@@ -211,8 +211,10 @@
       "error_name_required": "Please enter a Bot name.",
       "error_id_required": "Please enter a valid Bot ID (letters, digits, - or _).",
       "cap": {
-        "control_plane": "Control plane",
-        "control_plane_desc": "Allow managing devices, bots, and orchestration controls (disabled by default for ordinary Bots).",
+        "session_dispatch": "Project session dispatch",
+        "session_dispatch_desc": "Allow dispatching isolated project worktree sessions and triaging their questions within allowed folders (enabled by default).",
+        "control_plane": "Global control plane",
+        "control_plane_desc": "Allow managing devices, creating or deleting Bots, and managing Team Channels (disabled by default; enabled for Orchestrator).",
         "mcp": "MCP servers",
         "mcp_desc": "Allow invoking connected MCP server tools.",
         "skills": "Skills",
@@ -827,6 +829,7 @@
   "needs_you": {
     "title": "Needs You",
     "description": "Pending approvals, questions, tasks awaiting review, and routine alerts across all workspaces and Bots.",
+    "dispatched_by": "Dispatched by {bot}",
     "filter": {
       "all": "All",
       "approvals": "Approvals",
@@ -1044,6 +1047,8 @@
     "progress": "Question {current} / {total}",
     "multi_hint": "Choose one or more, or write another answer.",
     "other_placeholder": "Other answer (optional)",
+    "awaiting_dispatcher": "Checking with {bot}… You can also answer directly below to take over.",
+    "escalated_by_bot": "Escalated by {bot}: {reason}",
     "skip": "Skip",
     "previous": "Previous",
     "next": "Next",
@@ -1422,6 +1427,7 @@
       "sent_by_shell": "Sent from background (Shell)",
       "sent_by_agent": "Sent from background (Agent)",
       "sent_by_session": "Worktree session completed",
+      "sent_by_session_question": "Dispatched session asked a question",
       "sent_by_external": "Background notification",
       "open_session_diff": "Open session & Diff",
       "open_session": "Open session",

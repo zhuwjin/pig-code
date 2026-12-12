@@ -38,4 +38,18 @@ test("dispatched worktree cards, inline @Expert timeline, deterministic send, an
   // Clicking a BotInspector recent participation jumps to the originating project session
   await app.press("id:inspector-participation-s-proj-2");
   await app.waitUntil(() => app.texts().includes("s-proj-2"));
+
+  // Bot-triaged AskUserQuestion stays hidden from Needs You while awaiting dispatcher,
+  // while approval cards immediately carry dispatch provenance ("由 Architect 派发").
+  expect(app.texts()).toContain("ny:1");
+  await app.press("id:toggle-needs-you");
+  await app.waitFor("id:inbox-provenance-approval:s-wt-1:ap-wt-1");
+  expect(app.texts()).toContain("由 Architect 派发");
+  expect(app.count("id:inbox-card-question:s-wt-1:q-wt-1")).toBe(0);
+
+  // Escalating the question immediately surfaces it in Needs You with reason + provenance.
+  await app.press("id:trigger-escalate");
+  await app.waitFor("id:inbox-card-question:s-wt-1:q-wt-1");
+  expect(app.texts()).toContain("ny:2");
+  expect(app.texts().some((line) => line.includes("Need product confirmation"))).toBe(true);
 });

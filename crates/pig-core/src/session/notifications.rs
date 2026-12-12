@@ -97,6 +97,33 @@ pub fn render_notification(notification: &SessionNotification) -> String {
                 format!("Severity: {}", notification.severity.as_str()),
             ]
         }
+        NotificationSource::DispatchedSessionQuestion {
+            target_session_id,
+            request_id,
+            cwd,
+            worktree_branch,
+        } => {
+            let mut attrs = format!(
+                "id=\"{}\" category=\"session\" type=\"session.question\" source_kind=\"dispatched_session_question\" target_session_id=\"{}\" request_id=\"{}\"",
+                escape_xml(&notification.id),
+                escape_xml(target_session_id),
+                escape_xml(request_id),
+            );
+            if let Some(branch) = worktree_branch {
+                attrs.push_str(&format!(" worktree_branch=\"{}\"", escape_xml(branch)));
+            }
+            if let Some(cwd) = cwd {
+                attrs.push_str(&format!(
+                    " cwd=\"{}\"",
+                    escape_xml(&cwd.display().to_string())
+                ));
+            }
+            vec![
+                format!("<notification {attrs}>"),
+                format!("Title: {}", notification.title),
+                format!("Severity: {}", notification.severity.as_str()),
+            ]
+        }
         NotificationSource::External {
             source_kind,
             source_id,

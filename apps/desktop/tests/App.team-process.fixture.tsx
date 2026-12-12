@@ -33,6 +33,7 @@ const bots: BotProfile[] = [
     reasoning_level: null,
     allowed_folders: [],
     capabilities: {
+      session_dispatch: true,
       control_plane: false,
       mcp: true,
       skills: true,
@@ -55,6 +56,7 @@ const bots: BotProfile[] = [
     reasoning_level: null,
     allowed_folders: [],
     capabilities: {
+      session_dispatch: true,
       control_plane: true,
       mcp: true,
       skills: true,

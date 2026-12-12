@@ -66,7 +66,7 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
             routine_id: "quiet-check".to_string(),
             name: "Quiet CI Check".to_string(),
             prompt: "Check CI status.".to_string(),
-            bot_id: Some("pig-coder".to_string()),
+            bot_id: Some("pig-architect".to_string()),
             cwd: None,
             team_channel_id: None,
             team_thread_id: None,
@@ -109,7 +109,7 @@ async fn routine_manager_quiet_run_and_approval_timeout_denies_without_auto_appr
                         reasoning_level: None,
                         permissions: ExecMode::Auto.permissions(),
                         plan_enabled: false,
-                        bot_id: Some("pig-coder".to_string()),
+                        bot_id: Some("pig-architect".to_string()),
                         global: true,
                         remote_device_id: None,
                         channel_id: None,
@@ -327,7 +327,7 @@ max_output_tokens = 8192
                     "routine_id": "bot-daily-check",
                     "name": "Daily Bot Check",
                     "prompt": "Check README and report summary.",
-                    "bot_id": "pig-coder",
+                    "bot_id": "pig-architect",
                     "cwd": workspace.display().to_string(),
                     "schedule": { "kind": "cron", "expression": "0 9 * * *" },
                     "channel": "alongside",
@@ -370,7 +370,7 @@ max_output_tokens = 8192
 
     // Verify scoped filtering (Bot mode vs Project mode).
     let bot_only: Vec<Routine> = serde_json::from_value(
-        call_rpc(&client, "routine.list", json!({ "bot_id": "pig-coder" }))
+        call_rpc(&client, "routine.list", json!({ "bot_id": "pig-architect" }))
             .await
             .expect("list bot routines"),
     )
@@ -549,8 +549,8 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                 channel_id: "ch-ops".to_string(),
                 name: "Ops".to_string(),
                 description: "Ops monitoring".to_string(),
-                member_bot_ids: vec!["pig-coder".to_string()],
-                lead_bot_id: Some("pig-coder".to_string()),
+                member_bot_ids: vec!["pig-architect".to_string()],
+                lead_bot_id: Some("pig-architect".to_string()),
                 workspaces: vec![pig_protocol::TeamWorkspaceBinding {
                     device_id: None,
                     cwd: root.display().to_string(),
@@ -671,7 +671,7 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                         reasoning_level,
                         permissions: ExecMode::Auto.permissions(),
                         plan_enabled: false,
-                        bot_id: Some("pig-coder".to_string()),
+                        bot_id: Some("pig-architect".to_string()),
                         global: false,
                         remote_device_id: None,
                         channel_id,
@@ -735,7 +735,7 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                         reasoning_level: None,
                         permissions: ExecMode::Auto.permissions(),
                         plan_enabled: false,
-                        bot_id: Some("pig-coder".to_string()),
+                        bot_id: Some("pig-architect".to_string()),
                         global: false,
                         remote_device_id: None,
                         channel_id: Some("ch-ops".to_string()),
@@ -811,7 +811,7 @@ async fn routine_phase3_structured_tools_precheck_model_override_and_team_delive
                         reasoning_level: None,
                         permissions: ExecMode::Auto.permissions(),
                         plan_enabled: false,
-                        bot_id: Some("pig-coder".to_string()),
+                        bot_id: Some("pig-architect".to_string()),
                         global: false,
                         remote_device_id: None,
                         channel_id: Some("ch-ops".to_string()),

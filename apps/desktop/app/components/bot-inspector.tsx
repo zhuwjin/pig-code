@@ -13,6 +13,7 @@ const CAPABILITY_KEYS: Array<{
   labelKey: MessageKey;
   descKey: MessageKey;
 }> = [
+  { key: "session_dispatch", labelKey: "settings.bots.cap.session_dispatch", descKey: "settings.bots.cap.session_dispatch_desc" },
   { key: "control_plane", labelKey: "settings.bots.cap.control_plane", descKey: "settings.bots.cap.control_plane_desc" },
   { key: "mcp", labelKey: "settings.bots.cap.mcp", descKey: "settings.bots.cap.mcp_desc" },
   { key: "skills", labelKey: "settings.bots.cap.skills", descKey: "settings.bots.cap.skills_desc" },

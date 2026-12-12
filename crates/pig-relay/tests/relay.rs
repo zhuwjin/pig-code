@@ -466,7 +466,7 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         model_id: None,
         reasoning_level: None,
         allowed_folders: Vec::new(),
-        capabilities: pig_protocol::BotCapabilities::coding(),
+        capabilities: pig_protocol::BotCapabilities::specialist(),
         builtin: false,
         created_at_ms: 1_700_000_000_000,
         updated_at_ms: 1_700_000_000_100,

@@ -94,14 +94,22 @@ impl Session {
         if let Some(scope) = self.routine_tool_scope() {
             tools.extend(tool::routine_management_tools(scope));
         }
-        if let Some(bot) = self.bot.as_ref().filter(|b| b.capabilities.control_plane) {
-            tools.extend(crate::control_plane::control_plane_tools_with_scope(
-                crate::control_plane::ControlPlaneToolScope {
-                    handle: self.control_plane.clone(),
-                    caller_session_id: Some(self.event_session_id().to_string()),
-                    caller_bot_id: Some(bot.bot_id.clone()),
-                },
-            ));
+        if let Some(bot) = self.bot.as_ref() {
+            let scope = crate::control_plane::ControlPlaneToolScope {
+                handle: self.control_plane.clone(),
+                caller_session_id: Some(self.event_session_id().to_string()),
+                caller_bot_id: Some(bot.bot_id.clone()),
+            };
+            if bot.capabilities.can_dispatch_sessions() {
+                tools.extend(crate::control_plane::session_dispatch_tools_with_scope(
+                    scope.clone(),
+                ));
+            }
+            if bot.capabilities.control_plane {
+                tools.extend(crate::control_plane::control_plane_admin_tools_with_scope(
+                    scope,
+                ));
+            }
         }
         if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)
             && let Some(mcp) = &self.mcp
@@ -134,14 +142,22 @@ impl Session {
         if let Some(scope) = self.routine_tool_scope() {
             builtins.extend(tool::routine_management_tools(scope));
         }
-        if let Some(bot) = self.bot.as_ref().filter(|b| b.capabilities.control_plane) {
-            builtins.extend(crate::control_plane::control_plane_tools_with_scope(
-                crate::control_plane::ControlPlaneToolScope {
-                    handle: self.control_plane.clone(),
-                    caller_session_id: Some(self.event_session_id().to_string()),
-                    caller_bot_id: Some(bot.bot_id.clone()),
-                },
-            ));
+        if let Some(bot) = self.bot.as_ref() {
+            let scope = crate::control_plane::ControlPlaneToolScope {
+                handle: self.control_plane.clone(),
+                caller_session_id: Some(self.event_session_id().to_string()),
+                caller_bot_id: Some(bot.bot_id.clone()),
+            };
+            if bot.capabilities.can_dispatch_sessions() {
+                builtins.extend(crate::control_plane::session_dispatch_tools_with_scope(
+                    scope.clone(),
+                ));
+            }
+            if bot.capabilities.control_plane {
+                builtins.extend(crate::control_plane::control_plane_admin_tools_with_scope(
+                    scope,
+                ));
+            }
         }
         let builtins: Vec<Box<dyn tool::Tool>> = builtins
             .into_iter()
