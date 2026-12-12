@@ -1320,7 +1320,16 @@
       "merge": "Merge to main",
       "discard": "Discard",
       "merged": "Merged {branch} into {target}.",
-      "discarded": "Worktree discarded."
+      "discarded": "Worktree discarded.",
+      "merged_badge": "Merged",
+      "unmerged_badge": "Unmerged",
+      "missing_badge": "Missing",
+      "total_disk": "Total {size}",
+      "prune_merged": "Prune merged",
+      "pruning": "Pruning…",
+      "pruned_notice": "Pruned {removed} worktree(s) ({reclaimed} reclaimed).",
+      "pruned_with_skipped": "Pruned {removed} worktree(s) ({reclaimed} reclaimed); kept {skipped} unmerged or dirty.",
+      "prune_nothing": "No merged or missing worktrees to prune."
     },
     "git": {
       "stage": "Stage",
@@ -1340,7 +1349,12 @@
       "pushed": "Pushed to {upstream}",
       "pr_badge": "PR #{number}",
       "pr_checks": "PR #{number} · {passed}/{total}",
-      "open_pr": "Open PR #{number}"
+      "open_pr": "Open PR #{number}",
+      "diagnose_ci": "Diagnose failed CI",
+      "diagnosing_ci": "Fetching CI logs…",
+      "ci_diagnose_sent": "Sent {count} failed CI check(s) from PR #{number} to the current session.",
+      "ci_diagnose_empty": "No failed CI checks found on PR #{number}.",
+      "ci_diagnose_no_pr": "No open GitHub pull request found for this branch."
     },
     "review": {
       "add_line_note": "Add review note",

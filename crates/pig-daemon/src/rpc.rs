@@ -1386,6 +1386,37 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             Ok(Value::Bool(true))
         }
+        "worktree.prune" => {
+            let repo_root = params
+                .get("repo_root")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let delete_branches = params
+                .get("delete_branches")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let data_dir = ctx.data_dir.clone();
+            let result = tokio::task::spawn_blocking(
+                move || -> Result<pig_protocol::WorktreePruneResult, String> {
+                    let store = pig_core::store::Store::open(&data_dir)?;
+                    let repo_filter = match repo_root.as_deref() {
+                        Some(path) => pig_core::worktree::resolve_repo_root(path).ok(),
+                        None => None,
+                    };
+                    let worktrees = store.list_worktrees(repo_filter.as_deref());
+                    let pruned = pig_core::worktree::prune_worktrees(&worktrees, delete_branches);
+                    for id in &pruned.removed_ids {
+                        let _ = store.delete_worktree(id);
+                    }
+                    Ok(pruned)
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(result).map_err(|error| error.to_string())
+        }
         "remote_devices.list" => {
             let list = ctx.remote_devices.list();
             serde_json::to_value(list).map_err(|error| error.to_string())
@@ -1512,6 +1543,18 @@ pub async fn handle_rpc(
             .await
             .map_err(|error| error.to_string())??;
             serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "git.pr_failed_logs" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let logs = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitPrFailedLogs, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_pr_failed_logs_with_env(&env, &cwd)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(logs).map_err(|error| error.to_string())
         }
         "mcp.list" => {
             let data_dir = ctx.data_dir.clone();

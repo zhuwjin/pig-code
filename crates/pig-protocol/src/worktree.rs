@@ -30,6 +30,31 @@ pub struct WorktreeStatus {
     pub dirty_files: usize,
     #[serde(default)]
     pub diff_files: Vec<GitFileChange>,
+    /// Approximate disk usage in bytes (symlinks/junctions are not followed).
+    #[serde(default)]
+    pub disk_bytes: u64,
+    /// True when the worktree's HEAD is already an ancestor of `base_branch`.
+    #[serde(default)]
+    pub merged_into_base: bool,
+}
+
+/// Summary of `.worktreeinclude` entries applied when creating a worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeIncludeReport {
+    pub copied_files: usize,
+    pub copied_bytes: u64,
+    pub linked_entries: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// Outcome of safely pruning merged or missing managed worktrees.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreePruneResult {
+    pub removed_ids: Vec<String>,
+    pub skipped_unmerged_ids: Vec<String>,
+    pub skipped_dirty_ids: Vec<String>,
+    pub reclaimed_bytes: u64,
 }
 
 /// Outcome of merging a [`ManagedWorktree`] branch back into its source repository.

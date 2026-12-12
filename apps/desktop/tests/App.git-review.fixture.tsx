@@ -22,13 +22,88 @@ store.gitPrStatus.set({
   url: "https://github.com/example/repo/pull/34",
   state: "OPEN",
   isDraft: false,
-  checksPassed: 3,
-  checksFailed: 0,
+  checksPassed: 2,
+  checksFailed: 1,
   checksPending: 0,
   checksTotal: 3,
 });
+store.worktrees.set([
+  {
+    worktree: {
+      id: "wt-merged",
+      repo_root: "/repo/demo",
+      repo_name: "demo",
+      worktree_path: "/repo/.worktrees/demo/merged-feature",
+      branch: "pig/merged-feature",
+      base_branch: "main",
+      base_sha: "aaa111",
+      created_at_ms: 1,
+    },
+    exists: true,
+    commits_ahead: 0,
+    dirty_files: 0,
+    diff_files: [],
+    disk_bytes: 2 * 1024 * 1024,
+    merged_into_base: true,
+  },
+  {
+    worktree: {
+      id: "wt-active",
+      repo_root: "/repo/demo",
+      repo_name: "demo",
+      worktree_path: "/repo/.worktrees/demo/active-wip",
+      branch: "pig/active-wip",
+      base_branch: "main",
+      base_sha: "bbb222",
+      created_at_ms: 2,
+    },
+    exists: true,
+    commits_ahead: 2,
+    dirty_files: 1,
+    diff_files: [],
+    disk_bytes: 512 * 1024,
+    merged_into_base: false,
+  },
+]);
 
 store.refreshGitStatus = () => true;
+const mockAgent = (store as unknown as {
+  agent: {
+    worktreePrune: (repoRoot?: string | null, deleteBranches?: boolean) => Promise<unknown>;
+    worktreeList: (repoRoot?: string | null) => Promise<unknown[]>;
+    gitPrFailedLogs: (cwd: string, remoteDeviceId?: string | null) => Promise<unknown>;
+  };
+}).agent;
+let remainingWorktrees = store.worktrees();
+mockAgent.worktreePrune = async () => {
+  remainingWorktrees = remainingWorktrees.filter((entry) => entry.worktree.id !== "wt-merged");
+  return {
+    removed_ids: ["wt-merged"],
+    reclaimed_bytes: 2 * 1024 * 1024,
+    skipped_dirty: 1,
+    skipped_unmerged: 0,
+    skipped_errors: [],
+  };
+};
+mockAgent.worktreeList = async () => remainingWorktrees;
+mockAgent.gitPrFailedLogs = async () => ({
+  number: 34,
+  title: "feat: inline diff review",
+  url: "https://github.com/example/repo/pull/34",
+  failedChecks: [
+    {
+      name: "rust-ci (ubuntu-latest)",
+      workflow: "CI",
+      state: "FAILURE",
+      link: "https://github.com/example/repo/actions/runs/9001/job/4002",
+      runId: 9001,
+      jobId: 4002,
+      logTail: "error[E0308]: mismatched types in crates/pig-core/src/git.rs:42",
+      logError: null,
+    },
+  ],
+  truncated: false,
+});
 store.openGitDiff = (path: string, staged: boolean) => {
   store.gitDiff.set({
     cwd: "/repo/demo",

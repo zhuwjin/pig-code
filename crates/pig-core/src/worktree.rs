@@ -5,18 +5,349 @@
 //! background agents can edit, build, and test a repository without mutating the
 //! user's primary checkout until reviewed and merged.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pig_protocol::{
-    GitDiffNote, GitFileChange, ManagedWorktree, WorktreeFileDiff, WorktreeMergeResult,
-    WorktreeStatus,
+    GitDiffNote, GitFileChange, ManagedWorktree, WorktreeFileDiff, WorktreeIncludeReport,
+    WorktreeMergeResult, WorktreePruneResult, WorktreeStatus,
 };
 
 use crate::NoConsoleExt as _;
 
+pub const WORKTREE_INCLUDE_FILE: &str = ".worktreeinclude";
+pub const DEFAULT_MAX_INCLUDE_COPY_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_MAX_INCLUDE_COPY_FILES: usize = 5_000;
+const MAX_DISK_WALK_ENTRIES: usize = 50_000;
+
 static WORKTREE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn canonicalize_existing(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        dunce::canonicalize(path)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(path)
+    }
+}
+
+fn validate_include_rel_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return Err("empty include path".into());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(format!("absolute path `{trimmed}` is not allowed in {WORKTREE_INCLUDE_FILE}"));
+    }
+    let rel = PathBuf::from(trimmed);
+    if rel.is_absolute() {
+        return Err(format!("absolute path `{trimmed}` is not allowed in {WORKTREE_INCLUDE_FILE}"));
+    }
+    let mut cleaned = PathBuf::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                if seg == ".git" {
+                    return Err(format!("`.git` path `{trimmed}` is not allowed in {WORKTREE_INCLUDE_FILE}"));
+                }
+                cleaned.push(seg);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!(
+                    "path traversal or rooted path `{trimmed}` is not allowed in {WORKTREE_INCLUDE_FILE}"
+                ));
+            }
+        }
+    }
+    if cleaned.as_os_str().is_empty() {
+        return Err("empty include path".into());
+    }
+    Ok(cleaned)
+}
+
+fn create_zero_copy_link(src: &Path, dst: &Path, is_dir: bool) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create parent directory {}: {e}", parent.display()))?;
+    }
+    #[cfg(unix)]
+    {
+        let _ = is_dir;
+        std::os::unix::fs::symlink(src, dst)
+            .map_err(|e| format!("symlink {} -> {} failed: {e}", dst.display(), src.display()))
+    }
+    #[cfg(windows)]
+    {
+        if is_dir {
+            // Directory junctions on Windows do not require admin privileges or Developer Mode.
+            let out = Command::new("cmd")
+                .no_console()
+                .args(["/C", "mklink", "/J"])
+                .arg(dst)
+                .arg(src)
+                .output()
+                .map_err(|e| format!("failed to invoke mklink /J: {e}"))?;
+            if out.status.success() {
+                return Ok(());
+            }
+            std::os::windows::fs::symlink_dir(src, dst).map_err(|e| {
+                format!(
+                    "junction/symlink_dir {} -> {} failed: {e} ({})",
+                    dst.display(),
+                    src.display(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )
+            })
+        } else {
+            std::fs::hard_link(src, dst)
+                .or_else(|_| std::os::windows::fs::symlink_file(src, dst))
+                .map_err(|e| {
+                    format!(
+                        "hard_link/symlink_file {} -> {} failed: {e}",
+                        dst.display(),
+                        src.display()
+                    )
+                })
+        }
+    }
+}
+
+fn copy_entry_bounded(
+    src: &Path,
+    dst: &Path,
+    max_bytes: u64,
+    max_files: usize,
+    report: &mut WorktreeIncludeReport,
+) {
+    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((cur_src, cur_dst)) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&cur_src) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            report.warnings.push(format!(
+                "Skipped symlink `{}` during bounded copy; prefix with `link:` to share links explicitly.",
+                cur_src.display()
+            ));
+            continue;
+        }
+        if meta.is_dir() {
+            if let Err(err) = std::fs::create_dir_all(&cur_dst) {
+                report.warnings.push(format!(
+                    "Failed to create directory `{}`: {err}",
+                    cur_dst.display()
+                ));
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&cur_src) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name == ".git" {
+                    continue;
+                }
+                stack.push((entry.path(), cur_dst.join(name)));
+            }
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        if cur_dst.exists() {
+            continue;
+        }
+        let file_len = meta.len();
+        if report.copied_files + 1 > max_files {
+            report.warnings.push(format!(
+                "Reached {WORKTREE_INCLUDE_FILE} file count cap ({max_files}); skipped `{}`.",
+                cur_src.display()
+            ));
+            return;
+        }
+        if report.copied_bytes.saturating_add(file_len) > max_bytes {
+            report.warnings.push(format!(
+                "Reached {WORKTREE_INCLUDE_FILE} byte budget ({max_bytes} B); skipped `{}`.",
+                cur_src.display()
+            ));
+            continue;
+        }
+        if let Some(parent) = cur_dst.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            report.warnings.push(format!(
+                "Failed to create parent `{}`: {err}",
+                parent.display()
+            ));
+            continue;
+        }
+        match std::fs::copy(&cur_src, &cur_dst) {
+            Ok(copied) => {
+                report.copied_files += 1;
+                report.copied_bytes = report.copied_bytes.saturating_add(copied);
+            }
+            Err(err) => {
+                report.warnings.push(format!(
+                    "Failed to copy `{}`: {err}",
+                    cur_src.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Apply repository-level `.worktreeinclude` rules to a freshly created worktree.
+///
+/// Each non-comment line specifies a repository-relative path:
+/// - `<rel-path>` copies the file or directory subject to `max_copy_bytes` / `max_copy_files`.
+/// - `link:<rel-path>` creates a zero-copy symlink (Unix) or directory junction / hard link (Windows).
+pub fn apply_worktree_include(
+    repo_root: &Path,
+    worktree_path: &Path,
+    max_copy_bytes: u64,
+    max_copy_files: usize,
+) -> WorktreeIncludeReport {
+    let mut report = WorktreeIncludeReport::default();
+    let include_file = repo_root.join(WORKTREE_INCLUDE_FILE);
+    let Ok(raw) = std::fs::read_to_string(&include_file) else {
+        return report;
+    };
+    let Ok(canon_repo) = canonicalize_existing(repo_root) else {
+        return report;
+    };
+
+    for raw_line in raw.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (is_link, path_spec) = if let Some(rest) = trimmed.strip_prefix("link:") {
+            (true, rest.trim())
+        } else {
+            (false, trimmed)
+        };
+        let rel = match validate_include_rel_path(path_spec) {
+            Ok(rel) => rel,
+            Err(err) => {
+                report.warnings.push(err);
+                continue;
+            }
+        };
+        let src = repo_root.join(&rel);
+        let Ok(meta) = std::fs::symlink_metadata(&src) else {
+            continue;
+        };
+        if let Ok(canon_src) = canonicalize_existing(&src)
+            && !canon_src.starts_with(&canon_repo)
+        {
+            report.warnings.push(format!(
+                "Skipped `{}` because its resolved target escapes the repository root.",
+                rel.display()
+            ));
+            continue;
+        }
+        let dst = worktree_path.join(&rel);
+        if dst.exists() || std::fs::symlink_metadata(&dst).is_ok() {
+            continue;
+        }
+        if is_link {
+            let target_is_dir = std::fs::metadata(&src).map(|m| m.is_dir()).unwrap_or(meta.is_dir());
+            match create_zero_copy_link(&src, &dst, target_is_dir) {
+                Ok(()) => report.linked_entries += 1,
+                Err(err) => report.warnings.push(err),
+            }
+        } else {
+            copy_entry_bounded(&src, &dst, max_copy_bytes, max_copy_files, &mut report);
+        }
+    }
+    report
+}
+
+/// Compute approximate disk usage of a worktree directory in bytes without
+/// following symlinks or directory junctions.
+pub fn compute_dir_disk_bytes(root: &Path) -> u64 {
+    let mut total: u64 = 0;
+    let mut visited: usize = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_DISK_WALK_ENTRIES {
+                return total;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if entry.file_name() == ".git" {
+                    continue;
+                }
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn is_merged_into_base(wt: &ManagedWorktree, commits_ahead: usize) -> bool {
+    if commits_ahead == 0 {
+        return true;
+    }
+    let target = wt.base_branch.trim();
+    if target.is_empty() || target == "HEAD" {
+        return false;
+    }
+    let Ok(out) = git_cmd(&wt.worktree_path, true)
+        .args(["merge-base", "--is-ancestor", "HEAD", target])
+        .output()
+    else {
+        return false;
+    };
+    out.status.success()
+}
+
+/// Safely prune managed worktrees that are either already missing on disk or
+/// cleanly merged back into their base branch (`dirty_files == 0 && merged_into_base`).
+/// Unmerged or dirty worktrees are never deleted and are reported separately.
+pub fn prune_worktrees(
+    worktrees: &[ManagedWorktree],
+    delete_branches: bool,
+) -> WorktreePruneResult {
+    let mut result = WorktreePruneResult::default();
+    for wt in worktrees {
+        let status = inspect_worktree(wt);
+        if !status.exists {
+            let _ = discard_worktree(wt, delete_branches);
+            result.removed_ids.push(wt.id.clone());
+            continue;
+        }
+        if status.dirty_files > 0 {
+            result.skipped_dirty_ids.push(wt.id.clone());
+            continue;
+        }
+        if !status.merged_into_base {
+            result.skipped_unmerged_ids.push(wt.id.clone());
+            continue;
+        }
+        if discard_worktree(wt, delete_branches).is_ok() {
+            result.reclaimed_bytes = result.reclaimed_bytes.saturating_add(status.disk_bytes);
+            result.removed_ids.push(wt.id.clone());
+        }
+    }
+    result
+}
 
 fn git_cmd(cwd: &Path, disable_hooks: bool) -> Command {
     let mut cmd = Command::new("git");
@@ -230,6 +561,15 @@ pub fn create_worktree(
     }
 
     let worktree_path = pig_utils::paths::normalize_workspace_path(&raw_worktree_path);
+    let include_report = apply_worktree_include(
+        &repo_root,
+        &worktree_path,
+        DEFAULT_MAX_INCLUDE_COPY_BYTES,
+        DEFAULT_MAX_INCLUDE_COPY_FILES,
+    );
+    for warning in &include_report.warnings {
+        tracing::warn!(worktree = %worktree_path.display(), "{warning}");
+    }
     Ok(ManagedWorktree {
         id,
         repo_root,
@@ -254,6 +594,8 @@ pub fn inspect_worktree(wt: &ManagedWorktree) -> WorktreeStatus {
             commits_ahead: 0,
             dirty_files: 0,
             diff_files: Vec::new(),
+            disk_bytes: 0,
+            merged_into_base: false,
         };
     }
 
@@ -329,12 +671,17 @@ pub fn inspect_worktree(wt: &ManagedWorktree) -> WorktreeStatus {
         }
     }
 
+    let disk_bytes = compute_dir_disk_bytes(&wt.worktree_path);
+    let merged_into_base = is_merged_into_base(wt, commits_ahead);
+
     WorktreeStatus {
         worktree: wt.clone(),
         exists: true,
         commits_ahead,
         dirty_files,
         diff_files,
+        disk_bytes,
+        merged_into_base,
     }
 }
 
@@ -611,6 +958,17 @@ pub fn prepare_task_worktree(
     }
 
     let worktree_path = pig_utils::paths::normalize_workspace_path(&raw_worktree_path);
+    if !reused {
+        let include_report = apply_worktree_include(
+            &repo_root,
+            &worktree_path,
+            DEFAULT_MAX_INCLUDE_COPY_BYTES,
+            DEFAULT_MAX_INCLUDE_COPY_FILES,
+        );
+        for warning in &include_report.warnings {
+            tracing::warn!(worktree = %worktree_path.display(), "{warning}");
+        }
+    }
     let effective_cwd = if subdir.as_os_str().is_empty() {
         worktree_path.clone()
     } else {
@@ -1138,6 +1496,107 @@ mod tests {
 
         discard_worktree(&recreated.worktree, true).expect("discard #9");
         discard_worktree(&ad_hoc_next, true).expect("discard ad-hoc");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn worktree_include_copies_files_links_dirs_blocks_traversal_and_enforces_budget() {
+        let (root, repo, data) = init_temp_repo("include-cache");
+        std::fs::write(repo.join(".gitignore"), ".env.local\nshared_deps/\nbig.bin\n")
+            .expect("write gitignore");
+        let _ = run_git_write(&repo, &["add", ".gitignore"]);
+        let _ = run_git_write(&repo, &["commit", "-m", "add gitignore"]);
+
+        std::fs::write(repo.join(".env.local"), "API_KEY=local-dev\n").expect("env.local");
+        std::fs::create_dir_all(repo.join("shared_deps")).expect("shared_deps");
+        std::fs::write(repo.join("shared_deps").join("pkg.txt"), "cached-dep\n")
+            .expect("shared dep file");
+        std::fs::write(repo.join("big.bin"), vec![b'x'; 2048]).expect("big.bin");
+        std::fs::write(
+            repo.join(WORKTREE_INCLUDE_FILE),
+            "# local env and linked deps\n.env.local\nlink:shared_deps\n../outside.txt\n.git/config\n",
+        )
+        .expect("write .worktreeinclude");
+
+        let wt = create_worktree(&data, &repo, Some("include-test"), None, Some("s-inc"), None)
+            .expect("create worktree");
+
+        assert_eq!(
+            std::fs::read_to_string(wt.worktree_path.join(".env.local")).expect("copied env"),
+            "API_KEY=local-dev\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.worktree_path.join("shared_deps").join("pkg.txt"))
+                .expect("linked dep readable"),
+            "cached-dep\n"
+        );
+
+        let capped_dir = root.join("capped-target");
+        std::fs::create_dir_all(&capped_dir).expect("capped dir");
+        std::fs::write(
+            repo.join(WORKTREE_INCLUDE_FILE),
+            ".env.local\nbig.bin\n../escape\n",
+        )
+        .expect("rewrite .worktreeinclude");
+        let report = apply_worktree_include(&repo, &capped_dir, 512, 10);
+        assert_eq!(report.copied_files, 1, "only .env.local fits in 512B budget: {report:?}");
+        assert!(!capped_dir.join("big.bin").exists());
+        assert!(
+            report.warnings.iter().any(|w| w.contains("byte budget")),
+            "expected byte budget warning: {report:?}"
+        );
+        assert!(
+            report.warnings.iter().any(|w| w.contains("path traversal")),
+            "expected path traversal warning: {report:?}"
+        );
+
+        // Discarding the worktree with a linked directory must preserve the original repo directory!
+        discard_worktree(&wt, true).expect("discard worktree");
+        assert!(
+            repo.join("shared_deps").join("pkg.txt").is_file(),
+            "discarding worktree must never delete linked source directory contents"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inspect_reports_disk_bytes_and_merged_status_and_prune_protects_unmerged_and_dirty() {
+        let (root, repo, data) = init_temp_repo("prune-safety");
+
+        // 1. Clean worktree with 0 ahead commits -> merged_into_base = true -> pruned!
+        let wt_clean = create_worktree(&data, &repo, Some("clean"), None, None, None)
+            .expect("create clean");
+        let st_clean = inspect_worktree(&wt_clean);
+        assert!(st_clean.exists);
+        assert!(st_clean.disk_bytes > 0);
+        assert!(st_clean.merged_into_base);
+
+        // 2. Dirty worktree -> protected from pruning!
+        let wt_dirty = create_worktree(&data, &repo, Some("dirty"), None, None, None)
+            .expect("create dirty");
+        std::fs::write(wt_dirty.worktree_path.join("wip.txt"), "uncommitted\n").expect("wip");
+
+        // 3. Unmerged committed worktree -> protected from pruning!
+        let wt_unmerged = create_worktree(&data, &repo, Some("unmerged"), None, None, None)
+            .expect("create unmerged");
+        std::fs::write(wt_unmerged.worktree_path.join("feat.txt"), "new feat\n").expect("feat");
+        let _ = run_git_write(&wt_unmerged.worktree_path, &["add", "feat.txt"]);
+        let _ = run_git_write(&wt_unmerged.worktree_path, &["commit", "-m", "feat commit"]);
+        let st_unmerged = inspect_worktree(&wt_unmerged);
+        assert_eq!(st_unmerged.commits_ahead, 1);
+        assert!(!st_unmerged.merged_into_base);
+
+        let pruned = prune_worktrees(&[wt_clean.clone(), wt_dirty.clone(), wt_unmerged.clone()], true);
+        assert_eq!(pruned.removed_ids, vec![wt_clean.id.clone()]);
+        assert_eq!(pruned.skipped_dirty_ids, vec![wt_dirty.id.clone()]);
+        assert_eq!(pruned.skipped_unmerged_ids, vec![wt_unmerged.id.clone()]);
+        assert!(pruned.reclaimed_bytes > 0);
+        assert!(!wt_clean.worktree_path.exists());
+        assert!(wt_dirty.worktree_path.is_dir());
+        assert!(wt_unmerged.worktree_path.is_dir());
+
+        let _ = discard_worktree(&wt_dirty, true);
+        let _ = discard_worktree(&wt_unmerged, true);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -204,6 +204,25 @@ export interface GitPrStatus {
   checksTotal: number;
 }
 
+export interface GitPrFailedCheck {
+  name: string;
+  workflow?: string | null;
+  state: string;
+  link?: string | null;
+  runId?: number | null;
+  jobId?: number | null;
+  logTail?: string | null;
+  logError?: string | null;
+}
+
+export interface GitPrFailedLogs {
+  number: number;
+  title: string;
+  url: string;
+  failedChecks: GitPrFailedCheck[];
+  truncated: boolean;
+}
+
 export interface ManagedWorktree {
   id: string;
   repo_root: string;
@@ -223,6 +242,16 @@ export interface WorktreeStatus {
   commits_ahead: number;
   dirty_files: number;
   diff_files: GitFileChange[];
+  disk_bytes?: number;
+  merged_into_base?: boolean;
+}
+
+export interface WorktreePruneResult {
+  removed_ids: string[];
+  reclaimed_bytes: number;
+  skipped_dirty: number;
+  skipped_unmerged: number;
+  skipped_errors: string[];
 }
 
 export interface WorktreeMergeResult {

@@ -1320,7 +1320,16 @@
       "merge": "合并回主分支",
       "discard": "丢弃",
       "merged": "已将 {branch} 合并到 {target}。",
-      "discarded": "已清理该 Worktree。"
+      "discarded": "已清理该 Worktree。",
+      "merged_badge": "已合并",
+      "unmerged_badge": "未合并",
+      "missing_badge": "已失效",
+      "total_disk": "共 {size}",
+      "prune_merged": "清理已合并",
+      "pruning": "清理中…",
+      "pruned_notice": "已清理 {removed} 个 Worktree（释放 {reclaimed}）。",
+      "pruned_with_skipped": "已清理 {removed} 个 Worktree（释放 {reclaimed}）；保留了 {skipped} 个未合并或有未提交改动的 Worktree。",
+      "prune_nothing": "没有可清理的已合并或失效 Worktree。"
     },
     "git": {
       "stage": "暂存",
@@ -1340,7 +1349,12 @@
       "pushed": "已推送至 {upstream}",
       "pr_badge": "PR #{number}",
       "pr_checks": "PR #{number} · {passed}/{total}",
-      "open_pr": "打开 PR #{number}"
+      "open_pr": "打开 PR #{number}",
+      "diagnose_ci": "诊断失败 CI",
+      "diagnosing_ci": "正在拉取 CI 日志…",
+      "ci_diagnose_sent": "已将 PR #{number} 的 {count} 项失败 CI 日志发送至当前会话。",
+      "ci_diagnose_empty": "PR #{number} 当前没有失败的 CI 检查。",
+      "ci_diagnose_no_pr": "当前分支未找到关联的 GitHub PR。"
     },
     "review": {
       "add_line_note": "添加行级批注",
