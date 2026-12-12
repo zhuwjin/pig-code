@@ -57,6 +57,36 @@ pub struct GitPrStatus {
     pub checks_total: u32,
 }
 
+/// One failing CI check attached to the current branch's pull request, along
+/// with an optional bounded tail excerpt of its failure log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrFailedCheck {
+    pub name: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log_tail: String,
+}
+
+/// Bounded bundle of failed CI checks and failure log tails for the current PR.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrFailedLogs {
+    pub pr_number: u64,
+    pub pr_title: String,
+    pub pr_url: String,
+    pub failed_checks: Vec<GitPrFailedCheck>,
+    pub truncated: bool,
+}
+
 /// One hardened read-only Git command. Hooks, fsmonitor and external diff
 /// helpers are disabled so repository configuration cannot execute code while
 /// the host is only reading.
@@ -946,6 +976,269 @@ fn parse_gh_pr_status(stdout: &[u8]) -> Option<GitPrStatus> {
     })
 }
 
+const PR_LOG_PER_CHECK_MAX_BYTES: usize = 8 * 1024;
+const PR_LOG_PER_CHECK_MAX_LINES: usize = 100;
+const PR_LOG_TOTAL_MAX_BYTES: usize = 24 * 1024;
+const PR_LOG_MAX_CHECKS: usize = 4;
+
+fn parse_gh_actions_ids(link: &str) -> (Option<String>, Option<String>) {
+    let mut run_id = None;
+    let mut job_id = None;
+    let segments: Vec<&str> = link.split('/').collect();
+    for pair in segments.windows(2) {
+        match pair[0] {
+            "runs" => {
+                let candidate = pair[1].split(['?', '#']).next().unwrap_or("");
+                if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_digit()) {
+                    run_id = Some(candidate.to_string());
+                }
+            }
+            "job" | "jobs" => {
+                let candidate = pair[1].split(['?', '#']).next().unwrap_or("");
+                if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_digit()) {
+                    job_id = Some(candidate.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    (run_id, job_id)
+}
+
+fn strip_ansi_escapes(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if ch != '\r' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn tail_log_excerpt(raw: &str, max_bytes: usize, max_lines: usize) -> (String, bool) {
+    let cleaned = strip_ansi_escapes(raw);
+    let lines: Vec<&str> = cleaned.lines().collect();
+    let mut truncated = false;
+    let slice = if lines.len() > max_lines {
+        truncated = true;
+        &lines[lines.len() - max_lines..]
+    } else {
+        &lines[..]
+    };
+    let joined = slice.join("\n");
+    if joined.len() <= max_bytes {
+        return (joined.trim().to_string(), truncated);
+    }
+    let mut start = joined.len() - max_bytes;
+    while start < joined.len() && !joined.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = joined[start..].trim_start_matches('\n').trim().to_string();
+    (tail, true)
+}
+
+fn parse_gh_failed_checks_from_pr_view(stdout: &[u8]) -> Option<(u64, String, String, Vec<GitPrFailedCheck>)> {
+    let value: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    let number = value.get("number")?.as_u64()?;
+    let title = value.get("title")?.as_str()?.to_string();
+    let url = value.get("url")?.as_str()?.to_string();
+    let mut failed = Vec::new();
+    if let Some(items) = value
+        .get("statusCheckRollup")
+        .and_then(serde_json::Value::as_array)
+    {
+        for item in items {
+            let conclusion = item
+                .get("conclusion")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let status = item
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| item.get("state").and_then(serde_json::Value::as_str))
+                .unwrap_or("");
+            let is_failed = matches!(
+                conclusion.to_ascii_uppercase().as_str(),
+                "FAILURE"
+                    | "TIMED_OUT"
+                    | "CANCELLED"
+                    | "ACTION_REQUIRED"
+                    | "STARTUP_FAILURE"
+                    | "STALE"
+            ) || matches!(status.to_ascii_uppercase().as_str(), "FAILURE" | "ERROR");
+            if !is_failed {
+                continue;
+            }
+            let name = item
+                .get("name")
+                .or_else(|| item.get("context"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("CI check")
+                .to_string();
+            let workflow = item
+                .get("workflowName")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let link = item
+                .get("detailsUrl")
+                .or_else(|| item.get("targetUrl"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let (run_id, job_id) = link
+                .as_deref()
+                .map(parse_gh_actions_ids)
+                .unwrap_or((None, None));
+            let state = if !conclusion.is_empty() {
+                conclusion.to_string()
+            } else {
+                status.to_string()
+            };
+            failed.push(GitPrFailedCheck {
+                name,
+                state,
+                workflow,
+                link,
+                run_id,
+                job_id,
+                log_tail: String::new(),
+            });
+        }
+    }
+    Some((number, title, url, failed))
+}
+
+fn parse_github_owner_repo(pr_url: &str) -> Option<String> {
+    let rest = pr_url
+        .strip_prefix("https://github.com/")
+        .or_else(|| pr_url.strip_prefix("http://github.com/"))?;
+    let mut parts = rest.split('/');
+    let owner = parts.next()?.trim();
+    let repo = parts.next()?.trim();
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+/// Fetch failed CI checks and bounded failure log tails for the current branch's PR via `gh`.
+pub fn git_pr_failed_logs_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<GitPrFailedLogs, String> {
+    let root = resolve_repo_root_with_env(env, cwd).map_err(|e| format!("{e:?}"))?;
+    let pr_out = env
+        .process
+        .run_captured(
+            &root,
+            "gh",
+            &[
+                "pr",
+                "view",
+                "--json",
+                "number,title,url,statusCheckRollup",
+            ],
+            &[("GH_PROMPT_DISABLED", "1")],
+            std::time::Duration::from_secs(10),
+        )
+        .map_err(|e| format!("Failed to execute `gh pr view`: {e}"))?;
+    if !pr_out.success() {
+        let stderr = String::from_utf8_lossy(&pr_out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "No pull request found for the current branch (ensure `gh` is authenticated).".into()
+        } else {
+            stderr
+        });
+    }
+    let (pr_number, pr_title, pr_url, mut failed_checks) =
+        parse_gh_failed_checks_from_pr_view(&pr_out.stdout)
+            .ok_or_else(|| "Unable to parse pull request check details from `gh pr view`.".to_string())?;
+    let owner_repo = parse_github_owner_repo(&pr_url);
+    let mut total_bytes: usize = 0;
+    let mut truncated = false;
+
+    for (idx, check) in failed_checks.iter_mut().enumerate() {
+        if idx >= PR_LOG_MAX_CHECKS || total_bytes >= PR_LOG_TOTAL_MAX_BYTES {
+            truncated = true;
+            break;
+        }
+        let Some(run_id) = check.run_id.as_deref() else {
+            continue;
+        };
+        let mut raw_log: Option<String> = None;
+        if let Some(job_id) = check.job_id.as_deref() {
+            if let Ok(out) = env.process.run_captured(
+                &root,
+                "gh",
+                &["run", "view", run_id, "--job", job_id, "--log-failed"],
+                &[("GH_PROMPT_DISABLED", "1")],
+                std::time::Duration::from_secs(15),
+            ) && out.success()
+                && !out.stdout.is_empty()
+            {
+                raw_log = Some(String::from_utf8_lossy(&out.stdout).into_owned());
+            } else if let Some(slug) = owner_repo.as_deref() {
+                let endpoint = format!("repos/{slug}/actions/jobs/{job_id}/logs");
+                if let Ok(out) = env.process.run_captured(
+                    &root,
+                    "gh",
+                    &["api", "--allow-escape-sequences", &endpoint],
+                    &[("GH_PROMPT_DISABLED", "1")],
+                    std::time::Duration::from_secs(15),
+                ) && out.success()
+                    && !out.stdout.is_empty()
+                {
+                    raw_log = Some(String::from_utf8_lossy(&out.stdout).into_owned());
+                }
+            }
+        } else if let Ok(out) = env.process.run_captured(
+            &root,
+            "gh",
+            &["run", "view", run_id, "--log-failed"],
+            &[("GH_PROMPT_DISABLED", "1")],
+            std::time::Duration::from_secs(15),
+        ) && out.success()
+            && !out.stdout.is_empty()
+        {
+            raw_log = Some(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+
+        if let Some(raw) = raw_log {
+            let budget = PR_LOG_PER_CHECK_MAX_BYTES
+                .min(PR_LOG_TOTAL_MAX_BYTES.saturating_sub(total_bytes));
+            let (excerpt, cut) = tail_log_excerpt(&raw, budget, PR_LOG_PER_CHECK_MAX_LINES);
+            if cut {
+                truncated = true;
+            }
+            total_bytes = total_bytes.saturating_add(excerpt.len());
+            check.log_tail = excerpt;
+        }
+    }
+
+    Ok(GitPrFailedLogs {
+        pr_number,
+        pr_title,
+        pr_url,
+        failed_checks,
+        truncated,
+    })
+}
+
 fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
     if diff.len() <= DIFF_MAX_BYTES {
         return (diff, None);
@@ -1549,5 +1842,66 @@ mod tests {
         assert_eq!(parsed.checks_failed, 1);
         assert_eq!(parsed.checks_pending, 1);
         assert_eq!(parsed.checks_total, 3);
+    }
+
+    #[test]
+    fn parse_gh_actions_ids_extracts_run_and_job_ids() {
+        assert_eq!(
+            parse_gh_actions_ids(
+                "https://github.com/zhuwjin/pig-code/actions/runs/48823029784/job/150116735355"
+            ),
+            (
+                Some("48823029784".to_string()),
+                Some("150116735355".to_string())
+            )
+        );
+        assert_eq!(
+            parse_gh_actions_ids("https://github.com/zhuwjin/pig-code/actions/runs/9911?pr=44"),
+            (Some("9911".to_string()), None)
+        );
+        assert_eq!(
+            parse_github_owner_repo("https://github.com/zhuwjin/pig-code/pull/44"),
+            Some("zhuwjin/pig-code".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_gh_failed_checks_filters_failures_and_tails_ansi_logs() {
+        let sample = br#"{
+            "number": 44,
+            "title": "feat: bot capabilities",
+            "url": "https://github.com/zhuwjin/pig-code/pull/44",
+            "statusCheckRollup": [
+                {
+                    "name": "check (ubuntu-latest)",
+                    "workflowName": "CI",
+                    "conclusion": "SUCCESS",
+                    "status": "COMPLETED",
+                    "detailsUrl": "https://github.com/zhuwjin/pig-code/actions/runs/100/job/200"
+                },
+                {
+                    "name": "check (macos-latest)",
+                    "workflowName": "CI",
+                    "conclusion": "FAILURE",
+                    "status": "COMPLETED",
+                    "detailsUrl": "https://github.com/zhuwjin/pig-code/actions/runs/100/job/201"
+                }
+            ]
+        }"#;
+        let (num, title, url, failed) =
+            parse_gh_failed_checks_from_pr_view(sample).expect("parse failed checks");
+        assert_eq!(num, 44);
+        assert_eq!(title, "feat: bot capabilities");
+        assert_eq!(url, "https://github.com/zhuwjin/pig-code/pull/44");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].name, "check (macos-latest)");
+        assert_eq!(failed[0].workflow.as_deref(), Some("CI"));
+        assert_eq!(failed[0].run_id.as_deref(), Some("100"));
+        assert_eq!(failed[0].job_id.as_deref(), Some("201"));
+
+        let noisy = "line1\n\x1b[31merror[E0433]\x1b[0m: missing crate\nline3\nline4";
+        let (tail, truncated) = tail_log_excerpt(noisy, 256, 3);
+        assert!(truncated);
+        assert_eq!(tail, "error[E0433]: missing crate\nline3\nline4");
     }
 }

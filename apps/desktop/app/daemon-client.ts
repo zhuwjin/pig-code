@@ -1438,6 +1438,13 @@ export class DaemonAgent {
     return this.rpc<boolean>("worktree.discard", { id, delete_branch: deleteBranch });
   }
 
+  worktreePrune(repoRoot?: string | null, deleteBranches = true): Promise<unknown> {
+    return this.rpc<unknown>("worktree.prune", {
+      ...(repoRoot ? { repo_root: repoRoot } : {}),
+      delete_branches: deleteBranches,
+    });
+  }
+
   gitStage(cwd: string, paths: string[], remoteDeviceId?: string | null): Promise<{ ok: boolean }> {
     return this.rpc<{ ok: boolean }>("git.stage", {
       cwd,
@@ -1486,6 +1493,13 @@ export class DaemonAgent {
 
   gitPrStatus(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
     return this.rpc<unknown>("git.pr_status", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitPrFailedLogs(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.pr_failed_logs", {
       cwd,
       ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
     });

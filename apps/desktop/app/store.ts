@@ -35,6 +35,7 @@ import {
   HeroEffectId,
   GitCommitInfo,
   GitDiffSnapshot,
+  GitPrFailedLogs,
   GitPrStatus,
   GitPushResult,
   GitStatusSnapshot,
@@ -103,6 +104,7 @@ import {
   TurnState,
   WorktreeFileDiff,
   WorktreeMergeResult,
+  WorktreePruneResult,
   WorktreeStatus,
   errorMessage,
   eventKind,
@@ -214,6 +216,7 @@ export class AgentStore {
   readonly heroWorktree = signal(false);
   readonly worktrees = signal<WorktreeStatus[]>([]);
   readonly worktreeBusy = signal<string | null>(null);
+  readonly worktreePruning = signal(false);
   readonly worktreeNotice = signal("");
   readonly worktreeError = signal("");
   readonly taskWorktrees = signal<Record<string, WorktreeStatus | null>>({});
@@ -326,6 +329,7 @@ export class AgentStore {
   readonly gitStatus = signal<GitStatusSnapshot | null>(null);
   readonly gitDiff = signal<GitDiffSnapshot | null>(null);
   readonly gitPrStatus = signal<GitPrStatus | null>(null);
+  readonly prCiDiagnosing = signal(false);
   readonly gitActionBusy = signal(false);
   readonly gitActionError = signal("");
   readonly gitActionNotice = signal("");
@@ -2859,6 +2863,46 @@ export class AgentStore {
     }
   }
 
+  async diagnosePrCiFailure(): Promise<boolean> {
+    if (this.prCiDiagnosing()) return false;
+    const cwd = this.cwd();
+    const remoteDeviceId = this.remoteDeviceId();
+    if (!cwd || cwd === ".") {
+      this.gitActionError.set(t("right_panel.git.ci_diagnose_no_pr"));
+      return false;
+    }
+    this.prCiDiagnosing.set(true);
+    this.clearGitFeedback();
+    try {
+      const report = (await this.agent.gitPrFailedLogs(cwd, remoteDeviceId)) as GitPrFailedLogs | null;
+      if (!report || typeof report.number !== "number") {
+        this.gitActionError.set(t("right_panel.git.ci_diagnose_no_pr"));
+        return false;
+      }
+      const failedChecks = Array.isArray(report.failedChecks) ? report.failedChecks : [];
+      if (failedChecks.length === 0) {
+        this.gitActionNotice.set(t("right_panel.git.ci_diagnose_empty", { number: report.number }));
+        return false;
+      }
+      const markdown = formatPrCiFailureMarkdown({ ...report, failedChecks });
+      const sent = this.sendReviewFeedbackToCurrentSession(markdown);
+      if (sent) {
+        this.gitActionNotice.set(
+          t("right_panel.git.ci_diagnose_sent", {
+            count: failedChecks.length,
+            number: report.number,
+          }),
+        );
+      }
+      return sent;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.prCiDiagnosing.set(false);
+    }
+  }
+
   sendReviewFeedbackToCurrentSession(markdown: string, delivery?: MessageDelivery): boolean {
     const content = markdown.trim();
     if (!content) return false;
@@ -2939,6 +2983,50 @@ export class AgentStore {
       return false;
     } finally {
       this.worktreeBusy.set(null);
+    }
+  }
+
+  async pruneMergedWorktrees(deleteBranches = true): Promise<WorktreePruneResult | null> {
+    if (this.worktreePruning()) return null;
+    this.worktreePruning.set(true);
+    this.worktreeError.set("");
+    this.worktreeNotice.set("");
+    const repoFilter = this.workMode() === "bot"
+      ? null
+      : (this.cwd() && this.cwd() !== "." ? this.cwd() : null);
+    try {
+      const res = (await this.agent.worktreePrune(repoFilter, deleteBranches)) as WorktreePruneResult;
+      const removed = Array.isArray(res?.removed_ids) ? res.removed_ids.length : 0;
+      const reclaimed = formatDiskBytes(typeof res?.reclaimed_bytes === "number" ? res.reclaimed_bytes : 0);
+      const skipped = (res?.skipped_dirty ?? 0) + (res?.skipped_unmerged ?? 0);
+      if (removed === 0) {
+        this.worktreeNotice.set(t("right_panel.worktree.prune_nothing"));
+      } else if (skipped > 0) {
+        this.worktreeNotice.set(
+          t("right_panel.worktree.pruned_with_skipped", {
+            removed,
+            reclaimed,
+            skipped,
+          }),
+        );
+      } else {
+        this.worktreeNotice.set(
+          t("right_panel.worktree.pruned_notice", {
+            removed,
+            reclaimed,
+          }),
+        );
+      }
+      if (Array.isArray(res?.skipped_errors) && res.skipped_errors.length > 0) {
+        this.worktreeError.set(res.skipped_errors.join("; "));
+      }
+      await this.refreshWorktrees(repoFilter);
+      return res;
+    } catch (error) {
+      this.worktreeError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.worktreePruning.set(false);
     }
   }
 
@@ -5809,4 +5897,44 @@ export class AgentStore {
       return null;
     }
   }
+}
+
+export function formatDiskBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  const formatted = idx === 0 ? `${Math.round(value)}` : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+  return `${formatted} ${units[idx]}`;
+}
+
+export function formatPrCiFailureMarkdown(report: GitPrFailedLogs): string {
+  const lines: string[] = [
+    `### GitHub PR #${report.number} CI Failure Report`,
+    `PR: ${report.title || `#${report.number}`}${report.url ? ` (${report.url})` : ""}`,
+    "",
+    "Please diagnose the failing CI checks below, fix the root cause in this branch, and verify locally:",
+    "",
+  ];
+  for (const check of report.failedChecks) {
+    const label = check.workflow ? `${check.workflow} / ${check.name}` : check.name;
+    lines.push(`#### ${label} (\`${check.state}\`)`);
+    if (check.link) {
+      lines.push(`Link: ${check.link}`);
+    }
+    if (check.logTail && check.logTail.trim().length > 0) {
+      lines.push("```text", check.logTail.trim(), "```");
+    } else if (check.logError && check.logError.trim().length > 0) {
+      lines.push(`Log unavailable: ${check.logError.trim()}`);
+    }
+    lines.push("");
+  }
+  if (report.truncated) {
+    lines.push("_Note: Additional failed CI logs were truncated to fit the context budget._");
+  }
+  return lines.join("\n").trim();
 }

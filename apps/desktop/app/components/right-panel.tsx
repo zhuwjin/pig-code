@@ -3,6 +3,7 @@ import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, Te
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
+import { formatDiskBytes } from "../store";
 import { type UiContext } from "../ui-context";
 import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { ConfirmDialog } from "../ui/dialog";
@@ -533,11 +534,49 @@ function ChangesContent(props: UiContext) {
             <View testID="worktree-list" class="mb-2 gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
               <View class="flex-row items-center gap-1.5">
                 <Icon name="git-branch" size={13} color={token("primary")} />
-                <Text class="text-xs font-semibold text-foreground">{t("right_panel.worktree.title")}</Text>
+                <Text class="min-w-0 flex-1 text-xs font-semibold text-foreground">{t("right_panel.worktree.title")}</Text>
+                <If when={store.worktrees().some((entry) => (entry.disk_bytes ?? 0) > 0)}>
+                  <Text testID="worktree-total-disk" class="shrink-0 font-mono text-[10px] text-muted-foreground">
+                    {t("right_panel.worktree.total_disk", {
+                      size: formatDiskBytes(
+                        store.worktrees().reduce((sum, entry) => sum + (entry.disk_bytes ?? 0), 0),
+                      ),
+                    })}
+                  </Text>
+                </If>
+                <If
+                  when={store.worktrees().some(
+                    (entry) => !entry.exists || (Boolean(entry.merged_into_base) && entry.dirty_files === 0),
+                  )}
+                >
+                  <Button
+                    testID="worktree-prune-btn"
+                    disabled={store.worktreePruning()}
+                    class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-0.5 hover:bg-accent disabled:opacity-40"
+                    onPress={() => void store.pruneMergedWorktrees()}
+                  >
+                    <Icon name="trash" size={11} color={token("muted-foreground")} />
+                    <Text class="text-[11px] text-foreground">
+                      {t(store.worktreePruning() ? "right_panel.worktree.pruning" : "right_panel.worktree.prune_merged")}
+                    </Text>
+                  </Button>
+                </If>
               </View>
               <Each of={store.worktrees()} key={(entry) => entry.worktree.id}>
                 {(entry) => {
                   const wt = () => entry().worktree;
+                  const statusTone = () =>
+                    !entry().exists
+                      ? "border-border bg-muted/60 text-muted-foreground"
+                      : entry().merged_into_base && entry().dirty_files === 0
+                        ? "border-success/40 bg-success/10 text-success"
+                        : "border-warning/40 bg-warning/10 text-warning";
+                  const statusLabel = () =>
+                    !entry().exists
+                      ? t("right_panel.worktree.missing_badge")
+                      : entry().merged_into_base && entry().dirty_files === 0
+                        ? t("right_panel.worktree.merged_badge")
+                        : t("right_panel.worktree.unmerged_badge");
                   return (
                     <View
                       testID={`worktree-card-${wt().id}`}
@@ -547,16 +586,26 @@ function ChangesContent(props: UiContext) {
                         <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs font-medium text-foreground">
                           {wt().branch}
                         </Text>
+                        <View class={`shrink-0 rounded-full border px-1.5 py-0.5 ${statusTone()}`}>
+                          <Text class="text-[10px] font-medium">{statusLabel()}</Text>
+                        </View>
                         <Text class="shrink-0 font-mono text-[11px] text-muted-foreground">
                           ← {wt().base_branch}
                         </Text>
                       </View>
-                      <Text class="text-[11px] text-muted-foreground">
-                        {t("right_panel.worktree.stats", {
-                          commits: entry().commits_ahead,
-                          dirty: entry().dirty_files,
-                        })}
-                      </Text>
+                      <View class="flex-row items-center gap-1.5">
+                        <Text class="min-w-0 flex-1 text-[11px] text-muted-foreground">
+                          {t("right_panel.worktree.stats", {
+                            commits: entry().commits_ahead,
+                            dirty: entry().dirty_files,
+                          })}
+                        </Text>
+                        <If when={typeof entry().disk_bytes === "number"}>
+                          <Text testID={`worktree-disk-${wt().id}`} class="shrink-0 font-mono text-[10px] text-muted-foreground">
+                            {formatDiskBytes(entry().disk_bytes ?? 0)}
+                          </Text>
+                        </If>
+                      </View>
                       <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground/80">
                         {wt().worktree_path}
                       </Text>
@@ -694,6 +743,19 @@ function ChangesContent(props: UiContext) {
                   }}
                 </If>
               </View>
+              <If when={(pr()?.checksFailed ?? 0) > 0}>
+                <Button
+                  testID="git-pr-diagnose-ci"
+                  disabled={store.prCiDiagnosing()}
+                  class="flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 hover:bg-destructive/15 disabled:opacity-40"
+                  onPress={() => void store.diagnosePrCiFailure()}
+                >
+                  <Icon name="sparkles" size={12} color={token("destructive")} />
+                  <Text class="text-xs font-medium text-destructive">
+                    {t(store.prCiDiagnosing() ? "right_panel.git.diagnosing_ci" : "right_panel.git.diagnose_ci")}
+                  </Text>
+                </Button>
+              </If>
             </View>
           </If>
         </View>
