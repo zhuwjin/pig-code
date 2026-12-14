@@ -123,6 +123,7 @@ pub fn append_agent_message_meta(
             RolloutRecord::User {
                 text: text.clone(),
                 files: Vec::new(),
+                skills: Vec::new(),
                 images: images.clone(),
                 sent_at_ms: ts_ms,
                 sent_text: Some(text),

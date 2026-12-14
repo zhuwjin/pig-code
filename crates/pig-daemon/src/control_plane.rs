@@ -165,7 +165,6 @@ fn derive_bot_id(name: &str) -> String {
 #[derive(Clone)]
 pub struct ControlPlaneService {
     data_dir: PathBuf,
-    cwd: PathBuf,
     agent_ops: async_channel::Sender<Op>,
     relay: RelayManager,
     remote_devices: RemoteDeviceManager,
@@ -179,7 +178,6 @@ pub struct ControlPlaneService {
 impl ControlPlaneService {
     pub(crate) fn new(
         data_dir: PathBuf,
-        cwd: PathBuf,
         agent_ops: async_channel::Sender<Op>,
         relay: RelayManager,
         remote_devices: RemoteDeviceManager,
@@ -189,7 +187,6 @@ impl ControlPlaneService {
         let (events, _) = broadcast::channel(512);
         Self {
             data_dir,
-            cwd,
             agent_ops,
             relay,
             remote_devices,
@@ -449,43 +446,71 @@ impl ControlPlaneService {
                 .await;
         }
         let data_dir = self.data_dir.clone();
-        let default_cwd = self.cwd.clone();
         let filter_remote = exec_remote.clone();
         let list = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, String> {
             let store = Store::open(&data_dir)?;
-            let mut out: Vec<Value> = store
-                .workspaces()
-                .into_iter()
-                .filter(|w| !w.hidden)
-                .filter(|w| {
-                    filter_remote
-                        .as_deref()
-                        .is_none_or(|rid| w.remote_device_id.as_deref() == Some(rid))
-                })
-                .map(|w| {
-                    json!({
+            let dedupe_key = |path: &Path, remote: Option<&str>| -> (String, String) {
+                let normalized = pig_utils::paths::normalize_workspace_path_for(path, remote);
+                let mut key = normalized.display().to_string();
+                if remote.is_none() && cfg!(windows) {
+                    key = key.to_ascii_lowercase();
+                }
+                (remote.unwrap_or("").to_string(), key)
+            };
+            let mut hidden_keys = std::collections::HashSet::new();
+            let mut seen_keys = std::collections::HashSet::new();
+            let mut out: Vec<Value> = Vec::new();
+            for w in store.workspaces() {
+                let key = dedupe_key(&w.path, w.remote_device_id.as_deref());
+                if w.hidden {
+                    hidden_keys.insert(key);
+                    continue;
+                }
+                if !filter_remote
+                    .as_deref()
+                    .is_none_or(|rid| w.remote_device_id.as_deref() == Some(rid))
+                {
+                    continue;
+                }
+                if seen_keys.insert(key) {
+                    out.push(json!({
                         "path": w.path.display().to_string(),
                         "alias": w.alias,
                         "added_at": w.added_at,
                         "remote_device_id": w.remote_device_id,
-                    })
-                })
-                .collect();
-            if filter_remote.is_none() {
-                let default_str = default_cwd.display().to_string();
-                if !default_str.is_empty()
-                    && !out.iter().any(|item| {
-                        item["path"].as_str() == Some(default_str.as_str())
-                            && item["remote_device_id"].is_null()
-                    })
-                {
-                    out.push(json!({
-                        "path": default_str,
-                        "alias": Value::Null,
-                        "added_at": 0,
-                        "remote_device_id": Value::Null,
                     }));
                 }
+            }
+            for session in store.sorted_sessions() {
+                if session.global || session.bot_id.is_some() || session.cwd.as_os_str().is_empty()
+                {
+                    continue;
+                }
+                if !filter_remote
+                    .as_deref()
+                    .is_none_or(|rid| session.remote_device_id.as_deref() == Some(rid))
+                {
+                    continue;
+                }
+                let effective = session
+                    .worktree_repo_root
+                    .as_deref()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(&session.cwd);
+                let normalized = pig_utils::paths::normalize_workspace_path_for(
+                    effective,
+                    session.remote_device_id.as_deref(),
+                );
+                let key = dedupe_key(&normalized, session.remote_device_id.as_deref());
+                if hidden_keys.contains(&key) || !seen_keys.insert(key) {
+                    continue;
+                }
+                out.push(json!({
+                    "path": normalized.display().to_string(),
+                    "alias": Value::Null,
+                    "added_at": session.created_at,
+                    "remote_device_id": session.remote_device_id,
+                }));
             }
             Ok(out)
         })
@@ -937,6 +962,7 @@ impl ControlPlaneService {
                 session_id: session_id.clone(),
                 content: content.clone(),
                 files: Vec::new(),
+                skills: Vec::new(),
                 images: Vec::new(),
                 permissions: ExecMode::Auto.permissions(),
                 delivery: delivery_mode,
@@ -1771,6 +1797,10 @@ impl ControlPlaneService {
             reasoning_level: None,
             allowed_folders: Vec::new(),
             capabilities: BotCapabilities::specialist(),
+            skill_mode: pig_protocol::BotSkillMode::All,
+            allowed_skills: Vec::new(),
+            mcp_mode: pig_protocol::BotMcpMode::All,
+            allowed_mcp_servers: Vec::new(),
             builtin: false,
             created_at_ms: 0,
             updated_at_ms: 0,
@@ -1821,6 +1851,33 @@ impl ControlPlaneService {
         }
         if let Some(flag) = obj.get("subagents").and_then(Value::as_bool) {
             bot.capabilities.subagents = flag;
+        }
+        if let Some(mode) = obj.get("skill_mode").and_then(Value::as_str) {
+            bot.skill_mode = match mode {
+                "selected" => pig_protocol::BotSkillMode::Selected,
+                "own_only" => pig_protocol::BotSkillMode::OwnOnly,
+                _ => pig_protocol::BotSkillMode::All,
+            };
+        }
+        if let Some(arr) = obj.get("allowed_skills").and_then(Value::as_array) {
+            bot.allowed_skills = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(mode) = obj.get("mcp_mode").and_then(Value::as_str) {
+            bot.mcp_mode = match mode {
+                "selected" => pig_protocol::BotMcpMode::Selected,
+                _ => pig_protocol::BotMcpMode::All,
+            };
+        }
+        if let Some(arr) = obj.get("allowed_mcp_servers").and_then(Value::as_array) {
+            bot.allowed_mcp_servers = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
         }
 
         let normalized = normalize_bot_profile(bot)?;

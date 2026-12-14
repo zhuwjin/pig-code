@@ -28,6 +28,7 @@ async fn business_error_in_200_stream_surfaces() {
                 BUSINESS_ERROR_200 = mock::BUSINESS_ERROR_TRIGGER
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -99,6 +100,7 @@ max_output_tokens = 8192
             session_id: session_id.clone(),
             content: format!("{EMPTY_ONCE} please", EMPTY_ONCE = mock::EMPTY_ONCE_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

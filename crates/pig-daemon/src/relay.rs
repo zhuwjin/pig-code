@@ -153,7 +153,6 @@ fn memory_content_hash(deleted: bool, content: &str) -> u64 {
 #[derive(Clone)]
 pub struct RelayManager {
     data_dir: PathBuf,
-    default_cwd: PathBuf,
     http: reqwest::Client,
     inner: Arc<Mutex<RelayInner>>,
     bot_sync_lock: Arc<tokio::sync::Mutex<()>>,
@@ -165,7 +164,6 @@ pub struct RelayManager {
 impl RelayManager {
     pub(crate) fn new(
         data_dir: PathBuf,
-        default_cwd: PathBuf,
         auto_load: bool,
         state: Arc<Mutex<SharedState>>,
         agent: Arc<AgentHandle>,
@@ -181,7 +179,6 @@ impl RelayManager {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             data_dir,
-            default_cwd,
             http,
             inner: Arc::new(Mutex::new(RelayInner {
                 credentials,
@@ -866,15 +863,10 @@ impl RelayManager {
     }
 
     fn current_workspaces(&self) -> Vec<String> {
-        let mut paths = self
-            .state
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .workspace_paths();
-        if paths.is_empty() {
-            paths.push(self.default_cwd.display().to_string());
-        }
-        paths
+            .workspace_paths()
     }
 }
 

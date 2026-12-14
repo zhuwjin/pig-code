@@ -138,6 +138,10 @@ export function BotSettings(props: UiContext) {
             ...DEFAULT_CAPABILITIES,
             ...(raw.capabilities ?? {}),
           },
+          skill_mode: raw.skill_mode ?? existing?.skill_mode ?? "all",
+          allowed_skills: Array.isArray(raw.allowed_skills) ? raw.allowed_skills : (existing?.allowed_skills ?? []),
+          mcp_mode: raw.mcp_mode ?? existing?.mcp_mode ?? "all",
+          allowed_mcp_servers: Array.isArray(raw.allowed_mcp_servers) ? raw.allowed_mcp_servers : (existing?.allowed_mcp_servers ?? []),
           builtin: existing?.builtin ?? false,
           created_at_ms: existing?.created_at_ms ?? now,
           updated_at_ms: now,
@@ -213,6 +217,10 @@ export function BotSettings(props: UiContext) {
       reasoning_level: existing?.reasoning_level ?? null,
       allowed_folders: existing?.allowed_folders ?? [],
       capabilities: capabilities(),
+      skill_mode: existing?.skill_mode ?? "all",
+      allowed_skills: existing?.allowed_skills ?? [],
+      mcp_mode: existing?.mcp_mode ?? "all",
+      allowed_mcp_servers: existing?.allowed_mcp_servers ?? [],
       builtin: editingBuiltin(),
       created_at_ms: existing?.created_at_ms ?? now,
       updated_at_ms: now,
@@ -486,12 +494,22 @@ export function BotSettings(props: UiContext) {
                   <View class="flex-row flex-wrap gap-1.5">
                     <If when={bot().capabilities.mcp}>
                       <View class="rounded-full border border-border px-2 py-0.5">
-                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.mcp")}</Text>
+                        <Text class="text-[11px] text-muted-foreground">
+                          {bot().mcp_mode === "selected"
+                            ? t("bot.inspector.mcp.badge_selected", { count: bot().allowed_mcp_servers?.length ?? 0 })
+                            : t("settings.bots.cap.mcp")}
+                        </Text>
                       </View>
                     </If>
                     <If when={bot().capabilities.skills}>
                       <View class="rounded-full border border-border px-2 py-0.5">
-                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.skills")}</Text>
+                        <Text class="text-[11px] text-muted-foreground">
+                          {bot().skill_mode === "own_only"
+                            ? t("bot.inspector.skills.badge_own_only")
+                            : bot().skill_mode === "selected"
+                              ? t("bot.inspector.skills.badge_selected", { count: bot().allowed_skills?.length ?? 0 })
+                              : t("settings.bots.cap.skills")}
+                        </Text>
                       </View>
                     </If>
                     <If when={bot().capabilities.network}>

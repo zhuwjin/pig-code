@@ -146,6 +146,15 @@ pub fn discover_skills_with_trust(
     plugins: &super::SharedPluginRegistry,
     trusted: bool,
 ) -> Vec<Skill> {
+    discover_skills_for_bot(cwd, plugins, trusted, None)
+}
+
+pub fn discover_skills_for_bot(
+    cwd: &Path,
+    plugins: &super::SharedPluginRegistry,
+    trusted: bool,
+    bot: Option<&pig_protocol::BotProfile>,
+) -> Vec<Skill> {
     let registry = plugins.lock().expect("plugin registry lock");
     let trust = crate::config::WorkspaceTrust::new(cwd, trusted);
     // Precedence, deterministic and independent of discovery order: user and
@@ -181,9 +190,20 @@ pub fn discover_skills_with_trust(
         }
         by_name.insert(skill.name.clone(), skill);
     }
+    let merged: Vec<Skill> = if let Some(bot) = bot {
+        skills::merge_for_bot(
+            by_name.into_values().collect(),
+            &registry.data_dir,
+            &bot.bot_id,
+            bot.skill_mode,
+            &bot.allowed_skills,
+        )
+    } else {
+        by_name.into_values().collect()
+    };
     let disabled = skills::load_disabled_map(&registry.data_dir);
-    by_name
-        .into_values()
+    merged
+        .into_iter()
         .filter(|skill| !disabled.contains(&skill.path.to_string_lossy().replace('\\', "/")))
         .collect()
 }
@@ -196,13 +216,32 @@ pub fn skills_section_with_trust(
     skills::skills_section(discover_skills_with_trust(cwd, plugins, trusted))
 }
 
+pub fn skills_section_for_bot(
+    cwd: &Path,
+    plugins: &super::SharedPluginRegistry,
+    trusted: bool,
+    bot: Option<&pig_protocol::BotProfile>,
+) -> String {
+    skills::skills_section(discover_skills_for_bot(cwd, plugins, trusted, bot))
+}
+
 pub fn load_skill_output_with_trust(
     cwd: &Path,
     plugins: &super::SharedPluginRegistry,
     name: &str,
     trusted: bool,
 ) -> Result<String, String> {
-    let skills = discover_skills_with_trust(cwd, plugins, trusted);
+    load_skill_output_for_bot(cwd, plugins, name, trusted, None)
+}
+
+pub fn load_skill_output_for_bot(
+    cwd: &Path,
+    plugins: &super::SharedPluginRegistry,
+    name: &str,
+    trusted: bool,
+    bot: Option<&pig_protocol::BotProfile>,
+) -> Result<String, String> {
+    let skills = discover_skills_for_bot(cwd, plugins, trusted, bot);
     let skill = skills::find_skill(&skills, name).ok_or_else(|| {
         let available: Vec<String> = skills.iter().map(|skill| skill.name.clone()).collect();
         if available.is_empty() {

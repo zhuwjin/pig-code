@@ -191,7 +191,7 @@ export function RoutinesWorkspace(props: UiContext) {
                     class={`rounded-full border px-2.5 py-1 ${active() ? "border-primary bg-primary/10" : "border-border bg-background hover:bg-muted"}`}
                     onPress={() => scopeFilter.set(key)}
                   >
-                    <Text class={`text-xs ${active() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                    <Text class={`text-xs ${active() ? "text-primary" : "text-muted-foreground"}`}>
                       {t(labelKey)}
                     </Text>
                   </Button>
@@ -217,7 +217,7 @@ export function RoutinesWorkspace(props: UiContext) {
                     class={`rounded-full border px-2.5 py-1 ${active() ? "border-primary/60 bg-accent" : "border-border/70 bg-background hover:bg-muted"}`}
                     onPress={() => statusFilter.set(key)}
                   >
-                    <Text class={`text-xs ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                    <Text class={`text-xs ${active() ? "text-foreground" : "text-muted-foreground"}`}>
                       {t(labelKey)}
                     </Text>
                   </Button>

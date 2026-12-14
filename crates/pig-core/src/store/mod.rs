@@ -88,7 +88,7 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
 const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
-                title_custom INTEGER NOT NULL DEFAULT 0,
+                title_source TEXT NOT NULL DEFAULT 'seed',
                 cwd TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
@@ -301,7 +301,7 @@ impl Store {
         Ok(SessionMeta {
             id: row.get(0)?,
             title: row.get(1)?,
-            title_custom: row.get(2)?,
+            title_source: pig_protocol::TitleSource::parse(&row.get::<_, String>(2)?),
             cwd: PathBuf::from(row.get::<_, String>(3)?),
             created_at: row.get(4)?,
             updated_at: row.get(5)?,
@@ -321,7 +321,7 @@ impl Store {
         })
     }
 
-    const SESSION_COLUMNS: &'static str = "id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch";
+    const SESSION_COLUMNS: &'static str = "id, title, title_source, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch";
 
     pub fn upsert_session(&self, meta: &SessionMeta) {
         let permissions_raw =
@@ -331,11 +331,11 @@ impl Store {
             .as_ref()
             .map(|p| p.display().to_string());
         let result = self.conn.execute(
-            "INSERT INTO sessions (id, title, title_custom, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch)
+            "INSERT INTO sessions (id, title, title_source, cwd, created_at, updated_at, pinned, archived, provider_id, model_id, reasoning_level, plan_enabled, permissions, bot_id, global, remote_device_id, channel_id, worktree_repo_root, worktree_branch)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
-                title_custom = excluded.title_custom,
+                title_source = excluded.title_source,
                 cwd = excluded.cwd,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
@@ -355,7 +355,7 @@ impl Store {
             params![
                 meta.id,
                 meta.title,
-                meta.title_custom,
+                meta.title_source.as_str(),
                 meta.cwd.display().to_string(),
                 meta.created_at,
                 meta.updated_at,
@@ -901,7 +901,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s1".to_string(),
             title: "t".to_string(),
-            title_custom: true,
+            title_source: pig_protocol::TitleSource::Custom,
             cwd: PathBuf::from("/w"),
             created_at: 1,
             updated_at: 1,
@@ -961,12 +961,12 @@ mod tests {
     }
 
     #[test]
-    fn title_custom_roundtrip() {
-        let (_dir, store) = open_test_store("title-custom");
+    fn title_source_roundtrip() {
+        let (_dir, store) = open_test_store("title-source");
         let mut meta = SessionMeta {
             id: "s1".to_string(),
             title: "t".to_string(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: PathBuf::from("/w"),
             created_at: 1,
             updated_at: 1,
@@ -985,12 +985,22 @@ mod tests {
             worktree_branch: None,
         };
         store.upsert_session(&meta);
-        assert!(!store.get_session("s1").unwrap().title_custom);
-        meta.title_custom = true;
+        assert_eq!(
+            store.get_session("s1").unwrap().title_source,
+            pig_protocol::TitleSource::Seed
+        );
+        meta.title_source = pig_protocol::TitleSource::Generated;
         store.upsert_session(&meta);
-        assert!(
-            store.get_session("s1").unwrap().title_custom,
-            "the manual-rename flag should persist"
+        assert_eq!(
+            store.get_session("s1").unwrap().title_source,
+            pig_protocol::TitleSource::Generated
+        );
+        meta.title_source = pig_protocol::TitleSource::Custom;
+        store.upsert_session(&meta);
+        assert_eq!(
+            store.get_session("s1").unwrap().title_source,
+            pig_protocol::TitleSource::Custom,
+            "the manual-rename source should persist"
         );
     }
 
@@ -1235,7 +1245,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s-wt".to_string(),
             title: "Worktree task".to_string(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: wt_path,
             created_at: 1,
             updated_at: 10,

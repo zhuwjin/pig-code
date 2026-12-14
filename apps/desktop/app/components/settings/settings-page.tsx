@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { effect, View } from "nsh";
 import type { MessageKey } from "../../i18n";
 import type { UiContext } from "../../ui-context";
 import type { IconName } from "../icon";
@@ -76,6 +76,14 @@ export function SettingsPage(props: UiContext & {
   onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
   onSelectHostsTab: (tab: HostsTabId) => void;
 }) {
+  effect(() => {
+    void props.page;
+    void props.extensionsTab;
+    void props.hostsTab;
+    if (props.store.globalError()) props.store.globalError.set("");
+    if (props.store.relayError()) props.store.relayError.set("");
+    if (props.store.remoteDevicesError()) props.store.remoteDevicesError.set("");
+  });
   const appearancePickerProps = () => ({
     section: "appearance" as const,
     store: props.themeStore,
@@ -85,6 +93,7 @@ export function SettingsPage(props: UiContext & {
     logs: () => props.store.pluginLogs(),
     onRetryPackage: (plugin: Parameters<UiContext["store"]["retryPlugin"]>[0]) => props.store.retryPlugin(plugin),
     error: () => props.store.themeError(),
+    onDismissError: () => props.store.themeError.set(""),
     onChange: () => props.store.saveThemePreference(props.themeStore.activeId(), props.themeStore.mode()),
     heroEffect: () => props.store.heroEffect(),
     onHeroEffectChange: (effect: Parameters<UiContext["store"]["saveHeroEffect"]>[0]) => props.store.saveHeroEffect(effect),

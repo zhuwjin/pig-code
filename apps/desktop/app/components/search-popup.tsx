@@ -731,7 +731,7 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
                 class="h-6 flex-row items-center justify-center rounded-md px-2.5 hover:bg-accent/50 selected:bg-accent"
                 onPress={() => setTab(value())}
               >
-                <Text class={activeTab() === value() ? "text-xs font-medium text-foreground" : "text-xs text-muted-foreground"}>
+                <Text class={activeTab() === value() ? "text-xs text-foreground" : "text-xs text-muted-foreground"}>
                   {label()}
                 </Text>
               </Button>

@@ -31,7 +31,7 @@ export function HostsSettings(props: UiContext & {
                   class={`border-b-2 px-3 pb-2.5 pt-1 ${selected() ? "border-primary" : "border-transparent hover:border-border"}`}
                   onPress={() => props.onSelectTab(item().id)}
                 >
-                  <Text class={selected() ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+                  <Text class={selected() ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
                     {t(item().labelKey)}
                   </Text>
                 </Tab>

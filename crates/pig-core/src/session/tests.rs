@@ -12,6 +12,7 @@ fn user() -> RolloutRecord {
         sent_at_ms: 0,
         text: "hi".to_string(),
         files: vec![],
+        skills: Vec::new(),
         images: vec![],
         sent_text: None,
         sent_images: vec![],
@@ -202,6 +203,7 @@ fn restored_queue_seq_ignores_malformed_ids() {
         id: id.to_string(),
         text: String::new(),
         files: vec![],
+        skills: Vec::new(),
         images: vec![],
         permissions: PermissionSettings::default(),
         steer: false,
@@ -461,7 +463,7 @@ impl TrustFixture {
         let meta = SessionMeta {
             id: "s1".to_string(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: self.workspace.clone(),
             created_at: 0,
             updated_at: 0,
@@ -880,6 +882,7 @@ async fn exhausted_history_stops_before_model_execution_and_preserves_the_rollou
     let result = session
         .run_turn(
             "x".repeat(4096),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             &model,

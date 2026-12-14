@@ -19,7 +19,8 @@ pub use workspace::canonical_workspace_contains;
 
 pub(crate) use contributions::providers as plugin_providers;
 pub use contributions::{
-    discover_skills_with_trust, enabled_packages, load_skill_output_with_trust, mcp_servers,
+    discover_skills_for_bot, discover_skills_with_trust, enabled_packages,
+    load_skill_output_for_bot, load_skill_output_with_trust, mcp_servers, skills_section_for_bot,
     skills_section_with_trust, skills_state,
 };
 use registry::authorized_package;

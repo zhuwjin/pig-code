@@ -26,6 +26,7 @@ async fn turn_file_changes_emitted_and_replayed() {
             session_id: session_id.clone(),
             content: format!("{} edit a file", mock::SCENARIO_B_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

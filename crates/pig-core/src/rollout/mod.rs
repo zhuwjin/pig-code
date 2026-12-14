@@ -240,6 +240,8 @@ pub enum RolloutRecord {
     User {
         text: String,
         files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<String>,
         /// Clean attachment references used by the UI and legacy replay.
         images: Vec<ImageRef>,
         /// When the message was sent (unix ms; absent in records written
@@ -1826,7 +1828,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s1".into(),
             title: "history quota".into(),
-            title_custom: true,
+            title_source: pig_protocol::TitleSource::Custom,
             cwd: PathBuf::from("/tmp"),
             created_at: 1,
             updated_at: 1,
@@ -1882,6 +1884,7 @@ mod tests {
             RolloutRecord::User {
                 text: "Initial prompt".into(),
                 files: vec!["src/auth.rs".into()],
+                skills: Vec::new(),
                 images: vec![],
                 sent_at_ms: 1,
                 sent_text: None,
@@ -1922,6 +1925,7 @@ mod tests {
             RolloutRecord::User {
                 text: "Second turn question".into(),
                 files: vec![],
+                skills: Vec::new(),
                 images: vec![],
                 sent_at_ms: 3,
                 sent_text: None,

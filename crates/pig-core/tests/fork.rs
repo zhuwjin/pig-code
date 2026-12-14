@@ -28,6 +28,7 @@ async fn fork_session_truncates_and_switches() {
                 session_id: session_id.clone(),
                 content: content.into(),
                 files: vec![],
+                skills: Vec::new(),
                 images: vec![],
                 permissions: ExecMode::Auto.permissions(),
                 delivery: pig_protocol::MessageDelivery::Queue,
@@ -137,8 +138,9 @@ async fn fork_session_truncates_and_switches() {
         "title should carry the fork suffix (persisted English constant): {}",
         meta.title
     );
-    assert!(
-        meta.title_custom,
+    assert_eq!(
+        meta.title_source,
+        pig_protocol::TitleSource::Custom,
         "fork title should be fixed (auto-naming must not overwrite)"
     );
     assert!(!meta.pinned, "pinned flag must not be inherited");
@@ -163,6 +165,7 @@ async fn fork_after_split_turn_compaction_keeps_the_boundary() {
             session_id: session_id.clone(),
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -244,6 +247,7 @@ async fn fork_after_split_turn_compaction_keeps_the_boundary() {
             session_id: fork_id.clone(),
             content: "continue after fork split compact".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -312,6 +316,7 @@ async fn fork_copies_pdf_and_preserves_request_prefix() {
             session_id: session_id.clone(),
             content: format!("{} read the document", mock::SCENARIO_MEDIA_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -379,6 +384,7 @@ async fn fork_copies_pdf_and_preserves_request_prefix() {
             session_id: fork_id.clone(),
             content: "continue after fork".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

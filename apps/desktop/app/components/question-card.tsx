@@ -84,14 +84,36 @@ export function QuestionCard(props: UiContext & {
     const option = options()[index];
     if (option) toggle(option.label);
   };
-  const submit = () => {
-    const answers = props.question.questions.map((_, index) => {
-      const labels = [...(selections()[index] ?? [])];
-      const custom = (others()[index] ?? "").trim();
-      if (custom) labels.push(custom);
-      return labels;
-    });
-    answer(answers);
+  const collectAnswers = (
+    nextSelections: string[][] = selections(),
+    nextOthers: string[] = others(),
+  ) => props.question.questions.map((_, index) => {
+    const labels = [...(nextSelections[index] ?? [])];
+    const custom = (nextOthers[index] ?? "").trim();
+    if (custom) labels.push(custom);
+    return labels;
+  });
+  const submit = (nextSelections = selections(), nextOthers = others()) => {
+    answer(collectAnswers(nextSelections, nextOthers));
+  };
+  const skipCurrent = () => {
+    const index = page();
+    const nextSelections = [...selections()];
+    nextSelections[index] = [];
+    const nextOthers = [...others()];
+    nextOthers[index] = "";
+    selections.set(nextSelections);
+    others.set(nextOthers);
+    if (index + 1 < props.question.questions.length) {
+      page.set(index + 1);
+      return;
+    }
+    const answers = collectAnswers(nextSelections, nextOthers);
+    if (answers.some((labels) => labels.length > 0)) {
+      answer(answers);
+    } else {
+      answer(null);
+    }
   };
   const advance = () => {
     if (!canContinue()) return;
@@ -100,7 +122,7 @@ export function QuestionCard(props: UiContext & {
   };
   effect(() => {
     if (props.sessionId) return;
-    return keymap.bind("escape", () => answer(null), { when: "always" });
+    return keymap.bind("escape", skipCurrent, { when: "always" });
   });
   effect(() => {
     if (props.sessionId) return;
@@ -247,9 +269,11 @@ export function QuestionCard(props: UiContext & {
         <Button
           testID="question-skip"
           class="flex-row items-center gap-2 rounded-(--radius) border border-border px-3 py-2 hover:bg-muted"
-          onPress={() => answer(null)}
+          onPress={skipCurrent}
         >
-          <Text class="text-sm text-muted-foreground">{t("question.skip")}</Text>
+          <Text class="text-sm text-muted-foreground">
+            {t(props.question.questions.length > 1 ? "question.skip_current" : "question.skip")}
+          </Text>
           <Kbd>Esc</Kbd>
         </Button>
         <View class="flex-1" />

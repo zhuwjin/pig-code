@@ -138,7 +138,7 @@ impl Manager {
             // New-session seed title: empty-string sentinel (GUI renders the localized "New task");
             // persisted data holds no natural-language constants
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd,
             created_at: now_secs(),
             updated_at: now_secs(),
@@ -218,6 +218,7 @@ impl Manager {
         ) {
             Ok(mut session) => {
                 session.control_plane = self.control_plane.clone();
+                session.title_tasks = self.title_tasks.clone();
                 session.state.agents.attach_event_journal(event_tx.clone());
                 session.set_permissions(meta.permissions);
                 session.set_plan_mode(meta.plan_enabled);
@@ -584,6 +585,7 @@ impl Manager {
         ) {
             Ok((mut session, records)) => {
                 session.control_plane = self.control_plane.clone();
+                session.title_tasks = self.title_tasks.clone();
                 session.state.agents.attach_event_journal(event_tx.clone());
                 // Restore persisted mode/model overrides (meta stays current via Set* write-through)
                 let meta = store.lock().expect("store lock").get_session(&session_id);
@@ -855,6 +857,8 @@ impl Manager {
                         let mem_roots = session.state.memory_rw_roots.clone();
                         session.state.set_rw_roots(mem_roots, bot_rw_roots);
                         session.prompt_text = None;
+                        session.prompt_skills_state = None;
+                        session.reset_mcp();
                     }
                 }
                 emit(&event_tx, Event::BotUpdated { bot: saved });
@@ -876,6 +880,8 @@ impl Manager {
         let result = self.store.lock().expect("store lock").delete_bot(&bot_id);
         match result {
             Ok(true) => {
+                let bot_dir = self.data_dir.join("bots").join(&bot_id);
+                let _ = std::fs::remove_dir_all(&bot_dir);
                 emit(&event_tx, Event::BotDeleted { bot_id });
                 let bots = self.store.lock().expect("store lock").list_bots();
                 emit(&event_tx, Event::BotList { bots });
@@ -1137,10 +1143,13 @@ impl Manager {
                 if let Some(title) = &title {
                     meta.title = title.clone();
                     // Manual rename: auto-naming never overrides it afterwards
-                    meta.title_custom = true;
+                    meta.title_source = pig_protocol::TitleSource::Custom;
                 }
                 meta.updated_at = now_secs();
             });
+        if title.is_some() {
+            self.title_tasks.cancel(&session_id);
+        }
         emit(
             &event_tx,
             Event::SessionList {
@@ -1148,11 +1157,73 @@ impl Manager {
             },
         );
     }
+    pub(super) fn regenerate_title(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+    ) {
+        let Some(meta) = self
+            .store
+            .lock()
+            .expect("store lock")
+            .get_session(&session_id)
+        else {
+            return;
+        };
+        let rollout_path = self.sessions_dir.join(format!("{session_id}.jsonl"));
+        let inputs = collect_rollout_title_inputs(&rollout_path, MAX_TITLE_PROMPTS);
+        if inputs.is_empty() {
+            return;
+        }
+        let resolved = if let Some(entry) = self.sessions.get(&session_id) {
+            super::entry::resolve_entry(entry)
+        } else {
+            let runtime_cwd = if meta.global || meta.remote_device_id.is_some() {
+                &self.data_dir
+            } else {
+                &meta.cwd
+            };
+            let runtime = super::runtime::layered_runtime_with_trust_root(
+                self.config.as_ref(),
+                &self.config_path,
+                runtime_cwd,
+                meta.worktree_repo_root.as_deref(),
+                self.credentials.clone(),
+                &self.plugins,
+            );
+            let selection = meta_to_selection(&meta);
+            resolve_runtime_model(runtime.as_deref(), selection.as_ref(), None)
+        };
+        let resolved = match resolved {
+            Ok(model) => model,
+            Err(error) => {
+                emit(
+                    &event_tx,
+                    Event::Error {
+                        session_id: Some(session_id),
+                        error,
+                        fatal: false,
+                    },
+                );
+                return;
+            }
+        };
+        spawn_title_generation(
+            &self.store,
+            &self.title_tasks,
+            &session_id,
+            inputs,
+            &resolved,
+            true,
+            &event_tx,
+        );
+    }
     pub(super) fn delete_session(
         &mut self,
         event_tx: async_channel::Sender<Event>,
         session_id: String,
     ) {
+        self.title_tasks.cancel(&session_id);
         if let Err(error) = self
             .store
             .lock()

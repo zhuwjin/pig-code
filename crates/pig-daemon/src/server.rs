@@ -1248,7 +1248,6 @@ pub async fn serve_with_ready(
     let selftest_mode = config.selftest || std::env::var_os("PIG_SELFTEST").is_some();
     let relay = crate::relay::RelayManager::new(
         config.data_dir.clone(),
-        config.cwd.clone(),
         !selftest_mode,
         state.clone(),
         agent.clone(),
@@ -1262,7 +1261,6 @@ pub async fn serve_with_ready(
     let _ = agent.set_environment_resolver(Arc::new(remote_devices.clone()));
     let control_plane = crate::control_plane::ControlPlaneService::new(
         config.data_dir.clone(),
-        config.cwd.clone(),
         agent.ops.clone(),
         relay.clone(),
         remote_devices.clone(),
@@ -1910,6 +1908,7 @@ mod tests {
             session_id: session_id.to_string(),
             text: text.to_string(),
             files: Vec::new(),
+            skills: Vec::new(),
             image_nums: Vec::new(),
             sent_at_ms: 1,
         }

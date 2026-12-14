@@ -36,13 +36,18 @@ impl Session {
                 tx.clone(),
                 self.turn_timing.clone(),
             );
+            let allowed_servers = self.bot.as_ref().and_then(|b| {
+                (b.mcp_mode == pig_protocol::BotMcpMode::Selected)
+                    .then_some(b.allowed_mcp_servers.as_slice())
+            });
             self.mcp = Some(Arc::new(
-                crate::mcp::McpManager::connect_all_with_trust_and_elicitation(
+                crate::mcp::McpManager::connect_filtered_with_trust_and_elicitation(
                     &self.agent.cwd,
                     &self.data_dir,
                     &self.trust,
                     &self.plugin_tools.registry(),
                     Some(elicitation),
+                    allowed_servers,
                 )
                 .await,
             ));
@@ -85,6 +90,7 @@ impl Session {
             self.record(&RolloutRecord::User {
                 text: message.text.clone(),
                 files: message.files.clone(),
+                skills: message.skills.clone(),
                 images: vec![],
                 sent_at_ms,
                 sent_text: Some(history_text.clone()),
@@ -99,6 +105,7 @@ impl Session {
                     session_id,
                     text: history_text,
                     files: message.files.clone(),
+                    skills: message.skills.clone(),
                     image_nums: vec![],
                     sent_at_ms,
                 },
@@ -115,6 +122,7 @@ impl Session {
                 id: m.id.clone(),
                 text: m.text.clone(),
                 permissions: m.permissions,
+                skills: m.skills.clone(),
                 images: m.images.clone(),
             })
             .collect();
@@ -128,6 +136,7 @@ impl Session {
         &mut self,
         content: String,
         files: Vec<String>,
+        skills: Vec<String>,
         images: Vec<pig_protocol::PendingImage>,
         config: &ResolvedModel,
         tx: &async_channel::Sender<Event>,
@@ -310,7 +319,22 @@ impl Session {
         }
         let skills_enabled = self.bot.as_ref().is_none_or(|b| b.capabilities.skills);
         let skills_state = if skills_enabled {
-            skills_state_with_trust(&self.data_dir, !self.global && self.trust.admits(&self.agent.cwd))
+            let mut state = skills_state_with_trust(
+                &self.data_dir,
+                !self.global && self.trust.admits(&self.agent.cwd),
+            );
+            if let Some(bot) = self.bot.as_ref() {
+                let bot_skills_sig: Vec<String> =
+                    pig_utils::skills::discover_bot_root(&self.data_dir, &bot.bot_id)
+                        .into_iter()
+                        .map(|s| format!("{}:{}", s.name, s.description))
+                        .collect();
+                state.push_str(&format!(
+                    "\nbot={}:{:?}:{:?}:{:?}",
+                    bot.bot_id, bot.skill_mode, bot.allowed_skills, bot_skills_sig
+                ));
+            }
+            state
         } else {
             "disabled".to_string()
         };
@@ -328,10 +352,11 @@ impl Session {
             _ => {
                 if self.prompt_skills_state.as_deref() != Some(&skills_state) {
                     self.skills_prompt = if skills_enabled {
-                        crate::plugins::skills_section_with_trust(
+                        crate::plugins::skills_section_for_bot(
                             &self.agent.cwd,
                             &self.plugin_tools.registry(),
                             !self.global && self.trust.admits(&self.agent.cwd),
+                            self.bot.as_ref(),
                         )
                     } else {
                         String::new()
@@ -445,20 +470,34 @@ impl Session {
                 user_text = format!("{reminder}\n\n{user_text}");
             }
             let first_message = self.agent.history.len() == 1;
+            let title_material =
+                turn_title_material(&content, &skills, &files, images.len());
             if first_message {
                 // First message: seed the title (first 30 chars as fallback); if
-                // manually renamed (title_custom), do not overwrite it.
-                let title = seed_title(&content);
+                // already generated or manually renamed, do not overwrite it.
+                let title = seed_title(&title_material);
                 let id = self.agent.id.clone();
+                let mut seeded = false;
                 self.store
                     .lock()
                     .expect("store lock")
                     .update_session(&id, |meta| {
-                        if !meta.title_custom {
-                            meta.title = title;
+                        if meta.title_source == pig_protocol::TitleSource::Seed && !title.is_empty()
+                        {
+                            meta.title = title.clone();
+                            seeded = true;
                         }
                         meta.updated_at = now_secs();
                     });
+                if seeded {
+                    self.emit(
+                        |session_id| Event::SessionTitleChanged {
+                            session_id,
+                            title: title.clone(),
+                        },
+                        tx,
+                    );
+                }
             }
             // Rollout stores the original text only (files go in a separate field;
             // the "referenced files" suffix is gone — the UI renders inline chips
@@ -553,6 +592,7 @@ impl Session {
             self.record(&RolloutRecord::User {
                 text: content.clone(),
                 files: files.clone(),
+                skills: skills.clone(),
                 images: image_refs,
                 sent_at_ms,
                 sent_text,
@@ -573,14 +613,44 @@ impl Session {
             }
             self.agent.history.push(user_msg);
             self.user_ixs.push(Some(self.agent.history.len() - 1));
-            if first_message {
-                spawn_title_generation(&self.store, &self.agent.id, &content, config, tx);
+            if !self.is_subagent() && !self.title_tasks.is_in_flight(&self.agent.id) {
+                let needs_title = self
+                    .store
+                    .lock()
+                    .expect("store lock")
+                    .get_session(&self.agent.id)
+                    .is_some_and(|m| m.title_source == pig_protocol::TitleSource::Seed);
+                if needs_title {
+                    let inputs = if first_message {
+                        vec![title_material.clone()]
+                    } else {
+                        let mut inputs = self
+                            .rollout
+                            .as_ref()
+                            .map(|r| collect_rollout_title_inputs(r.path(), MAX_TITLE_PROMPTS))
+                            .unwrap_or_default();
+                        if inputs.is_empty() && !title_material.is_empty() {
+                            inputs.push(title_material.clone());
+                        }
+                        inputs
+                    };
+                    spawn_title_generation(
+                        &self.store,
+                        &self.title_tasks,
+                        &self.agent.id,
+                        inputs,
+                        config,
+                        false,
+                        tx,
+                    );
+                }
             }
             self.emit(
                 |session_id| Event::UserMessage {
                     session_id,
                     text: content.clone(),
                     files: files.clone(),
+                    skills: skills.clone(),
                     image_nums: nums,
                     sent_at_ms,
                 },
@@ -958,7 +1028,7 @@ impl Session {
                         |session_id| Event::Error {
                             session_id: Some(session_id),
                             error,
-                            fatal: false,
+                            fatal: true,
                         },
                         tx,
                     );
@@ -996,7 +1066,7 @@ impl Session {
                     |session_id| Event::Error {
                         session_id: Some(session_id),
                         error,
-                        fatal: false,
+                        fatal: true,
                     },
                     tx,
                 );
@@ -2730,7 +2800,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s-plugin".into(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: dir.clone(),
             created_at: 1,
             updated_at: 1,
@@ -2924,7 +2994,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s-pwrite".into(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: dir.clone(),
             created_at: 1,
             updated_at: 1,
@@ -3026,7 +3096,7 @@ mod tests {
         let empty_meta = SessionMeta {
             id: "s-no-runtime".into(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: dir.clone(),
             created_at: 1,
             updated_at: 1,
@@ -3112,7 +3182,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s-proxy".into(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: dir.clone(),
             created_at: 1,
             updated_at: 1,
@@ -3440,7 +3510,7 @@ mod tests {
         let meta = SessionMeta {
             id: "s-sub-recall".into(),
             title: String::new(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: dir.clone(),
             created_at: 1,
             updated_at: 1,

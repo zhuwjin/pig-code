@@ -307,8 +307,16 @@ export function RemoteDevicesSettings(props: UiContext) {
           </View>
 
           <If when={store.remoteDevicesError().length > 0}>
-            <View testID="remote-devices-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
-              <Text class="text-xs text-destructive">{store.remoteDevicesError()}</Text>
+            <View testID="remote-devices-error" class="flex-row items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
+              <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs text-destructive">{store.remoteDevicesError()}</Text>
+              <Button
+                testID="remote-devices-error-dismiss"
+                accessibilityLabel={t("common.close")}
+                class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+                onPress={() => store.remoteDevicesError.set("")}
+              >
+                <Icon name="x" size={12} color={token("destructive")} />
+              </Button>
             </View>
           </If>
 
@@ -679,7 +687,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                         class={`rounded-md px-3 py-1 ${authMethod() === "password" ? "bg-accent" : "hover:bg-accent/50"}`}
                         onPress={() => authMethod.set("password")}
                       >
-                        <Text class={`text-xs ${authMethod() === "password" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                        <Text class={`text-xs ${authMethod() === "password" ? "text-foreground" : "text-muted-foreground"}`}>
                           {t("settings.remote_devices.auth.password")}
                         </Text>
                       </Button>
@@ -689,7 +697,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                         class={`rounded-md px-3 py-1 ${authMethod() === "private_key" ? "bg-accent" : "hover:bg-accent/50"}`}
                         onPress={() => authMethod.set("private_key")}
                       >
-                        <Text class={`text-xs ${authMethod() === "private_key" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                        <Text class={`text-xs ${authMethod() === "private_key" ? "text-foreground" : "text-muted-foreground"}`}>
                           {t("settings.remote_devices.auth.private_key")}
                         </Text>
                       </Button>
@@ -830,7 +838,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                           <Text
                             class={`text-xs ${
                               provisionMode() === "local_upload"
-                                ? "font-medium text-foreground"
+                                ? "text-foreground"
                                 : "text-muted-foreground"
                             }`}
                           >
@@ -848,7 +856,7 @@ export function RemoteDevicesSettings(props: UiContext) {
                           <Text
                             class={`text-xs ${
                               provisionMode() === "remote_download"
-                                ? "font-medium text-foreground"
+                                ? "text-foreground"
                                 : "text-muted-foreground"
                             }`}
                           >

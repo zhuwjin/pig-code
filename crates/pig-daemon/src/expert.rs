@@ -291,6 +291,7 @@ pub async fn invoke_project_expert(
             session_id: expert_session_id.clone(),
             content: expert_input,
             files: files.clone(),
+            skills: Vec::new(),
             images: Vec::new(),
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,

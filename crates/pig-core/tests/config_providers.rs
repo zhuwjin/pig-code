@@ -153,6 +153,7 @@ async fn anthropic_full_turn() {
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -252,6 +253,7 @@ high = {{ reasoning_effort = "high" }}
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -396,6 +398,7 @@ async fn retry_on_server_error() {
             session_id: sid,
             content: "FAIL_ONCE_500 read the mock file".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -446,6 +449,7 @@ async fn anthropic_thinking_echoed() {
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -506,6 +510,7 @@ async fn responses_full_turn() {
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -572,6 +577,7 @@ async fn responses_continuation_replays_items() {
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -656,6 +662,7 @@ cap_structured = true
             session_id: sid.clone(),
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -663,9 +670,16 @@ cap_structured = true
         .await
         .unwrap();
     let collected = recv_until(&events, Duration::from_secs(20), |e| {
-        matches!(e, Event::SessionTitleChanged { .. })
+        matches!(e, Event::SessionTitleChanged { title, .. } if title == mock::MOCK_TITLE)
     })
     .await;
+    assert!(
+        collected.iter().any(|e| matches!(
+            e,
+            Event::SessionTitleChanged { title, .. } if title == "Read the mock file and summari"
+        )),
+        "the seed title should be emitted immediately: {collected:#?}"
+    );
     assert!(
         collected.iter().any(|e| matches!(
             e,
@@ -720,6 +734,124 @@ cap_structured = true
     agent.shutdown();
 }
 
+/// Short first prompts (no min-length cutoff) trigger automatic title generation,
+/// and `Op::RegenerateTitle` forces AI title regeneration even after a manual rename.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn short_prompt_auto_titles_and_regenerate_overrides_custom() {
+    let (port, _log) = mock::start_mock_server_with_log();
+    let dir = std::env::temp_dir().join(format!("pig-core-short-title-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(mock::MOCK_FILE_NAME), mock::MOCK_FILE_CONTENT).unwrap();
+    let config_path = dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        common::with_trusted_workspace(
+            &dir,
+            &format!(
+                r#"default_provider = "mock"
+default_model = "mock-model"
+
+[[providers]]
+id = "mock"
+name = "Mock"
+base_url = "http://127.0.0.1:{port}/v1"
+api_key = "mock-key"
+api_format = "OpenAiChat"
+enabled = true
+
+[[providers.models]]
+id = "mock-model"
+context_window = 128000
+max_output_tokens = 8192
+cap_structured = true
+"#
+            ),
+        ),
+    )
+    .unwrap();
+    let agent =
+        pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), dir.join("data"));
+    let events = agent.events.clone();
+    let sid = new_session(&agent, dir.clone()).await;
+
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: sid.clone(),
+            content: "你好".into(),
+            files: vec![],
+            skills: Vec::new(),
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: pig_protocol::MessageDelivery::Queue,
+        })
+        .await
+        .unwrap();
+    let collected = recv_until(&events, Duration::from_secs(20), |e| {
+        matches!(e, Event::SessionTitleChanged { title, .. } if title == mock::MOCK_TITLE)
+    })
+    .await;
+    assert!(
+        collected.iter().any(|e| matches!(
+            e,
+            Event::SessionTitleChanged { title, .. } if title == "你好"
+        )),
+        "short prompt should emit immediate seed title: {collected:#?}"
+    );
+    let _ = recv_until(&events, Duration::from_secs(20), |e| {
+        matches!(e, Event::TurnComplete { .. })
+    })
+    .await;
+
+    // Manual rename switches title_source to Custom
+    agent
+        .ops
+        .send(Op::UpdateSessionMeta {
+            session_id: sid.clone(),
+            pinned: None,
+            archived: None,
+            title: Some("Custom Manual Name".into()),
+        })
+        .await
+        .unwrap();
+    let _ = recv_until(&events, Duration::from_secs(10), |e| {
+        matches!(e, Event::SessionList { sessions } if sessions.iter().any(|s| s.id == sid && s.title == "Custom Manual Name" && s.title_source == pig_protocol::TitleSource::Custom))
+    })
+    .await;
+
+    // Explicit RegenerateTitle overrides Custom and persists Generated
+    agent
+        .ops
+        .send(Op::RegenerateTitle {
+            session_id: sid.clone(),
+        })
+        .await
+        .unwrap();
+    let regenerated = recv_until(&events, Duration::from_secs(20), |e| {
+        matches!(e, Event::SessionTitleChanged { session_id, title } if session_id == &sid && title == mock::MOCK_TITLE)
+    })
+    .await;
+    assert!(
+        regenerated.iter().any(|e| matches!(
+            e,
+            Event::SessionTitleChanged { session_id, title } if session_id == &sid && title == mock::MOCK_TITLE
+        )),
+        "RegenerateTitle should emit regenerated title: {regenerated:#?}"
+    );
+    let db = rusqlite::Connection::open(dir.join("data/store.sqlite")).unwrap();
+    let (title, source): (String, String) = db
+        .query_row(
+            "SELECT title, title_source FROM sessions WHERE id = ?1",
+            rusqlite::params![sid],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, mock::MOCK_TITLE);
+    assert_eq!(source, "generated");
+    agent.shutdown();
+}
+
 /// cap_strict_tools on a chat-format model: the streaming request's function
 /// tools carry strict + the strictified schema shape
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -766,6 +898,7 @@ cap_strict_tools = true
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -915,6 +1048,7 @@ cap_strict_tools = false
             session_id: sid,
             content: "Read the mock file and summarize".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -1074,6 +1208,7 @@ async fn save_config_refreshes_the_stored_session_runtime() {
             session_id: sid,
             content: "use the saved model".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -1139,6 +1274,7 @@ async fn compatible_provider_registration_executes_without_runtime_special_cases
             session_id,
             content: "say something".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

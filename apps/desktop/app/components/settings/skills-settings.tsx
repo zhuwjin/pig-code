@@ -358,8 +358,20 @@ export function SkillsSettings(props: UiContext) {
         </View>
       </If>
       <If when={pageError().length > 0}>
-        <View testID="skills-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
-          <Text role="alert" style={{ userSelect: "text" }} class="text-xs leading-5 text-destructive">{pageError()}</Text>
+        <View testID="skills-error" class="flex-row items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
+          <Text role="alert" style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{pageError()}</Text>
+          <Button
+            testID="skills-error-dismiss"
+            accessibilityLabel={t("common.close")}
+            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+            onPress={() => {
+              operationError.set("");
+              const scope = currentScope();
+              if (scope) store.clearSkillError(scope);
+            }}
+          >
+            <Icon name="x" size={12} color={token("destructive")} />
+          </Button>
         </View>
       </If>
     </View>

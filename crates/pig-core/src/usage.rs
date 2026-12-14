@@ -768,7 +768,7 @@ mod tests {
             updated_at: 1,
             pinned: false,
             archived: false,
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             provider_id: None,
             model_id: None,
             reasoning_level: None,

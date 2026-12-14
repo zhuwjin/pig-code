@@ -296,47 +296,53 @@ function TeamMentionCandidates(props: {
   candidates: TeamMentionCandidate[];
   selected: number;
   onSelect: (candidate: TeamMentionCandidate) => void;
+  onHover?: (index: number) => void;
 }) {
   return (
     <View
       testID="team-mention-candidates"
-      class="absolute bottom-full left-0 right-0 z-40 mb-2 max-h-64 gap-1 overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-xl"
+      class="absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
     >
-      <Each of={props.candidates} key={(item) => item.id}>
-        {(item, index) => (
-          <Button
-            testID={`team-mention-option-${item().id}`}
-            selected={index() === props.selected}
-            class="flex-row items-center gap-2.5 rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent"
-            onPress={() => props.onSelect(item())}
-          >
-            <If when={Boolean(item().isAll)}>
-              <View class="h-5 w-5 items-center justify-center rounded-full bg-primary/15">
-                <Icon name="users" size={12} color={token("primary")} />
-              </View>
-            </If>
-            <If when={!item().isAll && Boolean(item().bot)}>
-              <BotAvatar bot={item().bot!} size="sm" />
-            </If>
-            <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-              <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
-                {`@${item().label}`}
-              </Text>
-              <If when={Boolean(item().isLead)}>
-                <Icon name="crown" size={10} color={token("primary")} />
-              </If>
-              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
-                {item().subtitle}
-              </Text>
-            </View>
-          </Button>
-        )}
-      </Each>
-      <If when={props.candidates.length === 0}>
-        <Text class="px-3 py-3 text-xs text-muted-foreground">
-          {t("team.composer.no_matching_bots")}
-        </Text>
-      </If>
+      <Scroll class="max-h-64">
+        <View>
+          <Each of={props.candidates} key={(item) => item.id}>
+            {(item, index) => (
+              <Button
+                testID={`team-mention-option-${item().id}`}
+                selected={index() === props.selected}
+                class="w-full flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 selected:bg-accent"
+                onMouseEnter={() => props.onHover?.(index())}
+                onPress={() => props.onSelect(item())}
+              >
+                <If when={Boolean(item().isAll)}>
+                  <View class="h-5 w-5 items-center justify-center rounded-full bg-primary/15">
+                    <Icon name="users" size={12} color={token("primary")} />
+                  </View>
+                </If>
+                <If when={!item().isAll && Boolean(item().bot)}>
+                  <BotAvatar bot={item().bot!} size="sm" />
+                </If>
+                <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                  <Text style={{ numberOfLines: 1 }} class="shrink-0 text-xs font-semibold text-foreground">
+                    {`@${item().label}`}
+                  </Text>
+                  <If when={Boolean(item().isLead)}>
+                    <Icon name="crown" size={10} color={token("primary")} />
+                  </If>
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                    {item().subtitle}
+                  </Text>
+                </View>
+              </Button>
+            )}
+          </Each>
+          <If when={props.candidates.length === 0}>
+            <Text class="px-3 py-2 text-xs text-muted-foreground">
+              {t("team.composer.no_matching_bots")}
+            </Text>
+          </If>
+        </View>
+      </Scroll>
     </View>
   );
 }
@@ -349,6 +355,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   const convertTaskMessage = signal<TeamMessage | null>(null);
   const inputFocused = signal(false);
   const editorRevision = signal(0);
+  const dismissedRevision = signal<number | null>(null);
   const mentionIndex = signal(0);
   const editorHeight = signal(40);
   const viewerState = signal<{ images: Array<{ src: string; label: string }>; index: number } | null>(null);
@@ -410,7 +417,8 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   };
 
   const mention = () => {
-    editorRevision();
+    const rev = editorRevision();
+    if (dismissedRevision() === rev) return null;
     const state = editor.suggestion("mention");
     return state?.active ? state : null;
   };
@@ -491,9 +499,26 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     setTimeout(() => messagesList?.scrollToEnd({ animated: true }), 40);
   };
 
-  const editor = createComposerEditor(
+  const handlePopupKey = (key: "ArrowUp" | "ArrowDown" | "Tab" | "Escape") => {
+    const candidates = mentionCandidates();
+    if (key === "Escape") {
+      dismissedRevision.set(editorRevision());
+      return;
+    }
+    if (candidates.length === 0) return;
+    if (key === "ArrowUp") {
+      mentionIndex.update((index) => (index - 1 + candidates.length) % candidates.length);
+    } else if (key === "ArrowDown") {
+      mentionIndex.update((index) => (index + 1) % candidates.length);
+    } else if (key === "Tab") {
+      chooseMentionCandidate(candidates[Math.min(mentionIndex(), candidates.length - 1)]);
+    }
+  };
+
+  const { editor, setPopupOpen } = createComposerEditor(
     () => handleSend(),
     () => store.threadSearchOpen.set(true),
+    handlePopupKey,
   );
 
   const syncDraft = () => {
@@ -531,13 +556,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
   });
 
   effect(() => {
-    if (!inputFocused()) return;
-    const count = mentionCandidates().length;
-    if (count === 0) return;
-    return keymap.bind({
-      up: () => mentionIndex.update((index) => (index - 1 + count) % count),
-      down: () => mentionIndex.update((index) => (index + 1) % count),
-    }, { when: "always" });
+    setPopupOpen(mention() !== null);
   });
 
   const searchMatches = () => {
@@ -977,10 +996,18 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     <View testID="team-workspace" class="relative min-h-0 min-w-0 flex-1 bg-background">
         <If when={store.teamError() !== ""}>
           <View class="shrink-0 px-4 pt-2">
-            <View class="mx-auto w-full rounded-(--radius) bg-destructive/10 px-3 py-2" style={{ maxWidth: 860 }}>
-              <Text style={{ userSelect: "text" }} class="text-xs text-destructive">
+            <View class="mx-auto w-full flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-2" style={{ maxWidth: 860 }}>
+              <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs text-destructive">
                 {store.teamError()}
               </Text>
+              <Button
+                testID="team-error-dismiss"
+                accessibilityLabel={t("common.close")}
+                class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+                onPress={() => store.teamError.set("")}
+              >
+                <Icon name="x" size={12} color={token("destructive")} />
+              </Button>
             </View>
           </View>
         </If>
@@ -1262,7 +1289,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
         </View>
 
         <View class="shrink-0 px-4 pb-3 pt-2">
-          <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
+          <View class="relative mx-auto w-full" style={{ maxWidth: 860 }}>
             <View
               class={themeStore.classes(
                 "composer.root",
@@ -1340,13 +1367,6 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
               </If>
 
               <View class="relative">
-                <If when={mention() !== null}>
-                  <TeamMentionCandidates
-                    candidates={mentionCandidates()}
-                    selected={mentionIndex()}
-                    onSelect={chooseMentionCandidate}
-                  />
-                </If>
                 <RichEditor
                   editor={editor}
                   testID="team-composer-input"
@@ -1442,6 +1462,14 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
                 </Button>
               </View>
             </View>
+            <If when={mention() !== null}>
+              <TeamMentionCandidates
+                candidates={mentionCandidates()}
+                selected={mentionIndex()}
+                onHover={(index) => mentionIndex.set(index)}
+                onSelect={chooseMentionCandidate}
+              />
+            </If>
           </View>
         </View>
       <ImageViewer
@@ -2128,7 +2156,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                         }`}
                         onPress={() => taskFilter.set(filter())}
                       >
-                        <Text class={`text-[10px] ${active() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                        <Text class={`text-[10px] ${active() ? "text-primary" : "text-muted-foreground"}`}>
                           {`${label()} ${count()}`}
                         </Text>
                       </Button>
@@ -2373,7 +2401,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                                     >
                                       <Text
                                         style={{ numberOfLines: 1 }}
-                                        class={`text-[10px] ${selected() ? "font-medium text-primary" : "text-muted-foreground"}`}
+                                        class={`text-[10px] ${selected() ? "text-primary" : "text-muted-foreground"}`}
                                       >
                                         {label()}
                                       </Text>
@@ -2499,7 +2527,7 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
                         class={`shrink-0 rounded-(--radius) border px-2 py-1 ${active() ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50"}`}
                         onPress={() => selectMemoryFile(file().path)}
                       >
-                        <Text class={`font-mono text-xs ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                        <Text class={`font-mono text-xs ${active() ? "text-foreground" : "text-muted-foreground"}`}>
                           {file().path}
                         </Text>
                       </Button>

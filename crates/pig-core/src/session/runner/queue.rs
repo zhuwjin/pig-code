@@ -45,6 +45,7 @@ fn queue_item(message: &PendingMessage) -> pig_protocol::QueueItem {
         id: message.id.clone(),
         text: message.text.clone(),
         permissions: message.permissions,
+        skills: message.skills.clone(),
         images: message.images.clone(),
     }
 }
@@ -193,6 +194,7 @@ pub(super) fn start_turn_inner(
             .run_turn(
                 message.model_text(),
                 message.files,
+                message.skills,
                 message.images,
                 &config,
                 &tx,
@@ -342,6 +344,7 @@ impl Manager {
         session_id: String,
         content: String,
         files: Vec<String>,
+        skills: Vec<String>,
         images: Vec<pig_protocol::PendingImage>,
         permissions: pig_protocol::PermissionSettings,
         delivery: pig_protocol::MessageDelivery,
@@ -463,6 +466,7 @@ impl Manager {
                     id,
                     text: content,
                     files,
+                    skills,
                     images,
                     permissions,
                     steer,
@@ -498,6 +502,7 @@ impl Manager {
             id,
             text: content,
             files,
+            skills,
             images,
             permissions,
             steer: false,

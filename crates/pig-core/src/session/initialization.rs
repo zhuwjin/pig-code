@@ -36,10 +36,11 @@ impl SessionFrozen {
             .unwrap_or_else(|| crate::config::WorkspaceTrust::untrusted(cwd));
         let skills_enabled = bot.is_none_or(|b| b.capabilities.skills);
         let skills_prompt = if skills_enabled {
-            crate::plugins::skills_section_with_trust(
+            crate::plugins::skills_section_for_bot(
                 cwd,
                 plugins,
                 !global && env.is_local() && trust.admits(cwd),
+                bot,
             )
         } else {
             String::new()
@@ -291,6 +292,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         worktree_repo_root: parts.worktree_repo_root,
         shared_memory_scope: parts.shared_memory_scope,
         control_plane: crate::control_plane::ControlPlaneHandle::new(),
+        title_tasks: TitleTasks::default(),
     };
     session.state.agents.register_root(session.agent.id.clone());
     session.state.agents.update_agent_context(

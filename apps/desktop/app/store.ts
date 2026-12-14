@@ -20,6 +20,7 @@ import {
   BotMemorySaveResult,
   BotParticipation,
   BotProfile,
+  BotSkillInfo,
   BrowserConfig,
   ChatItem,
   ComposerImage,
@@ -185,6 +186,7 @@ const SKILL_REQUEST_TIMEOUT_MS = 15000;
 type PendingSubmission = {
   text: string;
   files: string[];
+  skills: string[];
   images: PendingImage[];
   delivery: MessageDelivery;
   taskForBinding?: Task;
@@ -226,6 +228,7 @@ export class AgentStore {
   readonly taskWorktreeError = signal("");
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
+  readonly draftSkills = signal<string[]>([]);
   readonly draftExpertBotId = signal<string | null>(null);
   readonly draftImages = signal<ComposerImage[]>([]);
   readonly threadSearchOpen = signal(false);
@@ -244,6 +247,7 @@ export class AgentStore {
   readonly heroGlobal = signal(false);
   readonly botMainSessions = signal<Record<string, string>>({});
   readonly botMemories = signal<Record<string, BotMemoryInspection>>({});
+  readonly botSkills = signal<Record<string, BotSkillInfo[]>>({});
   readonly botParticipations = signal<Record<string, BotParticipation[]>>({});
   readonly expertStreams = signal<Record<string, ExpertStreamUpdate>>({});
   readonly dispatchStates = signal<Record<string, DispatchSessionState>>({});
@@ -839,6 +843,40 @@ export class AgentStore {
     const deleted = await this.agent.deleteBotMemory(botId, path);
     await this.inspectBotMemory(botId);
     return deleted;
+  }
+
+  async loadBotSkills(botId: string): Promise<BotSkillInfo[]> {
+    try {
+      const list = (await this.agent.listBotSkills(botId)) as BotSkillInfo[];
+      const normalized = Array.isArray(list) ? list : [];
+      this.botSkills.update((all) => ({ ...all, [botId]: normalized }));
+      return normalized;
+    } catch {
+      return this.botSkills()[botId] ?? [];
+    }
+  }
+
+  async saveBotSkill(
+    botId: string,
+    dirName: string,
+    markdown: string,
+    create: boolean,
+  ): Promise<BotSkillInfo> {
+    const saved = (await this.agent.saveBotSkill(botId, dirName, markdown, create)) as BotSkillInfo;
+    await this.loadBotSkills(botId);
+    return saved;
+  }
+
+  async deleteBotSkill(botId: string, dirName: string): Promise<boolean> {
+    const deleted = await this.agent.deleteBotSkill(botId, dirName);
+    await this.loadBotSkills(botId);
+    return deleted;
+  }
+
+  async setBotSkillEnabled(botId: string, path: string, enabled: boolean): Promise<boolean> {
+    const ok = await this.agent.setBotSkillEnabled(botId, path, enabled);
+    await this.loadBotSkills(botId);
+    return ok;
   }
 
   async loadBotParticipations(botId: string, limit = 20): Promise<BotParticipation[]> {
@@ -3116,6 +3154,10 @@ export class AgentStore {
     }
   }
 
+  regenerateSessionTitle(sessionId: string): void {
+    this.command({ RegenerateTitle: { session_id: sessionId } });
+  }
+
   deleteSession(sessionId: string): void {
     this.markSessionRead(sessionId);
     this.approvals.update((all) => {
@@ -3263,6 +3305,7 @@ export class AgentStore {
   send(delivery?: MessageDelivery): void {
     let text = this.draft().trim();
     const files = this.draftFiles();
+    const skills = this.draftSkills();
     const images = this.draftImages().map(({ bytes, mime }) => ({ bytes, mime }));
     if (!text && images.length === 0) return;
     const sessionId = this.current();
@@ -3355,6 +3398,7 @@ export class AgentStore {
           session_id: sessionId,
           content: text,
           files,
+          skills,
           images,
           permissions: configuration.permissions,
           delivery: running ? requestedDelivery : "queue",
@@ -3367,7 +3411,7 @@ export class AgentStore {
     const inBotMode = this.workMode() === "bot";
     const resolvedBotId = inBotMode ? (this.heroBotId() ?? this.bots()[0]?.bot_id ?? null) : null;
     if (inBotMode && resolvedBotId && this.pendingBotMainSession === resolvedBotId) {
-      this.pendingSubmission = { text, files, images, delivery: requestedDelivery };
+      this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
       this.clearDraft();
       this.globalError.set("");
       return;
@@ -3393,7 +3437,7 @@ export class AgentStore {
       },
     })) {
       this.heroWorktree.set(false);
-      this.pendingSubmission = { text, files, images, delivery: requestedDelivery };
+      this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
       this.clearDraft();
       this.globalError.set("");
     }
@@ -3402,6 +3446,7 @@ export class AgentStore {
   clearDraft(): void {
     this.draft.set("");
     this.draftFiles.set([]);
+    this.draftSkills.set([]);
     this.draftExpertBotId.set(null);
     this.draftImages.set([]);
     this.fileSearchResults.set({ query: "", results: [] });
@@ -3552,6 +3597,7 @@ export class AgentStore {
   editQueued(item: QueueItem): void {
     if (this.queueCommand("CancelQueued", { id: item.id })) {
       this.draft.set(item.text);
+      this.draftSkills.set([...(item.skills ?? [])]);
       this.draftImages.set((item.images ?? []).map(composerImage));
     }
   }
@@ -3757,6 +3803,7 @@ export class AgentStore {
     if (!user || user.kind !== "user") return;
     this.draft.set(user.text);
     this.draftFiles.set(user.files);
+    this.draftSkills.set([...(user.skills ?? [])]);
     if (user.imageNums.length > 0) {
       void Promise.all(
         user.imageNums.map(async (imageNumber): Promise<ComposerImage | null> => {
@@ -4243,6 +4290,20 @@ export class AgentStore {
 
   skillError(scope: PluginScope): string {
     return this.skillErrors()[skillScopeKey(scope)] ?? "";
+  }
+
+  clearSkillError(scope: PluginScope): void {
+    const key = skillScopeKey(scope);
+    this.skillErrors.update((all) => (all[key] ? { ...all, [key]: "" } : all));
+  }
+
+  dismissError(sessionId?: string | null): void {
+    if (sessionId) {
+      this.setError(sessionId, "");
+    }
+    if (this.globalError()) {
+      this.globalError.set("");
+    }
   }
 
   skillMutating(scope: PluginScope): boolean {
@@ -4986,6 +5047,7 @@ export class AgentStore {
         if (pending && this.projectTrustRequired()) {
           this.draft.set(pending.text);
           this.draftFiles.set([...pending.files]);
+          this.draftSkills.set([...pending.skills]);
           this.draftImages.set(pending.images.map((image) => composerImage(image)));
           this.requestProjectTrust();
         } else if (pending) {
@@ -5004,6 +5066,7 @@ export class AgentStore {
               session_id: sessionId!,
               content: pending.text,
               files: pending.files,
+              skills: pending.skills,
               images: pending.images,
               permissions: this.configuration().permissions,
               delivery: pending.delivery,
@@ -5260,6 +5323,8 @@ export class AgentStore {
         };
         this.activeTurns.set(sessionId!, turn.id);
         this.turns.update((all) => ({ ...all, [sessionId!]: [...(all[sessionId!] ?? []), turn] }));
+        this.setError(sessionId!, "");
+        if (this.globalError()) this.globalError.set("");
         this.clearRetry(sessionId!);
         this.startRate(sessionId!);
         this.setRunning(sessionId!, true);
@@ -5377,10 +5442,15 @@ export class AgentStore {
         if (sessionId) {
           const message = errorMessage(data.error);
           const wasRunning = this.running()[sessionId] === true || this.currentTurn(sessionId)?.status === "running";
-          this.setError(sessionId, message);
           if (data.fatal !== false) {
             this.finishTurn(sessionId, "stopped");
+            const hadItems = (this.items()[sessionId] ?? []).length > 0;
             this.addNote(sessionId, message, true);
+            if (!hadItems) {
+              this.setError(sessionId, message);
+            } else {
+              this.setError(sessionId, "");
+            }
             if (!this.isSnapshotBatch && wasRunning) {
               if (!this.isActivelyViewingSession(sessionId)) {
                 this.markSessionUnread(sessionId);
@@ -5397,6 +5467,8 @@ export class AgentStore {
                 );
               }
             }
+          } else {
+            this.setError(sessionId, message);
           }
         } else {
           this.globalError.set(errorMessage(data.error));

@@ -638,14 +638,27 @@ max_output_tokens = 8192
         "local device must be listed"
     );
 
-    let workspaces = call_rpc(&client, "control_plane.workspaces", json!({}))
+    let workspaces_before = call_rpc(&client, "control_plane.workspaces", json!({}))
         .await
         .expect("control_plane.workspaces");
     assert!(
-        workspaces["workspaces"]
+        workspaces_before["workspaces"]
             .as_array()
-            .is_some_and(|arr| !arr.is_empty()),
-        "default workspace must be listed"
+            .is_some_and(|arr| arr.is_empty()),
+        "unregistered daemon launch directory must not be injected into workspaces"
+    );
+
+    Store::open(&data_dir)
+        .expect("open store")
+        .add_workspace(&workspace);
+    let workspaces_after = call_rpc(&client, "control_plane.workspaces", json!({}))
+        .await
+        .expect("control_plane.workspaces after add_workspace");
+    assert!(
+        workspaces_after["workspaces"]
+            .as_array()
+            .is_some_and(|arr| arr.len() == 1),
+        "explicitly registered project workspace should be listed"
     );
 
     // 2. Control-Plane session create + send + wait + read + stop + depth-limit guard.
@@ -1871,6 +1884,10 @@ async fn channel_task_dispatch_isolated_session_milestone_cards_and_loop_guard()
             reasoning_level: None,
             allowed_folders: Vec::new(),
             capabilities: pig_protocol::BotCapabilities::default(),
+            skill_mode: pig_protocol::BotSkillMode::All,
+            allowed_skills: Vec::new(),
+            mcp_mode: pig_protocol::BotMcpMode::All,
+            allowed_mcp_servers: Vec::new(),
             builtin: false,
             created_at_ms: 1,
             updated_at_ms: 1,
@@ -1906,7 +1923,7 @@ async fn channel_task_dispatch_isolated_session_milestone_cards_and_loop_guard()
                         let meta = pig_protocol::SessionMeta {
                             id: sid.clone(),
                             title: String::new(),
-                            title_custom: false,
+                            title_source: pig_protocol::TitleSource::Seed,
                             cwd: cwd.clone(),
                             created_at: 1,
                             updated_at: 1,

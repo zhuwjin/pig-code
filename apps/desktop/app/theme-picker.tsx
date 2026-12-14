@@ -259,6 +259,7 @@ interface ThemePickerProps {
   logs?: () => Record<string, unknown[]>;
   onRetryPackage?: (plugin: PluginPackageInfo) => void;
   error?: () => string | undefined;
+  onDismissError?: () => void;
   onChange: () => void;
   heroEffect?: () => HeroEffectId;
   onHeroEffectChange?: (effect: HeroEffectId) => void;
@@ -599,8 +600,18 @@ export function ThemePicker(props: ThemePickerProps) {
           <If when={props.section === "plugins"}>
             <View class="gap-6">
               <If when={props.error?.()}>
-                <View class="rounded-(--radius) bg-destructive/10 px-3 py-2">
-                  <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-destructive">{props.error?.()}</Text>
+                <View class="flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-2">
+                  <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{props.error?.()}</Text>
+                  <If when={Boolean(props.onDismissError)}>
+                    <Button
+                      testID="plugins-error-dismiss"
+                      accessibilityLabel={t("common.close")}
+                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+                      onPress={() => props.onDismissError?.()}
+                    >
+                      <Icon name="x" size={12} color={token("destructive")} />
+                    </Button>
+                  </If>
                 </View>
               </If>
               <View class="gap-2">

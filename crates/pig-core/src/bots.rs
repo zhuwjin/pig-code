@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pig_protocol::{BotCapabilities, BotProfile};
+use pig_protocol::{BotCapabilities, BotMcpMode, BotProfile, BotSkillInfo, BotSkillMode};
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -36,6 +36,10 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             reasoning_level: None,
             allowed_folders: Vec::new(),
             capabilities: BotCapabilities::specialist(),
+            skill_mode: BotSkillMode::All,
+            allowed_skills: Vec::new(),
+            mcp_mode: BotMcpMode::All,
+            allowed_mcp_servers: Vec::new(),
             builtin: true,
             created_at_ms: ts,
             updated_at_ms: ts,
@@ -62,6 +66,10 @@ pub fn builtin_bots() -> Vec<BotProfile> {
             reasoning_level: None,
             allowed_folders: Vec::new(),
             capabilities: BotCapabilities::orchestrator(),
+            skill_mode: BotSkillMode::All,
+            allowed_skills: Vec::new(),
+            mcp_mode: BotMcpMode::All,
+            allowed_mcp_servers: Vec::new(),
             builtin: true,
             created_at_ms: ts,
             updated_at_ms: ts,
@@ -121,6 +129,20 @@ pub fn normalize_bot_profile(mut bot: BotProfile) -> Result<BotProfile, String> 
         .into_iter()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty() && seen_folders.insert(value.clone()))
+        .collect();
+    let mut seen_skills = std::collections::HashSet::new();
+    bot.allowed_skills = bot
+        .allowed_skills
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && seen_skills.insert(value.clone()))
+        .collect();
+    let mut seen_mcp = std::collections::HashSet::new();
+    bot.allowed_mcp_servers = bot
+        .allowed_mcp_servers
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && seen_mcp.insert(value.clone()))
         .collect();
     let now = now_ms();
     if bot.created_at_ms == 0 {
@@ -564,6 +586,133 @@ pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&P
         out.push('\n');
     }
     out
+}
+
+/// Private skills root owned by one Bot (`{data_dir}/bots/{bot_id}/skills/`).
+pub fn bot_skills_dir(data_dir: &Path, bot_id: &str) -> Result<PathBuf, String> {
+    let valid = validate_bot_id(bot_id)?;
+    Ok(pig_utils::skills::bot_root(data_dir, &valid))
+}
+
+fn validate_skill_dir_name(dir_name: &str) -> Result<(), String> {
+    if dir_name.is_empty()
+        || dir_name.len() > 64
+        || !dir_name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(
+            "skill directory names must contain 1-64 lowercase letters, digits or dashes".into(),
+        );
+    }
+    Ok(())
+}
+
+/// List all private skills belonging to `bot_id`, including disabled ones.
+pub fn list_bot_skills(data_dir: &Path, bot_id: &str) -> Result<Vec<BotSkillInfo>, String> {
+    let valid = validate_bot_id(bot_id)?;
+    let disabled = pig_utils::skills::load_disabled_map(data_dir);
+    let mut rows: Vec<BotSkillInfo> = pig_utils::skills::discover_bot_root(data_dir, &valid)
+        .into_iter()
+        .map(|skill| {
+            let dir_name = skill
+                .directory
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let enabled = !disabled.contains(&skill.path.to_string_lossy().replace('\\', "/"));
+            let markdown = std::fs::read_to_string(&skill.path).unwrap_or_default();
+            BotSkillInfo {
+                bot_id: valid.clone(),
+                name: skill.name,
+                dir_name,
+                path: skill.path.display().to_string(),
+                description: skill.description,
+                when_to_use: skill.when_to_use,
+                enabled,
+                has_frontmatter: skill.has_frontmatter,
+                markdown,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
+}
+
+/// Create or update one private `SKILL.md` under `{data_dir}/bots/{bot_id}/skills/{dir_name}/`.
+pub fn save_bot_skill(
+    data_dir: &Path,
+    bot_id: &str,
+    dir_name: &str,
+    markdown: &str,
+    create: bool,
+) -> Result<BotSkillInfo, String> {
+    let valid_bot = validate_bot_id(bot_id)?;
+    validate_skill_dir_name(dir_name)?;
+    if markdown.trim().is_empty() || markdown.len() as u64 > pig_utils::skills::MAX_SKILL_BYTES {
+        return Err("SKILL.md must be non-empty and at most 100 KiB".into());
+    }
+    crate::config::ensure_private_data_dir(data_dir).map_err(|e| format!("{e:?}"))?;
+    let root = pig_utils::skills::bot_root(data_dir, &valid_bot);
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let directory = root.join(dir_name);
+    if create {
+        if std::fs::symlink_metadata(&directory).is_ok() {
+            return Err(format!("skill directory already exists: {dir_name}"));
+        }
+        std::fs::create_dir(&directory).map_err(|e| e.to_string())?;
+    } else {
+        crate::config::require_real_directory(&directory).map_err(|e| e.to_string())?;
+    }
+    crate::config::ensure_real_directory(&directory).map_err(|e| e.to_string())?;
+    let skill_md = directory.join(pig_utils::skills::SKILL_FILE);
+    crate::config::write_settings_file(&skill_md, markdown.as_bytes())
+        .map_err(|e| e.to_string())?;
+    list_bot_skills(data_dir, &valid_bot)?
+        .into_iter()
+        .find(|s| s.dir_name == dir_name)
+        .ok_or_else(|| "saved bot skill could not be reloaded".into())
+}
+
+/// Delete one private skill directory owned by `bot_id`.
+pub fn delete_bot_skill(data_dir: &Path, bot_id: &str, dir_name: &str) -> Result<bool, String> {
+    let valid_bot = validate_bot_id(bot_id)?;
+    if dir_name.is_empty() || dir_name.contains(['/', '\\']) || matches!(dir_name, "." | "..") {
+        return Err("invalid skill directory name".into());
+    }
+    let root = pig_utils::skills::bot_root(data_dir, &valid_bot);
+    let directory = root.join(dir_name);
+    if std::fs::symlink_metadata(&directory).is_err() {
+        return Ok(false);
+    }
+    crate::config::require_real_directory(&root).map_err(|e| e.to_string())?;
+    crate::config::require_real_directory(&directory).map_err(|e| e.to_string())?;
+    std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Toggle enable/disable state for a Bot's private skill via `skills-state.json`.
+pub fn set_bot_skill_enabled(
+    data_dir: &Path,
+    bot_id: &str,
+    path: &Path,
+    enabled: bool,
+) -> Result<(), String> {
+    let valid_bot = validate_bot_id(bot_id)?;
+    let root = pig_utils::skills::bot_root(data_dir, &valid_bot);
+    let canonical_root =
+        canonicalize_existing(&root).map_err(|_| "bot skills root missing".to_string())?;
+    let canonical_path =
+        canonicalize_existing(path).map_err(|_| "bot skill file not found".to_string())?;
+    if path.file_name().and_then(|n| n.to_str()) != Some(pig_utils::skills::SKILL_FILE)
+        || !canonical_path.starts_with(&canonical_root)
+    {
+        return Err("skill path does not belong to this bot".into());
+    }
+    crate::config::ensure_private_data_dir(data_dir).map_err(|e| format!("{e:?}"))?;
+    let (state_path, text) = pig_utils::skills::skills_state_after_toggle(data_dir, path, enabled)
+        .map_err(|e| format!("{e:?}"))?;
+    crate::config::write_settings_file(&state_path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

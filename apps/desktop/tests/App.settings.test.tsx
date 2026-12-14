@@ -238,6 +238,25 @@ test("adds a preset provider and maintains models in the fleet table", async () 
   expect(app.texts()).toContain("deepseek-v4-flash");
   await app.press("id:fleet-provider-settings-custom-1");
   await app.waitFor("id:model-edit-custom-1-deepseek-flash");
+
+  // Default web search tool definition + improved reasoning level editor
+  await app.press("id:model-edit-custom-1-deepseek-flash");
+  await app.waitFor("id:model-editor");
+  await app.press("id:advanced-toggle");
+  await app.waitFor("id:web-search-fill-default");
+  await app.press("id:web-search-fill-default");
+  expect(app.value("id:web-search-json")).toContain("web_search_20250305");
+  await app.waitFor("id:web-search-reset-default");
+  await app.press("id:web-search-reset-default");
+  expect(app.value("id:web-search-json")).toBe("");
+  await app.waitFor("id:quick-add-level-medium");
+  await app.press("id:quick-add-level-medium");
+  await app.waitFor("id:level-row-medium");
+  await app.drag("id:drag-level-medium", { x: 0, y: -40 });
+  await app.press("id:del-level-medium");
+  await app.waitFor("id:level-row-medium", { state: "gone" });
+  expect(app.value("id:model-reasoning")).toBe("");
+  await app.press("id:model-cancel");
 });
 
 test("stores and clears provider keys without exposing them in the page", async () => {
@@ -251,9 +270,16 @@ test("stores and clears provider keys without exposing them in the page", async 
   await app.wait(600);
   await app.waitUntil(() => app.value("id:provider-api-key") === "", { timeout: 20000 });
   expect(app.texts()).not.toContain("selftest-secret");
+  await app.waitFor("id:provider-missing-key-mock", { state: "gone" });
 
   await app.press("id:provider-clear-key-mock");
   await app.waitUntil(() => !app.enabled("id:provider-clear-key-mock"), { timeout: 20000 });
+  await app.waitFor("id:provider-missing-key-mock");
+
+  await app.type("id:provider-api-key", "selftest-secret-2");
+  await app.wait(600);
+  await app.waitUntil(() => app.value("id:provider-api-key") === "", { timeout: 20000 });
+  await app.waitFor("id:provider-missing-key-mock", { state: "gone" });
 });
 
 

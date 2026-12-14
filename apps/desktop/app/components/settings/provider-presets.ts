@@ -41,6 +41,17 @@ export function nextProviderId(providers: ProviderConfig[]): string {
   return `custom-${index}`;
 }
 
+export function defaultWebSearchTool(format: ApiFormat): Record<string, unknown> | null {
+  switch (format) {
+    case "AnthropicMessages":
+      return { type: "web_search_20250305", name: "web_search" };
+    case "OpenAiResponses":
+      return { type: "web_search" };
+    case "OpenAiChat":
+      return null;
+  }
+}
+
 export function defaultReasoningParams(levels: string[], format: ApiFormat): Record<string, unknown> {
   return Object.fromEntries(levels.map((level) => {
     const off = level === "none" || level === "disabled";

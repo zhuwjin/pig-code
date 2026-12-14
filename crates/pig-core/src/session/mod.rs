@@ -100,7 +100,10 @@ pub use pig_protocol::{AgentCatalogEntry, AgentRunStatus};
 pub use runner::agent_loop;
 pub(crate) use timing::{SharedTurnTiming, TimingKind, TurnTiming};
 pub use title::TITLE_PROMPT_MARKER;
-pub(crate) use title::spawn_title_generation;
+pub(crate) use title::{
+    MAX_TITLE_PROMPTS, TitleTasks, collect_rollout_title_inputs, spawn_title_generation,
+    turn_title_material,
+};
 pub(crate) use turn::pointer_file_references;
 pub(crate) use usage::{UsageAnchor, model_key, system_fingerprint};
 
@@ -284,6 +287,8 @@ pub struct Session {
     pub(crate) shared_memory_scope: Option<String>,
     /// Late-bound host control-plane provider (exposed ONLY when `bot.capabilities.control_plane`).
     pub(crate) control_plane: crate::control_plane::ControlPlaneHandle,
+    /// Shared per-session title generation cancellation registry.
+    pub(crate) title_tasks: TitleTasks,
 }
 
 impl Session {

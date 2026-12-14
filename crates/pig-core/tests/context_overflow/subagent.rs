@@ -95,6 +95,7 @@ fn seed_child(data_dir: &Path, session_id: &str) -> PathBuf {
             "user" => records.push(RolloutRecord::User {
                 text: msg.content.unwrap_or_default(),
                 files: Vec::new(),
+                skills: Vec::new(),
                 images: Vec::new(),
                 sent_at_ms: 0,
                 sent_text: None,

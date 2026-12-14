@@ -34,11 +34,7 @@ export function SecuritySettings(props: UiContext) {
   };
   const sandboxNetworkMode = (): SandboxNetworkMode => {
     const explicit = config()?.sandbox?.network_mode;
-    if (explicit === "allow" || explicit === "block" || explicit === "allowlist") {
-      return explicit;
-    }
-    const legacy = (config()?.windows as { sandbox_network?: string } | undefined)?.sandbox_network;
-    return legacy === "block" ? "block" : "allow";
+    return explicit === "block" || explicit === "allowlist" ? explicit : "allow";
   };
   const unknownDomainPolicy = (): SandboxUnknownDomainPolicy =>
     config()?.sandbox?.unknown_domain_policy === "prompt" ? "prompt" : "deny";

@@ -80,6 +80,7 @@ async fn a_credential_file_grant_is_offered_once_per_command() {
             session_id,
             content: format!("{} {target_token}", mock::CREDENTIAL_FILE_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -192,6 +193,7 @@ async fn a_credential_directory_grant_is_refused_outright() {
             session_id,
             content: format!("{} {target_token}", mock::CREDENTIAL_DIR_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -283,6 +285,7 @@ async fn a_credential_write_is_approved_as_one_file() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -409,6 +412,7 @@ async fn an_outside_credential_write_keeps_the_one_file_warning() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -523,6 +527,7 @@ async fn a_credential_write_to_a_sensitive_name_lands_after_the_named_approval()
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -614,6 +619,7 @@ async fn a_credential_read_request_grants_read_not_write() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -703,6 +709,7 @@ async fn a_redundant_read_request_runs_without_a_dialog() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -784,6 +791,7 @@ async fn a_widening_naming_a_denied_path_is_rejected_upfront() {
             session_id,
             content: format!("{} {target_token}", mock::DENIED_WIDENING_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -864,6 +872,7 @@ async fn a_plain_read_of_a_credential_file_prompts_automatically() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -971,6 +980,7 @@ async fn a_symlinked_credential_read_prompts_for_the_real_target() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -1076,6 +1086,7 @@ async fn a_junctioned_credential_read_prompts_for_the_real_target() {
                 alias.to_string_lossy().replace('\\', "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -1183,6 +1194,7 @@ async fn a_credential_directory_listing_is_approvable() {
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

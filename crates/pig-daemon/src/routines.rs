@@ -557,6 +557,7 @@ impl RoutineManager {
                 session_id: session_id.clone(),
                 content: prompt,
                 files: Vec::new(),
+                skills: Vec::new(),
                 images: Vec::new(),
                 permissions: ExecMode::Auto.permissions(),
                 delivery: MessageDelivery::Queue,

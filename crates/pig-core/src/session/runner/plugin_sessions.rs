@@ -277,6 +277,7 @@ impl Manager {
             content,
             Vec::new(),
             Vec::new(),
+            Vec::new(),
             permissions,
             delivery,
             None,

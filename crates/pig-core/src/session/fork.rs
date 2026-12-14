@@ -71,7 +71,7 @@ pub fn fork_session(
             format!("{} (fork)", src_meta.title)
         },
         // Fork titles are fixed: auto-naming does not override them
-        title_custom: true,
+        title_source: pig_protocol::TitleSource::Custom,
         cwd: src_meta.cwd.clone(),
         created_at: now_secs(),
         updated_at: now_secs(),
@@ -283,6 +283,7 @@ mod tests {
             sent_at_ms: 0,
             text: text.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             sent_text: None,
             sent_images: vec![],
@@ -350,6 +351,7 @@ mod tests {
             sent_at_ms: 0,
             text: "with image".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![crate::rollout::ImageRef {
                 path: src_media.join("1.png"),
                 media_type: "image/png".into(),
@@ -400,6 +402,7 @@ mod tests {
                 sent_at_ms: 0,
                 text: "user".into(),
                 files: vec![],
+                skills: Vec::new(),
                 images: vec![],
                 sent_text: Some(format!(
                     "image at {} and {}",
@@ -521,6 +524,7 @@ mod tests {
             sent_at_ms: 0,
             text: "user".into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             sent_text: Some(format!(
                 "original at {}",

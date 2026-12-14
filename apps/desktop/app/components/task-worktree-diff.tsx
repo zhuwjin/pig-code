@@ -341,7 +341,7 @@ export function TaskWorktreeDiffSection(props: TaskWorktreeDiffProps) {
                         <Text
                           style={{ numberOfLines: 1 }}
                           class={`min-w-0 flex-1 text-left font-mono text-[11px] ${
-                            isSelected() ? "font-semibold text-primary" : "text-foreground"
+                            isSelected() ? "text-primary" : "text-foreground"
                           }`}
                         >
                           {file().path}
@@ -423,7 +423,7 @@ export function TaskWorktreeDiffSection(props: TaskWorktreeDiffProps) {
                     }`}
                     onPress={() => softWrap.update((v) => !v)}
                   >
-                    <Text class={`text-[10px] ${softWrap() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                    <Text class={`text-[10px] ${softWrap() ? "text-primary" : "text-muted-foreground"}`}>
                       {t("task.worktree.soft_wrap")}
                     </Text>
                   </Button>

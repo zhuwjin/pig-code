@@ -762,17 +762,24 @@ export function resolveActiveUserRow(
   return owner >= 0 ? owner : 0;
 }
 
-export type MentionSegment = { type: "text" | "file" | "image"; text: string; index?: number };
+export type MentionSegment = { type: "text" | "file" | "image" | "skill"; text: string; index?: number };
 
-export function mentionSegments(text: string, files: string[], imageCount: number): MentionSegment[] {
-  const pattern = /(@[^\s]+|Image \d+)/g;
+export function mentionSegments(
+  text: string,
+  files: string[],
+  imageCount: number,
+  skills: readonly string[] = [],
+): MentionSegment[] {
+  const pattern = /(?:^|(?<=\s))\/([^\s]+)|(@[^\s]+|Image \d+)/g;
   const segments: MentionSegment[] = [];
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const index = match.index ?? 0;
     if (index > last) segments.push({ type: "text", text: text.slice(last, index) });
     const value = match[0];
-    if (value.startsWith("@") && files.includes(value.slice(1))) {
+    if (match[1] && skills.includes(match[1])) {
+      segments.push({ type: "skill", text: match[1] });
+    } else if (value.startsWith("@") && files.includes(value.slice(1))) {
       segments.push({ type: "file", text: value.slice(1) });
     } else {
       const image = /^Image (\d+)$/.exec(value);

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use pig_protocol::CoreError;
+use pig_protocol::{BotSkillMode, CoreError};
 
 /// Skill file name (a directory must contain it to count as a skill)
 pub const SKILL_FILE: &str = "SKILL.md";
@@ -30,10 +30,12 @@ const DIR_PLACEHOLDERS: [&str; 2] = ["${SKILL_DIR}", "${CLAUDE_SKILL_DIR}"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillSource {
-    /// User level: `{data_dir}/skills/`
+    /// User level: `{data_dir}/skills/` or `~/.agents/skills/`
     User,
-    /// Project level: `{cwd}/.pigcode/skills/`
+    /// Project level: `{cwd}/.pigcode/skills/` or `{cwd}/.agents/skills/`
     Project,
+    /// Bot private level: `{data_dir}/bots/{bot_id}/skills/`
+    Bot,
 }
 
 /// Display and invocation info for one skill (the body is not held in memory; the Skill tool reads it on demand)
@@ -82,6 +84,49 @@ pub fn project_root(cwd: &Path) -> PathBuf {
 /// Shared project-level read-only skills directory (`{cwd}/.agents/skills/`).
 pub fn project_agents_root(cwd: &Path) -> PathBuf {
     cwd.join(".agents").join("skills")
+}
+
+/// Private writable skills directory owned by one Bot (`{data_dir}/bots/{bot_id}/skills/`).
+pub fn bot_root(data_dir: &Path, bot_id: &str) -> PathBuf {
+    data_dir.join("bots").join(bot_id).join("skills")
+}
+
+/// Scan a Bot's private skills directory (`{data_dir}/bots/{bot_id}/skills/`).
+pub fn discover_bot_root(data_dir: &Path, bot_id: &str) -> Vec<Skill> {
+    discover_root_with_access(&bot_root(data_dir, bot_id), SkillSource::Bot, false)
+}
+
+/// Filter global/project skills by a Bot's [`BotSkillMode`] and merge that Bot's
+/// own private skills on top (Bot private skills take highest precedence).
+pub fn merge_for_bot(
+    global_skills: Vec<Skill>,
+    data_dir: &Path,
+    bot_id: &str,
+    mode: BotSkillMode,
+    allowed_skills: &[String],
+) -> Vec<Skill> {
+    let mut by_name: HashMap<String, Skill> = HashMap::new();
+    match mode {
+        BotSkillMode::All => {
+            for skill in global_skills {
+                by_name.insert(skill.name.clone(), skill);
+            }
+        }
+        BotSkillMode::Selected => {
+            for skill in global_skills {
+                if allowed_skills.iter().any(|name| name == &skill.name) {
+                    by_name.insert(skill.name.clone(), skill);
+                }
+            }
+        }
+        BotSkillMode::OwnOnly => {}
+    }
+    for skill in discover_bot_root(data_dir, bot_id) {
+        by_name.insert(skill.name.clone(), skill);
+    }
+    let mut skills: Vec<Skill> = by_name.into_values().collect();
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills
 }
 
 /// Scan one skill root: the root's own SKILL.md + SKILL.md in one level of
@@ -242,6 +287,13 @@ pub fn parse_skill_markdown(content: &str) -> ParsedSkill {
             i += 1;
             continue;
         }
+        // Skip indented nested YAML lines (e.g. `metadata:` children) that were
+        // not consumed as part of a top-level scalar so nested `name:` / `description:`
+        // keys never clobber the top-level skill metadata.
+        if lines[i].starts_with([' ', '\t']) {
+            i += 1;
+            continue;
+        }
         let Some((key, value)) = trimmed.split_once(':') else {
             i += 1; // Leniently skip unrecognized lines
             continue;
@@ -253,6 +305,25 @@ pub fn parse_skill_markdown(content: &str) -> ParsedSkill {
         if let Some(style) = block_style(value) {
             let (text, consumed) = read_block_scalar(&lines, i + 1, style);
             assign(&mut fm, key, &text, value.to_string());
+            i += 1 + consumed;
+            continue;
+        }
+        // Plain multiline scalar for recognized string fields (e.g. Prettier-formatted
+        // YAML where `description:` is followed by indented continuation lines).
+        if matches!(key, "name" | "description" | "when_to_use" | "whenToUse")
+            && lines
+                .get(i + 1)
+                .is_some_and(|next| next.starts_with([' ', '\t']) && !next.trim().is_empty())
+        {
+            let (cont, consumed) = read_block_scalar(&lines, i + 1, true);
+            let combined = if value.is_empty() {
+                cont
+            } else if cont.is_empty() {
+                value.to_string()
+            } else {
+                format!("{value} {cont}")
+            };
+            assign(&mut fm, key, strip_quotes(&combined), String::new());
             i += 1 + consumed;
             continue;
         }
@@ -921,5 +992,35 @@ mod tests {
         let enabled = discover_enabled_with_trust(&ws, &data, true);
         assert!(find_skill(&enabled, "shared-user").is_none());
         assert!(find_skill(&enabled, "shared-project").is_some());
+    }
+
+    #[test]
+    fn parse_plain_indented_multiline_description_and_ignore_nested_metadata_keys() {
+        let md = "\
+---
+name: vercel-composition-patterns
+description:
+  React composition patterns that scale. Use when refactoring components with
+  boolean prop proliferation, building flexible component libraries, or
+  designing reusable APIs.
+license: MIT
+metadata:
+  name: nested-should-not-override
+  author: vercel
+  version: '1.0.0'
+---
+
+# Body
+";
+        let parsed = parse_skill_markdown(md);
+        let fm = parsed.frontmatter.expect("frontmatter");
+        assert_eq!(fm.name.as_deref(), Some("vercel-composition-patterns"));
+        assert_eq!(
+            fm.description.as_deref(),
+            Some(
+                "React composition patterns that scale. Use when refactoring components with boolean prop proliferation, building flexible component libraries, or designing reusable APIs."
+            )
+        );
+        assert_eq!(parsed.body, "# Body");
     }
 }

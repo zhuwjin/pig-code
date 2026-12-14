@@ -168,8 +168,12 @@ pub enum Op {
         session_id: String,
         pinned: Option<bool>,
         archived: Option<bool>,
-        /// Manual rename (sets title_custom; auto-naming no longer overwrites afterwards)
+        /// Manual rename (sets `title_source = Custom` and cancels in-flight auto-naming)
         title: Option<String>,
+    },
+    /// Force AI regeneration of a session's title from its user messages
+    RegenerateTitle {
+        session_id: String,
     },
     /// Delete a session: clears sessions plus related tables + the rollout JSONL,
     /// unrecoverable
@@ -204,6 +208,10 @@ pub enum Op {
         session_id: String,
         content: String,
         files: Vec<String>,
+        /// Explicitly invoked skill names selected via `/skill` chips (rendered
+        /// as structured skill chips in the user bubble and preserved on replay).
+        #[serde(default)]
+        skills: Vec<String>,
         /// Pasted/dragged-in images (raw bytes; core compresses them before they
         /// enter the model context)
         #[serde(default)]

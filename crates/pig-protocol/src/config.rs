@@ -533,9 +533,6 @@ pub struct AppConfig {
     /// rules here apply to every backend.
     #[serde(default)]
     pub sandbox: SandboxConfig,
-    /// Windows-specific execution settings (see WindowsConfig)
-    #[serde(default)]
-    pub windows: WindowsConfig,
     /// Built-in CDP browser automation defaults (see BrowserConfig)
     #[serde(default)]
     pub browser: BrowserConfig,
@@ -578,16 +575,9 @@ impl AppConfig {
         self.sandbox.deny_read.clone()
     }
 
-    /// Effective sandbox network mode: `[sandbox] network_mode` when explicitly set,
-    /// falling back to legacy `[windows] sandbox_network` (default `allow`).
+    /// Effective sandbox network mode (`[sandbox] network_mode`, default `allow`).
     pub fn effective_sandbox_network_mode(&self) -> SandboxNetworkMode {
-        if let Some(mode) = self.sandbox.network_mode {
-            return mode;
-        }
-        match self.windows.sandbox_network {
-            WindowsSandboxNetworkChoice::Block => SandboxNetworkMode::Block,
-            WindowsSandboxNetworkChoice::Allow => SandboxNetworkMode::Allow,
-        }
+        self.sandbox.network_mode.unwrap_or_default()
     }
 }
 
@@ -760,8 +750,7 @@ pub struct SandboxConfig {
     /// Defaults to `false` (strict fail-closed). Project configs can never set it.
     #[serde(default)]
     pub allow_degraded: bool,
-    /// Cross-platform network egress mode for sandboxed commands.
-    /// When `None`, falls back to legacy `[windows] sandbox_network` (default `allow`).
+    /// Cross-platform network egress mode for sandboxed commands (default `allow`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_mode: Option<SandboxNetworkMode>,
     /// Allowed domains when `network_mode = "allowlist"` (e.g. `github.com`, `*.npmjs.org`).
@@ -884,27 +873,6 @@ pub enum SandboxFsAccess {
     Read,
     Write,
     Deny,
-}
-
-/// Windows-only settings. Ignored on other platforms (the file is shared).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct WindowsConfig {
-    /// Network access for sandboxed model Bash: `allow` (default) or `block`.
-    /// `block` is enforced by PSEC/Seatbelt; `PIGCODE_SANDBOX_NETWORK` still
-    /// overrides it.
-    #[serde(default)]
-    pub sandbox_network: WindowsSandboxNetworkChoice,
-}
-
-/// Network access for sandboxed model Bash (`[windows] sandbox_network`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WindowsSandboxNetworkChoice {
-    /// Inherit the host's network, matching the default sandbox profile.
-    #[default]
-    Allow,
-    /// Deny all network access; fails closed on tiers that cannot enforce it.
-    Block,
 }
 
 /// Cross-session workspace memory (ZCode's model-managed memory, ported):
@@ -1132,13 +1100,6 @@ impl Default for HooksConfig {
 mod windows_config_tests {
     use super::*;
 
-    fn parse(windows: &str) -> AppConfig {
-        let json = format!(
-            r#"{{"providers":[],"default_provider":"","default_model":"","windows":{{{windows}}}}}"#
-        );
-        serde_json::from_str(&json).expect("windows config parses")
-    }
-
     fn parse_sandbox(sandbox_json: &str) -> SandboxConfig {
         let json = format!(
             r#"{{"providers":[],"default_provider":"","default_model":"","sandbox":{sandbox_json}}}"#
@@ -1262,43 +1223,6 @@ mod windows_config_tests {
     }
 
     #[test]
-    fn sandbox_network_defaults_when_absent() {
-        let config = parse("");
-        assert_eq!(
-            config.windows.sandbox_network,
-            WindowsSandboxNetworkChoice::Allow
-        );
-    }
-
-    /// Keys from builds that still had a selectable sandbox tier or shell are
-    /// ignored instead of failing the load: the Windows tier is MXC's process
-    /// security environment, and the sandboxed shell is the PowerShell chain.
-    #[test]
-    fn retired_windows_keys_are_ignored() {
-        let config = parse(r#""sandbox":"elevated","sandbox_shell":"git-bash""#);
-        assert_eq!(
-            config.windows.sandbox_network,
-            WindowsSandboxNetworkChoice::Allow
-        );
-    }
-
-    #[test]
-    fn sandbox_network_accepts_allow_and_block() {
-        assert_eq!(
-            parse(r#""sandbox_network":"block""#)
-                .windows
-                .sandbox_network,
-            WindowsSandboxNetworkChoice::Block
-        );
-        assert_eq!(
-            parse(r#""sandbox_network":"allow""#)
-                .windows
-                .sandbox_network,
-            WindowsSandboxNetworkChoice::Allow
-        );
-    }
-
-    #[test]
     fn sandbox_capability_tier_and_network_fields_round_trip() {
         let default_cfg = AppConfig::default();
         assert!(!default_cfg.sandbox.allow_degraded);
@@ -1313,12 +1237,6 @@ mod windows_config_tests {
             SandboxNetworkMode::Allow
         );
 
-        let legacy_block = parse(r#""sandbox_network":"block""#);
-        assert_eq!(
-            legacy_block.effective_sandbox_network_mode(),
-            SandboxNetworkMode::Block
-        );
-
         let explicit: AppConfig = serde_json::from_str(
             r#"{
                 "providers": [],
@@ -1330,9 +1248,6 @@ mod windows_config_tests {
                     "network_mode": "allowlist",
                     "allowed_domains": ["github.com", "*.npmjs.org"],
                     "unknown_domain_policy": "prompt"
-                },
-                "windows": {
-                    "sandbox_network": "block"
                 }
             }"#,
         )

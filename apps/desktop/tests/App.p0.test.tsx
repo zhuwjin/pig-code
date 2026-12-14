@@ -61,6 +61,20 @@ test("answers every structured question and continues the turn", async () => {
   expect(app.count("id:composer-input")).toBe(1);
 });
 
+test("skips only the current question while preserving earlier answers", async () => {
+  const app = await openApp();
+  await app.type("id:composer-input", "SCENARIO_Q");
+  await app.press("id:send-button");
+  await app.waitFor("id:question-card", { timeout: 20000 });
+  await app.press("id:question-option-0-0");
+  await app.press("id:question-next");
+  expect(app.texts()).toContain("Should tests run?");
+  await app.press("id:question-skip");
+  await app.waitFor("MOCK_QUESTION_OK", { timeout: 20000 });
+  expect(app.count("id:question-card")).toBe(0);
+  expect(app.count("id:composer-input")).toBe(1);
+});
+
 test("selects model, reasoning, permissions and Plan through real controls", async () => {
   const app = await openApp();
   await app.press("id:model-picker");
@@ -78,9 +92,11 @@ test("selects model, reasoning, permissions and Plan through real controls", asy
   await app.press("id:exec-mode");
   expect(app.count("id:plan-chip")).toBe(1);
 
-  await app.type("id:composer-input", "/plan");
+  await app.type("id:composer-input", "/");
   await app.waitFor("id:slash-candidates");
-  await app.keyboard.press("enter");
+  await app.keyboard.press("down");
+  await app.keyboard.press("down");
+  await app.keyboard.press("tab");
   expect(app.count("id:composer-chip-command")).toBe(1);
   expect(app.count("id:composer-chip-icon-command")).toBe(1);
   await app.keyboard.press("enter");

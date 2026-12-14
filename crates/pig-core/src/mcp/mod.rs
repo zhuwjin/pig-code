@@ -107,7 +107,29 @@ impl McpManager {
         plugins: &crate::plugins::SharedPluginRegistry,
         elicitation: Option<ElicitationHandler>,
     ) -> Self {
-        let configs = if trust.admits(workspace_root) {
+        Self::connect_filtered_with_trust_and_elicitation(
+            workspace_root,
+            data_dir,
+            trust,
+            plugins,
+            elicitation,
+            None,
+        )
+        .await
+    }
+
+    /// Connect configured MCP servers under `trust`, optionally restricted to
+    /// `allowed_servers` (used for per-Bot MCP access control). Servers outside
+    /// `allowed_servers` are never spawned or connected.
+    pub async fn connect_filtered_with_trust_and_elicitation(
+        workspace_root: &Path,
+        data_dir: &Path,
+        trust: &WorkspaceTrust,
+        plugins: &crate::plugins::SharedPluginRegistry,
+        elicitation: Option<ElicitationHandler>,
+        allowed_servers: Option<&[String]>,
+    ) -> Self {
+        let mut configs = if trust.admits(workspace_root) {
             McpServerConfig::load_with_trust(workspace_root, data_dir, trust, plugins)
         } else {
             // Fail-closed path: the user level only (project servers are
@@ -115,6 +137,9 @@ impl McpManager {
             // decision).
             config::load(workspace_root, data_dir, plugins)
         };
+        if let Some(allowed) = allowed_servers {
+            configs.retain(|config| allowed.iter().any(|name| name == &config.name));
+        }
         let results = futures_util::future::join_all(configs.into_iter().map(|config| {
             let workspace_root = workspace_root.to_path_buf();
             let data_dir = data_dir.to_path_buf();

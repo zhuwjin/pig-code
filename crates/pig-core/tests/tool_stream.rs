@@ -69,6 +69,7 @@ async fn run_stream_args_case(format: ApiFormat) {
             session_id: sid.clone(),
             content: format!("{} please", mock::STREAM_ARGS_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

@@ -365,6 +365,14 @@ export function Sidebar(props: UiContext & {
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.rename")}</Text>
       </MenuItem>
       <MenuItem
+        testID={`session-regenerate-title-${session().id}`}
+        class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
+        onSelect={() => store.regenerateSessionTitle(session().id)}
+      >
+        <Icon testID="session-regenerate-title-icon" name="sparkles" size={13} color={token("muted-foreground")} />
+        <Text class="flex-1 text-sm text-foreground">{t("sidebar.regenerate_title")}</Text>
+      </MenuItem>
+      <MenuItem
         testID={`session-pin-${session().id}`}
         class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
         onSelect={() => store.setSessionPinned(session().id, !session().pinned)}
@@ -652,10 +660,10 @@ export function Sidebar(props: UiContext & {
           <Button
             testID="sidebar-nav-needs-you"
             selected={store.needsYouOpen()}
-            class={`group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent ${
+            class={`group rounded-(--radius) border px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent ${
               store.needsYouCount() > 0 && !store.needsYouOpen()
-                ? "border border-warning/35 bg-warning/10"
-                : ""
+                ? "border-warning/35 bg-warning/10"
+                : "border-transparent"
             }`}
             onPress={() => store.openNeedsYou()}
           >
@@ -666,11 +674,9 @@ export function Sidebar(props: UiContext & {
               />
               <Text
                 class={`flex-1 text-left text-sm ${
-                  store.needsYouOpen()
-                    ? "font-semibold text-foreground"
-                    : store.needsYouCount() > 0
-                      ? "font-medium text-foreground"
-                      : "text-sidebar-foreground"
+                  store.needsYouOpen() || store.needsYouCount() > 0
+                    ? "text-foreground"
+                    : "text-sidebar-foreground"
                 }`}
               >
                 {t("sidebar.needs_you")}
@@ -715,7 +721,7 @@ export function Sidebar(props: UiContext & {
               />
               <Text
                 class={`flex-1 text-left text-sm ${
-                  store.tasksWorkspaceOpen() ? "font-semibold text-foreground" : "text-sidebar-foreground"
+                  store.tasksWorkspaceOpen() ? "text-foreground" : "text-sidebar-foreground"
                 }`}
               >
                 {t("sidebar.tasks")}
@@ -740,7 +746,7 @@ export function Sidebar(props: UiContext & {
               />
               <Text
                 class={`flex-1 text-left text-sm ${
-                  store.routinesWorkspaceOpen() ? "font-semibold text-foreground" : "text-sidebar-foreground"
+                  store.routinesWorkspaceOpen() ? "text-foreground" : "text-sidebar-foreground"
                 }`}
               >
                 {t("sidebar.routines")}
@@ -1180,7 +1186,7 @@ export function Sidebar(props: UiContext & {
                             style={{ numberOfLines: 1 }}
                             class={`min-w-0 flex-1 text-left text-xs ${
                               chSelected() && store.activeTeamThreadId() === null
-                                ? "font-medium text-foreground"
+                                ? "text-foreground"
                                 : "text-muted-foreground"
                             }`}
                           >
@@ -1210,7 +1216,7 @@ export function Sidebar(props: UiContext & {
                                   <Text
                                     style={{ numberOfLines: 1 }}
                                     class={`min-w-0 flex-1 text-left text-xs ${
-                                      activeThr() ? "font-medium text-foreground" : "text-muted-foreground"
+                                      activeThr() ? "text-foreground" : "text-muted-foreground"
                                     }`}
                                   >
                                     {thrLabel()}
@@ -1413,7 +1419,7 @@ export function Sidebar(props: UiContext & {
                                   style={{ numberOfLines: 1 }}
                                   class={`min-w-0 flex-1 text-left text-xs ${
                                     isActiveThread() || threadUnread() > 0
-                                      ? "font-medium text-foreground"
+                                      ? "text-foreground"
                                       : "text-muted-foreground"
                                   }`}
                                 >
@@ -1448,17 +1454,6 @@ export function Sidebar(props: UiContext & {
               );
             }}
           </Each>
-
-                <If when={store.teamChannels().length === 0}>
-                  <Button
-                    testID="sidebar-create-channel-empty"
-                    class="w-full flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent"
-                    onPress={() => teamCreateOpen.set(true)}
-                  >
-                    <Icon name="users" size={13} color={token("muted-foreground")} />
-                    <Text class="text-xs text-muted-foreground">{t("sidebar.channels_empty")}</Text>
-                  </Button>
-                </If>
               </View>
             </If>
           </View>

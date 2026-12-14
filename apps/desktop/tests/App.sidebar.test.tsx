@@ -94,22 +94,23 @@ test("mounts show more when workspace sessions grow beyond the first page", asyn
     if (index < 5) await app.keyboard.press("mod+n");
   }
   await app.waitFor("id:workspace-more");
+  expect(app.count("id:session-list >> text:auto-title selftest")).toBe(5);
   await app.press("id:workspace-more");
   await app.waitFor("id:workspace-collapse");
   expect(app.count("id:workspace-more")).toBe(0);
-  expect(app.count("id:session-list >> text:session 0")).toBe(1);
+  expect(app.count("id:session-list >> text:auto-title selftest")).toBe(6);
 
   await app.press("id:toggle-workspace");
   await app.waitFor("id:workspace-collapse", { state: "gone" });
   expect(app.count("id:workspace-more")).toBe(0);
-  expect(app.count("id:session-list >> text:session 0")).toBe(0);
+  expect(app.count("id:session-list >> text:auto-title selftest")).toBe(0);
   await app.press("id:toggle-workspace");
   await app.waitFor("id:workspace-collapse");
-  expect(app.count("id:session-list >> text:session 0")).toBe(1);
+  expect(app.count("id:session-list >> text:auto-title selftest")).toBe(6);
 
   await app.press("id:workspace-collapse");
   await app.waitFor("id:workspace-collapse", { state: "gone" });
-  await app.waitFor("id:session-list >> text:session 0", { state: "gone" });
+  expect(app.count("id:session-list >> text:auto-title selftest")).toBe(5);
   expect(app.count("id:workspace-more")).toBe(1);
   await app.press("id:workspace-more");
   await app.waitFor("id:workspace-collapse");
@@ -247,13 +248,25 @@ test("renames, pins, archives and deletes sessions through row actions", async (
 
   await app.rightClick("id:session-list >> text:auto-title selftest");
   expect(app.count("text:重命名")).toBe(1);
+  expect(app.count("text:重新生成标题")).toBe(1);
   expect(app.count("text:置顶")).toBe(1);
   expect(app.count("text:归档")).toBe(1);
   expect(app.count("text:删除会话")).toBe(1);
   expect(app.count("id:session-rename-icon")).toBe(1);
+  expect(app.count("id:session-regenerate-title-icon")).toBe(1);
   expect(app.count("id:session-pin-icon")).toBe(1);
   expect(app.count("id:session-archive-icon")).toBe(1);
   expect(app.count("id:session-delete-icon")).toBe(1);
+  await app.press("text:重命名");
+  await app.clear("id:session-rename-input");
+  await app.type("id:session-rename-input", "Renamed session");
+  await app.submit("id:session-rename-input");
+  await app.waitFor("id:session-list >> text:Renamed session");
+
+  await app.rightClick("id:session-list >> text:Renamed session");
+  await app.press("text:重新生成标题");
+  await app.waitFor("id:session-list >> text:auto-title selftest", { timeout: 10000 });
+  await app.rightClick("id:session-list >> text:auto-title selftest");
   await app.press("text:重命名");
   await app.clear("id:session-rename-input");
   await app.type("id:session-rename-input", "Renamed session");

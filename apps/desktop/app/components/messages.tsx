@@ -74,7 +74,7 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   const long = () => userMessageIsLong(displayText());
   const open = () => props.store.isExpanded(`user-${item().id}`);
   const copied = () => props.store.copiedItems()[`user-copy-${item().id}`] ?? false;
-  const segments = () => mentionSegments(displayText(), item().files, item().imageNums.length);
+  const segments = () => mentionSegments(displayText(), item().files, item().imageNums.length, item().skills ?? []);
   const unmatched = () => item().files.filter((file) => !displayText().includes(`@${file}`));
   const canRecall = () => {
     const id = props.store.current();
@@ -164,7 +164,16 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
                 <If when={segment().type === "text"}>
                   <Text class="text-sm leading-6 text-foreground">{segment().text}</Text>
                 </If>
-                <If when={segment().type !== "text"}>
+                <If when={segment().type === "skill"}>
+                  <View
+                    testID={`user-skill-${segment().text}`}
+                    class="flex-row items-center gap-1 rounded-md border border-primary/25 bg-background/70 px-1.5 py-0.5"
+                  >
+                    <Icon name="sparkles" size={12} color={token("primary")} />
+                    <Text class="text-xs font-medium text-primary">{segment().text}</Text>
+                  </View>
+                </If>
+                <If when={segment().type === "file" || segment().type === "image"}>
                   <Button
                     class="flex-row items-center gap-1 rounded bg-accent/60 px-1.5 py-0.5 hover:bg-accent"
                     onPress={() => {

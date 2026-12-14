@@ -289,6 +289,7 @@ pub fn net_test_full_turn(config_path: Option<PathBuf>) {
                         session_id: session_id.clone(),
                         content: "Read Cargo.toml and summarize it in one sentence".to_string(),
                         files: vec![],
+                        skills: vec![],
                         images: vec![],
                         permissions: pig_protocol::ExecMode::Auto.permissions(),
                         delivery: pig_protocol::MessageDelivery::Queue,

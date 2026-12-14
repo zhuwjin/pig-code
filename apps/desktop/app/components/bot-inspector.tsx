@@ -1,7 +1,14 @@
 import { Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
-import type { BotCapabilities, BotMemoryFile, BotProfile } from "../protocol";
+import type {
+  BotCapabilities,
+  BotMcpMode,
+  BotMemoryFile,
+  BotProfile,
+  BotSkillInfo,
+  BotSkillMode,
+} from "../protocol";
 import type { UiContext } from "../ui-context";
 import { BotAvatar, BotAvatarPickerDialog } from "./bot-avatar";
 import { Icon } from "./icon";
@@ -75,6 +82,15 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   const newNoteName = signal("");
   let lastLoadedFileKey = "";
 
+  // Bot private skills editor state
+  const skillEditorOpen = signal(false);
+  const skillEditorCreate = signal(true);
+  const skillDirName = signal("");
+  const skillMarkdown = signal("");
+  const skillBusy = signal(false);
+  const skillNotice = signal("");
+  const skillError = signal("");
+
   effect(() => {
     const current = bot();
     if (!current) return;
@@ -94,7 +110,19 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     const id = props.botId;
     void store.inspectBotMemory(id);
     void store.loadBotParticipations(id);
+    void store.loadBotSkills(id);
   });
+
+  effect(() => {
+    if (tab() !== "capabilities") return;
+    void store.loadBotSkills(props.botId);
+    void store.refreshSkills("user");
+    void store.refreshMcpServers();
+  });
+
+  const privateSkills = (): BotSkillInfo[] => store.botSkills()[props.botId] ?? [];
+  const globalSkills = () => store.skillSnapshot("user")?.skills.skills ?? [];
+  const configuredMcpServers = () => store.mcpServers();
 
   const participations = () => store.botParticipations()[props.botId] ?? [];
 
@@ -217,6 +245,122 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
       capabilities: { ...current.capabilities, [key]: checked },
       updated_at_ms: Date.now(),
     });
+  };
+
+  const setSkillMode = (mode: BotSkillMode) => {
+    const current = bot();
+    if (!current) return;
+    store.upsertBot({
+      ...current,
+      skill_mode: mode,
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const toggleAllowedSkill = (skillName: string, allowed: boolean) => {
+    const current = bot();
+    if (!current) return;
+    const prev = current.allowed_skills ?? [];
+    const next = allowed
+      ? (prev.includes(skillName) ? prev : [...prev, skillName])
+      : prev.filter((item) => item !== skillName);
+    store.upsertBot({
+      ...current,
+      skill_mode: "selected",
+      allowed_skills: next,
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const setMcpMode = (mode: BotMcpMode) => {
+    const current = bot();
+    if (!current) return;
+    store.upsertBot({
+      ...current,
+      mcp_mode: mode,
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const toggleAllowedMcp = (serverName: string, allowed: boolean) => {
+    const current = bot();
+    if (!current) return;
+    const prev = current.allowed_mcp_servers ?? [];
+    const next = allowed
+      ? (prev.includes(serverName) ? prev : [...prev, serverName])
+      : prev.filter((item) => item !== serverName);
+    store.upsertBot({
+      ...current,
+      mcp_mode: "selected",
+      allowed_mcp_servers: next,
+      updated_at_ms: Date.now(),
+    });
+  };
+
+  const openCreateBotSkill = () => {
+    skillEditorCreate.set(true);
+    skillDirName.set("");
+    skillMarkdown.set(t("settings.skills.editor.default_markdown"));
+    skillError.set("");
+    skillNotice.set("");
+    skillEditorOpen.set(true);
+  };
+
+  const openEditBotSkill = (skill: BotSkillInfo) => {
+    skillEditorCreate.set(false);
+    skillDirName.set(skill.dir_name);
+    skillMarkdown.set(skill.markdown);
+    skillError.set("");
+    skillNotice.set("");
+    skillEditorOpen.set(true);
+  };
+
+  const submitBotSkill = async () => {
+    const dir = skillDirName().trim();
+    const md = skillMarkdown();
+    if (!/^[a-z0-9-]{1,64}$/.test(dir)) {
+      skillError.set(t("settings.skills.error.dir_name"));
+      return;
+    }
+    if (!md.trim()) {
+      skillError.set(t("settings.skills.error.markdown_required"));
+      return;
+    }
+    skillBusy.set(true);
+    skillError.set("");
+    skillNotice.set("");
+    try {
+      await store.saveBotSkill(props.botId, dir, md, skillEditorCreate());
+      skillEditorOpen.set(false);
+      skillNotice.set(t("bot.inspector.skills.saved"));
+    } catch (error) {
+      skillError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      skillBusy.set(false);
+    }
+  };
+
+  const removeBotSkill = async (dir: string) => {
+    skillBusy.set(true);
+    skillError.set("");
+    skillNotice.set("");
+    try {
+      await store.deleteBotSkill(props.botId, dir);
+      skillNotice.set(t("bot.inspector.skills.deleted"));
+    } catch (error) {
+      skillError.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      skillBusy.set(false);
+    }
+  };
+
+  const toggleBotSkill = async (skill: BotSkillInfo, enabled: boolean) => {
+    skillError.set("");
+    try {
+      await store.setBotSkillEnabled(props.botId, skill.path, enabled);
+    } catch (error) {
+      skillError.set(error instanceof Error ? error.message : String(error));
+    }
   };
 
   const selectMemoryFile = (path: string) => {
@@ -612,7 +756,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
         </If>
 
         <If when={tab() === "capabilities"}>
-          <Scroll class="min-h-0 flex-1" contentClass="p-3">
+          <Scroll class="min-h-0 flex-1" contentClass="gap-3.5 p-3">
             <View class="rounded-lg border border-border">
               <Each of={CAPABILITY_KEYS} key={(item) => item.key}>
                 {(item, index) => (
@@ -635,6 +779,238 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 )}
               </Each>
             </View>
+
+            <If when={bot()!.capabilities.skills}>
+              <View testID="inspector-bot-skills" class="gap-2.5 rounded-lg border border-border p-3">
+                <View class="gap-0.5">
+                  <Text class="text-sm font-medium text-foreground">{t("bot.inspector.skills.title")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("bot.inspector.skills.description")}</Text>
+                </View>
+
+                <View class="gap-1.5">
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("bot.inspector.skills.global_scope")}
+                  </Text>
+                  <Segmented
+                    testID="inspector-bot-skill-mode"
+                    class="w-full"
+                    tabClass="flex-1"
+                    value={bot()!.skill_mode ?? "all"}
+                    onChange={(next) => setSkillMode(next as BotSkillMode)}
+                    options={[
+                      { value: "all", label: t("bot.inspector.skills.mode_all") },
+                      { value: "selected", label: t("bot.inspector.skills.mode_selected") },
+                      { value: "own_only", label: t("bot.inspector.skills.mode_own_only") },
+                    ]}
+                  />
+                  <If when={(bot()!.skill_mode ?? "all") === "selected"}>
+                    <If when={globalSkills().length === 0}>
+                      <Text class="text-xs text-muted-foreground">{t("bot.inspector.skills.global_empty")}</Text>
+                    </If>
+                    <If when={globalSkills().length > 0}>
+                      <View class="gap-1 rounded-md border border-border/70 bg-muted/20 p-2">
+                        <Each of={globalSkills()} key={(item) => item.path}>
+                          {(item) => {
+                            const checked = () => (bot()!.allowed_skills ?? []).includes(item().name);
+                            return (
+                              <View class="flex-row items-center gap-2 py-0.5">
+                                <View class="min-w-0 flex-1">
+                                  <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                                    {item().name}
+                                  </Text>
+                                </View>
+                                <Switch
+                                  testID={`inspector-global-skill-${item().name}`}
+                                  checked={checked()}
+                                  accessibilityLabel={item().name}
+                                  onChange={({ checked: next }) => toggleAllowedSkill(item().name, next)}
+                                  trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                                  thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                                />
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                    </If>
+                  </If>
+                </View>
+
+                <View class="gap-2 border-t border-border/70 pt-2.5">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("bot.inspector.skills.private_title")}
+                    </Text>
+                    <Button
+                      testID="inspector-bot-skill-create"
+                      class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-accent"
+                      onPress={openCreateBotSkill}
+                    >
+                      <Icon name="plus" size={11} color={token("foreground")} />
+                      <Text class="text-[11px] text-foreground">{t("bot.inspector.skills.new")}</Text>
+                    </Button>
+                  </View>
+
+                  <If when={skillNotice().length > 0}>
+                    <Text testID="inspector-bot-skill-notice" class="text-xs text-success">
+                      {skillNotice()}
+                    </Text>
+                  </If>
+                  <If when={skillError().length > 0}>
+                    <Text testID="inspector-bot-skill-error" class="text-xs text-destructive">
+                      {skillError()}
+                    </Text>
+                  </If>
+
+                  <If when={skillEditorOpen()}>
+                    <View testID="inspector-bot-skill-editor" class="gap-2 rounded-md border border-border bg-muted/20 p-2.5">
+                      <Input
+                        testID="inspector-bot-skill-dir"
+                        value={skillDirName()}
+                        disabled={!skillEditorCreate()}
+                        readonly={!skillEditorCreate()}
+                        placeholder={t("bot.inspector.skills.dir_placeholder")}
+                        onChange={({ value }) => skillDirName.set(value)}
+                        class="rounded-(--radius) border border-border bg-background px-2 py-1 font-mono text-xs text-foreground disabled:opacity-60"
+                      />
+                      <Input
+                        testID="inspector-bot-skill-md"
+                        multiline
+                        value={skillMarkdown()}
+                        onChange={({ value }) => skillMarkdown.set(value)}
+                        class="min-h-36 rounded-(--radius) border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground"
+                      />
+                      <View class="flex-row items-center justify-end gap-1.5">
+                        <Button
+                          testID="inspector-bot-skill-cancel"
+                          disabled={skillBusy()}
+                          class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent"
+                          onPress={() => skillEditorOpen.set(false)}
+                        >
+                          <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+                        </Button>
+                        <Button
+                          testID="inspector-bot-skill-save"
+                          disabled={skillBusy()}
+                          class="rounded-(--radius) bg-primary px-2.5 py-1 hover:opacity-90 disabled:opacity-40"
+                          onPress={() => void submitBotSkill()}
+                        >
+                          <Text class="text-xs font-medium text-primary-foreground">{t("common.save")}</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  </If>
+
+                  <If when={privateSkills().length === 0 && !skillEditorOpen()}>
+                    <Text class="text-xs text-muted-foreground">{t("bot.inspector.skills.private_empty")}</Text>
+                  </If>
+                  <If when={privateSkills().length > 0}>
+                    <View class="gap-1.5">
+                      <Each of={privateSkills()} key={(item) => item.path}>
+                        {(item) => (
+                          <View
+                            testID={`inspector-bot-skill-${item().dir_name}`}
+                            class="gap-1.5 rounded-md border border-border/80 bg-background p-2"
+                          >
+                            <View class="flex-row items-center gap-2">
+                              <View class="min-w-0 flex-1">
+                                <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                                  {item().name}
+                                </Text>
+                                <If when={item().description.length > 0}>
+                                  <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
+                                    {item().description}
+                                  </Text>
+                                </If>
+                              </View>
+                              <Switch
+                                testID={`inspector-bot-skill-toggle-${item().dir_name}`}
+                                checked={item().enabled}
+                                accessibilityLabel={t("settings.skills.toggle", { name: item().name })}
+                                onChange={({ checked }) => void toggleBotSkill(item(), checked)}
+                                trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                              />
+                            </View>
+                            <View class="flex-row items-center justify-end gap-1.5">
+                              <Button
+                                testID={`inspector-bot-skill-edit-${item().dir_name}`}
+                                class="rounded border border-border px-2 py-0.5 hover:bg-accent"
+                                onPress={() => openEditBotSkill(item())}
+                              >
+                                <Text class="text-[11px] text-foreground">{t("common.edit")}</Text>
+                              </Button>
+                              <Button
+                                testID={`inspector-bot-skill-delete-${item().dir_name}`}
+                                disabled={skillBusy()}
+                                class="rounded border border-destructive/40 px-2 py-0.5 hover:bg-destructive/10"
+                                onPress={() => void removeBotSkill(item().dir_name)}
+                              >
+                                <Text class="text-[11px] text-destructive">{t("common.delete")}</Text>
+                              </Button>
+                            </View>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </View>
+            </If>
+
+            <If when={bot()!.capabilities.mcp}>
+              <View testID="inspector-bot-mcp" class="gap-2.5 rounded-lg border border-border p-3">
+                <View class="gap-0.5">
+                  <Text class="text-sm font-medium text-foreground">{t("bot.inspector.mcp.title")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("bot.inspector.mcp.description")}</Text>
+                </View>
+                <Segmented
+                  testID="inspector-bot-mcp-mode"
+                  class="w-full"
+                  tabClass="flex-1"
+                  value={bot()!.mcp_mode ?? "all"}
+                  onChange={(next) => setMcpMode(next as BotMcpMode)}
+                  options={[
+                    { value: "all", label: t("bot.inspector.mcp.mode_all") },
+                    { value: "selected", label: t("bot.inspector.mcp.mode_selected") },
+                  ]}
+                />
+                <If when={(bot()!.mcp_mode ?? "all") === "selected"}>
+                  <If when={configuredMcpServers().length === 0}>
+                    <Text class="text-xs text-muted-foreground">{t("bot.inspector.mcp.empty")}</Text>
+                  </If>
+                  <If when={configuredMcpServers().length > 0}>
+                    <View class="gap-1 rounded-md border border-border/70 bg-muted/20 p-2">
+                      <Each of={configuredMcpServers()} key={(srv) => `${srv.scope}:${srv.name}`}>
+                        {(srv) => {
+                          const checked = () => (bot()!.allowed_mcp_servers ?? []).includes(srv().name);
+                          return (
+                            <View class="flex-row items-center gap-2 py-0.5">
+                              <View class="min-w-0 flex-1">
+                                <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                                  {srv().name}
+                                </Text>
+                                <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground">
+                                  {srv().url || [srv().command ?? "", ...(srv().args ?? [])].filter(Boolean).join(" ")}
+                                </Text>
+                              </View>
+                              <Switch
+                                testID={`inspector-mcp-server-${srv().name}`}
+                                checked={checked()}
+                                accessibilityLabel={srv().name}
+                                onChange={({ checked: next }) => toggleAllowedMcp(srv().name, next)}
+                                trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                              />
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
+                </If>
+              </View>
+            </If>
           </Scroll>
         </If>
 
@@ -669,7 +1045,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                         class={`shrink-0 rounded-(--radius) border px-2 py-1 ${active() ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50"}`}
                         onPress={() => selectMemoryFile(file().path)}
                       >
-                        <Text class={`font-mono text-xs ${active() ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                        <Text class={`font-mono text-xs ${active() ? "text-foreground" : "text-muted-foreground"}`}>
                           {file().path}
                         </Text>
                       </Button>

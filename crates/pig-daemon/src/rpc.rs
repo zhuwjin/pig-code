@@ -631,6 +631,58 @@ pub async fn handle_rpc(
             }
             Ok(Value::Bool(deleted))
         }
+        "bot.skills.list" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let skills = tokio::task::spawn_blocking(move || {
+                pig_core::bots::list_bot_skills(&data_dir, &bot_id)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(skills).map_err(|error| error.to_string())
+        }
+        "bot.skills.save" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let dir_name = required_str(&params, "dir_name")?.to_string();
+            let markdown = required_str(&params, "markdown")?.to_string();
+            let create = params
+                .get("create")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let data_dir = ctx.data_dir.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                pig_core::bots::save_bot_skill(&data_dir, &bot_id, &dir_name, &markdown, create)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
+        "bot.skills.delete" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let dir_name = required_str(&params, "dir_name")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let deleted = tokio::task::spawn_blocking(move || {
+                pig_core::bots::delete_bot_skill(&data_dir, &bot_id, &dir_name)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(Value::Bool(deleted))
+        }
+        "bot.skills.set_enabled" => {
+            let bot_id = required_str(&params, "bot_id")?.to_string();
+            let path = PathBuf::from(required_str(&params, "path")?);
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "missing boolean field `enabled`".to_string())?;
+            let data_dir = ctx.data_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                pig_core::bots::set_bot_skill_enabled(&data_dir, &bot_id, &path, enabled)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(Value::Bool(true))
+        }
         "routine.list" => {
             let bot_id = params
                 .get("bot_id")

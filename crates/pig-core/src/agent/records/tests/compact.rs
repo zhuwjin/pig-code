@@ -426,6 +426,7 @@ fn compact_replay_refuses_media_outside_the_child_root() {
         &crate::rollout::RolloutRecord::User {
             text: "outside ref".into(),
             files: Vec::new(),
+            skills: Vec::new(),
             images: vec![
                 serde_json::from_value(image_ref(&outside, "outside.png"))
                     .expect("outside image ref"),

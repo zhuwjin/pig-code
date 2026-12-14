@@ -10,6 +10,21 @@ export interface BotCapabilities {
   subagents: boolean;
 }
 
+export type BotSkillMode = "all" | "selected" | "own_only";
+export type BotMcpMode = "all" | "selected";
+
+export interface BotSkillInfo {
+  bot_id: string;
+  name: string;
+  dir_name: string;
+  path: string;
+  description: string;
+  when_to_use?: string | null;
+  enabled: boolean;
+  has_frontmatter: boolean;
+  markdown: string;
+}
+
 export interface BotProfile {
   bot_id: string;
   name: string;
@@ -21,6 +36,10 @@ export interface BotProfile {
   reasoning_level?: string | null;
   allowed_folders?: string[];
   capabilities: BotCapabilities;
+  skill_mode?: BotSkillMode;
+  allowed_skills?: string[];
+  mcp_mode?: BotMcpMode;
+  allowed_mcp_servers?: string[];
   builtin: boolean;
   created_at_ms: number;
   updated_at_ms: number;
@@ -336,6 +355,7 @@ export interface UserItem {
   id: string;
   text: string;
   files: string[];
+  skills?: string[];
   imageNums: number[];
   sentAtMs: number;
 }
@@ -640,6 +660,7 @@ export interface QueueItem {
   id: string;
   text: string;
   permissions?: PermissionSettings;
+  skills?: string[];
   images?: PendingImage[];
 }
 

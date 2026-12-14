@@ -156,6 +156,7 @@ impl Session {
             channel_id: parent.channel_id.clone(),
             shared_memory_scope: parent.shared_memory_scope.clone(),
             control_plane: parent.control_plane.clone(),
+            title_tasks: parent.title_tasks.clone(),
         }
     }
 

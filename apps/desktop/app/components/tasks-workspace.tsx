@@ -414,8 +414,16 @@ function TeamTaskDetailView(props: UiContext & {
 
       <If when={detailError() !== ""}>
         <View class="shrink-0 px-4 pt-2">
-          <View class="rounded-(--radius) bg-destructive/10 px-3 py-1.5">
-            <Text class="text-xs text-destructive">{detailError()}</Text>
+          <View class="flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-1.5">
+            <Text class="min-w-0 flex-1 text-xs text-destructive">{detailError()}</Text>
+            <Button
+              testID="task-error-dismiss"
+              accessibilityLabel={t("common.close")}
+              class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+              onPress={() => detailError.set("")}
+            >
+              <Icon name="x" size={12} color={token("destructive")} />
+            </Button>
           </View>
         </View>
       </If>
@@ -700,7 +708,7 @@ function TeamTaskDetailView(props: UiContext & {
                       />
                       <Text
                         class={`text-[11px] ${
-                          commentSendToSession() ? "font-medium text-primary" : "text-muted-foreground"
+                          commentSendToSession() ? "text-primary" : "text-muted-foreground"
                         }`}
                       >
                         {t("task.comment.send_to_session")}
@@ -902,7 +910,7 @@ function TeamTaskDetailView(props: UiContext & {
                         if (st() !== props.task().status) void updateTask({ status: st() });
                       }}
                     >
-                      <Text class={`text-[11px] ${active() ? "font-medium" : "text-muted-foreground"}`}>
+                      <Text class={`text-[11px] ${active() ? "text-foreground" : "text-muted-foreground"}`}>
                         {t(taskStatusLabelKey(st()))}
                       </Text>
                     </Button>
@@ -935,7 +943,7 @@ function TeamTaskDetailView(props: UiContext & {
                     color={token(!props.task().assignee_bot_id ? "primary" : "muted-foreground")}
                   />
                 </View>
-                <Text class={`text-[11px] ${!props.task().assignee_bot_id ? "font-medium text-foreground" : "text-foreground"}`}>
+                <Text class="text-[11px] text-foreground">
                   {channel() ? t("task.unassigned") : t("task.assignee_project_default")}
                 </Text>
               </Button>
@@ -953,7 +961,7 @@ function TeamTaskDetailView(props: UiContext & {
                       onPress={() => void updateTask({ assignee_bot_id: member().bot_id })}
                     >
                       <BotAvatar bot={member()} size="xs" />
-                      <Text class={`text-[11px] ${active() ? "font-medium text-foreground" : "text-foreground"}`}>
+                      <Text class="text-[11px] text-foreground">
                         {member().name}
                       </Text>
                     </Button>
@@ -1526,7 +1534,7 @@ export function TasksWorkspace(props: UiContext) {
                 store.tasksWorkspaceCwdFilter.set("all");
               }}
             >
-              <Text class={`text-[11px] ${channelFilter() === "all" && cwdFilter() === "all" ? "font-medium text-primary" : "text-muted-foreground"}`}>
+              <Text class={`text-[11px] ${channelFilter() === "all" && cwdFilter() === "all" ? "text-primary" : "text-muted-foreground"}`}>
                 {t("team.tasks.filter_channel_all")}
               </Text>
             </Button>
@@ -1544,7 +1552,7 @@ export function TasksWorkspace(props: UiContext) {
               }}
             >
               <Icon name="folder" size={10} color={token(channelFilter() === "standalone" ? "primary" : "muted-foreground")} />
-              <Text class={`text-[11px] ${channelFilter() === "standalone" ? "font-medium text-primary" : "text-muted-foreground"}`}>
+              <Text class={`text-[11px] ${channelFilter() === "standalone" ? "text-primary" : "text-muted-foreground"}`}>
                 {t("team.tasks.standalone_scope")}
               </Text>
             </Button>
@@ -1566,7 +1574,7 @@ export function TasksWorkspace(props: UiContext) {
                     }}
                   >
                     <Icon name="users" size={10} color={token(active() ? "primary" : "muted-foreground")} />
-                    <Text class={`text-[11px] ${active() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                    <Text class={`text-[11px] ${active() ? "text-primary" : "text-muted-foreground"}`}>
                       {ch().name}
                     </Text>
                   </Button>
@@ -1591,7 +1599,7 @@ export function TasksWorkspace(props: UiContext) {
                     }}
                   >
                     <Icon name="folder-open" size={10} color={token(active() ? "primary" : "muted-foreground")} />
-                    <Text class={`text-[11px] ${active() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                    <Text class={`text-[11px] ${active() ? "text-primary" : "text-muted-foreground"}`}>
                       {shortTaskWorkspaceName(ws())}
                     </Text>
                   </Button>

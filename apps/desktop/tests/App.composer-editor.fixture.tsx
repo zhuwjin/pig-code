@@ -2,7 +2,7 @@ import { mount, signal, Text, View } from "nsh";
 import { Button, RichEditor } from "nsh/base";
 import { createComposerEditor, insertComposerMention, measureComposerEditorHeight, measureComposerEditorLineHeight, readComposerDocument } from "../app/composer-editor";
 
-const editor = createComposerEditor(() => {}, () => {});
+const { editor } = createComposerEditor(() => {}, () => {});
 const report = signal("");
 const block = signal("");
 const editorHeight = signal(40);

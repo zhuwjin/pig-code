@@ -1296,7 +1296,7 @@ async fn marker_append_failure_keeps_the_live_history_and_reports() {
     let meta = SessionMeta {
         id: "s-marker".into(),
         title: String::new(),
-        title_custom: false,
+        title_source: pig_protocol::TitleSource::Seed,
         cwd: dir.clone(),
         created_at: 1,
         updated_at: 1,

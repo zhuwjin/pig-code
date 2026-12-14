@@ -13,6 +13,8 @@ pub(crate) struct SkillTool {
     /// (`WorkspaceTrust::admits(cwd)`). The parameterless constructor keeps
     /// the fail-closed default for call sites that have no trust decision.
     pub trusted: bool,
+    /// Optional active Bot profile (applies Bot skill policy and private Bot skills).
+    pub bot: Option<pig_protocol::BotProfile>,
 }
 
 impl SkillTool {
@@ -21,6 +23,7 @@ impl SkillTool {
             cwd: cwd.to_path_buf(),
             plugins: plugins.clone(),
             trusted: false,
+            bot: None,
         }
     }
 
@@ -34,6 +37,22 @@ impl SkillTool {
             cwd: cwd.to_path_buf(),
             plugins: plugins.clone(),
             trusted,
+            bot: None,
+        }
+    }
+
+    /// Skill lookup under an explicit workspace-trust decision and optional Bot profile.
+    pub fn new_for_bot(
+        cwd: &std::path::Path,
+        plugins: &crate::plugins::SharedPluginRegistry,
+        trusted: bool,
+        bot: Option<pig_protocol::BotProfile>,
+    ) -> Self {
+        Self {
+            cwd: cwd.to_path_buf(),
+            plugins: plugins.clone(),
+            trusted,
+            bot,
         }
     }
 }
@@ -77,11 +96,12 @@ impl Tool for SkillTool {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or("Missing required parameter: skill (the skill name, without a slash)")?;
-            let output = crate::plugins::load_skill_output_with_trust(
+            let output = crate::plugins::load_skill_output_for_bot(
                 &self.cwd,
                 &self.plugins,
                 name,
                 self.trusted,
+                self.bot.as_ref(),
             )?;
             let args_note = args["args"]
                 .as_str()

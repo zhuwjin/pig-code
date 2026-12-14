@@ -195,10 +195,25 @@ impl ConversationProjection {
                 projected.events = events;
                 projected
             }
+            Event::Error {
+                session_id: Some(session_id),
+                fatal: true,
+                ..
+            } => {
+                let mut events = Vec::new();
+                if let Some(state) = self.sessions.get_mut(session_id) {
+                    state.active_turn = None;
+                    settle_reasoning(session_id, state, &mut events);
+                }
+                let mut projected = Projected::pass(event);
+                projected.events = events;
+                projected
+            }
             Event::UserMessage {
                 session_id,
                 text,
                 files,
+                skills,
                 image_nums,
                 sent_at_ms,
             } => {
@@ -208,6 +223,7 @@ impl ConversationProjection {
                     id: id.clone(),
                     text: text.clone(),
                     files: files.clone(),
+                    skills: skills.clone(),
                     image_nums: image_nums.clone(),
                     sent_at_ms: *sent_at_ms,
                 };
@@ -591,6 +607,7 @@ impl ConversationProjection {
                     id: user_id,
                     text: display_text,
                     files: files.clone(),
+                    skills: Vec::new(),
                     image_nums: Vec::new(),
                     sent_at_ms: *sent_at_ms,
                 };
@@ -1041,6 +1058,7 @@ mod tests {
                 session_id: "s1".into(),
                 text: "hello".into(),
                 files: Vec::new(),
+                skills: Vec::new(),
                 image_nums: Vec::new(),
                 sent_at_ms: 1,
             })
@@ -1071,6 +1089,59 @@ mod tests {
         assert_eq!(text, "hi");
         assert!(streaming);
         assert_eq!(turn_id.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn fatal_error_clears_running_state_and_settles_reasoning() {
+        let mut projection = ConversationProjection::new();
+        projection.project(&Event::TurnStarted {
+            session_id: "s1".into(),
+            turn_id: "t1".into(),
+            run: None,
+        });
+        projection.project(&Event::ReasoningDelta {
+            session_id: "s1".into(),
+            item_id: "r1".into(),
+            delta: "thinking...".into(),
+        });
+        assert!(projection.sessions.get("s1").is_some_and(|s| s.active_turn.is_some()));
+
+        // Non-fatal errors must not prematurely end an active turn.
+        projection.project(&Event::Error {
+            session_id: Some("s1".into()),
+            error: pig_protocol::CoreError::ConfigSerialize {
+                detail: "transient warning".into(),
+            },
+            fatal: false,
+        });
+        assert!(projection.sessions.get("s1").is_some_and(|s| s.active_turn.is_some()));
+
+        // Fatal turn errors must clear active_turn and settle in-flight reasoning so
+        // reconnecting clients never receive running=true for a failed turn.
+        let projected = projection.project(&Event::Error {
+            session_id: Some("s1".into()),
+            error: pig_protocol::CoreError::ConfigSerialize {
+                detail: "provider request failed".into(),
+            },
+            fatal: true,
+        });
+        assert!(projected.pass);
+        assert!(projection.sessions.get("s1").is_some_and(|s| s.active_turn.is_none()));
+        assert!(projected.events.iter().any(|ev| matches!(
+            ev,
+            Event::ConversationUpdate {
+                item: ConversationItem::Reasoning { id, streaming: false, .. },
+                ..
+            } if id == "r1"
+        )));
+
+        let replay = projection.project(&Event::SessionReplayComplete {
+            session_id: "s1".into(),
+        });
+        assert!(matches!(
+            replay.events.as_slice(),
+            [Event::ConversationSnapshot { running: false, .. }]
+        ));
     }
 
     #[test]
@@ -1475,8 +1546,9 @@ mod tests {
             run_id: None,
             event: Event::UserMessage {
                 session_id: "s1".into(),
-                text: "persisted user input".into(),
+                text: "/web-design-guidelines persisted user input".into(),
                 files: Vec::new(),
+                skills: vec!["web-design-guidelines".into()],
                 image_nums: Vec::new(),
                 sent_at_ms: 42,
             },
@@ -1493,7 +1565,10 @@ mod tests {
         assert!(matches!(
             &ready.events[0],
             Event::ConversationSnapshot { items, running: false, .. }
-                if items.len() == 1
+                if matches!(
+                    items.as_slice(),
+                    [ConversationItem::User { skills, .. }] if skills == &["web-design-guidelines"]
+                )
         ));
     }
 

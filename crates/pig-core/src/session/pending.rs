@@ -76,6 +76,7 @@ pub(crate) struct PendingMessage {
     pub id: String,
     pub text: String,
     pub files: Vec<String>,
+    pub skills: Vec<String>,
     pub images: Vec<pig_protocol::PendingImage>,
     pub permissions: PermissionSettings,
     pub steer: bool,
@@ -108,6 +109,8 @@ pub(crate) struct PendingPersist {
     pub id: String,
     pub text: String,
     pub files: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
     pub images: Vec<PendingImagePersist>,
     pub permissions: PermissionSettings,
     pub steer: bool,
@@ -127,6 +130,7 @@ fn persistable(message: &PendingMessage) -> PendingPersist {
         id: message.id.clone(),
         text: message.text.clone(),
         files: message.files.clone(),
+        skills: message.skills.clone(),
         images: message
             .images
             .iter()
@@ -160,6 +164,7 @@ fn restored_item(item: PendingPersist) -> PendingMessage {
         id: item.id,
         text: item.text,
         files: item.files,
+        skills: item.skills,
         images,
         permissions: item.permissions,
         steer: false,

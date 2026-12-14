@@ -42,6 +42,7 @@ pub(super) struct SessionGateSnapshot {
     timing: Option<Arc<TurnTiming>>,
     bot_capabilities: Option<pig_protocol::BotCapabilities>,
     bot_id: Option<String>,
+    bot: Option<pig_protocol::BotProfile>,
     global_session: bool,
     control_plane: crate::control_plane::ControlPlaneHandle,
     memory_scope: Option<tool::MemoryToolScope>,
@@ -63,11 +64,12 @@ impl SessionGateSnapshot {
         // MCP and plugin tool lists are held by the session; subagent gating does not go through this wrapper.
         // Skills go through the extra channel (not in the all() static table, looked up by name as a fallback)
         let mut extra = self.mcp.as_ref().map(|mcp| mcp.tools()).unwrap_or_default();
-        let trusted = self.trust.admits(&self.cwd);
-        extra.push(Box::new(tool::SkillTool::new_trusted(
+        let trusted = !self.global_session && self.trust.admits(&self.cwd);
+        extra.push(Box::new(tool::SkillTool::new_for_bot(
             &self.cwd,
             &self.plugin_tools.registry(),
             trusted,
+            self.bot.clone(),
         )));
         // Root-only stateless tools reach the generic executor through the
         // extra channel (all_root is schema-side only)
@@ -160,6 +162,7 @@ impl Session {
                 .clone(),
             bot_capabilities: self.bot_capabilities(),
             bot_id: self.bot.as_ref().map(|b| b.bot_id.clone()),
+            bot: self.bot.clone(),
             global_session: self.global,
             control_plane: self.control_plane.clone(),
             memory_scope: self.memory_tool_scope(),
@@ -202,11 +205,16 @@ impl Session {
             &plugins,
             &trust,
         );
-        self.skills_prompt = crate::plugins::skills_section_with_trust(
-            &self.agent.cwd,
-            &plugins,
-            trust.admits(&self.agent.cwd),
-        );
+        self.skills_prompt = if self.bot.as_ref().is_none_or(|b| b.capabilities.skills) {
+            crate::plugins::skills_section_for_bot(
+                &self.agent.cwd,
+                &plugins,
+                !self.global && trust.admits(&self.agent.cwd),
+                self.bot.as_ref(),
+            )
+        } else {
+            String::new()
+        };
         self.profiles_summary =
             crate::agent::agent_description_list(&crate::agent::load_profiles_with_plugins(
                 &self.agent.cwd,
@@ -244,11 +252,16 @@ impl Session {
         );
         self.plugin_tools.reload(&trust, config.cloned());
         self.trust = trust;
-        self.skills_prompt = crate::plugins::skills_section_with_trust(
-            &self.agent.cwd,
-            &self.plugin_tools.registry(),
-            trusted,
-        );
+        self.skills_prompt = if self.bot.as_ref().is_none_or(|b| b.capabilities.skills) {
+            crate::plugins::skills_section_for_bot(
+                &self.agent.cwd,
+                &self.plugin_tools.registry(),
+                !self.global && trusted,
+                self.bot.as_ref(),
+            )
+        } else {
+            String::new()
+        };
         self.profiles_summary =
             crate::agent::agent_description_list(&crate::agent::load_profiles_with_plugins(
                 &self.agent.cwd,

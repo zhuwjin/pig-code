@@ -30,6 +30,7 @@ fn send(agent: &pig_core::AgentHandle, session_id: &str, content: &str, mode: Ex
             session_id: session_id.into(),
             content: content.into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: mode.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

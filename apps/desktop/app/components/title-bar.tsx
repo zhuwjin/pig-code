@@ -272,7 +272,7 @@ export function TitleBar(props: UiContext & {
                       <Text
                         style={{ numberOfLines: 1 }}
                         class={`min-w-0 flex-1 text-left text-[13px] ${
-                          isActive() ? "font-medium text-foreground" : "text-muted-foreground"
+                          isActive() ? "text-foreground" : "text-muted-foreground"
                         }`}
                       >
                         {label()}
@@ -358,7 +358,7 @@ export function TitleBar(props: UiContext & {
                       <Text
                         style={{ numberOfLines: 1 }}
                         class={`min-w-0 flex-1 text-left text-[13px] ${
-                          isActive() ? "font-medium text-foreground" : "text-muted-foreground"
+                          isActive() ? "text-foreground" : "text-muted-foreground"
                         }`}
                       >
                         {label()}

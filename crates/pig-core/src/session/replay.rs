@@ -96,6 +96,7 @@ impl Session {
                 RolloutRecord::User {
                     text,
                     files,
+                    skills,
                     images,
                     sent_at_ms,
                     ..
@@ -104,12 +105,14 @@ impl Session {
                     // Clean body text + attachment numbers (same shape as live); the rollout's original text is the body
                     let nums = crate::rollout::image_nums(images);
                     let files = files.clone();
+                    let skills = skills.clone();
                     let sent_at_ms = *sent_at_ms;
                     self.emit(
                         |session_id| Event::UserMessage {
                             session_id,
                             text: text.clone(),
                             files,
+                            skills,
                             image_nums: nums,
                             sent_at_ms,
                         },

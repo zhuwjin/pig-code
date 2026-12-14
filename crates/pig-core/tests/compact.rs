@@ -27,6 +27,7 @@ fn send_with(
             session_id: sid.into(),
             content: text.into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: mode.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

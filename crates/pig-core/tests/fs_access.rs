@@ -690,6 +690,7 @@ async fn plan_mode_bash_cannot_write() {
                 pig_provider::mock::SCENARIO_PLAN_BASH_TRIGGER
             ),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Full.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,
@@ -744,6 +745,7 @@ async fn plan_mode_blocks_writes() {
             session_id: session_id.clone(),
             content: format!("{} edit a file", pig_provider::mock::SCENARIO_B_TRIGGER),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

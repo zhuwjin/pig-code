@@ -94,8 +94,16 @@ export function Workspace(props: UiContext) {
         </View>
       </If>
       <If when={error()}>
-        <View class="mx-auto mt-3 max-w-3xl rounded-(--radius) bg-destructive/10 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-sm text-destructive">{error()}</Text>
+        <View class="mx-auto mt-3 flex-row items-start gap-2 max-w-3xl rounded-(--radius) bg-destructive/10 px-3 py-2">
+          <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-sm text-destructive">{error()}</Text>
+          <Button
+            testID="workspace-error-dismiss"
+            accessibilityLabel={t("common.close")}
+            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+            onPress={() => store.dismissError(store.current())}
+          >
+            <Icon name="x" size={12} color={token("destructive")} />
+          </Button>
         </View>
       </If>
       <If when={!hero()}>

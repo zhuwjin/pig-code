@@ -91,6 +91,45 @@ impl BotCapabilities {
     }
 }
 
+/// Which global/workspace skills a Bot inherits alongside its own private skills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotSkillMode {
+    /// Inherit all enabled global (and trusted project) skills plus this Bot's private skills.
+    #[default]
+    All,
+    /// Inherit only the skills named in `allowed_skills` plus this Bot's private skills.
+    Selected,
+    /// Use only this Bot's private skills under `{data_dir}/bots/{bot_id}/skills/`.
+    OwnOnly,
+}
+
+/// Which configured MCP servers a Bot is allowed to connect to and invoke.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotMcpMode {
+    /// Connect all enabled MCP servers configured for the user/trusted workspace.
+    #[default]
+    All,
+    /// Connect only the MCP servers listed in `allowed_mcp_servers`.
+    Selected,
+}
+
+/// One private skill owned by a specific Bot (`{data_dir}/bots/{bot_id}/skills/{dir_name}/SKILL.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotSkillInfo {
+    pub bot_id: String,
+    pub name: String,
+    pub dir_name: String,
+    pub path: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_to_use: Option<String>,
+    pub enabled: bool,
+    pub has_frontmatter: bool,
+    pub markdown: String,
+}
+
 /// Persistent Bot entity decoupled from any specific device or workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotProfile {
@@ -114,6 +153,14 @@ pub struct BotProfile {
     pub allowed_folders: Vec<String>,
     #[serde(default)]
     pub capabilities: BotCapabilities,
+    #[serde(default)]
+    pub skill_mode: BotSkillMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_skills: Vec<String>,
+    #[serde(default)]
+    pub mcp_mode: BotMcpMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_mcp_servers: Vec<String>,
     #[serde(default)]
     pub builtin: bool,
     #[serde(default)]
@@ -247,17 +294,6 @@ mod tests {
         assert!(!assistant.session_dispatch);
         assert!(!assistant.control_plane);
         assert!(!assistant.subagents);
-
-        // Legacy persisted JSON containing retired `workspace_tools` still deserializes cleanly.
-        let legacy: BotCapabilities = serde_json::from_str(
-            r#"{"workspace_tools":false,"control_plane":true,"mcp":true,"skills":false,"network":true,"browser":false,"subagents":true}"#,
-        )
-        .expect("deserialize legacy capabilities");
-        assert!(legacy.session_dispatch);
-        assert!(legacy.control_plane);
-        assert!(!legacy.skills);
-        assert!(!legacy.browser);
-        assert!(legacy.subagents);
     }
 
     #[test]
@@ -273,6 +309,10 @@ mod tests {
             reasoning_level: Some("high".into()),
             allowed_folders: vec!["/work/design-tokens".into()],
             capabilities: BotCapabilities::specialist(),
+            skill_mode: BotSkillMode::Selected,
+            allowed_skills: vec!["vercel-react-best-practices".into()],
+            mcp_mode: BotMcpMode::Selected,
+            allowed_mcp_servers: vec!["github".into()],
             builtin: false,
             created_at_ms: 1000,
             updated_at_ms: 2000,

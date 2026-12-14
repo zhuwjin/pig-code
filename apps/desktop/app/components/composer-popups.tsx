@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, token, View } from "nsh";
 import { AlertDialog, Button, Checkbox, Input, Popover } from "nsh/base";
-import { filterSlashCommands, modeForPermissions, permissionsForMode } from "../commands";
+import { modeForPermissions, permissionsForMode } from "../commands";
 import type { SlashCommand } from "../commands";
 import { t } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -145,6 +145,7 @@ export function ModelPicker(props: UiContext) {
     .map((provider) => ({ provider, models: models().filter((option) => option.provider.id === provider.id) }))
     .filter((entry) => entry.models.length > 0);
   const selected = () => props.store.selectedModel();
+  const selectedIcon = () => selected()?.model.icon ?? selected()?.provider.icon ?? null;
   const reasoning = () => props.store.configuration().reasoningLevel;
   const reasoningLabel = () => props.store.reasoningOptions().find((option) => option.id === reasoning())?.label;
   return (
@@ -161,10 +162,18 @@ export function ModelPicker(props: UiContext) {
         <View
           role="button"
           testID="model-picker"
-          class="max-w-56 flex-row items-center gap-1 rounded-full px-3 py-1 hover:bg-accent"
+          class="max-w-64 flex-row items-center gap-1.5 rounded-full px-3 py-1 hover:bg-accent"
           style={{ width: open() && triggerWidth() > 0 ? triggerWidth() : undefined }}
           onLayout={({ bounds }) => { if (!open()) triggerWidth.set(bounds.size.width); }}
         >
+          <If when={!open() && props.store.currentModel()}>
+            <If
+              when={selectedIcon()}
+              else={<Icon name="brain" size={14} color={token("muted-foreground")} />}
+            >
+              <ProviderIcon icon={selectedIcon} kind="model" size={15} />
+            </If>
+          </If>
           <Text style={{ numberOfLines: 1 }} class="text-sm text-foreground">
             {open() ? t("composer.select_model") : (props.store.currentModel() || t("composer.select_model"))}
           </Text>
@@ -235,14 +244,6 @@ export function ModelPicker(props: UiContext) {
           <View class="gap-1 border-t border-border pt-2">
             <Text class="px-2 text-xs font-medium text-muted-foreground">{t("composer.reasoning_level")}</Text>
             <View class="flex-row flex-wrap gap-1">
-              <Button
-                testID="reasoning-off"
-                selected={!reasoning()}
-                class="rounded-full px-3 py-1 hover:bg-accent selected:bg-accent"
-                onPress={() => props.store.setReasoning(null)}
-              >
-                <Text class="text-xs text-foreground">{t("composer.reasoning_off")}</Text>
-              </Button>
               <Each of={props.store.reasoningOptions()} key={(option) => option.id}>
                 {(option) => (
                   <Button
@@ -274,27 +275,64 @@ export function ModelPicker(props: UiContext) {
   );
 }
 
+export type SlashCandidate =
+  | { kind: "command"; name: SlashCommand["name"]; description: string }
+  | { kind: "skill"; name: string; description: string; source: "bot" | "project" | "user" | "plugin" };
+
+const SLASH_COMMAND_ICONS: Record<SlashCommand["name"], IconName> = {
+  "/clear": "eraser",
+  "/compact": "chevrons-down-up",
+  "/plan": "list-todo",
+  "/setup": "sliders-horizontal",
+};
+
 export function SlashCandidates(props: {
-  query: string;
+  candidates: SlashCandidate[];
   selected: number;
-  onSelect: (command: SlashCommand["name"]) => void;
+  onSelect: (candidate: SlashCandidate) => void;
+  onHover?: (index: number) => void;
 }) {
-  const commands = () => filterSlashCommands(props.query);
+  const firstSkillIndex = () => props.candidates.findIndex((item) => item.kind === "skill");
+  const hasCommands = () => props.candidates.some((item) => item.kind === "command");
   return (
-    <View testID="slash-candidates" class="absolute bottom-full left-0 right-0 z-40 mb-2 gap-1 rounded-xl border border-border bg-popover p-2 shadow-xl">
-      <Each of={commands()} key={(command) => command.name}>
-        {(command, index) => (
-          <Button
-            testID={`slash-${command().name}`}
-            selected={index() === props.selected}
-            class="flex-row items-center gap-3 rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent"
-            onPress={() => props.onSelect(command().name)}
-          >
-            <Text class="w-20 font-mono text-xs text-foreground">{command().name}</Text>
-            <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t(command().descriptionKey)}</Text>
-          </Button>
-        )}
-      </Each>
+    <View
+      testID="slash-candidates"
+      class="absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
+    >
+      <Scroll class="max-h-64">
+        <View>
+          <Each of={props.candidates} key={(item) => `${item.kind}:${item.name}`}>
+            {(item, index) => (
+              <View>
+                <If when={hasCommands() && index() === firstSkillIndex()}>
+                  <View class="mx-2 my-1 h-px bg-border/60" />
+                </If>
+                <Button
+                  testID={item().kind === "command" ? `slash-${item().name}` : `slash-skill-${item().name}`}
+                  selected={index() === props.selected}
+                  class="w-full flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 selected:bg-accent"
+                  onMouseEnter={() => props.onHover?.(index())}
+                  onPress={() => props.onSelect(item())}
+                >
+                  <Icon
+                    name={item().kind === "command"
+                      ? SLASH_COMMAND_ICONS[(item() as Extract<SlashCandidate, { kind: "command" }>).name]
+                      : "sparkles"}
+                    size={14}
+                    color={token("muted-foreground")}
+                  />
+                  <Text class="shrink-0 text-xs font-semibold text-foreground">
+                    {item().kind === "command" ? item().name.slice(1) : item().name}
+                  </Text>
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                    {item().description}
+                  </Text>
+                </Button>
+              </View>
+            )}
+          </Each>
+        </View>
+      </Scroll>
     </View>
   );
 }

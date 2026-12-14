@@ -645,7 +645,7 @@ mod tests {
         SessionMeta {
             id: id.to_string(),
             title: id.to_string(),
-            title_custom: false,
+            title_source: pig_protocol::TitleSource::Seed,
             cwd: PathBuf::from(cwd),
             created_at: 1,
             updated_at: 1,
@@ -669,6 +669,7 @@ mod tests {
         RolloutRecord::User {
             text: text.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             sent_at_ms,
             sent_text: None,

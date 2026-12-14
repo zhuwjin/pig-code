@@ -43,6 +43,7 @@
     "workspace_menu": "工作区菜单",
     "copy_path": "复制路径",
     "rename": "重命名",
+    "regenerate_title": "重新生成标题",
     "remove_workspace": "移除工作区",
     "pin": "置顶",
     "unpin": "取消置顶",
@@ -60,7 +61,6 @@
     "manage_bots": "管理 Bot",
     "new_bot_chat": "与 {name} 新建对话",
     "channels": "协作群聊",
-    "channels_empty": "新建多 Bot 协作频道",
     "archive": "归档",
     "unarchive": "恢复",
     "archived_section": "已归档 ({count})",
@@ -637,6 +637,7 @@
         "strict_tools": "严格工具模式",
         "web_search": "原生联网搜索",
         "web_search_definition": "原生搜索工具定义",
+        "web_search_default_hint": "留空使用默认配置",
         "web_search_local_hint": "Chat Completions 使用插件提供的搜索工具，无需配置原生搜索。",
         "reasoning_levels": "推理等级",
         "level_placeholder": "等级",
@@ -651,7 +652,13 @@
         "hint": "Enter 或失焦自动填充"
       },
       "delete_level": "删除推理等级 {level}",
+      "drag_level": "拖动排序推理等级 {level}",
+      "quick_add_level": "添加推理等级 {level}",
+      "level_label_input": "{level} 的显示名",
       "action": {
+        "add_level": "添加",
+        "fill_default": "填入默认",
+        "use_default": "恢复默认",
         "reset": "重置表单",
         "save": "保存模型"
       },
@@ -1056,6 +1063,7 @@
     "awaiting_dispatcher": "正在请示 {bot}… 你也可以直接在下方回答并接管会话。",
     "escalated_by_bot": "{bot} 已转交给你：{reason}",
     "skip": "跳过",
+    "skip_current": "跳过此题",
     "previous": "上一题",
     "next": "下一题",
     "submit": "提交"
@@ -1126,7 +1134,6 @@
     "search_models": "搜索模型或提供商",
     "no_models": "没有匹配的可用模型",
     "reasoning_level": "推理等级",
-    "reasoning_off": "关闭",
     "reasoning": {
       "low": "低",
       "medium": "中",
@@ -1604,6 +1611,31 @@
         "deleted": "已删除 {path}",
         "cleared": "已清空 MEMORY.md",
         "clear": "清空"
+      },
+      "skills": {
+        "title": "Bot 技能",
+        "description": "管理仅属于该 Bot 的专属技能，并选择是否继承全局技能。",
+        "global_scope": "全局技能可见范围",
+        "mode_all": "全部",
+        "mode_selected": "指定勾选",
+        "mode_own_only": "仅专属",
+        "global_empty": "暂无可用的全局技能。",
+        "private_title": "Bot 专属技能",
+        "private_empty": "还没有专属技能，可新建一份存放该 Bot 专用的工作流程。",
+        "new": "新建专属技能",
+        "dir_placeholder": "release-sop",
+        "saved": "Bot 专属技能已保存。",
+        "deleted": "Bot 专属技能已删除。",
+        "badge_selected": "技能：已选 {count} 项",
+        "badge_own_only": "技能：仅专属"
+      },
+      "mcp": {
+        "title": "MCP 服务器",
+        "description": "控制该 Bot 允许连接和调用哪些已配置的 MCP 服务器；未勾选的不会连接。",
+        "mode_all": "全部",
+        "mode_selected": "指定勾选",
+        "empty": "暂无已配置的 MCP 服务器。",
+        "badge_selected": "MCP：已选 {count} 项"
       }
     },
     "setup": {

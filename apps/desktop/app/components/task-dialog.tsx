@@ -763,7 +763,7 @@ export function TaskDialog(props: UiContext & {
                 }`}
                 onPress={() => workspaceCwd.set("")}
               >
-                <Text class={`text-xs ${workspaceCwd() === "" ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                <Text class={`text-xs ${workspaceCwd() === "" ? "text-primary" : "text-muted-foreground"}`}>
                   {t("task.workspace_default")}
                 </Text>
               </Button>
@@ -781,7 +781,7 @@ export function TaskDialog(props: UiContext & {
                       onPress={() => workspaceCwd.set(ws())}
                     >
                       <Icon name="folder-open" size={11} color={token(active() ? "primary" : "muted-foreground")} />
-                      <Text class={`text-xs ${active() ? "font-medium text-primary" : "text-foreground"}`}>
+                      <Text class={`text-xs ${active() ? "text-primary" : "text-foreground"}`}>
                         {shortTaskWorkspaceName(ws())}
                       </Text>
                     </Button>
@@ -845,7 +845,7 @@ export function TaskDialog(props: UiContext & {
                   onPress={() => selectChannel("")}
                 >
                   <Icon name="folder" size={11} color={token(channelId() === "" ? "primary" : "muted-foreground")} />
-                  <Text class={`text-xs ${channelId() === "" ? "font-medium text-primary" : "text-foreground"}`}>
+                  <Text class={`text-xs ${channelId() === "" ? "text-primary" : "text-foreground"}`}>
                     {t("task.dialog.channel_none")}
                   </Text>
                 </Button>
@@ -864,7 +864,7 @@ export function TaskDialog(props: UiContext & {
                         onPress={() => selectChannel(ch().channel_id)}
                       >
                         <Icon name="users" size={11} color={token(active() ? "primary" : "muted-foreground")} />
-                        <Text class={`text-xs ${active() ? "font-medium text-primary" : "text-foreground"}`}>
+                        <Text class={`text-xs ${active() ? "text-primary" : "text-foreground"}`}>
                           {ch().name}
                         </Text>
                       </Button>
@@ -898,7 +898,7 @@ export function TaskDialog(props: UiContext & {
                     color={token(assigneeBotId() === null ? "primary" : "muted-foreground")}
                   />
                 </View>
-                <Text class={`text-xs ${assigneeBotId() === null ? "font-medium text-foreground" : "text-foreground"}`}>
+                <Text class="text-xs text-foreground">
                   {channelId() ? t("task.unassigned") : t("task.assignee_project_default")}
                 </Text>
               </Button>
@@ -964,7 +964,7 @@ export function TaskDialog(props: UiContext & {
                       >
                         <Text
                           style={{ numberOfLines: 1 }}
-                          class={`text-xs ${active() ? "font-medium text-primary" : "text-foreground"}`}
+                          class={`text-xs ${active() ? "text-primary" : "text-foreground"}`}
                         >
                           {label()}
                         </Text>
@@ -1006,7 +1006,7 @@ export function TaskDialog(props: UiContext & {
                         />
                         <Text
                           style={{ numberOfLines: 1 }}
-                          class={`text-xs ${active() ? "font-medium text-warning" : "text-foreground"}`}
+                          class={`text-xs ${active() ? "text-warning" : "text-foreground"}`}
                         >
                           {label()}
                         </Text>

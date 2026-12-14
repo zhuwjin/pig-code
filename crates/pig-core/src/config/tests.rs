@@ -463,26 +463,6 @@ mod layering_tests {
         );
     }
 
-    /// A project can turn the network block on but never off.
-    #[test]
-    fn project_network_can_only_block() {
-        let fixture = Fixture::new("network");
-        fixture.write_user(&fixture.trusted_user("[windows]\nsandbox_network = \"block\"\n"));
-        fixture.write_project("[windows]\nsandbox_network = \"allow\"\n");
-        let config = load(&fixture);
-        assert_eq!(
-            config.windows.sandbox_network,
-            pig_protocol::WindowsSandboxNetworkChoice::Block,
-            "the project layer cannot unblock the user"
-        );
-        let layer = project_sandbox_layer(&fixture.workspace, /*trusted*/ true);
-        assert_eq!(layer.network_block, None);
-
-        fixture.write_project("[windows]\nsandbox_network = \"block\"\n");
-        let layer = project_sandbox_layer(&fixture.workspace, /*trusted*/ true);
-        assert_eq!(layer.network_block, Some(true));
-    }
-
     /// Project configs must never opt into degraded sandboxing, inject allowed
     /// domains, or relax `[sandbox] network_mode`; they may only tighten to `block`.
     #[test]

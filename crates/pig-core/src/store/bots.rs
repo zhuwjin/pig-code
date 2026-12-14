@@ -1,4 +1,6 @@
-use pig_protocol::{BotCapabilities, BotDeletionTombstone, BotProfile, BotSyncPayload};
+use pig_protocol::{
+    BotCapabilities, BotDeletionTombstone, BotMcpMode, BotProfile, BotSkillMode, BotSyncPayload,
+};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::Store;
@@ -17,6 +19,10 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
             reasoning_level TEXT,
             allowed_folders_json TEXT NOT NULL DEFAULT '[]',
             capabilities_json TEXT NOT NULL,
+            skill_mode TEXT NOT NULL DEFAULT 'all',
+            allowed_skills_json TEXT NOT NULL DEFAULT '[]',
+            mcp_mode TEXT NOT NULL DEFAULT 'all',
+            allowed_mcp_servers_json TEXT NOT NULL DEFAULT '[]',
             builtin INTEGER NOT NULL DEFAULT 0,
             created_at_ms INTEGER NOT NULL,
             updated_at_ms INTEGER NOT NULL
@@ -88,11 +94,47 @@ pub(super) fn seed_builtin_bots(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_skill_mode(raw: &str) -> BotSkillMode {
+    match raw {
+        "selected" => BotSkillMode::Selected,
+        "own_only" => BotSkillMode::OwnOnly,
+        _ => BotSkillMode::All,
+    }
+}
+
+fn skill_mode_str(mode: BotSkillMode) -> &'static str {
+    match mode {
+        BotSkillMode::All => "all",
+        BotSkillMode::Selected => "selected",
+        BotSkillMode::OwnOnly => "own_only",
+    }
+}
+
+fn parse_mcp_mode(raw: &str) -> BotMcpMode {
+    match raw {
+        "selected" => BotMcpMode::Selected,
+        _ => BotMcpMode::All,
+    }
+}
+
+fn mcp_mode_str(mode: BotMcpMode) -> &'static str {
+    match mode {
+        BotMcpMode::All => "all",
+        BotMcpMode::Selected => "selected",
+    }
+}
+
 fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfile> {
     let caps_raw: String = row.get(8)?;
     let capabilities: BotCapabilities = serde_json::from_str(&caps_raw).unwrap_or_default();
     let allowed_folders_raw: String = row.get(12)?;
     let allowed_folders: Vec<String> = serde_json::from_str(&allowed_folders_raw).unwrap_or_default();
+    let skill_mode_raw: String = row.get(13)?;
+    let allowed_skills_raw: String = row.get(14)?;
+    let allowed_skills: Vec<String> = serde_json::from_str(&allowed_skills_raw).unwrap_or_default();
+    let mcp_mode_raw: String = row.get(15)?;
+    let allowed_mcp_raw: String = row.get(16)?;
+    let allowed_mcp_servers: Vec<String> = serde_json::from_str(&allowed_mcp_raw).unwrap_or_default();
     Ok(BotProfile {
         bot_id: row.get(0)?,
         name: row.get(1)?,
@@ -104,13 +146,17 @@ fn bot_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BotProfile> {
         reasoning_level: row.get(7)?,
         allowed_folders,
         capabilities,
+        skill_mode: parse_skill_mode(&skill_mode_raw),
+        allowed_skills,
+        mcp_mode: parse_mcp_mode(&mcp_mode_raw),
+        allowed_mcp_servers,
         builtin: row.get::<_, i64>(9)? != 0,
         created_at_ms: row.get::<_, i64>(10)?.max(0) as u64,
         updated_at_ms: row.get::<_, i64>(11)?.max(0) as u64,
     })
 }
 
-const BOT_COLUMNS: &str = "bot_id, name, avatar, description, system_prompt, provider_id, model_id, reasoning_level, capabilities_json, builtin, created_at_ms, updated_at_ms, allowed_folders_json";
+const BOT_COLUMNS: &str = "bot_id, name, avatar, description, system_prompt, provider_id, model_id, reasoning_level, capabilities_json, builtin, created_at_ms, updated_at_ms, allowed_folders_json, skill_mode, allowed_skills_json, mcp_mode, allowed_mcp_servers_json";
 
 impl Store {
     pub fn list_bots(&self) -> Vec<BotProfile> {
@@ -152,6 +198,10 @@ impl Store {
             serde_json::to_string(&normalized.capabilities).map_err(|error| error.to_string())?;
         let allowed_folders_json =
             serde_json::to_string(&normalized.allowed_folders).map_err(|error| error.to_string())?;
+        let allowed_skills_json =
+            serde_json::to_string(&normalized.allowed_skills).map_err(|error| error.to_string())?;
+        let allowed_mcp_servers_json = serde_json::to_string(&normalized.allowed_mcp_servers)
+            .map_err(|error| error.to_string())?;
         self.conn
             .execute(
                 r#"
@@ -159,8 +209,9 @@ impl Store {
                     bot_id, name, avatar, description, system_prompt,
                     provider_id, model_id, reasoning_level,
                     capabilities_json, builtin, created_at_ms, updated_at_ms,
-                    allowed_folders_json
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                    allowed_folders_json, skill_mode, allowed_skills_json,
+                    mcp_mode, allowed_mcp_servers_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                 ON CONFLICT(bot_id) DO UPDATE SET
                     name = excluded.name,
                     avatar = excluded.avatar,
@@ -173,7 +224,11 @@ impl Store {
                     builtin = excluded.builtin,
                     created_at_ms = excluded.created_at_ms,
                     updated_at_ms = excluded.updated_at_ms,
-                    allowed_folders_json = excluded.allowed_folders_json
+                    allowed_folders_json = excluded.allowed_folders_json,
+                    skill_mode = excluded.skill_mode,
+                    allowed_skills_json = excluded.allowed_skills_json,
+                    mcp_mode = excluded.mcp_mode,
+                    allowed_mcp_servers_json = excluded.allowed_mcp_servers_json
                 "#,
                 params![
                     normalized.bot_id,
@@ -189,6 +244,10 @@ impl Store {
                     normalized.created_at_ms as i64,
                     normalized.updated_at_ms as i64,
                     allowed_folders_json,
+                    skill_mode_str(normalized.skill_mode),
+                    allowed_skills_json,
+                    mcp_mode_str(normalized.mcp_mode),
+                    allowed_mcp_servers_json,
                 ],
             )
             .map_err(|error| error.to_string())?;

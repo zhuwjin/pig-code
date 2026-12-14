@@ -1,11 +1,13 @@
-import { effect, Scroll, signal, Text, token, View } from "nsh";
+import { Animated, createAnimatedValue, Easing, effect, PanResponder, reduceMotion, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Collapsible, Dialog, Input, NumberInput, Radio, RadioGroup, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import type { ModelConfig, ModelRegistryInfo, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
-import { defaultReasoningParams } from "./provider-presets";
+import { defaultReasoningParams, defaultWebSearchTool } from "./provider-presets";
+
+const QUICK_LEVELS = ["disabled", "low", "medium", "high", "max"] as const;
 
 const COMMON_LABELS: Record<string, MessageKey> = {
   none: "settings.models.reasoning.none",
@@ -42,6 +44,157 @@ function CapabilityCheckbox(props: {
     >
       <Text class="text-xs text-foreground">{props.label}</Text>
     </Checkbox>
+  );
+}
+
+type LevelDragState = {
+  level: string;
+  fromIndex: number;
+  targetIndex: number;
+  rowHeight: number;
+};
+
+function ReasoningLevelRow(props: {
+  level: () => string;
+  index: () => number;
+  count: () => number;
+  label: () => string;
+  placeholder: () => string;
+  dragState: () => LevelDragState | null;
+  onLabelChange: (label: string) => void;
+  onDragUpdate: (state: LevelDragState | null) => void;
+  onReorderBy: (level: string, delta: number) => void;
+  onDelete: (level: string) => void;
+}) {
+  const translateY = createAnimatedValue(0);
+  const dragging = signal(false);
+  let rowHeight = 40;
+  let lastAnimatedOffset = 0;
+  const clampDy = (dy: number) => {
+    const minDy = -props.index() * rowHeight;
+    const maxDy = (props.count() - 1 - props.index()) * rowHeight;
+    return Math.max(minDy, Math.min(maxDy, dy));
+  };
+  const computeDelta = (dy: number) => Math.round(clampDy(dy) / Math.max(rowHeight, 24));
+  effect(() => {
+    const active = props.dragState();
+    if (dragging()) return;
+    if (!active) {
+      if (lastAnimatedOffset !== 0) {
+        lastAnimatedOffset = 0;
+        translateY.stop();
+        translateY.set(0);
+      }
+      return;
+    }
+    const idx = props.index();
+    let targetOffset = 0;
+    if (active.targetIndex > active.fromIndex && idx > active.fromIndex && idx <= active.targetIndex) {
+      targetOffset = -active.rowHeight;
+    } else if (active.targetIndex < active.fromIndex && idx >= active.targetIndex && idx < active.fromIndex) {
+      targetOffset = active.rowHeight;
+    }
+    if (targetOffset === lastAnimatedOffset) return;
+    lastAnimatedOffset = targetOffset;
+    translateY.stop();
+    if (reduceMotion()) {
+      translateY.set(targetOffset);
+    } else {
+      Animated.timing(translateY, {
+        toValue: targetOffset,
+        duration: 150,
+        easing: Easing.out(Easing.cubic),
+      }).start();
+    }
+  });
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 2 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+    onPanResponderGrant: () => {
+      const fromIndex = props.index();
+      dragging.set(true);
+      lastAnimatedOffset = 0;
+      translateY.stop();
+      translateY.set(0);
+      props.onDragUpdate({
+        level: props.level(),
+        fromIndex,
+        targetIndex: fromIndex,
+        rowHeight,
+      });
+    },
+    onPanResponderMove: (_, gesture) => {
+      const clamped = clampDy(gesture.dy);
+      translateY.stop();
+      translateY.set(clamped);
+      const fromIndex = props.index();
+      const targetIndex = Math.max(0, Math.min(props.count() - 1, fromIndex + computeDelta(gesture.dy)));
+      const current = props.dragState();
+      if (!current || current.targetIndex !== targetIndex || current.rowHeight !== rowHeight) {
+        props.onDragUpdate({
+          level: props.level(),
+          fromIndex,
+          targetIndex,
+          rowHeight,
+        });
+      }
+    },
+    onPanResponderRelease: (_, gesture) => {
+      const delta = computeDelta(gesture.dy);
+      translateY.stop();
+      translateY.set(0);
+      lastAnimatedOffset = 0;
+      dragging.set(false);
+      props.onDragUpdate(null);
+      if (delta !== 0) props.onReorderBy(props.level(), delta);
+    },
+    onPanResponderTerminate: () => {
+      translateY.stop();
+      translateY.set(0);
+      lastAnimatedOffset = 0;
+      dragging.set(false);
+      props.onDragUpdate(null);
+    },
+  });
+  return (
+    <View
+      testID={`level-row-${props.level()}`}
+      onLayout={({ bounds }) => { if (bounds.size.height > 0) rowHeight = bounds.size.height; }}
+      class={dragging()
+        ? "relative z-20 flex-row items-center gap-2 rounded-(--radius) bg-accent px-2 py-1.5 opacity-95 shadow-lg"
+        : `relative z-0 flex-row items-center gap-2 px-2 py-1.5 ${props.index() > 0 ? "border-t border-border/60" : ""}`}
+      style={{ transform: [{ translateY }] }}
+    >
+      <View
+        testID={`drag-level-${props.level()}`}
+        accessibilityLabel={t("settings.models.drag_level", { level: props.level() })}
+        class={dragging()
+          ? "h-6 w-6 shrink-0 cursor-grabbing items-center justify-center rounded bg-accent"
+          : "h-6 w-6 shrink-0 cursor-grab items-center justify-center rounded hover:bg-accent"}
+        {...pan.panHandlers}
+      >
+        <Icon name="grip-vertical" size={14} color={token("muted-foreground")} />
+      </View>
+      <Text class="w-24 shrink-0 rounded bg-muted px-2 py-1 font-mono text-xs text-foreground">
+        {props.level()}
+      </Text>
+      <Input
+        testID={`level-label-${props.level()}`}
+        accessibilityLabel={t("settings.models.level_label_input", { level: props.level() })}
+        value={props.label()}
+        placeholder={props.placeholder()}
+        onChange={({ value: text }) => props.onLabelChange(text)}
+        class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2 py-1 selection:bg-foreground text-xs text-foreground placeholder:text-muted-foreground/60"
+      />
+      <Button
+        testID={`del-level-${props.level()}`}
+        accessibilityLabel={t("settings.models.delete_level", { level: props.level() })}
+        class="h-6 w-6 items-center justify-center rounded hover:bg-destructive/15"
+        onPress={() => props.onDelete(props.level())}
+      >
+        <Icon name="x" size={12} color={token("muted-foreground")} />
+      </Button>
+    </View>
   );
 }
 
@@ -150,28 +303,10 @@ export function ModelEditor(props: UiContext & {
     if (overwrite || info.structured_output != null) capStructured.set(info.structured_output ?? false);
     if (overwrite || info.strict_tools != null) capStrictTools.set(info.strict_tools ?? false);
   };
-  const editLevel = (level: string) => {
-    newLevel.set(level);
-    newLabel.set(labels()[level] ?? "");
-    levels.update((items) => items.filter((item) => item !== level));
-    labels.update((items) => {
-      const next = { ...items };
-      delete next[level];
-      return next;
-    });
-    if (defaultLevel() === level) defaultLevel.set("");
-  };
-  const addLevel = () => {
-    const level = newLevel().trim();
-    const label = newLabel().trim();
-    if (!level) return;
-    if (!levels().includes(level)) levels.update((items) => [...items, level]);
-    labels.update((items) => {
-      const next = { ...items };
-      if (label) next[level] = label;
-      else delete next[level];
-      return next;
-    });
+  const defaultSearchDef = defaultWebSearchTool(props.provider.api_format);
+  const defaultWebSearchJson = defaultSearchDef ? JSON.stringify(defaultSearchDef, null, 2) : "";
+  const availableQuickLevels = () => QUICK_LEVELS.filter((level) => !levels().includes(level));
+  const ensureLevelParam = (level: string) => {
     try {
       const parsed: unknown = paramsJson().trim() ? JSON.parse(paramsJson()) : {};
       if (isObject(parsed) && parsed[level] === undefined) {
@@ -181,6 +316,65 @@ export function ModelEditor(props: UiContext & {
     } catch {
       // Keep the existing JSON visible so the validation error can be fixed.
     }
+  };
+  const insertLevel = (rawLevel: string, rawLabel?: string) => {
+    const level = rawLevel.trim();
+    if (!level) return;
+    const explicitLabel = rawLabel?.trim() ?? "";
+    const resolvedLabel = explicitLabel || (COMMON_LABELS[level] ? t(COMMON_LABELS[level]) : "");
+    if (!levels().includes(level)) levels.update((items) => [...items, level]);
+    labels.update((items) => {
+      const next = { ...items };
+      if (resolvedLabel) next[level] = resolvedLabel;
+      else if (explicitLabel === "" && rawLabel !== undefined) delete next[level];
+      return next;
+    });
+    ensureLevelParam(level);
+  };
+  const setLevelLabel = (level: string, label: string) => {
+    labels.update((items) => {
+      const next = { ...items };
+      if (label.trim()) next[level] = label;
+      else delete next[level];
+      return next;
+    });
+  };
+  const dragState = signal<LevelDragState | null>(null);
+  const reorderLevelBy = (level: string, delta: number) => {
+    if (delta === 0) return;
+    levels.update((items) => {
+      const index = items.indexOf(level);
+      if (index < 0) return items;
+      const target = Math.max(0, Math.min(items.length - 1, index + delta));
+      if (target === index) return items;
+      const next = [...items];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+  const removeLevel = (level: string) => {
+    levels.update((items) => items.filter((item) => item !== level));
+    labels.update((items) => {
+      const next = { ...items };
+      delete next[level];
+      return next;
+    });
+    if (defaultLevel() === level) defaultLevel.set("");
+    try {
+      const parsed: unknown = paramsJson().trim() ? JSON.parse(paramsJson()) : {};
+      if (isObject(parsed) && Object.prototype.hasOwnProperty.call(parsed, level)) {
+        delete parsed[level];
+        paramsJson.set(JSON.stringify(parsed, null, 2));
+      }
+    } catch {
+      // Keep the existing JSON visible so the validation error can be fixed.
+    }
+  };
+  const addLevel = () => {
+    const level = newLevel().trim();
+    if (!level) return;
+    insertLevel(level, newLabel());
     newLevel.set("");
     newLabel.set("");
   };
@@ -339,37 +533,118 @@ export function ModelEditor(props: UiContext & {
                 </View>
                 <If when={props.provider.api_format !== "OpenAiChat"}>
                   <CapabilityCheckbox testID="cap-web-search" checked={capWebSearch()} onChange={(checked) => capWebSearch.set(checked)} label={t("settings.models.field.web_search")} />
-                  <View class="gap-1">
-                    <Text class="text-xs text-muted-foreground">{t("settings.models.field.web_search_definition")}</Text>
-                    <Input testID="web-search-json" multiline value={webSearchJson()} onChange={({ value: text }) => webSearchJson.set(text)} class="min-h-20 rounded-(--radius) border border-border bg-background px-3 py-2 selection:bg-foreground font-mono text-xs text-foreground" />
+                  <View class="gap-1.5">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs text-muted-foreground">{t("settings.models.field.web_search_definition")}</Text>
+                      <If when={!webSearchJson().trim() && Boolean(defaultWebSearchJson)}>
+                        <Text class="text-[10px] text-muted-foreground">{t("settings.models.field.web_search_default_hint")}</Text>
+                      </If>
+                      <View class="flex-1" />
+                      <If when={!webSearchJson().trim() && Boolean(defaultWebSearchJson)}>
+                        <Button
+                          testID="web-search-fill-default"
+                          class="rounded px-1.5 py-0.5 hover:bg-accent"
+                          onPress={() => webSearchJson.set(defaultWebSearchJson)}
+                        >
+                          <Text class="text-[11px] text-muted-foreground">{t("settings.models.action.fill_default")}</Text>
+                        </Button>
+                      </If>
+                      <If when={Boolean(webSearchJson().trim())}>
+                        <Button
+                          testID="web-search-reset-default"
+                          class="rounded px-1.5 py-0.5 hover:bg-accent"
+                          onPress={() => webSearchJson.set("")}
+                        >
+                          <Text class="text-[11px] text-muted-foreground">{t("settings.models.action.use_default")}</Text>
+                        </Button>
+                      </If>
+                    </View>
+                    <Input
+                      testID="web-search-json"
+                      multiline
+                      value={webSearchJson()}
+                      placeholder={defaultWebSearchJson}
+                      onChange={({ value: text }) => webSearchJson.set(text)}
+                      class="min-h-20 rounded-(--radius) border border-border bg-background px-3 py-2 selection:bg-foreground font-mono text-xs text-foreground placeholder:text-muted-foreground/60"
+                    />
                   </View>
                 </If>
                 <If when={props.provider.api_format === "OpenAiChat"}>
                   <Text testID="web-search-local-hint" class="text-xs text-muted-foreground">{t("settings.models.field.web_search_local_hint")}</Text>
                 </If>
-                <View class="gap-1">
-                  <Text class="text-xs text-muted-foreground">{t("settings.models.field.reasoning_levels")}</Text>
-                  <View class="flex-row flex-wrap gap-1">
-                    <Each of={levels()} key={(level) => level}>
-                      {(level) => (
-                        <View class="flex-row items-center gap-1 rounded-full bg-accent px-2 py-0.5">
-                          <Button testID={`edit-level-${level()}`} onPress={() => editLevel(level())}>
-                            <Text class="text-xs text-foreground">{level()}{labels()[level()] ? ` · ${labels()[level()]}` : ""}</Text>
-                          </Button>
-                          <Button testID={`del-level-${level()}`} accessibilityLabel={t("settings.models.delete_level", { level: level() })} onPress={() => editLevel(level())}>
-                            <Icon name="x" size={11} />
-                          </Button>
-                        </View>
-                      )}
-                    </Each>
-                    <View class="w-24">
-                      <Input testID="model-reasoning" value={newLevel()} onChange={({ value: text }) => newLevel.set(text)} placeholder={t("settings.models.field.level_placeholder")} class="rounded-(--radius) border border-border bg-background px-2 py-1 selection:bg-foreground font-mono text-xs text-foreground" />
+                <View class="gap-2">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs text-muted-foreground">{t("settings.models.field.reasoning_levels")}</Text>
+                    <View class="flex-1" />
+                    <If when={availableQuickLevels().length > 0}>
+                      <View class="flex-row flex-wrap items-center gap-1">
+                        <Each of={availableQuickLevels()} key={(level) => level}>
+                          {(level) => (
+                            <Button
+                              testID={`quick-add-level-${level()}`}
+                              accessibilityLabel={t("settings.models.quick_add_level", { level: level() })}
+                              class="flex-row items-center gap-0.5 rounded-full border border-border px-2 py-0.5 hover:bg-accent"
+                              onPress={() => insertLevel(level())}
+                            >
+                              <Icon name="plus" size={10} color={token("muted-foreground")} />
+                              <Text class="text-[11px] text-muted-foreground">
+                                {COMMON_LABELS[level()] ? t(COMMON_LABELS[level()]) : level()}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+                  <If when={levels().length > 0}>
+                    <View class="rounded-(--radius) border border-border bg-background/50">
+                      <Each of={levels()} key={(level) => level}>
+                        {(level, index) => (
+                          <ReasoningLevelRow
+                            level={level}
+                            index={index}
+                            count={() => levels().length}
+                            label={() => labels()[level()] ?? ""}
+                            placeholder={() => (COMMON_LABELS[level()] ? t(COMMON_LABELS[level()]) : level())}
+                            dragState={dragState}
+                            onLabelChange={(text) => setLevelLabel(level(), text)}
+                            onDragUpdate={(next) => dragState.set(next)}
+                            onReorderBy={reorderLevelBy}
+                            onDelete={removeLevel}
+                          />
+                        )}
+                      </Each>
                     </View>
-                    <View class="w-28">
-                      <Input testID="model-reasoning-label" value={newLabel()} onChange={({ value: text }) => newLabel.set(text)} placeholder={t("settings.models.field.label_placeholder")} class="rounded-(--radius) border border-border bg-background px-2 py-1 selection:bg-foreground text-xs text-foreground" />
+                  </If>
+                  <View class="flex-row items-center gap-2">
+                    <View class="min-w-0 flex-1">
+                      <Input
+                        testID="model-reasoning"
+                        value={newLevel()}
+                        onChange={({ value: text }) => newLevel.set(text)}
+                        onSubmit={addLevel}
+                        placeholder={t("settings.models.field.level_placeholder")}
+                        class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 selection:bg-foreground font-mono text-xs text-foreground"
+                      />
                     </View>
-                    <Button testID="add-level" class="rounded-(--radius) px-2 py-1 hover:bg-accent" onPress={addLevel}>
-                      <Icon name="plus" size={13} />
+                    <View class="min-w-0 flex-1">
+                      <Input
+                        testID="model-reasoning-label"
+                        value={newLabel()}
+                        onChange={({ value: text }) => newLabel.set(text)}
+                        onSubmit={addLevel}
+                        placeholder={t("settings.models.field.label_placeholder")}
+                        class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 selection:bg-foreground text-xs text-foreground"
+                      />
+                    </View>
+                    <Button
+                      testID="add-level"
+                      disabled={!newLevel().trim()}
+                      class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-40"
+                      onPress={addLevel}
+                    >
+                      <Icon name="plus" size={12} color={token("foreground")} />
+                      <Text class="text-xs text-foreground">{t("settings.models.action.add_level")}</Text>
                     </Button>
                   </View>
                 </View>

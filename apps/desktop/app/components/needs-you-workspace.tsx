@@ -317,7 +317,7 @@ export function NeedsYouWorkspace(props: UiContext) {
                   }`}
                   onPress={() => filter.set(item().id)}
                 >
-                  <Text class={`text-xs ${selected() ? "font-medium text-primary" : "text-muted-foreground"}`}>
+                  <Text class={`text-xs ${selected() ? "text-primary" : "text-muted-foreground"}`}>
                     {t(item().labelKey)}
                   </Text>
                   <Text class="font-mono text-[10px] text-muted-foreground">{String(count())}</Text>

@@ -301,12 +301,12 @@ export function TaskMarkdownEditor(props: UiContext & {
             selected={mode() === "write"}
             class={`rounded-(--radius) px-2.5 py-1 ${
               mode() === "write"
-                ? "bg-background font-medium text-foreground shadow-xs"
+                ? "bg-background text-foreground shadow-xs"
                 : "hover:bg-muted/70"
             }`}
             onPress={() => mode.set("write")}
           >
-            <Text class={`text-xs ${mode() === "write" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+            <Text class={`text-xs ${mode() === "write" ? "text-foreground" : "text-muted-foreground"}`}>
               {t("task.editor.write")}
             </Text>
           </Button>
@@ -315,12 +315,12 @@ export function TaskMarkdownEditor(props: UiContext & {
             selected={mode() === "preview"}
             class={`rounded-(--radius) px-2.5 py-1 ${
               mode() === "preview"
-                ? "bg-background font-medium text-foreground shadow-xs"
+                ? "bg-background text-foreground shadow-xs"
                 : "hover:bg-muted/70"
             }`}
             onPress={() => mode.set("preview")}
           >
-            <Text class={`text-xs ${mode() === "preview" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+            <Text class={`text-xs ${mode() === "preview" ? "text-foreground" : "text-muted-foreground"}`}>
               {t("task.editor.preview")}
             </Text>
           </Button>
@@ -329,12 +329,12 @@ export function TaskMarkdownEditor(props: UiContext & {
             selected={mode() === "split"}
             class={`rounded-(--radius) px-2.5 py-1 ${
               mode() === "split"
-                ? "bg-background font-medium text-foreground shadow-xs"
+                ? "bg-background text-foreground shadow-xs"
                 : "hover:bg-muted/70"
             }`}
             onPress={() => mode.set("split")}
           >
-            <Text class={`text-xs ${mode() === "split" ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+            <Text class={`text-xs ${mode() === "split" ? "text-foreground" : "text-muted-foreground"}`}>
               {t("task.editor.split")}
             </Text>
           </Button>

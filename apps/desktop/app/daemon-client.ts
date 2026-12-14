@@ -1161,6 +1161,32 @@ export class DaemonAgent {
     return this.rpc<boolean>("bot.memory.delete", { bot_id: botId, path });
   }
 
+  listBotSkills(botId: string): Promise<unknown[]> {
+    return this.rpc<unknown[]>("bot.skills.list", { bot_id: botId });
+  }
+
+  saveBotSkill(
+    botId: string,
+    dirName: string,
+    markdown: string,
+    create: boolean,
+  ): Promise<unknown> {
+    return this.rpc<unknown>("bot.skills.save", {
+      bot_id: botId,
+      dir_name: dirName,
+      markdown,
+      create,
+    });
+  }
+
+  deleteBotSkill(botId: string, dirName: string): Promise<boolean> {
+    return this.rpc<boolean>("bot.skills.delete", { bot_id: botId, dir_name: dirName });
+  }
+
+  setBotSkillEnabled(botId: string, path: string, enabled: boolean): Promise<boolean> {
+    return this.rpc<boolean>("bot.skills.set_enabled", { bot_id: botId, path, enabled });
+  }
+
   listBotParticipations(botId: string, limit = 20): Promise<{ bot_id: string; participations: BotParticipation[] }> {
     return this.rpc<{ bot_id: string; participations: BotParticipation[] }>("bot.participations", {
       bot_id: botId,

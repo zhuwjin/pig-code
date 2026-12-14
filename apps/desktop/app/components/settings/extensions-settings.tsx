@@ -121,6 +121,10 @@ export function ExtensionsSettings(props: UiContext & {
     logs: () => props.store.pluginLogs(),
     onRetryPackage: (plugin: Parameters<UiContext["store"]["retryPlugin"]>[0]) => props.store.retryPlugin(plugin),
     error: () => props.store.globalError() || props.store.themeError(),
+    onDismissError: () => {
+      props.store.globalError.set("");
+      props.store.themeError.set("");
+    },
     onChange: () => props.store.saveThemePreference(props.themeStore.activeId(), props.themeStore.mode()),
     heroEffect: () => props.store.heroEffect(),
     onHeroEffectChange: (effect: Parameters<UiContext["store"]["saveHeroEffect"]>[0]) => props.store.saveHeroEffect(effect),
@@ -171,7 +175,7 @@ export function ExtensionsSettings(props: UiContext & {
                   class={`border-b-2 px-3 pb-2.5 pt-1 ${selected() ? "border-primary" : "border-transparent hover:border-border"}`}
                   onPress={() => props.onSelectTab(item().id)}
                 >
-                  <Text class={selected() ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+                  <Text class={selected() ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
                     {t(item().labelKey)}
                   </Text>
                 </Tab>

@@ -269,6 +269,34 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   await app.waitFor("id:inspector-bot-folder-remove-0", { state: "gone", timeout: 10000 });
   await app.press("id:inspector-bot-save");
   await app.waitFor("id:inspector-bot-notice", { timeout: 10000 });
+
+  // Capabilities tab: manage Bot private skills and Skill/MCP access policies.
+  await app.press("id:bot-inspector-tabs-capabilities");
+  await app.waitFor("id:inspector-bot-skills", { timeout: 10000 });
+  await app.waitFor("id:inspector-bot-mcp", { timeout: 10000 });
+  await app.press("id:inspector-bot-skill-create");
+  await app.waitFor("id:inspector-bot-skill-editor", { timeout: 10000 });
+  await app.type("id:inspector-bot-skill-dir", "arch-review");
+  await app.press("id:inspector-bot-skill-save");
+  await app.waitFor("id:inspector-bot-skill-arch-review", { timeout: 10000 });
+  await app.type("id:composer-input", "/new");
+  await app.waitFor("id:slash-skill-new-skill", { timeout: 10000 });
+  await app.keyboard.press("tab");
+  expect(app.count("id:composer-chip-skill")).toBe(1);
+  await app.type("id:composer-input", "run /not-a-skill check");
+  await app.press("id:send-button");
+  await app.waitFor("id:user-skill-new-skill", { timeout: 15000 });
+  expect(app.count("id:user-skill-not-a-skill")).toBe(0);
+  await app.waitFor("id:stop-button", { state: "gone", timeout: 15000 });
+  await app.press("id:inspector-bot-skill-toggle-arch-review");
+  await app.waitUntil(
+    () => app.accessibility("id:inspector-bot-skill-toggle-arch-review")?.checked === "false",
+    { timeout: 10000 },
+  );
+  await app.press("id:inspector-bot-skill-delete-arch-review");
+  await app.waitFor("id:inspector-bot-skill-arch-review", { state: "gone", timeout: 10000 });
+  await app.press("id:inspector-bot-skill-mode-own_only");
+  await app.press("id:inspector-bot-mcp-mode-selected");
 });
 
 test("selects hero wordmark shader effects in appearance settings", async () => {

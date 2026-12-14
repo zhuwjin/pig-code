@@ -125,6 +125,7 @@ async fn send(agent: &pig_core::AgentHandle, session_id: &str, text: &str) {
             session_id: session_id.to_string(),
             content: text.into(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

@@ -67,6 +67,7 @@ pub async fn assert_native_sandbox_rejection() {
             session_id,
             content: mock::SCENARIO_SLOW_TRIGGER.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: pig_protocol::ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

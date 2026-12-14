@@ -41,6 +41,7 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
         CREATE TABLE IF NOT EXISTS team_messages (
             message_id TEXT PRIMARY KEY,
             channel_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL DEFAULT '',
             created_at_ms INTEGER NOT NULL,
             payload_json TEXT NOT NULL
         );
@@ -67,14 +68,6 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS idx_task_comments_task
             ON task_comments(task_id, created_at_ms ASC);
 
-        CREATE TABLE IF NOT EXISTS team_member_sessions (
-            channel_id TEXT NOT NULL,
-            bot_id TEXT NOT NULL,
-            session_id TEXT NOT NULL,
-            last_seen_ms INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (channel_id, bot_id)
-        );
-
         CREATE TABLE IF NOT EXISTS team_threads (
             thread_id TEXT PRIMARY KEY,
             channel_id TEXT NOT NULL,
@@ -97,18 +90,7 @@ pub(super) fn create_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|error| format!("store.sqlite team/assignment schema failed: {error}"))?;
     let _ = conn.execute(
-        "ALTER TABLE team_messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''",
-        [],
-    );
-    let _ = conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_team_messages_thread ON team_messages(channel_id, thread_id, created_at_ms ASC)",
-        [],
-    );
-    let _ = conn.execute(
-        r#"
-        INSERT OR IGNORE INTO team_thread_member_sessions (channel_id, thread_id, bot_id, session_id, last_seen_ms)
-        SELECT channel_id, '', bot_id, session_id, last_seen_ms FROM team_member_sessions
-        "#,
         [],
     );
     Ok(())
@@ -549,10 +531,6 @@ impl Store {
         );
         let _ = self.conn.execute(
             "DELETE FROM tasks WHERE channel_id = ?1",
-            params![channel_id],
-        );
-        let _ = self.conn.execute(
-            "DELETE FROM team_member_sessions WHERE channel_id = ?1",
             params![channel_id],
         );
         let _ = self.conn.execute(
@@ -1029,20 +1007,7 @@ impl Store {
             .optional()
             .ok()
             .flatten();
-        if in_thread.is_some() {
-            return true;
-        }
-        let in_legacy: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT 1 FROM team_member_sessions WHERE session_id = ?1 LIMIT 1",
-                params![trimmed],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten();
-        in_legacy.is_some()
+        in_thread.is_some()
     }
 
     pub fn get_team_message(&self, message_id: &str) -> Option<TeamMessage> {

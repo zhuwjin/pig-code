@@ -230,6 +230,7 @@ fn send(session_id: &str, content: &str) -> Op {
         session_id: session_id.to_string(),
         content: content.to_string(),
         files: Vec::new(),
+        skills: Vec::new(),
         images: Vec::new(),
         permissions: ExecMode::Auto.permissions(),
         delivery: MessageDelivery::Queue,

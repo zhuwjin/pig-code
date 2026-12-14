@@ -350,6 +350,7 @@ pub(super) fn start_notification_turn(
         id: next_queue_id(&mut entry.queue_seq),
         text: String::new(),
         files: vec![],
+        skills: vec![],
         images: vec![],
         permissions: entry.last_permissions,
         steer: false,

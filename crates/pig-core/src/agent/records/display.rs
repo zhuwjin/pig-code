@@ -111,6 +111,7 @@ fn project_stored_items_with_background(
                 id: format!("u{row}"),
                 text: msg.content.clone().unwrap_or_default(),
                 files: Vec::new(),
+                skills: Vec::new(),
                 image_nums: Vec::new(),
                 sent_at_ms: entry.ts_ms,
             }),

@@ -96,6 +96,10 @@ fn bot_crud_builtins_and_sqlite_persistence() {
             reasoning_level: None,
             allowed_folders: Vec::new(),
             capabilities: BotCapabilities::specialist(),
+            skill_mode: pig_protocol::BotSkillMode::All,
+            allowed_skills: Vec::new(),
+            mcp_mode: pig_protocol::BotMcpMode::All,
+            allowed_mcp_servers: Vec::new(),
             builtin: false,
             created_at_ms: 1000,
             updated_at_ms: 1000,
@@ -178,6 +182,10 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
         reasoning_level: None,
         allowed_folders: Vec::new(),
         capabilities: BotCapabilities::specialist(),
+        skill_mode: pig_protocol::BotSkillMode::All,
+        allowed_skills: Vec::new(),
+        mcp_mode: pig_protocol::BotMcpMode::All,
+        allowed_mcp_servers: Vec::new(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -212,6 +220,7 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
             session_id: sid_a.clone(),
             content: "Hello in workspace A".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -244,6 +253,7 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
             session_id: sid_b.clone(),
             content: "Hello in workspace B".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -287,6 +297,7 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
             session_id: sid_a.clone(),
             content: "After compaction check".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -338,6 +349,10 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
             browser: false,
             subagents: false,
         },
+        skill_mode: pig_protocol::BotSkillMode::All,
+        allowed_skills: Vec::new(),
+        mcp_mode: pig_protocol::BotMcpMode::All,
+        allowed_mcp_servers: Vec::new(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -370,6 +385,7 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
             session_id: sid.clone(),
             content: "Summarize my day".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -465,6 +481,10 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
             browser: false,
             subagents: false,
         },
+        skill_mode: pig_protocol::BotSkillMode::All,
+        allowed_skills: Vec::new(),
+        mcp_mode: pig_protocol::BotMcpMode::All,
+        allowed_mcp_servers: Vec::new(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -511,6 +531,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
             session_id: sid.clone(),
             content: "Good morning, what is two plus two?".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -555,6 +576,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
             session_id: sid.clone(),
             content: "Walk me through the kubernetes deploy canary rollout gate.".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -674,6 +696,7 @@ async fn clear_context_resets_model_history_keeps_memory_and_persists_divider_ac
             session_id: sid.clone(),
             content: "Remember SECRET_PRE_CLEAR_FACT_888 for this turn.".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -716,6 +739,7 @@ async fn clear_context_resets_model_history_keeps_memory_and_persists_divider_ac
             session_id: sid.clone(),
             content: "Fresh start question AFTER_CLEAR_111.".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -781,6 +805,7 @@ async fn clear_context_resets_model_history_keeps_memory_and_persists_divider_ac
             session_id: sid.clone(),
             content: "Third turn after restart.".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -828,6 +853,10 @@ async fn workspace_capable_bot_gets_private_shared_and_mounted_folders() {
             root_dir.join("does-not-exist").display().to_string(),
         ],
         capabilities: BotCapabilities::specialist(),
+        skill_mode: pig_protocol::BotSkillMode::All,
+        allowed_skills: Vec::new(),
+        mcp_mode: pig_protocol::BotMcpMode::All,
+        allowed_mcp_servers: Vec::new(),
         builtin: false,
         created_at_ms: 1000,
         updated_at_ms: 1000,
@@ -869,6 +898,7 @@ async fn workspace_capable_bot_gets_private_shared_and_mounted_folders() {
             session_id: sid.clone(),
             content: "Where can you save files?".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -946,6 +976,7 @@ async fn managed_bot_private_workspace_does_not_require_trust() {
             session_id: sid.clone(),
             content: "Hello from managed bot workspace".to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,
@@ -965,4 +996,130 @@ async fn managed_bot_private_workspace_does_not_require_trust() {
 
     agent.shutdown();
     let _ = std::fs::remove_dir_all(&root_dir);
+}
+
+#[tokio::test]
+async fn bot_private_skills_and_skill_mcp_policies_work_end_to_end() {
+    let (_config_path, cwd, data_dir) = common::setup("bot-skills-mcp");
+    let store = pig_core::store::Store::open(&data_dir).expect("open store");
+    let plugins = pig_core::plugins::PluginRegistry::shared(data_dir.clone());
+
+    // Seed two global user skills: global-a and global-b.
+    let global_root = pig_utils::skills::user_root(&data_dir);
+    for (dir_name, desc) in [("global-a", "Global A"), ("global-b", "Global B")] {
+        let dir = global_root.join(dir_name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {dir_name}\ndescription: {desc}\n---\nBody {dir_name}\n"),
+        )
+        .unwrap();
+    }
+
+    // Create a custom Bot with Selected skill mode + Selected MCP mode.
+    let mut bot = BotProfile {
+        bot_id: "release-bot".into(),
+        name: "Release Bot".into(),
+        avatar: None,
+        description: "Release specialist".into(),
+        system_prompt: String::new(),
+        provider_id: None,
+        model_id: None,
+        reasoning_level: None,
+        allowed_folders: Vec::new(),
+        capabilities: BotCapabilities::specialist(),
+        skill_mode: pig_protocol::BotSkillMode::Selected,
+        allowed_skills: vec!["global-a".into()],
+        mcp_mode: pig_protocol::BotMcpMode::Selected,
+        allowed_mcp_servers: vec!["allowed-server".into()],
+        builtin: false,
+        created_at_ms: 1000,
+        updated_at_ms: 1000,
+    };
+    let persisted = store.upsert_bot(&bot).expect("persist bot");
+    assert_eq!(persisted.skill_mode, pig_protocol::BotSkillMode::Selected);
+    assert_eq!(persisted.allowed_skills, vec!["global-a".to_string()]);
+    assert_eq!(persisted.mcp_mode, pig_protocol::BotMcpMode::Selected);
+    assert_eq!(
+        persisted.allowed_mcp_servers,
+        vec!["allowed-server".to_string()]
+    );
+
+    // Create a private Bot skill and verify CRUD + enable/disable.
+    let saved = pig_core::bots::save_bot_skill(
+        &data_dir,
+        "release-bot",
+        "release-sop",
+        "---\nname: release-sop\ndescription: Private release SOP\n---\nCut release carefully.\n",
+        true,
+    )
+    .expect("create private bot skill");
+    assert_eq!(saved.name, "release-sop");
+    assert!(saved.enabled);
+
+    // Selected mode sees global-a + private release-sop, but NOT global-b.
+    let selected_skills =
+        pig_core::plugins::discover_skills_for_bot(&cwd, &plugins, false, Some(&persisted));
+    let selected_names: Vec<&str> = selected_skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(selected_names, vec!["global-a", "release-sop"]);
+
+    // OwnOnly mode sees ONLY private release-sop.
+    bot.skill_mode = pig_protocol::BotSkillMode::OwnOnly;
+    let own_only = pig_core::plugins::discover_skills_for_bot(&cwd, &plugins, false, Some(&bot));
+    let own_names: Vec<&str> = own_only.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(own_names, vec!["release-sop"]);
+
+    // All mode sees global-a, global-b, and private release-sop.
+    bot.skill_mode = pig_protocol::BotSkillMode::All;
+    let all_skills = pig_core::plugins::discover_skills_for_bot(&cwd, &plugins, false, Some(&bot));
+    let all_names: Vec<&str> = all_skills.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(all_names, vec!["global-a", "global-b", "release-sop"]);
+
+    // Disabling private skill removes it from discovery while keeping global skills untouched.
+    pig_core::bots::set_bot_skill_enabled(
+        &data_dir,
+        "release-bot",
+        std::path::Path::new(&saved.path),
+        false,
+    )
+    .expect("disable private bot skill");
+    let after_disable =
+        pig_core::plugins::discover_skills_for_bot(&cwd, &plugins, false, Some(&bot));
+    let after_names: Vec<&str> = after_disable.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(after_names, vec!["global-a", "global-b"]);
+    assert!(
+        pig_core::bots::delete_bot_skill(&data_dir, "release-bot", "release-sop")
+            .expect("delete private bot skill")
+    );
+    assert!(
+        pig_core::bots::list_bot_skills(&data_dir, "release-bot")
+            .expect("list empty bot skills")
+            .is_empty()
+    );
+
+    // MCP filtering: configure two broken stdio servers; when only `allowed-server` is allowed,
+    // `blocked-server` is never even attempted (does not appear in failures or statuses).
+    std::fs::write(
+        data_dir.join("mcp.json"),
+        serde_json::json!({
+            "mcpServers": {
+                "allowed-server": { "command": "nonexistent-pig-mcp-allowed-bin" },
+                "blocked-server": { "command": "nonexistent-pig-mcp-blocked-bin" }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let trust = pig_core::config::WorkspaceTrust::untrusted(&cwd);
+    let mcp = pig_core::mcp::McpManager::connect_filtered_with_trust_and_elicitation(
+        &cwd,
+        &data_dir,
+        &trust,
+        &plugins,
+        None,
+        Some(&persisted.allowed_mcp_servers),
+    )
+    .await;
+    let status_names: Vec<String> = mcp.statuses().into_iter().map(|s| s.name).collect();
+    assert_eq!(status_names, vec!["allowed-server".to_string()]);
 }

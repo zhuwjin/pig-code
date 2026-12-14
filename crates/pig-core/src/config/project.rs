@@ -127,30 +127,7 @@ impl ProjectSandboxLayer {
                 }
             }
         }
-        let legacy_network_block = match root
-            .get("windows")
-            .and_then(toml::Value::as_table)
-            .and_then(|windows| windows.get("sandbox_network"))
-            .and_then(toml::Value::as_str)
-        {
-            Some(choice) if choice.eq_ignore_ascii_case("block") => Some(true),
-            Some(choice) if choice.eq_ignore_ascii_case("allow") => {
-                tracing::warn!(
-                    "ignoring `[windows] sandbox_network = \"allow\"` from a project config: a \
-                     project can block network access, never unblock it"
-                );
-                None
-            }
-            Some(choice) => {
-                tracing::warn!(
-                    "ignoring the project `[windows] sandbox_network` value `{choice}`: expected \
-                     \"block\" or \"allow\""
-                );
-                None
-            }
-            None => None,
-        };
-        let network_block = sandbox_network_block.or(legacy_network_block);
+        let network_block = sandbox_network_block;
         let filesystem = (!entries.is_empty()).then_some(entries);
         Self {
             filesystem,

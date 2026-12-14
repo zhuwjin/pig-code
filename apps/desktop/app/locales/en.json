@@ -43,6 +43,7 @@
     "workspace_menu": "Workspace menu",
     "copy_path": "Copy path",
     "rename": "Rename",
+    "regenerate_title": "Regenerate title",
     "remove_workspace": "Remove workspace",
     "pin": "Pin",
     "unpin": "Unpin",
@@ -60,7 +61,6 @@
     "manage_bots": "Manage Bots",
     "new_bot_chat": "New chat with {name}",
     "channels": "Team Channels",
-    "channels_empty": "Create a Team Channel",
     "archive": "Archive",
     "unarchive": "Unarchive",
     "archived_section": "Archived ({count})",
@@ -637,6 +637,7 @@
         "strict_tools": "Strict tool mode",
         "web_search": "Native web search",
         "web_search_definition": "Native search tool definition",
+        "web_search_default_hint": "Leave blank to use default",
         "web_search_local_hint": "Chat Completions uses the search tool supplied by the plugin; no native search configuration is needed.",
         "reasoning_levels": "Reasoning levels",
         "level_placeholder": "Level",
@@ -651,7 +652,13 @@
         "hint": "Enter or blur to auto-fill"
       },
       "delete_level": "Delete reasoning level {level}",
+      "drag_level": "Drag to reorder reasoning level {level}",
+      "quick_add_level": "Add reasoning level {level}",
+      "level_label_input": "Display name for {level}",
       "action": {
+        "add_level": "Add",
+        "fill_default": "Fill default",
+        "use_default": "Use default",
         "reset": "Reset form",
         "save": "Save model"
       },
@@ -1056,6 +1063,7 @@
     "awaiting_dispatcher": "Checking with {bot}… You can also answer directly below to take over.",
     "escalated_by_bot": "Escalated by {bot}: {reason}",
     "skip": "Skip",
+    "skip_current": "Skip this",
     "previous": "Previous",
     "next": "Next",
     "submit": "Submit"
@@ -1126,7 +1134,6 @@
     "search_models": "Search models or providers",
     "no_models": "No matching models available",
     "reasoning_level": "Reasoning level",
-    "reasoning_off": "Off",
     "reasoning": {
       "low": "Low",
       "medium": "Medium",
@@ -1604,6 +1611,31 @@
         "deleted": "Deleted {path}",
         "cleared": "Cleared MEMORY.md",
         "clear": "Clear"
+      },
+      "skills": {
+        "title": "Bot skills",
+        "description": "Manage private skills owned only by this Bot and choose which global skills it inherits.",
+        "global_scope": "Global skills access",
+        "mode_all": "All",
+        "mode_selected": "Selected",
+        "mode_own_only": "Own only",
+        "global_empty": "No global skills configured yet.",
+        "private_title": "Private skills",
+        "private_empty": "No private skills yet. Create one to store Bot-specific SOPs.",
+        "new": "New skill",
+        "dir_placeholder": "release-sop",
+        "saved": "Bot skill saved.",
+        "deleted": "Bot skill deleted.",
+        "badge_selected": "Skills: {count} selected",
+        "badge_own_only": "Skills: Own only"
+      },
+      "mcp": {
+        "title": "MCP servers",
+        "description": "Control which configured MCP servers this Bot can connect to and call.",
+        "mode_all": "All",
+        "mode_selected": "Selected",
+        "empty": "No MCP servers configured yet.",
+        "badge_selected": "MCP: {count} selected"
       }
     },
     "setup": {

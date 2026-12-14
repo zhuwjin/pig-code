@@ -4,6 +4,7 @@ import { t, tCount } from "../../i18n";
 import type { ModelConfig, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
 import { FleetView } from "./fleet-view";
+import { Icon } from "../icon";
 import { IconPicker } from "./icon-picker";
 import { ModelEditor } from "./model-editor";
 import { nextProviderId, providerFromPreset, type PresetProvider } from "./provider-presets";
@@ -95,26 +96,30 @@ export function ModelSettings(props: UiContext) {
     else if (target.modelId) store.setModelIcon(target.providerId, target.modelId, icon);
     iconTarget.set(null);
   };
-  const providerRow = (provider: ProviderConfig) => {
-    const hasKey = store.providerCredentials()[provider.id] === "configured" ||
-      store.providerCredentials()[provider.id] === "not_required" || provider.requires_api_key === false;
+  const providerRow = (provider: () => ProviderConfig) => {
+    const hasKey = () => store.providerCredentials()[provider().id] === "configured" ||
+      store.providerCredentials()[provider().id] === "not_required" || provider().requires_api_key === false;
     return (
       <Button
-        testID={`provider-select-${provider.id}`}
-        selected={selected()?.id === provider.id}
+        testID={`provider-select-${provider().id}`}
+        selected={selected()?.id === provider().id}
         class="rounded-(--radius) border border-border px-3 py-2 hover:bg-accent/50 selected:border-foreground/30 selected:bg-accent/60"
-        onPress={() => selectProvider(provider.id)}
+        onPress={() => selectProvider(provider().id)}
       >
         <View class="flex-row items-center gap-2">
-          <ProviderIcon icon={provider.icon} size={20} />
+          <ProviderIcon icon={() => provider().icon} size={20} />
           <View class="min-w-0 flex-1 gap-0.5">
             <View class="flex-row items-center gap-1">
-              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">{provider.name}</Text>
-              <If when={!hasKey}><Text class="text-xs" style={{ color: token("warning") }}>{t("settings.models.missing_key")}</Text></If>
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">{provider().name}</Text>
+              <If when={!hasKey()}>
+                <Text testID={`provider-missing-key-${provider().id}`} class="text-xs" style={{ color: token("warning") }}>
+                  {t("settings.models.missing_key")}
+                </Text>
+              </If>
             </View>
-            <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">{tCount("settings.models.model_count", provider.models.length)}</Text>
+            <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">{tCount("settings.models.model_count", provider().models.length)}</Text>
           </View>
-          <View class="h-2 w-2 rounded-full" style={{ backgroundColor: token(provider.enabled ? "success" : "muted-foreground") }} />
+          <View class="h-2 w-2 rounded-full" style={{ backgroundColor: token(provider().enabled ? "success" : "muted-foreground") }} />
         </View>
       </Button>
     );
@@ -137,8 +142,16 @@ export function ModelSettings(props: UiContext) {
         </View>
       </View>
       <If when={store.globalError()}>
-        <View class="mx-6 mt-4 rounded-(--radius) bg-destructive/10 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-destructive">{store.globalError()}</Text>
+        <View class="mx-6 mt-4 flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-2">
+          <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{store.globalError()}</Text>
+          <Button
+            testID="models-error-dismiss"
+            accessibilityLabel={t("common.close")}
+            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
+            onPress={() => store.globalError.set("")}
+          >
+            <Icon name="x" size={12} color={token("destructive")} />
+          </Button>
         </View>
       </If>
       <Scroll class="flex-1">
@@ -171,7 +184,7 @@ export function ModelSettings(props: UiContext) {
                 <Scroll class="max-h-[520px]">
                   <View class="gap-2 pr-1">
                     <Each of={enabledProviders()} key={(provider) => provider.id}>
-                      {(provider) => providerRow(provider())}
+                      {(provider) => providerRow(provider)}
                     </Each>
                     <If when={enabledProviders().length > 0 && disabledProviders().length > 0}>
                       <View class="flex-row items-center gap-2 px-1 pt-2">
@@ -180,7 +193,7 @@ export function ModelSettings(props: UiContext) {
                       </View>
                     </If>
                     <Each of={disabledProviders()} key={(provider) => provider.id}>
-                      {(provider) => providerRow(provider())}
+                      {(provider) => providerRow(provider)}
                     </Each>
                     <If when={filteredProviders().length === 0 && providerQuery().trim()}>
                       <Text class="px-1 py-3 text-center text-xs text-muted-foreground">{t("settings.models.no_matching_providers")}</Text>

@@ -165,6 +165,7 @@ async fn send_with_files(
             session_id: session_id.to_string(),
             content: text.to_string(),
             files,
+            skills: vec![],
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,

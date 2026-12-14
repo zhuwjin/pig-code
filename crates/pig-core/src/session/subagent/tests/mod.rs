@@ -198,6 +198,7 @@ pub(super) fn make_child_session(
         channel_id: None,
         shared_memory_scope: None,
         control_plane: Default::default(),
+        title_tasks: TitleTasks::default(),
     }
 }
 
@@ -309,7 +310,7 @@ fn compaction_test_session_with_format(
         updated_at: crate::rollout::now_secs(),
         pinned: false,
         archived: false,
-        title_custom: false,
+        title_source: pig_protocol::TitleSource::Seed,
         provider_id: None,
         model_id: None,
         reasoning_level: None,
@@ -789,7 +790,7 @@ fn swarm_test_session(name: &str) -> (Session, ResolvedModel, PathBuf) {
         updated_at: crate::rollout::now_secs(),
         pinned: false,
         archived: false,
-        title_custom: false,
+        title_source: pig_protocol::TitleSource::Seed,
         provider_id: None,
         model_id: None,
         reasoning_level: None,

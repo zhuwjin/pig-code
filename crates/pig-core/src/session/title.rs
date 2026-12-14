@@ -1,18 +1,150 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
 
 // Stable marker in the prompt's first sentence: shared with the mock provider via pig-protocol
 pub use pig_protocol::TITLE_PROMPT_MARKER;
-/// Truncation length for the user message fed into the title prompt
+/// Truncation length for the user message material fed into the title prompt
 const TITLE_INPUT_MAX_CHARS: usize = 1_200;
 /// Maximum length of a generated title (overlong titles are truncated with an ellipsis)
 const TITLE_MAX_CHARS: usize = 100;
-/// First message too short (e.g. "hi") skips auto-naming: the first-30-chars seed title is already
-/// readable, and generating would only yield a generic title like "New coding session"
-const TITLE_MIN_INPUT_CHARS: usize = 10;
+/// Maximum number of recent user messages included when regenerating or retrying a title
+pub(crate) const MAX_TITLE_PROMPTS: usize = 3;
 const TITLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Output cap for title generation: titles are short; not worth letting the model write freely
 const TITLE_MAX_OUTPUT_TOKENS: u64 = 512;
-/// Title-generation prompt: a single user message as material, requiring {"title":"..."} JSON back
+
+/// Tracks in-flight title generation requests per session so manual renames,
+/// session deletions, or explicit regenerations can cancel stale work immediately.
+#[derive(Clone, Default)]
+pub(crate) struct TitleTasks {
+    inner: Arc<Mutex<HashMap<String, (u64, CancellationToken)>>>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl TitleTasks {
+    pub(crate) fn is_in_flight(&self, session_id: &str) -> bool {
+        self.inner
+            .lock()
+            .expect("title tasks lock")
+            .contains_key(session_id)
+    }
+
+    pub(crate) fn start(&self, session_id: &str) -> (u64, CancellationToken) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let token = CancellationToken::new();
+        let mut guard = self.inner.lock().expect("title tasks lock");
+        if let Some((_, previous)) = guard.insert(session_id.to_string(), (id, token.clone())) {
+            previous.cancel();
+        }
+        (id, token)
+    }
+
+    pub(crate) fn cancel(&self, session_id: &str) {
+        if let Some((_, token)) = self
+            .inner
+            .lock()
+            .expect("title tasks lock")
+            .remove(session_id)
+        {
+            token.cancel();
+        }
+    }
+
+    fn finish(&self, session_id: &str, id: u64) {
+        let mut guard = self.inner.lock().expect("title tasks lock");
+        if guard.get(session_id).is_some_and(|(active, _)| *active == id) {
+            guard.remove(session_id);
+        }
+    }
+}
+
+struct TitleTaskGuard {
+    tasks: TitleTasks,
+    session_id: String,
+    id: u64,
+}
+
+impl Drop for TitleTaskGuard {
+    fn drop(&mut self) {
+        self.tasks.finish(&self.session_id, self.id);
+    }
+}
+
+/// Build readable title source material from a single user turn.
+/// Falls back to referenced skills, files, or image count when `content` is blank.
+pub(crate) fn turn_title_material(
+    content: &str,
+    skills: &[String],
+    files: &[String],
+    image_count: usize,
+) -> String {
+    let trimmed = content.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    if !skills.is_empty() {
+        return skills
+            .iter()
+            .map(|skill| format!("/{skill}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if !files.is_empty() {
+        return files
+            .iter()
+            .map(|file| {
+                std::path::Path::new(file)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(file.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if image_count > 0 {
+        return "Image".to_string();
+    }
+    String::new()
+}
+
+/// Extract surviving user-turn materials from a session rollout JSONL file
+/// (respecting `Recall` markers) and return up to the latest `max_messages`.
+pub(crate) fn collect_rollout_title_inputs(
+    rollout_path: &std::path::Path,
+    max_messages: usize,
+) -> Vec<String> {
+    let Ok(records) = crate::rollout::Rollout::load(rollout_path) else {
+        return Vec::new();
+    };
+    let mut turns: Vec<String> = Vec::new();
+    for record in records {
+        match record {
+            crate::rollout::RolloutRecord::User {
+                text,
+                files,
+                skills,
+                images,
+                ..
+            } => {
+                let material = turn_title_material(&text, &skills, &files, images.len());
+                turns.push(material);
+            }
+            crate::rollout::RolloutRecord::Recall { .. } => {
+                turns.pop();
+            }
+            _ => {}
+        }
+    }
+    let non_empty: Vec<String> = turns.into_iter().filter(|m| !m.trim().is_empty()).collect();
+    if non_empty.len() > max_messages {
+        non_empty[non_empty.len() - max_messages..].to_vec()
+    } else {
+        non_empty
+    }
+}
+
+/// Title-generation prompt: user message material, requiring `{"title":"..."}` JSON back.
 fn title_prompt(input: &str) -> String {
     format!(
         "{TITLE_PROMPT_MARKER}: generate a concise session title for the user message below.
@@ -28,6 +160,7 @@ Rules:
 User message: {input}"
     )
 }
+
 /// Input normalization: trim ends, collapse consecutive whitespace, truncate to TITLE_INPUT_MAX_CHARS
 fn normalize_title_input(input: &str) -> String {
     let mut normalized = String::new();
@@ -50,6 +183,34 @@ fn normalize_title_input(input: &str) -> String {
         normalized
     }
 }
+
+/// Compose normalized material from 1..=MAX_TITLE_PROMPTS user turns.
+fn compose_title_input(inputs: &[String]) -> Option<String> {
+    let segments: Vec<String> = inputs
+        .iter()
+        .map(|raw| normalize_title_input(raw))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return None;
+    }
+    if segments.len() == 1 {
+        return Some(segments.into_iter().next().unwrap());
+    }
+    let recent = if segments.len() > MAX_TITLE_PROMPTS {
+        &segments[segments.len() - MAX_TITLE_PROMPTS..]
+    } else {
+        &segments[..]
+    };
+    let joined = recent.join("\n");
+    let chars: Vec<char> = joined.chars().collect();
+    if chars.len() > TITLE_INPUT_MAX_CHARS {
+        Some(chars[..TITLE_INPUT_MAX_CHARS].iter().collect())
+    } else {
+        Some(joined)
+    }
+}
+
 /// Strip <think>...</think> blocks (some reasoning models emit reasoning before the answer)
 fn strip_think_blocks(text: &str) -> String {
     let mut out = String::new();
@@ -64,8 +225,9 @@ fn strip_think_blocks(text: &str) -> String {
     out.push_str(rest);
     out
 }
+
 /// Parsing ladder: whole-text JSON -> ```json fence -> first non-empty line; then sanitize and cap the length.
-/// Empty after sanitizing, or containing no letters/digits -> None (give up, keep the seed title)
+/// Empty after sanitizing, or containing no letters/digits -> None (give up, keep existing title)
 fn clean_generated_title(raw: &str) -> Option<String> {
     let text = strip_think_blocks(raw).trim().to_string();
     if text.is_empty() {
@@ -112,38 +274,55 @@ fn clean_generated_title(raw: &str) -> Option<String> {
         Some(cleaned)
     }
 }
-/// Auto-naming sidecar after the first message: fires one small non-streaming request in parallel
-/// with the main turn, replacing the "first 30 chars" seed title with the generated short title.
-/// - Independent cancellation token: the user interrupting the main turn does not affect naming (aligned with ZCode)
-/// - Never overwritten after meta.title_custom (manual rename): double-checked before dispatch and before persisting
-/// - No retry on failure/timeout; the seed title is kept
+
+/// Auto-naming or forced-regeneration sidecar: fires one small non-streaming request
+/// without blocking the main turn.
+/// - Tracked in `TitleTasks`: manual rename, session deletion, or a newer regeneration
+///   cancels the in-flight request immediately.
+/// - When `force` is false, only sessions with `TitleSource::Seed` are eligible, and
+///   a duplicate auto-request is skipped while one is already in flight.
+/// - When `force` is true, any existing title (`Seed` / `Generated` / `Custom`) may be
+///   replaced once the request finishes unless cancelled in the meantime.
 pub(crate) fn spawn_title_generation(
     store: &Arc<Mutex<Store>>,
+    title_tasks: &TitleTasks,
     session_id: &str,
-    first_input: &str,
+    inputs: Vec<String>,
     config: &ResolvedModel,
+    force: bool,
     tx: &async_channel::Sender<Event>,
 ) {
-    if store
-        .lock()
-        .expect("store lock")
-        .get_session(session_id)
-        .is_some_and(|m| m.title_custom)
-    {
-        return;
+    if !force {
+        if title_tasks.is_in_flight(session_id) {
+            return;
+        }
+        let eligible = store
+            .lock()
+            .expect("store lock")
+            .get_session(session_id)
+            .is_some_and(|m| m.title_source == pig_protocol::TitleSource::Seed);
+        if !eligible {
+            return;
+        }
     }
-    let normalized = normalize_title_input(first_input);
-    if normalized.chars().count() < TITLE_MIN_INPUT_CHARS {
+    let Some(normalized) = compose_title_input(&inputs) else {
         return;
-    }
+    };
+    let (task_id, cancel) = title_tasks.start(session_id);
     let mut config = config.clone();
     config.max_output_tokens = config.max_output_tokens.min(TITLE_MAX_OUTPUT_TOKENS);
     // Title one-shots do not participate in the session's cache routing.
     config.prompt_cache_key = None;
     let store = store.clone();
+    let title_tasks = title_tasks.clone();
     let session_id = session_id.to_string();
     let tx = tx.clone();
     tokio::spawn(async move {
+        let _guard = TitleTaskGuard {
+            tasks: title_tasks,
+            session_id: session_id.clone(),
+            id: task_id,
+        };
         let prompt = title_prompt(&normalized);
         // Models declaring native structured-output support get the title
         // schema as a hard request constraint; the lenient parsing ladder in
@@ -159,7 +338,6 @@ pub(crate) fn spawn_title_generation(
                     "additionalProperties": false,
                 }),
             });
-        let cancel = CancellationToken::new();
         let started = std::time::Instant::now();
         let started_at_ms = crate::model_io::now_ms();
         let outcome = tokio::time::timeout(
@@ -167,6 +345,9 @@ pub(crate) fn spawn_title_generation(
             pig_provider::complete_text(&config, prompt, structured, &cancel),
         )
         .await;
+        if cancel.is_cancelled() {
+            return;
+        }
         let duration_ms = started.elapsed().as_millis() as u64;
         let (record, raw) = match outcome {
             Ok(outcome) => {
@@ -195,21 +376,25 @@ pub(crate) fn spawn_title_generation(
         };
         store.lock().expect("store lock").record_api_usage(&record);
         let Some(raw) = raw else {
-            return; // Timeout/request failure: keep the seed title, no retry
+            return; // Timeout/request failure: keep existing title (Seed retries on next turn)
         };
         let Some(title) = clean_generated_title(&raw) else {
             return;
         };
-        // Second check before persisting: a manual rename may have happened during the naming request
+        if cancel.is_cancelled() {
+            return;
+        }
+        // Second check before persisting: a manual rename or deletion may have raced with the request
         let applied = {
             let store = store.lock().expect("store lock");
             let Some(mut meta) = store.get_session(&session_id) else {
                 return;
             };
-            if meta.title_custom {
+            if !force && meta.title_source != pig_protocol::TitleSource::Seed {
                 return;
             }
             meta.title = title.clone();
+            meta.title_source = pig_protocol::TitleSource::Generated;
             store.upsert_session(&meta);
             true
         };
@@ -275,5 +460,52 @@ mod tests {
             normalize_title_input(&long).chars().count(),
             TITLE_INPUT_MAX_CHARS
         );
+    }
+    #[test]
+    fn compose_title_input_allows_short_prompts_and_caps_count() {
+        assert_eq!(compose_title_input(&["你好".into()]), Some("你好".into()));
+        assert_eq!(compose_title_input(&["   ".into()]), None);
+        assert_eq!(
+            compose_title_input(&[
+                "first".into(),
+                "second".into(),
+                "third".into(),
+                "fourth".into(),
+            ]),
+            Some("second\nthird\nfourth".into())
+        );
+    }
+    #[test]
+    fn turn_title_material_falls_back_to_skills_files_or_images() {
+        assert_eq!(
+            turn_title_material("  fix bug ", &["review".into()], &[], 0),
+            "fix bug"
+        );
+        assert_eq!(
+            turn_title_material("", &["web-design-guidelines".into()], &[], 0),
+            "/web-design-guidelines"
+        );
+        assert_eq!(
+            turn_title_material("", &[], &["src/app/sidebar.tsx".into()], 0),
+            "sidebar.tsx"
+        );
+        assert_eq!(turn_title_material("", &[], &[], 2), "Image");
+        assert_eq!(turn_title_material("  ", &[], &[], 0), "");
+    }
+    #[test]
+    fn title_tasks_cancels_previous_and_ignores_stale_finish() {
+        let tasks = TitleTasks::default();
+        let (id1, tok1) = tasks.start("s1");
+        assert!(tasks.is_in_flight("s1"));
+        let (id2, tok2) = tasks.start("s1");
+        assert!(tok1.is_cancelled());
+        assert!(!tok2.is_cancelled());
+        tasks.finish("s1", id1);
+        assert!(tasks.is_in_flight("s1"));
+        tasks.cancel("s1");
+        assert!(tok2.is_cancelled());
+        assert!(!tasks.is_in_flight("s1"));
+        tasks.finish("s1", id2);
+        assert!(!tasks.is_in_flight("s1"));
     }
 }

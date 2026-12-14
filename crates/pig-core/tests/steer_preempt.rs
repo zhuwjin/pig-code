@@ -28,6 +28,7 @@ async fn send(
             session_id: session_id.to_string(),
             content: text.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: pig_protocol::ExecMode::Auto.permissions(),
             delivery,

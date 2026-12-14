@@ -40,6 +40,7 @@ async fn run_turn(
             session_id: session_id.to_string(),
             content: message.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: mode.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

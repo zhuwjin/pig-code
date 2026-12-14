@@ -23,6 +23,7 @@ async fn model_io_written_per_step() {
             session_id: sid.clone(),
             content: "Read the mock file and summarize".into(),
             files: vec![mock::MOCK_FILE_NAME.into()],
+            skills: Vec::new(),
             images: vec![],
             permissions: ExecMode::Auto.permissions(),
             delivery: pig_protocol::MessageDelivery::Queue,

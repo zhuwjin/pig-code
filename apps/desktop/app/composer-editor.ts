@@ -19,16 +19,24 @@ import {
 import { composerChipExtensions } from "./composer-chips";
 import { t } from "./i18n";
 
-export type ComposerMentionKind = "file" | "image" | "command" | "bot";
+export type ComposerMentionKind = "file" | "image" | "command" | "skill" | "bot";
 
 function spaceNode(): RichNodeJSON {
   return { type: "space", attrs: { id: "", label: "" } };
 }
 
+export type ComposerPopupKey = "ArrowUp" | "ArrowDown" | "Tab" | "Escape";
+
+export interface ComposerEditorHandle {
+  editor: RichEditorSession;
+  setPopupOpen: (open: boolean) => void;
+}
+
 export function createComposerEditor(
   onSubmit: (opposite: boolean) => void,
   onSearch: () => void,
-): RichEditorSession {
+  onPopupKey?: (key: ComposerPopupKey) => void,
+): ComposerEditorHandle {
   const submit = new RichEditorPlugin("composer-submit").captureKeys(
     ["Enter", "Mod-Enter", "Ctrl-Enter", "Cmd-Enter"],
     (key) => onSubmit(key !== "Enter"),
@@ -37,14 +45,19 @@ export function createComposerEditor(
     ["Mod-f", "Ctrl-f", "Cmd-f"],
     onSearch,
   );
+  const popupNav = new RichEditorPlugin("composer-popup-nav").captureKeys(
+    ["ArrowUp", "ArrowDown", "Tab", "Escape"],
+    (key) => onPopupKey?.(key as ComposerPopupKey),
+  );
   submit.capturing = true;
   search.capturing = true;
+  popupNav.capturing = false;
   const keys = defineExtension({
     name: "composerKeys",
     priority: 1000,
-    addProseMirrorPlugins: () => [submit, search],
+    addProseMirrorPlugins: () => [popupNav, submit, search],
   });
-  return createRichEditor({
+  const editor = createRichEditor({
     extensions: [Document, Paragraph, richExtension("text"), ...composerChipExtensions, keys],
     plugins: [
       keymap({ "Shift-Enter": command("splitBlock") }),
@@ -54,6 +67,12 @@ export function createComposerEditor(
       history(),
     ],
   });
+  return {
+    editor,
+    setPopupOpen: (open: boolean) => {
+      popupNav.capturing = open;
+    },
+  };
 }
 
 function composerInlineSize(node: RichNodeJSON): number {
@@ -98,6 +117,7 @@ export function insertComposerMention(
 export interface ComposerDocumentValue {
   text: string;
   files: string[];
+  skills: string[];
   bots: string[];
   current: boolean;
 }
@@ -107,6 +127,7 @@ export function readComposerDocument(
   images: readonly { id: string }[],
 ): ComposerDocumentValue {
   const files: string[] = [];
+  const skills: string[] = [];
   const bots: string[] = [];
   let current = true;
   const readInline = (node: RichNodeJSON): string => {
@@ -135,6 +156,15 @@ export function readComposerDocument(
       if (!id) current = false;
       return id;
     }
+    if (node.type === "skill") {
+      const skillName = id.replace(/^\//, "").trim();
+      if (!skillName) current = false;
+      else {
+        if (!skills.includes(skillName)) skills.push(skillName);
+        return `/${skillName}`;
+      }
+      return "";
+    }
     if (node.type === "bot") {
       if (!id) current = false;
       else {
@@ -146,7 +176,7 @@ export function readComposerDocument(
     return (node.content ?? []).map(readInline).join("");
   };
   const text = (doc.content ?? []).map((block) => (block.content ?? []).map(readInline).join("")).join("\n");
-  return { text, files, bots, current };
+  return { text, files, skills, bots, current };
 }
 
 interface ComposerToken {
@@ -185,6 +215,7 @@ export function buildComposerDocument(
   files: readonly string[],
   images: readonly { id: string }[],
   bots: readonly { id: string; label: string }[] = [],
+  skills: readonly string[] = [],
 ): RichNodeJSON {
   const tokens: ComposerToken[] = [
     ...bots.map((bot) => ({
@@ -192,6 +223,13 @@ export function buildComposerDocument(
       node: {
         type: "bot",
         attrs: { id: bot.id, label: bot.label },
+      },
+    })),
+    ...skills.map((skill) => ({
+      text: `/${skill}`,
+      node: {
+        type: "skill",
+        attrs: { id: `/${skill}`, label: skill },
       },
     })),
     ...files.map((path) => ({

@@ -100,7 +100,7 @@ export function DirectoryPicker(props: UiContext & {
               onPress={() => switchTarget(null)}
             >
               <Icon name="folder-closed" size={12} color={targetRemoteDeviceId() === null ? token("primary") : token("muted-foreground")} />
-              <Text class={`text-xs ${targetRemoteDeviceId() === null ? "font-medium text-primary" : "text-foreground"}`}>
+              <Text class={`text-xs ${targetRemoteDeviceId() === null ? "text-primary" : "text-foreground"}`}>
                 {t("directory_picker.local")}
               </Text>
             </Button>
@@ -119,7 +119,7 @@ export function DirectoryPicker(props: UiContext & {
                       class="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: connected() ? token("success") : token("muted-foreground") }}
                     />
-                    <Text class={`text-xs ${active() ? "font-medium text-primary" : "text-foreground"}`}>
+                    <Text class={`text-xs ${active() ? "text-primary" : "text-foreground"}`}>
                       {device().name}
                     </Text>
                     <Text class="text-[10px] text-muted-foreground">{deviceKindTag(device().kind)}</Text>

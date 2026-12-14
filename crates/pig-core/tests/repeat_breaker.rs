@@ -20,6 +20,7 @@ async fn send(agent: &pig_core::AgentHandle, session_id: &str, text: &str) {
             session_id: session_id.to_string(),
             content: text.to_string(),
             files: vec![],
+            skills: Vec::new(),
             images: vec![],
             permissions: pig_protocol::ExecMode::Auto.permissions(),
             delivery: MessageDelivery::Queue,

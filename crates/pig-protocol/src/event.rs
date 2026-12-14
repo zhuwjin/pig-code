@@ -169,6 +169,8 @@ pub enum ConversationItem {
         id: String,
         text: String,
         files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<String>,
         image_nums: Vec<u32>,
         sent_at_ms: u64,
     },
@@ -481,6 +483,8 @@ pub enum Event {
         /// thumbnails via image_nums)
         text: String,
         files: Vec<String>,
+        #[serde(default)]
+        skills: Vec<String>,
         /// Media file numbers of the attached images (the N in
         /// {sessions}/{id}.media/{N}.ext); the UI loads thumbnails from these,
         /// consistent with image order
