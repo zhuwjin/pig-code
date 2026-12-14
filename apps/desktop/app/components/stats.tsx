@@ -104,6 +104,8 @@ function ContextRing(props: { ratio: number; label: string }) {
 export function SessionStatusBar(props: UiContext) {
   const totals = () => props.store.sessionTotals();
   const usage = () => props.store.currentUsage();
+  const totalSteps = () => Math.max(totals().steps, usage()?.steps ?? 0);
+  const totalOutput = () => Math.max(totals().output, usage()?.output ?? 0);
   const speed = () => {
     const current = totals();
     return current.decodeMs > 0 && current.output > 0
@@ -112,7 +114,7 @@ export function SessionStatusBar(props: UiContext) {
   };
   const activityLabel = () => {
     const current = totals();
-    const activity = t("status.turns_steps", { turns: current.turns, steps: current.steps });
+    const activity = t("status.turns_steps", { turns: current.turns, steps: totalSteps() });
     return speed() === null ? activity : `${activity} · ${formatSpeedReading(speed(), 0)}`;
   };
   const activityRows = () => {
@@ -133,7 +135,7 @@ export function SessionStatusBar(props: UiContext) {
     })) : (current.toolMs > 0 ? [{ label: t("status.tool_time"), value: formatStatDuration(current.toolMs) }] : []);
     return [
       { label: t("status.completed_turns"), value: String(current.turns) },
-      { label: t("status.api_steps"), value: String(current.steps) },
+      { label: t("status.api_steps"), value: String(totalSteps()) },
       { label: t("status.model_time"), value: formatStatDuration(current.apiMs) },
       ...timingRows,
       {
@@ -155,7 +157,7 @@ export function SessionStatusBar(props: UiContext) {
     return current && prompt > 0 ? current.cacheRead / prompt * 100 : null;
   };
   const usageLabel = () => {
-    const total = formatTokenReading(promptTokens() + totals().output);
+    const total = formatTokenReading(promptTokens() + totalOutput());
     return cacheHit() === null
       ? total
       : `${total} · ${t("status.cache_suffix", { percent: cacheHit()!.toFixed(1) })}`;
@@ -166,7 +168,7 @@ export function SessionStatusBar(props: UiContext) {
       ...(cacheHit() === null ? [] : [{ label: t("status.cache_hit"), value: `${cacheHit()!.toFixed(1)}%` }]),
       { label: t("status.input"), value: formatTokenReading(current.input) },
       { label: t("status.cache_read"), value: formatTokenReading(current.cacheRead) },
-      { label: t("status.output"), value: formatTokenReading(totals().output) },
+      { label: t("status.output"), value: formatTokenReading(totalOutput()) },
     ];
   };
   const contextRatio = () => {
@@ -186,7 +188,7 @@ export function SessionStatusBar(props: UiContext) {
   return (
     <If when={totals().turns > 0 || usage()}>
       <View testID="session-status" class="w-full flex-row flex-wrap items-center justify-center gap-2 px-1 pt-1">
-        <If when={totals().turns > 0}>
+        <If when={totals().turns > 0 || totalSteps() > 0}>
           <StatsPopover
             id="session-activity"
             icon="gauge"
@@ -202,7 +204,7 @@ export function SessionStatusBar(props: UiContext) {
             icon="database"
             label={usageLabel()}
             title={t("status.token_usage")}
-            total={formatTokenReading(promptTokens() + totals().output)}
+            total={formatTokenReading(promptTokens() + totalOutput())}
             rows={usageRows()}
             align="center"
           />

@@ -1,122 +1,121 @@
-import { Accessor, Scroll, Text, View, computed, effect, signal, type ScrollRef } from "nsh";
+import { Accessor, List, Text, View, computed, signal } from "nsh";
 
 const LINE_HEIGHT = 24;
 const MAX_HEIGHT = 320;
-const OVERSCAN = 2;
 const CHARACTER_WIDTH = 7.2;
 
-type Row = { index: number; text: string; top: number };
-type Measurement = { text: string; height: number };
+type ReasoningLine = { id: string; text: string };
 
 function textUnits(text: string): number {
   let width = 0;
-  for (const character of text) {
-    if (character === "\t") width += 4;
-    else width += character.codePointAt(0)! > 0xff ? 2 : 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 9) width += 4;
+    else width += code > 0xff ? 2 : 1;
   }
   return width;
 }
 
-function estimateHeight(text: string, width: number): number {
-  const columns = Math.max(1, Math.floor(width / CHARACTER_WIDTH));
-  return Math.max(1, Math.ceil(textUnits(text) / columns)) * LINE_HEIGHT;
+function estimateShortHeight(lines: readonly ReasoningLine[], width: number): number {
+  if (lines.length * LINE_HEIGHT >= MAX_HEIGHT) return MAX_HEIGHT;
+  const columns = Math.max(1, Math.floor(Math.max(1, width - 12) / CHARACTER_WIDTH));
+  let total = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    total += Math.max(1, Math.ceil(textUnits(lines[i].text) / columns)) * LINE_HEIGHT;
+    if (total >= MAX_HEIGHT) return MAX_HEIGHT;
+  }
+  return Math.max(LINE_HEIGHT, total);
 }
 
+/**
+ * Native virtualized reasoning body backed by NSH's official recycling `<List>`.
+ * Avoids JS scroll-loop roundtrips so fast scrollbar drags stay populated without
+ * blank flashes, while incrementally splitting only newly appended streaming tails.
+ */
 export function ReasoningView(props: { text: Accessor<string>; accessibilityLabel: string }) {
-  const scrollY = signal(0);
   const viewportWidth = signal(0);
-  const heights = signal<Record<number, Measurement>>({});
-  let scroll: ScrollRef | undefined;
+  const measuredHeight = signal<number | null>(null);
 
-  effect(() => {
-    viewportWidth();
-    heights.set({});
+  let cachedText = "";
+  let cachedLastLineStart = 0;
+  let cachedRows: ReasoningLine[] = [];
+
+  const rows = computed<ReasoningLine[]>(() => {
+    const text = props.text();
+    if (
+      cachedRows.length > 0
+      && text.length >= cachedText.length
+      && text.startsWith(cachedText)
+    ) {
+      if (text.length === cachedText.length) return cachedRows;
+      const tailLines = text.slice(cachedLastLineStart).split("\n");
+      const next = cachedRows.slice();
+      const lastIndex = next.length - 1;
+      next[lastIndex] = { id: `r-${lastIndex}`, text: tailLines[0] };
+      for (let i = 1; i < tailLines.length; i += 1) {
+        const index = lastIndex + i;
+        next.push({ id: `r-${index}`, text: tailLines[i] });
+      }
+      const lastNl = text.lastIndexOf("\n");
+      cachedLastLineStart = lastNl >= 0 ? lastNl + 1 : 0;
+      cachedText = text;
+      cachedRows = next;
+      return next;
+    }
+    const split = text.split("\n");
+    const next = new Array<ReasoningLine>(split.length);
+    for (let index = 0; index < split.length; index += 1) {
+      next[index] = { id: `r-${index}`, text: split[index] };
+    }
+    const lastNl = text.lastIndexOf("\n");
+    cachedLastLineStart = lastNl >= 0 ? lastNl + 1 : 0;
+    cachedText = text;
+    cachedRows = next;
+    return next;
   });
 
-  const metrics = computed(() => {
-    const width = viewportWidth() || 600;
-    const measured = heights();
-    const lines = props.text().split("\n");
-    const tops: number[] = [];
-    const bottoms: number[] = [];
-    let total = 0;
-    for (let index = 0; index < lines.length; index += 1) {
-      const cached = measured[index];
-      const height = cached && cached.text === lines[index] ? cached.height : estimateHeight(lines[index], width);
-      tops.push(total);
-      total += height;
-      bottoms.push(total);
-    }
-    return { lines, tops, bottoms, total };
-  });
-
-  const layout = computed(() => {
-    const { lines, tops, bottoms, total } = metrics();
-    const viewport = Math.min(MAX_HEIGHT, Math.max(LINE_HEIGHT, total));
-    const offset = Math.max(0, Math.min(scrollY(), Math.max(0, total - viewport)));
-    let low = 0;
-    let high = lines.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (bottoms[mid] >= offset) high = mid;
-      else low = mid + 1;
-    }
-    const first = Math.max(0, low - OVERSCAN);
-    const limit = offset + viewport + OVERSCAN * LINE_HEIGHT;
-    low = first;
-    high = lines.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (tops[mid] >= limit) high = mid;
-      else low = mid + 1;
-    }
-    const last = low;
-    const rows: Row[] = [];
-    for (let index = first; index < last; index += 1) {
-      rows.push({ index, text: lines[index], top: tops[index] });
-    }
-    return { rows, total, viewport };
-  });
-
-  effect(() => {
-    const timer = setTimeout(() => scroll?.scrollTo({ y: 0, animated: false }), 0);
-    return () => clearTimeout(timer);
-  });
+  const height = () => {
+    const list = rows();
+    if (list.length * LINE_HEIGHT >= MAX_HEIGHT) return MAX_HEIGHT;
+    const measured = measuredHeight();
+    if (measured !== null) return Math.max(LINE_HEIGHT, Math.min(measured, MAX_HEIGHT));
+    return estimateShortHeight(list, viewportWidth() || 600);
+  };
 
   return (
-    <Scroll
-      testID="reasoning-view"
-      ref={(node) => { scroll = node; }}
+    <View
+      selectable
       class="w-full"
-      style={{ height: layout().viewport }}
-      scrollbar
-      bounces={false}
-      accessibilityLabel={props.accessibilityLabel}
-      onLayout={({ bounds }) => viewportWidth.set(bounds.size.width)}
-      onScroll={(event) => {
-        const { total, viewport } = layout();
-        scrollY.set(Math.max(0, Math.min(event.offset.y, Math.max(0, total - viewport))));
+      style={{ height: height() }}
+      onLayout={({ bounds }) => {
+        if (Math.abs(bounds.size.width - viewportWidth()) > 1) {
+          viewportWidth.set(bounds.size.width);
+          measuredHeight.set(null);
+        }
       }}
     >
-      <View selectable class="relative w-full" style={{ height: layout().total }}>
-        <Each of={layout().rows} key={(row) => row.index}>
-          {(row) => (
-            <View
-              style={{ position: "absolute", left: 0, right: 0, top: row().top }}
-              onLayout={({ bounds }) => {
-                const next = Math.ceil(bounds.size.height);
-                const cached = heights()[row().index];
-                if (cached && cached.text === row().text && Math.abs(cached.height - next) <= 0.5) return;
-                heights.update((all) => ({ ...all, [row().index]: { text: row().text, height: next } }));
-              }}
-            >
-              <Text class="w-full text-sm leading-6 text-muted-foreground" style={{ userSelect: "text" }}>
-                {row().text || " "}
-              </Text>
-            </View>
-          )}
-        </Each>
-      </View>
-    </Scroll>
+      <List
+        testID="reasoning-view"
+        each={rows()}
+        keyExtractor={(row) => row.id}
+        estimatedItemSize={LINE_HEIGHT}
+        class="h-full w-full"
+        contentClass="pr-3"
+        scrollbar
+        bounces={false}
+        accessibilityLabel={props.accessibilityLabel}
+        onScroll={(event) => {
+          if (rows().length * LINE_HEIGHT >= MAX_HEIGHT) return;
+          const next = Math.ceil(event.contentSize.height);
+          if (next > 0 && measuredHeight() !== next) measuredHeight.set(next);
+        }}
+      >
+        {(row) => (
+          <Text class="w-full text-sm leading-6 text-muted-foreground" style={{ userSelect: "text" }}>
+            {row().text || " "}
+          </Text>
+        )}
+      </List>
+    </View>
   );
 }

@@ -4,13 +4,43 @@ export const REASONING_TICKER_ROLL_MS = 300;
 export const REASONING_TICKER_INTERVAL_MS = 800;
 const DRIFT_SKIP_MS = 250;
 
-export function reasoningTickerLine(text: string): ReasoningTickerLine | null {
-  const lines = text.split("\n");
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const value = lines[index].trim().split(/\s+/).join(" ");
-    if (value) return { index, text: value };
+/**
+ * Find the last non-empty line by scanning backwards from the end of `text`
+ * without splitting the entire string into an array.
+ */
+function findLastNonEmptyLine(text: string): { lineStart: number; text: string } | null {
+  let end = text.length;
+  while (end > 0) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    const start = nl + 1;
+    const value = text.slice(start, end).trim().split(/\s+/).join(" ");
+    if (value) return { lineStart: start, text: value };
+    end = nl;
   }
   return null;
+}
+
+/**
+ * O(last line length) ticker lookup keyed by the line's starting character offset.
+ * Safe for multi-hundred-KB streaming reasoning blocks.
+ */
+export function reasoningTickerTail(text: string): ReasoningTickerLine | null {
+  const found = findLastNonEmptyLine(text);
+  return found ? { index: found.lineStart, text: found.text } : null;
+}
+
+export function reasoningTickerLine(text: string): ReasoningTickerLine | null {
+  const found = findLastNonEmptyLine(text);
+  if (!found) return null;
+  let index = 0;
+  let pos = 0;
+  while (pos < found.lineStart) {
+    const next = text.indexOf("\n", pos);
+    if (next < 0 || next >= found.lineStart) break;
+    index += 1;
+    pos = next + 1;
+  }
+  return { index, text: found.text };
 }
 
 export class ReasoningTicker {

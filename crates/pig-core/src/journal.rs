@@ -343,6 +343,9 @@ fn run_identity(event: &Event) -> (Option<String>, Option<String>) {
         | Event::ConversationUpdate {
             agent_id, run_id, ..
         }
+        | Event::ConversationTextDelta {
+            agent_id, run_id, ..
+        }
         | Event::ConversationRemove {
             agent_id, run_id, ..
         } => (agent_id.clone(), run_id.clone()),

@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { ReasoningTicker, reasoningTickerLine, type ReasoningTickerLine } from "../app/components/reasoning-ticker";
+import { ReasoningTicker, reasoningTickerLine, reasoningTickerTail, type ReasoningTickerLine } from "../app/components/reasoning-ticker";
 
 function line(index: number, suffix = ""): ReasoningTickerLine {
   return { index, text: `Line ${index}${suffix}` };
@@ -8,6 +8,15 @@ function line(index: number, suffix = ""): ReasoningTickerLine {
 test("finds the last non-empty reasoning line and normalizes whitespace", () => {
   expect(reasoningTickerLine("First\n\n  Second\tline \r\n\n")).toEqual({ index: 2, text: "Second line" });
   expect(reasoningTickerLine(" \n\t\n")).toBe(null);
+  expect(reasoningTickerTail("First\n\n  Second\tline \r\n\n")).toEqual({ index: 7, text: "Second line" });
+  expect(reasoningTickerTail(" \n\t\n")).toBe(null);
+  // Tail line offset stays stable while the current line grows and changes when a new line starts
+  const a = reasoningTickerTail("line 1\nworking");
+  const b = reasoningTickerTail("line 1\nworking on it");
+  const c = reasoningTickerTail("line 1\nworking on it\nnext step");
+  expect(a?.index).toBe(b?.index);
+  expect(c?.index).not.toBe(b?.index);
+  expect(c?.text).toBe("next step");
 });
 
 test("refreshes a line in place and paces new lines with a bounded queue", () => {

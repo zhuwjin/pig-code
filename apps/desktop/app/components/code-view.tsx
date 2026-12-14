@@ -239,8 +239,8 @@ export function CodeView(props: CodeViewProps) {
     </View>
   );
   const visible = computed(() => {
-    const first = Math.max(0, Math.floor(scrollY() / LINE_HEIGHT) - 6);
-    const last = Math.min(rows().length, Math.ceil((scrollY() + height()) / LINE_HEIGHT) + 6);
+    const first = Math.max(0, Math.floor(scrollY() / LINE_HEIGHT) - 16);
+    const last = Math.min(rows().length, Math.ceil((scrollY() + height()) / LINE_HEIGHT) + 16);
     return { first, last };
   });
   // Reuse each visible row's element slot while it stays in view, as the official Editor does.

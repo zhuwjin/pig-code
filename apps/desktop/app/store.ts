@@ -413,6 +413,18 @@ export class AgentStore {
   private rateRenderedAt = 0;
   private isSnapshotBatch = false;
   private readonly notifiedRequests = new Set<string>();
+  private pendingTextDeltas = new Map<
+    string,
+    {
+      sessionId: string;
+      agentId: string | null;
+      runId: string | null;
+      itemId: string;
+      field: "text" | "detail" | "output";
+      chunks: string[];
+    }
+  >();
+  private textDeltaTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(selftest = false, selftestUntrusted = false) {
     this.agent = new DaemonAgent(null, selftest, selftestUntrusted);
@@ -3159,6 +3171,9 @@ export class AgentStore {
   }
 
   deleteSession(sessionId: string): void {
+    for (const key of this.pendingTextDeltas.keys()) {
+      if (key.startsWith(`${sessionId}\0`)) this.pendingTextDeltas.delete(key);
+    }
     this.markSessionRead(sessionId);
     this.approvals.update((all) => {
       if (!all[sessionId]) return all;
@@ -4766,6 +4781,9 @@ export class AgentStore {
     const kind = eventKind(event);
     const data = event[kind] ?? {};
     const sessionId = typeof data.session_id === "string" ? data.session_id : null;
+    if (kind !== "ConversationTextDelta" && this.pendingTextDeltas.size > 0) {
+      this.flushPendingTextDeltas();
+    }
     switch (kind) {
       case "WorkspaceList":
         this.workspaces.set(data.workspaces as WorkspaceMeta[]);
@@ -4899,6 +4917,37 @@ export class AgentStore {
         } else {
           if (item && item.kind !== "user") this.clearRetry(sessionId!);
           this.updateItems(sessionId!, (items) => this.upsertConversationItems(items, item));
+        }
+        break;
+      }
+      case "ConversationTextDelta": {
+        const agentId = typeof data.agent_id === "string" ? data.agent_id : null;
+        const runId = typeof data.run_id === "string" ? data.run_id : null;
+        const itemId = typeof data.item_id === "string" ? data.item_id : "";
+        const field = data.field === "detail" || data.field === "output" ? data.field : "text";
+        const delta = typeof data.delta === "string" ? data.delta : "";
+        if (!sessionId || !itemId || !delta) break;
+        if (!agentId) this.clearRetry(sessionId);
+        const key = `${sessionId}\0${agentId ?? ""}\0${itemId}\0${field}`;
+        const existing = this.pendingTextDeltas.get(key);
+        if (existing) {
+          existing.chunks.push(delta);
+          if (runId) existing.runId = runId;
+        } else {
+          this.pendingTextDeltas.set(key, {
+            sessionId,
+            agentId,
+            runId,
+            itemId,
+            field,
+            chunks: [delta],
+          });
+        }
+        if (this.textDeltaTimer === null) {
+          this.textDeltaTimer = setTimeout(() => {
+            this.textDeltaTimer = null;
+            this.flushPendingTextDeltas();
+          }, 32);
         }
         break;
       }
@@ -5366,6 +5415,8 @@ export class AgentStore {
             total: data.total,
             cacheRead: data.cache_read_total ?? 0,
             input: data.input_total ?? 0,
+            output: data.output_total ?? 0,
+            steps: data.steps_total ?? 0,
           },
         }));
         break;
@@ -5561,6 +5612,103 @@ export class AgentStore {
       return { ...item, streaming: false, durationMs };
     });
     return changed ? next : items;
+  }
+
+  private flushPendingTextDeltas(): void {
+    const MAX_LIVE_TOOL_OUTPUT = 64 * 1024;
+    if (this.textDeltaTimer !== null) {
+      clearTimeout(this.textDeltaTimer);
+      this.textDeltaTimer = null;
+    }
+    if (this.pendingTextDeltas.size === 0) return;
+    const batch = [...this.pendingTextDeltas.values()];
+    this.pendingTextDeltas.clear();
+    type ItemDelta = { text?: string; detail?: string; output?: string };
+    const appendField = (map: Map<string, ItemDelta>, itemId: string, field: "text" | "detail" | "output", chunk: string) => {
+      let current = map.get(itemId);
+      if (!current) {
+        current = {};
+        map.set(itemId, current);
+      }
+      current[field] = (current[field] ?? "") + chunk;
+    };
+    const applyItemDeltas = (items: ChatItem[], deltas: Map<string, ItemDelta>): ChatItem[] | null => {
+      let updated: ChatItem[] | null = null;
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const item = items[index];
+        const delta = deltas.get(item.id);
+        if (!delta) continue;
+        if (delta.text && (item.kind === "reasoning" || item.kind === "markdown")) {
+          if (!updated) updated = [...items];
+          updated[index] = { ...item, text: item.text + delta.text, streaming: true };
+        } else if ((delta.detail || delta.output) && item.kind === "tool") {
+          if (!updated) updated = [...items];
+          let nextOutput = delta.output ? item.output + delta.output : item.output;
+          if (nextOutput.length > MAX_LIVE_TOOL_OUTPUT) {
+            nextOutput = nextOutput.slice(nextOutput.length - MAX_LIVE_TOOL_OUTPUT);
+          }
+          updated[index] = {
+            ...item,
+            detail: delta.detail ? item.detail + delta.detail : item.detail,
+            output: nextOutput,
+          };
+        }
+      }
+      return updated;
+    };
+    const rootBySession = new Map<string, Map<string, ItemDelta>>();
+    const subByKey = new Map<string, { runId: string | null; deltas: Map<string, ItemDelta> }>();
+    for (const entry of batch) {
+      const appended = entry.chunks.join("");
+      if (!appended) continue;
+      if (entry.agentId) {
+        const key = `${entry.sessionId}:${entry.agentId}`;
+        let group = subByKey.get(key);
+        if (!group) {
+          group = { runId: entry.runId, deltas: new Map() };
+          subByKey.set(key, group);
+        }
+        if (entry.runId) group.runId = entry.runId;
+        appendField(group.deltas, entry.itemId, entry.field, appended);
+      } else {
+        let deltas = rootBySession.get(entry.sessionId);
+        if (!deltas) {
+          deltas = new Map();
+          rootBySession.set(entry.sessionId, deltas);
+        }
+        appendField(deltas, entry.itemId, entry.field, appended);
+      }
+    }
+    if (rootBySession.size > 0) {
+      this.items.update((all) => {
+        let nextAll = all;
+        for (const [sid, deltas] of rootBySession) {
+          const items = all[sid];
+          if (!items || items.length === 0) continue;
+          const updated = applyItemDeltas(items, deltas);
+          if (updated) {
+            if (nextAll === all) nextAll = { ...all };
+            nextAll[sid] = updated;
+          }
+        }
+        return nextAll;
+      });
+    }
+    if (subByKey.size > 0) {
+      this.subagents.update((all) => {
+        let nextAll = all;
+        for (const [key, group] of subByKey) {
+          const previous = all[key];
+          if (!previous || (group.runId && previous.runId && previous.runId !== group.runId)) continue;
+          const updated = applyItemDeltas(previous.items, group.deltas);
+          if (updated) {
+            if (nextAll === all) nextAll = { ...all };
+            nextAll[key] = { ...previous, items: updated };
+          }
+        }
+        return nextAll;
+      });
+    }
   }
 
   private upsertConversationItems(items: ChatItem[], next: ChatItem): ChatItem[] {

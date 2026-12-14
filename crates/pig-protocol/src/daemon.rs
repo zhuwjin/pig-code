@@ -90,6 +90,10 @@ pub struct ContextUsageSnapshot {
     pub cache_read_total: u64,
     #[serde(default)]
     pub input_total: u64,
+    #[serde(default)]
+    pub output_total: u64,
+    #[serde(default)]
+    pub steps_total: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -19,6 +19,8 @@ pub(crate) struct SessionRunState {
     pub(crate) rate_characters: u64,
     pub(crate) input_total: u64,
     pub(crate) cache_read_total: u64,
+    pub(crate) output_total: u64,
+    pub(crate) steps_total: u64,
     pub(crate) last_total_tokens: Option<u64>,
     pub(crate) usage_turn_id: Option<String>,
     pub(crate) usage_anchor: Option<super::UsageAnchor>,

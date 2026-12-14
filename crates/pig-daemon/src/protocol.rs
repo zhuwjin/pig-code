@@ -63,6 +63,8 @@ pub fn snapshot_events(snapshot: &SessionStateSnapshot) -> Vec<Event> {
             total: usage.total,
             cache_read_total: usage.cache_read_total,
             input_total: usage.input_total,
+            output_total: usage.output_total,
+            steps_total: usage.steps_total,
         });
     }
     if let Some(breakdown) = &snapshot.context_breakdown {

@@ -126,7 +126,7 @@ export function ComposerAux(props: UiContext) {
   const shell = () => tasks().filter((task) => task.kind === "shell");
   const agents = () => tasks().filter((task) => task.kind === "subagent");
   const running = (items: JobSummary[]) => items.filter((task) => task.status === "queued" || task.status === "running").length;
-  const done = () => todos().filter((todo) => todo.status === "Done").length;
+  const done = () => todos().filter((todo) => todo.status === "done").length;
   const totals = () => changeTotals(changes());
   return (
     <View class="w-full flex-row flex-wrap items-center gap-2">
@@ -175,11 +175,12 @@ export function ComposerAux(props: UiContext) {
                 {(todo) => (
                   <View class="flex-row items-start gap-2">
                     <Icon
-                      name={todo().status === "Done" ? "check" : todo().status === "InProgress" ? "loader-circle" : "square"}
+                      name={todo().status === "done" ? "check" : todo().status === "in_progress" ? "loader-circle" : "square"}
                       size={13}
-                      color={token(todo().status === "Done" ? "success" : "muted-foreground")}
+                      class={todo().status === "in_progress" ? "mt-0.5 shrink-0 animate-spin" : "mt-0.5 shrink-0"}
+                      color={token(todo().status === "done" ? "success" : todo().status === "in_progress" ? "primary" : "muted-foreground")}
                     />
-                    <Text class={todo().status === "Done" ? "flex-1 text-xs text-muted-foreground line-through" : "flex-1 text-xs text-foreground"}>
+                    <Text class={todo().status === "done" ? "flex-1 text-xs text-muted-foreground line-through" : "flex-1 text-xs text-foreground"}>
                       {todo().content}
                     </Text>
                   </View>

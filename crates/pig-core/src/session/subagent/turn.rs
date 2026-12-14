@@ -1070,6 +1070,33 @@ impl Session {
         self.emit_child_item(tx, item);
     }
 
+    /// Incremental text append to an already-created live child Reasoning, Markdown, or Tool row.
+    pub(crate) fn emit_child_text_delta(
+        &self,
+        tx: &async_channel::Sender<Event>,
+        item_id: String,
+        field: pig_protocol::ConversationDeltaField,
+        delta: &str,
+    ) {
+        if delta.is_empty() {
+            return;
+        }
+        let session_id = self.event_session_id().to_string();
+        let agent_id = self.agent.id.clone();
+        let run_id = self.agent.run_id();
+        let delta = delta.to_string();
+        emit_bg(&session_id, tx, move |session_id| {
+            Event::ConversationTextDelta {
+                session_id,
+                agent_id: Some(agent_id),
+                run_id,
+                item_id,
+                field,
+                delta,
+            }
+        });
+    }
+
     /// Project the new child history since the watermark into shared
     /// conversation items, removing streamed rows the final projection
     /// replaces.

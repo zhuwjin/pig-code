@@ -1,5 +1,19 @@
 use super::*;
 
+/// Which string field of a streaming conversation item a `ConversationTextDelta`
+/// appends to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationDeltaField {
+    /// `Reasoning.text` or `Markdown.text`
+    #[default]
+    Text,
+    /// `Tool.detail` (streamed tool input arguments)
+    Detail,
+    /// `Tool.output` (streamed live tool stdout/stderr)
+    Output,
+}
+
 /// Connection status snapshot of a single MCP server (for settings page display):
 /// success carries the tool count; failure has connected=false and error as the
 /// structured reason
@@ -630,6 +644,10 @@ pub enum Event {
         cache_read_total: u64,
         #[serde(default)]
         input_total: u64,
+        #[serde(default)]
+        output_total: u64,
+        #[serde(default)]
+        steps_total: u64,
     },
     /// Heuristic composition of the context, re-emitted whenever the surface
     /// changes (before each request, after a reply is appended, after a
@@ -840,6 +858,20 @@ pub enum Event {
         run_id: Option<String>,
         item: ConversationItem,
     },
+    /// Incremental text append to an existing streaming `Reasoning`, `Markdown`,
+    /// or `Tool` item. Keeps streamed wire traffic and JSON parsing O(N) instead
+    /// of O(N^2).
+    ConversationTextDelta {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_id: Option<String>,
+        item_id: String,
+        #[serde(default)]
+        field: ConversationDeltaField,
+        delta: String,
+    },
     /// One item removal in a conversation.
     ConversationRemove {
         session_id: String,
@@ -1042,6 +1074,7 @@ impl Event {
             | Self::TurnFileChanges { session_id, .. }
             | Self::ConversationSnapshot { session_id, .. }
             | Self::ConversationUpdate { session_id, .. }
+            | Self::ConversationTextDelta { session_id, .. }
             | Self::ConversationRemove { session_id, .. }
             | Self::ConversationStatus { session_id, .. }
             | Self::RetryStatus { session_id, .. }

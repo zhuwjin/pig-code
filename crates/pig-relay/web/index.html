@@ -848,6 +848,27 @@
           }
           return;
         }
+        if (ev.ConversationTextDelta) {
+          const d = ev.ConversationTextDelta;
+          if (!d.agent_id && d.session_id === state.activeSessionId && d.item_id && d.delta) {
+            const existing = state.items.find((x) => x.id === d.item_id);
+            const field = d.field || "text";
+            if (existing) {
+              if (field === "text" && (existing.kind === "reasoning" || existing.kind === "markdown")) {
+                existing.text = (existing.text || "") + d.delta;
+                existing.streaming = true;
+                renderChat();
+              } else if (field === "detail" && existing.kind === "tool") {
+                existing.detail = (existing.detail || "") + d.delta;
+                renderChat();
+              } else if (field === "output" && existing.kind === "tool") {
+                existing.output = (existing.output || "") + d.delta;
+                renderChat();
+              }
+            }
+          }
+          return;
+        }
         if (ev.ConversationRemove) {
           const rem = ev.ConversationRemove;
           if (!rem.agent_id && rem.session_id === state.activeSessionId) {

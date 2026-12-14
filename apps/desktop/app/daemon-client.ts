@@ -311,6 +311,8 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
         total: u.total,
         cache_read_total: u.cache_read_total ?? 0,
         input_total: u.input_total ?? 0,
+        output_total: u.output_total ?? 0,
+        steps_total: u.steps_total ?? 0,
       },
     });
   }

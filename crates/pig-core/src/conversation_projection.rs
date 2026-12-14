@@ -10,7 +10,8 @@
 use std::collections::HashMap;
 
 use pig_protocol::{
-    ConversationAgentCard, ConversationItem, ConversationToolStatus, Event, EventEnvelope,
+    ConversationAgentCard, ConversationDeltaField, ConversationItem, ConversationToolStatus, Event,
+    EventEnvelope,
 };
 
 #[derive(Default)]
@@ -246,13 +247,14 @@ impl ConversationProjection {
                 {
                     text.push_str(delta);
                     *streaming = true;
-                    let item = state
-                        .items
-                        .iter()
-                        .find(|item| item.id() == item_id)
-                        .cloned()
-                        .expect("reasoning item");
-                    events.push(update(session_id, None, state, item));
+                    events.push(Event::ConversationTextDelta {
+                        session_id: session_id.clone(),
+                        agent_id: None,
+                        run_id: None,
+                        item_id: item_id.clone(),
+                        field: ConversationDeltaField::Text,
+                        delta: delta.clone(),
+                    });
                 } else {
                     let item = ConversationItem::Reasoning {
                         id: item_id.clone(),
@@ -282,13 +284,14 @@ impl ConversationProjection {
                 {
                     text.push_str(delta);
                     *streaming = true;
-                    let item = state
-                        .items
-                        .iter()
-                        .find(|item| item.id() == item_id)
-                        .cloned()
-                        .expect("markdown item");
-                    events.push(update(session_id, None, state, item));
+                    events.push(Event::ConversationTextDelta {
+                        session_id: session_id.clone(),
+                        agent_id: None,
+                        run_id: None,
+                        item_id: item_id.clone(),
+                        field: ConversationDeltaField::Text,
+                        delta: delta.clone(),
+                    });
                 } else {
                     let item = ConversationItem::Markdown {
                         id: item_id.clone(),
@@ -373,15 +376,25 @@ impl ConversationProjection {
                 item_id,
                 delta,
             } => {
+                if delta.is_empty() {
+                    return Projected::only(Vec::new());
+                }
                 let state = self.state(session_id);
                 let Some(item) = state.items.iter_mut().find(|item| item.id() == item_id) else {
                     return Projected::only(Vec::new());
                 };
                 if let ConversationItem::Tool { detail, .. } = item {
                     detail.push_str(delta);
+                    return Projected::only(vec![Event::ConversationTextDelta {
+                        session_id: session_id.clone(),
+                        agent_id: None,
+                        run_id: None,
+                        item_id: item_id.clone(),
+                        field: ConversationDeltaField::Detail,
+                        delta: delta.clone(),
+                    }]);
                 }
-                let item = item.clone();
-                Projected::only(vec![update(session_id, None, state, item)])
+                Projected::only(Vec::new())
             }
             Event::ToolInputDiscard {
                 session_id,
@@ -449,8 +462,14 @@ impl ConversationProjection {
                 if !updated {
                     return Projected::only(Vec::new());
                 }
-                let item = existing.clone();
-                Projected::only(vec![update(session_id, None, state, item)])
+                Projected::only(vec![Event::ConversationTextDelta {
+                    session_id: session_id.clone(),
+                    agent_id: None,
+                    run_id: None,
+                    item_id: item_id.clone(),
+                    field: ConversationDeltaField::Output,
+                    delta: delta.clone(),
+                }])
             }
             Event::ToolCallEnd {
                 session_id,
@@ -665,6 +684,54 @@ impl ConversationProjection {
                     state,
                     item,
                 )])
+            }
+            Event::ConversationTextDelta {
+                session_id,
+                agent_id: Some(agent_id),
+                item_id,
+                field,
+                delta,
+                ..
+            } => {
+                const MAX_LIVE_TOOL_OUTPUT: usize = 64 * 1024;
+                let state = self.nested_state(session_id, agent_id);
+                if let Some(existing) = state.items.iter_mut().find(|item| item.id() == item_id) {
+                    match (field, existing) {
+                        (
+                            ConversationDeltaField::Text,
+                            ConversationItem::Reasoning {
+                                text, streaming, ..
+                            }
+                            | ConversationItem::Markdown {
+                                text, streaming, ..
+                            },
+                        ) => {
+                            text.push_str(delta);
+                            *streaming = true;
+                        }
+                        (
+                            ConversationDeltaField::Detail,
+                            ConversationItem::Tool { detail, .. },
+                        ) => {
+                            detail.push_str(delta);
+                        }
+                        (
+                            ConversationDeltaField::Output,
+                            ConversationItem::Tool { output, .. },
+                        ) => {
+                            output.push_str(delta);
+                            if output.len() > MAX_LIVE_TOOL_OUTPUT {
+                                let mut start = output.len() - MAX_LIVE_TOOL_OUTPUT;
+                                while start < output.len() && !output.is_char_boundary(start) {
+                                    start += 1;
+                                }
+                                output.drain(..start);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Projected::pass(event)
             }
             Event::ConversationRemove {
                 session_id,
@@ -1590,10 +1657,12 @@ mod tests {
         assert_eq!(first.events.len(), 1);
         assert!(matches!(
             &first.events[0],
-            Event::ConversationUpdate {
-                item: ConversationItem::Tool { output, status: ConversationToolStatus::Running, .. },
+            Event::ConversationTextDelta {
+                item_id,
+                field: ConversationDeltaField::Output,
+                delta,
                 ..
-            } if output == "line 1\n"
+            } if item_id == "t1" && delta == "line 1\n"
         ));
 
         let second = projection.project(&Event::ToolOutputDelta {
@@ -1603,10 +1672,17 @@ mod tests {
         });
         assert!(matches!(
             &second.events[0],
-            Event::ConversationUpdate {
-                item: ConversationItem::Tool { output, status: ConversationToolStatus::Running, .. },
+            Event::ConversationTextDelta {
+                item_id,
+                field: ConversationDeltaField::Output,
+                delta,
                 ..
-            } if output == "line 1\nline 2\n"
+            } if item_id == "t1" && delta == "line 2\n"
+        ));
+        assert!(matches!(
+            &projection.sessions["s1"].items[0],
+            ConversationItem::Tool { output, status: ConversationToolStatus::Running, .. }
+                if output == "line 1\nline 2\n"
         ));
 
         let done = projection.project(&Event::ToolCallEnd {
@@ -1660,6 +1736,90 @@ mod tests {
                 item: ConversationItem::Tool { image_nums, status: ConversationToolStatus::Done, .. },
                 ..
             } if image_nums == &vec![1, 2]
+        ));
+    }
+
+    #[test]
+    fn subsequent_reasoning_and_text_deltas_emit_incremental_text_delta() {
+        let mut projection = ConversationProjection::new();
+        projection.project(&Event::TurnStarted {
+            session_id: "s1".into(),
+            turn_id: "t1".into(),
+            run: None,
+        });
+
+        let first = projection
+            .project(&Event::ReasoningDelta {
+                session_id: "s1".into(),
+                item_id: "r1".into(),
+                delta: "Step 1 ".into(),
+            })
+            .events;
+        assert!(matches!(
+            &first[0],
+            Event::ConversationUpdate {
+                item: ConversationItem::Reasoning { id, text, streaming: true, .. },
+                ..
+            } if id == "r1" && text == "Step 1 "
+        ));
+
+        let second = projection
+            .project(&Event::ReasoningDelta {
+                session_id: "s1".into(),
+                item_id: "r1".into(),
+                delta: "Step 2".into(),
+            })
+            .events;
+        assert_eq!(second.len(), 1);
+        assert!(matches!(
+            &second[0],
+            Event::ConversationTextDelta {
+                session_id,
+                agent_id: None,
+                item_id,
+                delta,
+                ..
+            } if session_id == "s1" && item_id == "r1" && delta == "Step 2"
+        ));
+
+        let snapshot = &projection.sessions["s1"].items;
+        assert!(matches!(
+            &snapshot[0],
+            ConversationItem::Reasoning { id, text, streaming: true, .. }
+                if id == "r1" && text == "Step 1 Step 2"
+        ));
+
+        // First markdown delta settles reasoning and creates the markdown item;
+        // the second markdown delta emits ConversationTextDelta.
+        let m1 = projection
+            .project(&Event::TextDelta {
+                session_id: "s1".into(),
+                item_id: "m1".into(),
+                delta: "Hello ".into(),
+            })
+            .events;
+        assert!(m1.iter().any(|ev| matches!(
+            ev,
+            Event::ConversationUpdate {
+                item: ConversationItem::Markdown { id, text, streaming: true, .. },
+                ..
+            } if id == "m1" && text == "Hello "
+        )));
+        let m2 = projection
+            .project(&Event::TextDelta {
+                session_id: "s1".into(),
+                item_id: "m1".into(),
+                delta: "world".into(),
+            })
+            .events;
+        assert_eq!(m2.len(), 1);
+        assert!(matches!(
+            &m2[0],
+            Event::ConversationTextDelta {
+                item_id,
+                delta,
+                ..
+            } if item_id == "m1" && delta == "world"
         ));
     }
 }

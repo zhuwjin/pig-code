@@ -203,6 +203,8 @@ impl SessionOverlay {
                 total,
                 cache_read_total,
                 input_total,
+                output_total,
+                steps_total,
                 ..
             } => {
                 self.context_usage = Some(ContextUsageSnapshot {
@@ -210,6 +212,8 @@ impl SessionOverlay {
                     total: *total,
                     cache_read_total: *cache_read_total,
                     input_total: *input_total,
+                    output_total: *output_total,
+                    steps_total: *steps_total,
                 });
             }
             Event::ContextBreakdownChanged { breakdown, .. } => {
@@ -1957,6 +1961,8 @@ mod tests {
                     total: 128000,
                     cache_read_total: 400,
                     input_total: 800,
+                    output_total: 250,
+                    steps_total: 2,
                 },
             ),
             envelope(

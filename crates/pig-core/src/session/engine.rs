@@ -312,23 +312,33 @@ struct SessionAttemptSink<'a> {
 impl AttemptSink for SessionAttemptSink<'_> {
     fn reasoning(&mut self, delta: &str, full: &str) {
         if self.session.is_subagent() {
-            self.session.emit_child_live(
-                self.runtime,
-                self.tx,
-                pig_protocol::ConversationItem::Reasoning {
-                    id: format!("r{}", self.runtime.assistant_row),
-                    text: full.to_string(),
-                    streaming: true,
-                    turn_id: None,
-                    started_at_ms: Some(
-                        *self
-                            .reasoning_started_ms
-                            .get_or_insert_with(crate::model_io::now_ms),
-                    ),
-                    duration_ms: None,
-                    sources: Vec::new(),
-                },
-            );
+            let id = format!("r{}", self.runtime.assistant_row);
+            if self.runtime.live_items.iter().any(|existing| existing == &id) {
+                self.session.emit_child_text_delta(
+                    self.tx,
+                    id,
+                    pig_protocol::ConversationDeltaField::Text,
+                    delta,
+                );
+            } else {
+                self.session.emit_child_live(
+                    self.runtime,
+                    self.tx,
+                    pig_protocol::ConversationItem::Reasoning {
+                        id,
+                        text: full.to_string(),
+                        streaming: true,
+                        turn_id: None,
+                        started_at_ms: Some(
+                            *self
+                                .reasoning_started_ms
+                                .get_or_insert_with(crate::model_io::now_ms),
+                        ),
+                        duration_ms: None,
+                        sources: Vec::new(),
+                    },
+                );
+            }
             return;
         }
         self.session.record_output_delta(delta);
@@ -347,23 +357,33 @@ impl AttemptSink for SessionAttemptSink<'_> {
     fn text(&mut self, delta: &str, full: &str) {
         if self.session.is_subagent() {
             self.session.record_child_partial(full);
-            self.session.emit_child_live(
-                self.runtime,
-                self.tx,
-                pig_protocol::ConversationItem::Markdown {
-                    id: format!("a{}", self.runtime.assistant_row),
-                    text: full.to_string(),
-                    streaming: true,
-                    turn_id: None,
-                    started_at_ms: Some(
-                        *self
-                            .text_started_ms
-                            .get_or_insert_with(crate::model_io::now_ms),
-                    ),
-                    duration_ms: None,
-                    sources: Vec::new(),
-                },
-            );
+            let id = format!("a{}", self.runtime.assistant_row);
+            if self.runtime.live_items.iter().any(|existing| existing == &id) {
+                self.session.emit_child_text_delta(
+                    self.tx,
+                    id,
+                    pig_protocol::ConversationDeltaField::Text,
+                    delta,
+                );
+            } else {
+                self.session.emit_child_live(
+                    self.runtime,
+                    self.tx,
+                    pig_protocol::ConversationItem::Markdown {
+                        id,
+                        text: full.to_string(),
+                        streaming: true,
+                        turn_id: None,
+                        started_at_ms: Some(
+                            *self
+                                .text_started_ms
+                                .get_or_insert_with(crate::model_io::now_ms),
+                        ),
+                        duration_ms: None,
+                        sources: Vec::new(),
+                    },
+                );
+            }
             return;
         }
         self.session.record_output_delta(delta);
@@ -428,24 +448,34 @@ impl AttemptSink for SessionAttemptSink<'_> {
 
     fn tool_delta(&mut self, index: usize, _id: &str, name: &str, arguments: &str, delta: &str) {
         if self.session.is_subagent() {
-            self.session.emit_child_live(
-                self.runtime,
-                self.tx,
-                pig_protocol::ConversationItem::Tool {
-                    id: format!("t{}-{index}", self.runtime.assistant_row),
-                    tool: name.to_string(),
-                    summary: String::new(),
-                    detail: arguments.to_string(),
-                    output: String::new(),
-                    status: pig_protocol::ConversationToolStatus::Input,
-                    turn_id: None,
-                    edit: None,
-                    live_note: None,
-                    agents: Vec::new(),
-                    approval_pending: false,
-                    image_nums: Vec::new(),
-                },
-            );
+            let id = format!("t{}-{index}", self.runtime.assistant_row);
+            if self.runtime.live_items.iter().any(|existing| existing == &id) {
+                self.session.emit_child_text_delta(
+                    self.tx,
+                    id,
+                    pig_protocol::ConversationDeltaField::Detail,
+                    delta,
+                );
+            } else {
+                self.session.emit_child_live(
+                    self.runtime,
+                    self.tx,
+                    pig_protocol::ConversationItem::Tool {
+                        id,
+                        tool: name.to_string(),
+                        summary: String::new(),
+                        detail: arguments.to_string(),
+                        output: String::new(),
+                        status: pig_protocol::ConversationToolStatus::Input,
+                        turn_id: None,
+                        edit: None,
+                        live_note: None,
+                        agents: Vec::new(),
+                        approval_pending: false,
+                        image_nums: Vec::new(),
+                    },
+                );
+            }
             return;
         }
         if let Some((_, item_id)) = self.runtime.live_tool_inputs.get(&index) {

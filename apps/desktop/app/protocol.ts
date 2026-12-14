@@ -512,7 +512,7 @@ export interface TurnState {
   hooks: HookRun[];
 }
 
-export type TodoStatus = "Pending" | "InProgress" | "Done";
+export type TodoStatus = "pending" | "in_progress" | "done";
 export interface TodoItem {
   content: string;
   status: TodoStatus;
@@ -544,6 +544,8 @@ export interface ContextUsage {
   total: number;
   cacheRead: number;
   input: number;
+  output?: number;
+  steps?: number;
 }
 
 export interface PluginContextUsage {

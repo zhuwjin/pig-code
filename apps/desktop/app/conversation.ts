@@ -794,7 +794,14 @@ export function mentionSegments(
 }
 
 export function lastNonEmptyLine(text: string): string {
-  return text.split("\n").filter((line) => line.trim()).pop()?.trim() ?? "";
+  let end = text.length;
+  while (end > 0) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    const line = text.slice(nl + 1, end).trim();
+    if (line) return line;
+    end = nl;
+  }
+  return "";
 }
 
 export function partialJsonField(text: string, key: string): string {

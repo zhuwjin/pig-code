@@ -241,6 +241,44 @@ impl Tui {
             } if self.matches_session(&session_id) => {
                 upsert(&mut self.items, item);
             }
+            Event::ConversationTextDelta {
+                session_id,
+                agent_id: None,
+                item_id,
+                field,
+                delta,
+                ..
+            } if self.matches_session(&session_id) => {
+                if let Some(existing) = self.items.iter_mut().find(|item| item.id() == item_id) {
+                    match (field, existing) {
+                        (
+                            pig_protocol::ConversationDeltaField::Text,
+                            ConversationItem::Reasoning {
+                                text, streaming, ..
+                            }
+                            | ConversationItem::Markdown {
+                                text, streaming, ..
+                            },
+                        ) => {
+                            text.push_str(&delta);
+                            *streaming = true;
+                        }
+                        (
+                            pig_protocol::ConversationDeltaField::Detail,
+                            ConversationItem::Tool { detail, .. },
+                        ) => {
+                            detail.push_str(&delta);
+                        }
+                        (
+                            pig_protocol::ConversationDeltaField::Output,
+                            ConversationItem::Tool { output, .. },
+                        ) => {
+                            output.push_str(&delta);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Event::ConversationRemove {
                 session_id,
                 agent_id: None,

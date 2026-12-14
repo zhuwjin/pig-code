@@ -50,7 +50,7 @@ import {
   REASONING_TICKER_INTERVAL_MS,
   REASONING_TICKER_ROLL_MS,
   ReasoningTicker,
-  reasoningTickerLine,
+  reasoningTickerTail,
 } from "./reasoning-ticker";
 import { ShimmerText } from "./shimmer-text";
 import { ToolRow } from "./tool-card";
@@ -240,7 +240,7 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
   const item = () => props.item();
   const open = () => !props.activityPreview && props.store.isExpanded(item().id);
   const roll = new ReasoningTicker();
-  const tickerCurrent = signal(reasoningTickerLine(props.textFor(item()))?.text ?? "");
+  const tickerCurrent = signal(reasoningTickerTail(props.textFor(item()))?.text ?? "");
   const tickerPrevious = signal<{ text: string } | null>(null);
   const tickerProgress = createAnimatedValue(1);
   const fadeLeft = signal(false);
@@ -295,12 +295,21 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
     }, REASONING_TICKER_INTERVAL_MS);
   };
   effect(() => {
-    const target = reasoningTickerLine(props.textFor(item()));
-    if (!item().streaming || open() || !target) {
+    if (!item().streaming || open()) {
       if (tickerTimer !== undefined) clearTimeout(tickerTimer);
       tickerTimer = undefined;
       tickerAnimation?.stop();
-      roll.reset(target);
+      roll.reset(null);
+      tickerProgress.set(1);
+      syncTicker();
+      return;
+    }
+    const target = reasoningTickerTail(props.textFor(item()));
+    if (!target) {
+      if (tickerTimer !== undefined) clearTimeout(tickerTimer);
+      tickerTimer = undefined;
+      tickerAnimation?.stop();
+      roll.reset(null);
       tickerProgress.set(1);
       syncTicker();
       return;
@@ -406,7 +415,7 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
                 {label()}
               </Text>
             </If>
-            <If when={item().streaming && !open() && reasoningTickerLine(props.textFor(item()))}>{ticker()}</If>
+            <If when={item().streaming && !open() && tickerCurrent().length > 0}>{ticker()}</If>
             <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} color={token(hovered() ? "foreground" : "muted-foreground")} />
           </>
         )}
@@ -754,7 +763,7 @@ function ActivityRow(props: MessageProps & { row: Accessor<Extract<ConversationR
         ref={props.activityListRef}
         viewport="parent"
         class="w-full"
-        contentClass="gap-2"
+        contentClass="gap-2 pr-4"
         each={row().items}
         keyExtractor={(item) => item.id}
         estimatedItemSize={28}
@@ -1020,15 +1029,28 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     ),
     { equals: conversationRowsEqual },
   );
-  const textOverrides = signal<Record<string, string>>({});
-  effect(() => {
-    const next: Record<string, string> = {};
-    for (const item of props.items) {
-      if (item.kind === "markdown" || item.kind === "reasoning") next[item.id] = item.text;
+  const itemTextSignals = new Map<string, ReturnType<typeof signal<string>>>();
+  const signalForItem = (id: string, initial: string) => {
+    let entry = itemTextSignals.get(id);
+    if (!entry) {
+      entry = signal(initial);
+      itemTextSignals.set(id, entry);
     }
-    textOverrides.set(next);
+    return entry;
+  };
+  effect(() => {
+    const activeIds = new Set<string>();
+    for (const item of props.items) {
+      if (item.kind !== "markdown" && item.kind !== "reasoning") continue;
+      activeIds.add(item.id);
+      const entry = signalForItem(item.id, item.text);
+      if (entry() !== item.text) entry.set(item.text);
+    }
+    for (const id of itemTextSignals.keys()) {
+      if (!activeIds.has(id)) itemTextSignals.delete(id);
+    }
   });
-  const textFor = (item: MarkdownItem) => textOverrides()[item.id] ?? item.text;
+  const textFor = (item: MarkdownItem): string => signalForItem(item.id, item.text)() ?? item.text;
   const userRows = () => rows().flatMap((row, index) => row.type === "item" && row.item.kind === "user"
     ? [{ row, index, user: row.item }]
     : []);

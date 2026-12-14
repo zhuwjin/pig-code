@@ -522,8 +522,12 @@ impl Session {
         );
         // Refresh the capacity chip immediately (skipped when no model is configured; no window to report)
         if let Some(config) = config {
-            let (cache_read_total, input_total) =
-                (self.run_state.cache_read_total, self.run_state.input_total);
+            let (cache_read_total, input_total, output_total, steps_total) = (
+                self.run_state.cache_read_total,
+                self.run_state.input_total,
+                self.run_state.output_total,
+                self.run_state.steps_total,
+            );
             let total = config.context_window;
             self.emit(
                 |session_id| Event::ContextUsage {
@@ -532,6 +536,8 @@ impl Session {
                     total,
                     cache_read_total,
                     input_total,
+                    output_total,
+                    steps_total,
                 },
                 tx,
             );

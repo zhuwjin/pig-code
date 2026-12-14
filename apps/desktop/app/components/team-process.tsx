@@ -386,7 +386,7 @@ export function TeamProcessFold(props: TeamProcessFoldProps) {
             <List
               viewport="parent"
               class="w-full"
-              contentClass="gap-1"
+              contentClass="gap-1 pr-4"
               each={props.steps()}
               keyExtractor={(step) => step.id}
               estimatedItemSize={28}

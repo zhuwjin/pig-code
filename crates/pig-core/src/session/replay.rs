@@ -291,6 +291,8 @@ impl Session {
                     // Replay restore: session totals + historical turns' footer stats (the usage watermark is restored by StepUsage)
                     self.run_state.input_total += input;
                     self.run_state.cache_read_total += cache_read;
+                    self.run_state.output_total += output;
+                    self.run_state.steps_total += api_steps;
                     let has_stats = *has_usage
                         || *user_wait_ms > 0
                         || *tool_exec_ms > 0

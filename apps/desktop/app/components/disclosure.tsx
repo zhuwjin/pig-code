@@ -1,5 +1,7 @@
-import { type JSX, signal, View } from "nsh";
+import { effect, type JSX, reduceMotion, signal, View } from "nsh";
 import { Collapsible } from "nsh/base";
+
+const DISCLOSURE_UNMOUNT_MS = 240;
 
 export interface DisclosureTriggerProps {
   class?: string;
@@ -57,6 +59,31 @@ export interface DisclosureProps {
  * native clipped spring reveal without overlapping sibling rows.
  */
 export function Disclosure(props: DisclosureProps) {
+  const mounted = signal(props.open());
+  let unmountTimer: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    if (props.open()) {
+      if (unmountTimer !== undefined) {
+        clearTimeout(unmountTimer);
+        unmountTimer = undefined;
+      }
+      if (!mounted()) mounted.set(true);
+      return;
+    }
+    if (!mounted()) return;
+    if (unmountTimer !== undefined) clearTimeout(unmountTimer);
+    if (reduceMotion()) {
+      mounted.set(false);
+      return;
+    }
+    unmountTimer = setTimeout(() => {
+      unmountTimer = undefined;
+      if (!props.open()) mounted.set(false);
+    }, DISCLOSURE_UNMOUNT_MS);
+  });
+  effect(() => () => {
+    if (unmountTimer !== undefined) clearTimeout(unmountTimer);
+  });
   return (
     <Collapsible
       open={props.open()}
@@ -69,7 +96,7 @@ export function Disclosure(props: DisclosureProps) {
             ? "ml-2 mt-1 overflow-hidden border-l border-border/80 pl-3.5 pt-1 pb-0.5"
             : (props.contentClass ?? "pt-1.5")}
         >
-          {props.content}
+          <If when={mounted()}>{props.content}</If>
         </View>
       }
     >

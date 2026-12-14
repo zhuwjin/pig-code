@@ -489,6 +489,8 @@ impl Manager {
                                 total: resolved.context_window,
                                 cache_read_total: session.run_state.cache_read_total,
                                 input_total: session.run_state.input_total,
+                                output_total: session.run_state.output_total,
+                                steps_total: session.run_state.steps_total,
                             },
                         );
                         // The composition panel's rows belong to the
@@ -797,6 +799,8 @@ impl Manager {
                             total: resolved.context_window,
                             cache_read_total: session.run_state.cache_read_total,
                             input_total: session.run_state.input_total,
+                            output_total: session.run_state.output_total,
+                            steps_total: session.run_state.steps_total,
                         },
                     );
                     let breakdown = estimate::context_breakdown(

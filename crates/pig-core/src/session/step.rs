@@ -154,6 +154,8 @@ impl Session {
         let config = config.clone();
         // Usage side effects: turn/session totals, the durable step record and
         // the live context figure.
+        self.run_state.api_steps += 1;
+        self.run_state.steps_total += 1;
         let mut step_usage = crate::model_io::ModelIoUsage::default();
         if let Some(usage) = attempt.usage {
             let ProviderUsage {
@@ -170,6 +172,7 @@ impl Session {
             self.run_state.reasoning_output += reasoning_output;
             self.run_state.input_total += input;
             self.run_state.cache_read_total += cache_read;
+            self.run_state.output_total += output;
             self.run_state.last_total_tokens = Some(used);
             step_usage = crate::model_io::ModelIoUsage {
                 input,
@@ -186,8 +189,12 @@ impl Session {
                 used,
                 turn_id: self.run_state.usage_turn_id.clone(),
             });
-            let (input_total, cache_read_total) =
-                (self.run_state.input_total, self.run_state.cache_read_total);
+            let (input_total, cache_read_total, output_total, steps_total) = (
+                self.run_state.input_total,
+                self.run_state.cache_read_total,
+                self.run_state.output_total,
+                self.run_state.steps_total,
+            );
             self.emit(
                 |session_id| Event::ContextUsage {
                     session_id,
@@ -195,6 +202,8 @@ impl Session {
                     total,
                     cache_read_total,
                     input_total,
+                    output_total,
+                    steps_total,
                 },
                 tx,
             );
@@ -207,7 +216,6 @@ impl Session {
         let failure_present = attempt.failure.is_some();
         let step_error = attempt.failure.as_ref().map(pig_provider::core_error_en);
         let api_elapsed = api_started.elapsed();
-        self.run_state.api_steps += 1;
         let request_ttft_ms = first_token_at
             .map(|at| at.duration_since(api_started).as_millis() as u64)
             .unwrap_or(0)
