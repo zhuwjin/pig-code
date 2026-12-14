@@ -22,6 +22,7 @@ import {
   BotProfile,
   BotSkillInfo,
   BrowserConfig,
+  DesktopConfig,
   ChatItem,
   ComposerImage,
   ConnectionTestResult,
@@ -2570,6 +2571,7 @@ export class AgentStore {
         skills: true,
         network: true,
         browser: true,
+        desktop: false,
         subagents: false,
       },
       builtin: false,
@@ -4034,6 +4036,11 @@ export class AgentStore {
   saveBrowserOptions(options: Partial<BrowserConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, browser: { ...config.browser, ...options } });
+  }
+
+  saveDesktopOptions(options: Partial<DesktopConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, desktop: { ...config.desktop, ...options } });
   }
 
   saveSecurityOptions(options: Partial<SecurityConfig>): void {

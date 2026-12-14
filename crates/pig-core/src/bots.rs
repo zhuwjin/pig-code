@@ -210,6 +210,7 @@ const PROJECT_SESSION_CAPABILITIES: BotCapabilities = BotCapabilities {
     skills: true,
     network: true,
     browser: true,
+    desktop: true,
     subagents: true,
 };
 
@@ -248,6 +249,12 @@ pub fn check_tool_capability(
     if tool_name == "Browser" && (!caps.browser || !caps.network) {
         return Err(
             "Blocked: Browser is disabled because this bot does not have both `browser` and `network` capabilities."
+                .into(),
+        );
+    }
+    if tool_name == "Desktop" && !caps.desktop {
+        return Err(
+            "Blocked: Desktop is disabled because this bot does not have the `desktop` capability."
                 .into(),
         );
     }
@@ -543,6 +550,9 @@ pub fn bot_persona_section_with_workspaces(bot: &BotProfile, data_dir: Option<&P
     }
     if caps.browser {
         granted.push("browser");
+    }
+    if caps.desktop {
+        granted.push("desktop");
     }
     if caps.subagents {
         granted.push("subagents");

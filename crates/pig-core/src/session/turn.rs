@@ -1585,6 +1585,7 @@ impl Session {
             if self.plan_enabled
                 && !read_only
                 && !tool::is_plan_file_write(&self.agent.cwd, &call.arguments)
+                && !tool::is_desktop_readonly_call(call)
             {
                 let note = format!(
                     "Plan mode: modifying tools are disabled (the only exception is writing the plan file `.pigcode/plans/plan-{}.md`). Research with read-only tools, write the plan into the plan file, then call ExitPlanMode to ask the user for confirmation.",

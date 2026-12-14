@@ -225,6 +225,8 @@
         "network_desc": "允许访问外部网页链接。",
         "browser": "浏览器自动化",
         "browser_desc": "允许驱动独立无头浏览器（CDP）浏览动态页面、点击交互与截图。",
+        "desktop": "桌面控制（Computer Use）",
+        "desktop_desc": "允许通过系统无障碍树、截屏与键鼠输入查看和操控本机桌面应用（需同时在安全设置中启用全局桌面控制）。",
         "subagents": "子 Agent 委托",
         "subagents_desc": "允许派生子 Agent 协助处理任务。"
       }
@@ -484,6 +486,16 @@
         "cdp_url_hint": "留空将自动发现 Chrome 136+ 远程调试或本机 9222 端口，仅允许本机回环地址。",
         "executable_label": "浏览器可执行文件路径（可选）",
         "executable_placeholder": "留空自动检测 Chrome / Edge / Chromium / Brave"
+      },
+      "desktop": {
+        "title": "桌面控制（Computer Use）",
+        "description": "允许本机 Agent 通过系统无障碍树、截屏和键鼠输入操控原生桌面应用。默认关闭（零工具 Token 开销）；开启后始终内置保护 Pig Code 自身窗口及密码管理器。",
+        "denied_apps_label": "额外禁止操控的应用（可选）",
+        "denied_apps_placeholder": "wechat, slack, 网银",
+        "denied_apps_hint": "以逗号分隔应用进程名或窗口标题关键词，将与内置密码管理器黑名单（1Password、Bitwarden、KeePass、钥匙串等）合并生效。",
+        "allowed_apps_label": "仅允许操控的应用白名单（可选）",
+        "allowed_apps_placeholder": "留空表示允许除黑名单外的所有应用",
+        "allowed_apps_hint": "填写后，键鼠等变更操作仅允许作用于匹配的进程名或窗口标题。"
       }
     },
     "appearance": {
@@ -966,6 +978,7 @@
     "todo": "待办事项",
     "fetch_url": "读取网页",
     "browser": "浏览器",
+    "desktop": "桌面控制",
     "worktree": "隔离工作树",
     "wait_for": "等待",
     "wait_any": "任意任务",

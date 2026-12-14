@@ -36,6 +36,10 @@ pub struct BotCapabilities {
     /// Interactive headless CDP browser automation (`Browser`).
     #[serde(default = "default_true")]
     pub browser: bool,
+    /// Local OS Desktop / Computer Use automation (`Desktop`). Defaults to `false`
+    /// and additionally requires global `desktop.enabled = true`.
+    #[serde(default)]
+    pub desktop: bool,
     /// Subagent delegation (`Agent`, `AgentSwarm`). Defaults to `false` so Bots
     /// dispatch project worktree sessions cleanly unless explicitly enabled.
     #[serde(default)]
@@ -57,6 +61,7 @@ impl BotCapabilities {
             skills: true,
             network: true,
             browser: true,
+            desktop: false,
             subagents: false,
         }
     }
@@ -69,6 +74,7 @@ impl BotCapabilities {
             skills: true,
             network: true,
             browser: true,
+            desktop: false,
             subagents: false,
         }
     }
@@ -81,6 +87,7 @@ impl BotCapabilities {
             skills: true,
             network: true,
             browser: true,
+            desktop: false,
             subagents: false,
         }
     }

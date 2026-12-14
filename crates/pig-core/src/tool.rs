@@ -199,6 +199,7 @@ mod edit;
 ///
 /// There is also a second, **per-turn** tracking layer (same shape as ZCode turn-file-changes): before the first write within a turn
 mod browser;
+mod desktop;
 mod exec_command;
 mod fetch;
 mod worktree;
@@ -231,6 +232,8 @@ pub(crate) use tracker::*;
 
 pub(crate) use browser::browser_defaults_from_config;
 pub use browser::BROWSER_TOOL;
+pub(crate) use desktop::{DesktopTool, desktop_config_from_protocol, is_desktop_readonly_call};
+pub use desktop::DESKTOP_TOOL;
 pub use worktree::WORKTREE_TOOL;
 pub use danger::{DangerReason, is_dangerous_command};
 pub use edit::{EditMatchError, EditOutcome, compute_edit};
@@ -786,6 +789,97 @@ pub fn summarize(call: &ToolCall) -> String {
                 other => other.to_string(),
             }
         }
+        DESKTOP_TOOL => {
+            let action = args["action"].as_str().unwrap_or("?");
+            match action {
+                "launch_app" => format!("launch_app {}", args["app"].as_str().unwrap_or("?")),
+                "focus_window" => format!(
+                    "focus_window {}",
+                    args["window_id"].as_str().unwrap_or("?")
+                ),
+                "window_action" => format!(
+                    "window_action {}",
+                    args["op"].as_str().unwrap_or("?")
+                ),
+                "snapshot" => match (args["root_ref"].as_str(), args["window_id"].as_str()) {
+                    (Some(r), _) => format!("snapshot {r}"),
+                    (None, Some(wid)) => format!("snapshot {wid}"),
+                    _ => "snapshot".to_string(),
+                },
+                "find" => format!(
+                    "find {}",
+                    args["name"]
+                        .as_str()
+                        .or_else(|| args["text"].as_str())
+                        .or_else(|| args["role"].as_str())
+                        .unwrap_or("?")
+                ),
+                "get_element" => format!("get_element {}", args["ref"].as_str().unwrap_or("?")),
+                "wait_for" => format!(
+                    "wait_for {}",
+                    args["name"]
+                        .as_str()
+                        .or_else(|| args["text"].as_str())
+                        .or_else(|| args["title"].as_str())
+                        .or_else(|| args["app"].as_str())
+                        .or_else(|| args["role"].as_str())
+                        .unwrap_or("?")
+                ),
+                "screenshot" => {
+                    if let Some(wid) = args["window_id"].as_str() {
+                        format!("screenshot {wid}")
+                    } else if args["annotate"].as_bool().unwrap_or(false) {
+                        "screenshot (annotated)".to_string()
+                    } else {
+                        "screenshot".to_string()
+                    }
+                }
+                "click" => {
+                    if let Some(r) = args["ref"].as_str() {
+                        format!("click {r}")
+                    } else if let (Some(x), Some(y)) = (args["x"].as_f64(), args["y"].as_f64()) {
+                        format!("click ({:.0}, {:.0})", x, y)
+                    } else {
+                        "click".to_string()
+                    }
+                }
+                "select" => match (
+                    args["ref"].as_str(),
+                    args["option"].as_str().or_else(|| args["value"].as_str()),
+                ) {
+                    (Some(r), Some(opt)) => format!("select {r} = {opt}"),
+                    (Some(r), None) => format!("select {r}"),
+                    _ => "select".to_string(),
+                },
+                "check" | "uncheck" | "expand" | "collapse" | "scroll_to" => format!(
+                    "{action} {}",
+                    args["ref"].as_str().unwrap_or("?")
+                ),
+                "hover" => {
+                    if let (Some(x), Some(y)) = (args["x"].as_f64(), args["y"].as_f64()) {
+                        format!("hover ({:.0}, {:.0})", x, y)
+                    } else {
+                        "hover".to_string()
+                    }
+                }
+                "drag" => "drag".to_string(),
+                "type" => format!(
+                    "type {}",
+                    args["ref"].as_str().unwrap_or("active")
+                ),
+                "press" => {
+                    if let Some(k) = args["key"].as_str() {
+                        format!("press {k}")
+                    } else if let Some(arr) = args["keys"].as_array() {
+                        format!("press ({} keys)", arr.len())
+                    } else {
+                        "press".to_string()
+                    }
+                }
+                "scroll" => format!("scroll {}", args["direction"].as_str().unwrap_or("down")),
+                other => other.to_string(),
+            }
+        }
         WORKTREE_TOOL => {
             let action = args["action"].as_str().unwrap_or("?");
             match action {
@@ -1075,6 +1169,7 @@ pub fn approval_subject(call: &ToolCall) -> String {
             .or_else(|| args["action"].as_str())
             .unwrap_or("")
             .to_string(),
+        DESKTOP_TOOL => args["action"].as_str().unwrap_or("").to_string(),
         WORKTREE_TOOL => args["repo_path"]
             .as_str()
             .or_else(|| args["id"].as_str())

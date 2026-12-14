@@ -168,7 +168,8 @@ pub(crate) async fn exec_tool_gated_ctx(
             .any(|extra| extra.name() == call.name && extra.is_plugin());
     let perm_subject = match call.name.as_str() {
         name if crate::tool::is_exec_command(name) => bash_command.clone(),
-        "Write" | "Edit" | tool::APPLY_PATCH_TOOL | "FetchURL" | tool::BROWSER_TOOL => {
+        "Write" | "Edit" | tool::APPLY_PATCH_TOOL | "FetchURL" | tool::BROWSER_TOOL
+        | tool::DESKTOP_TOOL => {
             Some(tool::approval_subject(call))
         }
         name if name.starts_with("mcp__") || plugin_tool => Some(call.name.clone()),
@@ -596,7 +597,10 @@ pub(crate) async fn exec_tool_gated_ctx(
         && !allowed_by_rules
         // kimi writesOnlyPlanFile: in plan mode, writing the plan file
         // passes through approval-free
-        && !(ctx.plan_enabled && tool::is_plan_file_write(ctx.cwd, &call.arguments));
+        && !(ctx.plan_enabled && tool::is_plan_file_write(ctx.cwd, &call.arguments))
+        // Read-only Desktop inspection actions (status/list_windows/snapshot/screenshot/wait)
+        // never mutate desktop state and skip routine approval prompts in Ask mode.
+        && !tool::is_desktop_readonly_call(call);
     // A sandbox widening always asks, in every mode: it is an explicit
     // escalation request, not part of the tool's normal permission tier.
     // (Fully redundant requests never reach here — the gate dropped them

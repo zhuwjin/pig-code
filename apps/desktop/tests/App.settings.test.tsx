@@ -164,6 +164,17 @@ test("toggles the OS sandbox switch in developer settings", async () => {
   await app.press("id:developer-sandbox-unknown-domain-prompt");
   await app.press("id:developer-sandbox-network-mode-allow");
   await app.waitFor("id:developer-sandbox-allowed-domains", { state: "gone", timeout: 10000 });
+
+  // Desktop control (Computer Use) defaults to disabled and reveals app policy inputs when enabled.
+  await app.waitFor("id:developer-desktop-section", { timeout: 10000 });
+  expect(app.accessibility("id:developer-desktop-enabled")?.checked).toBe("false");
+  expect(app.count("id:developer-desktop-denied-apps")).toBe(0);
+  await app.press("id:developer-desktop-enabled");
+  await app.waitFor("id:developer-desktop-denied-apps", { timeout: 10000 });
+  expect(app.accessibility("id:developer-desktop-enabled")?.checked).toBe("true");
+  await app.type("id:developer-desktop-denied-apps", "wechat, slack");
+  await app.press("id:developer-desktop-enabled");
+  await app.waitFor("id:developer-desktop-denied-apps", { state: "gone", timeout: 10000 });
 });
 
 test("creates, edits and deletes providers and models through real config", async () => {

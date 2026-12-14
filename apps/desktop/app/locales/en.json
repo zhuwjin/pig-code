@@ -225,6 +225,8 @@
         "network_desc": "Allow fetching external URLs.",
         "browser": "Browser automation",
         "browser_desc": "Allow controlling an isolated headless browser (CDP) to inspect pages, click, type, and take screenshots.",
+        "desktop": "Desktop control (Computer Use)",
+        "desktop_desc": "Allow inspecting and controlling local native desktop applications via UI automation and screen/input capture (also requires global Desktop Control enabled).",
         "subagents": "Subagents",
         "subagents_desc": "Allow delegating work to child subagents."
       }
@@ -484,6 +486,16 @@
         "cdp_url_hint": "Leave blank to auto-discover Chrome 136+ remote debugging or localhost:9222. Loopback only.",
         "executable_label": "Browser executable path (optional)",
         "executable_placeholder": "Auto-detect Chrome, Edge, Chromium, or Brave"
+      },
+      "desktop": {
+        "title": "Desktop control (Computer Use)",
+        "description": "Allow local agents to inspect and control native desktop apps via accessibility trees, screenshots, and mouse/keyboard input. Disabled by default with zero tool token overhead. Pig Code's own window and password managers are always protected.",
+        "denied_apps_label": "Additional blocked apps (optional)",
+        "denied_apps_placeholder": "wechat, slack, banking",
+        "denied_apps_hint": "Comma-separated app names or window title keywords blocked in addition to built-in password managers (1Password, Bitwarden, KeePass, Keychain, etc.).",
+        "allowed_apps_label": "Allowed apps allowlist (optional)",
+        "allowed_apps_placeholder": "Leave blank to allow all non-blocked apps",
+        "allowed_apps_hint": "When non-empty, mutating mouse/keyboard actions are restricted to matching app names or window titles."
       }
     },
     "appearance": {
@@ -966,6 +978,7 @@
     "todo": "To-do list",
     "fetch_url": "Read webpage",
     "browser": "Browser",
+    "desktop": "Desktop",
     "worktree": "Worktree",
     "wait_for": "Wait for",
     "wait_any": "any task",

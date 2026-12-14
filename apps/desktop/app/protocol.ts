@@ -7,6 +7,7 @@ export interface BotCapabilities {
   skills: boolean;
   network: boolean;
   browser: boolean;
+  desktop?: boolean;
   subagents: boolean;
 }
 
@@ -970,6 +971,13 @@ export interface BrowserConfig {
   executable?: string | null;
 }
 
+export interface DesktopConfig {
+  enabled?: boolean;
+  denied_apps?: string[];
+  allowed_apps?: string[];
+  max_screenshot_edge?: number;
+}
+
 export type SandboxEnforcement = "full" | "partial";
 
 export interface SandboxCapabilities {
@@ -1127,6 +1135,7 @@ export interface AppConfig {
   security?: SecurityConfig;
   hooks?: HooksConfig;
   browser?: BrowserConfig;
+  desktop?: DesktopConfig;
   developer?: DeveloperConfig;
   [key: string]: unknown;
 }

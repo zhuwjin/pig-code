@@ -347,6 +347,7 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
             skills: false,
             network: false,
             browser: false,
+            desktop: false,
             subagents: false,
         },
         skill_mode: pig_protocol::BotSkillMode::All,
@@ -423,12 +424,14 @@ async fn restricted_bot_defaults_to_private_workspace_blocks_disabled_caps_and_r
         skills: false,
         network: false,
         browser: false,
+        desktop: false,
         subagents: false,
     };
     assert!(check_tool_capability("ControlPlaneDispatch", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("mcp__demo__ping", true, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("FetchURL", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("Browser", false, Some(&caps), false, false).is_err());
+    assert!(check_tool_capability("Desktop", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("Skill", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("Agent", false, Some(&caps), false, false).is_err());
     assert!(check_tool_capability("ExecCommand", false, Some(&caps), true, false).is_err());
@@ -479,6 +482,7 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
             skills: false,
             network: false,
             browser: false,
+            desktop: false,
             subagents: false,
         },
         skill_mode: pig_protocol::BotSkillMode::All,

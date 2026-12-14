@@ -55,6 +55,7 @@ pub(crate) enum ExecutionWave {
 /// always run on the serial path.
 const EXCLUSIVE_TOOLS: &[&str] = &[
     "Browser",
+    "Desktop",
     "TodoList",
     "JobStop",
     "JobWait",

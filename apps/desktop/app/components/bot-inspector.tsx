@@ -26,6 +26,7 @@ const CAPABILITY_KEYS: Array<{
   { key: "skills", labelKey: "settings.bots.cap.skills", descKey: "settings.bots.cap.skills_desc" },
   { key: "network", labelKey: "settings.bots.cap.network", descKey: "settings.bots.cap.network_desc" },
   { key: "browser", labelKey: "settings.bots.cap.browser", descKey: "settings.bots.cap.browser_desc" },
+  { key: "desktop", labelKey: "settings.bots.cap.desktop", descKey: "settings.bots.cap.desktop_desc" },
   { key: "subagents", labelKey: "settings.bots.cap.subagents", descKey: "settings.bots.cap.subagents_desc" },
 ];
 
@@ -769,7 +770,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                     </View>
                     <Switch
                       testID={`inspector-cap-${item().key}`}
-                      checked={bot()!.capabilities[item().key]}
+                      checked={Boolean(bot()!.capabilities[item().key])}
                       accessibilityLabel={t(item().labelKey)}
                       onChange={({ checked }) => toggleCapability(item().key, checked)}
                       trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"

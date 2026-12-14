@@ -23,6 +23,19 @@ function parseDomainList(raw: string): string[] {
   return out;
 }
 
+function parseAppList(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,;\n]+/)) {
+    const cleaned = part.trim();
+    const key = cleaned.toLowerCase();
+    if (!cleaned || seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
 export function SecuritySettings(props: UiContext) {
   const config = () => props.store.config();
   const sandboxEnabled = () => config()?.sandbox?.enabled ?? true;
@@ -42,6 +55,9 @@ export function SecuritySettings(props: UiContext) {
   const browserMode = (): BrowserMode => config()?.browser?.mode ?? "headless";
   const cdpUrl = signal(config()?.browser?.cdp_url ?? "");
   const executable = signal(config()?.browser?.executable ?? "");
+  const desktopEnabled = () => config()?.desktop?.enabled ?? false;
+  const desktopDeniedInput = signal((config()?.desktop?.denied_apps ?? []).join(", "));
+  const desktopAllowedInput = signal((config()?.desktop?.allowed_apps ?? []).join(", "));
 
   effect(() => {
     allowedDomainsInput.set((config()?.sandbox?.allowed_domains ?? []).join(", "));
@@ -52,6 +68,28 @@ export function SecuritySettings(props: UiContext) {
   effect(() => {
     executable.set(config()?.browser?.executable ?? "");
   });
+  effect(() => {
+    desktopDeniedInput.set((config()?.desktop?.denied_apps ?? []).join(", "));
+  });
+  effect(() => {
+    desktopAllowedInput.set((config()?.desktop?.allowed_apps ?? []).join(", "));
+  });
+
+  const saveDesktopDeniedApps = () => {
+    const next = parseAppList(desktopDeniedInput());
+    const saved = config()?.desktop?.denied_apps ?? [];
+    if (next.length !== saved.length || next.some((item, index) => item !== saved[index])) {
+      props.store.saveDesktopOptions({ denied_apps: next });
+    }
+  };
+
+  const saveDesktopAllowedApps = () => {
+    const next = parseAppList(desktopAllowedInput());
+    const saved = config()?.desktop?.allowed_apps ?? [];
+    if (next.length !== saved.length || next.some((item, index) => item !== saved[index])) {
+      props.store.saveDesktopOptions({ allowed_apps: next });
+    }
+  };
 
   const saveAllowedDomains = () => {
     const next = parseDomainList(allowedDomainsInput());
@@ -416,6 +454,54 @@ export function SecuritySettings(props: UiContext) {
                 />
               </View>
             </View>
+          </View>
+
+          <View testID="developer-desktop-section" class="rounded-xl border border-border">
+            <View class="flex-row items-center gap-4 border-b border-border p-4">
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-sm font-medium text-foreground">{t("settings.developer.desktop.title")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.description")}</Text>
+              </View>
+              <Switch
+                testID="developer-desktop-enabled"
+                checked={desktopEnabled()}
+                disabled={!config()}
+                accessibilityLabel={t("settings.developer.desktop.title")}
+                onChange={({ checked }) => props.store.saveDesktopOptions({ enabled: checked })}
+                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
+                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+              />
+            </View>
+            <If when={desktopEnabled()}>
+              <View class="gap-4 p-4">
+                <View class="gap-1.5">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.desktop.denied_apps_label")}</Text>
+                  <Input
+                    testID="developer-desktop-denied-apps"
+                    value={desktopDeniedInput()}
+                    placeholder={t("settings.developer.desktop.denied_apps_placeholder")}
+                    onChange={({ value }) => desktopDeniedInput.set(value)}
+                    onBlur={saveDesktopDeniedApps}
+                    onSubmit={saveDesktopDeniedApps}
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                  />
+                  <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.denied_apps_hint")}</Text>
+                </View>
+                <View class="gap-1.5">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.desktop.allowed_apps_label")}</Text>
+                  <Input
+                    testID="developer-desktop-allowed-apps"
+                    value={desktopAllowedInput()}
+                    placeholder={t("settings.developer.desktop.allowed_apps_placeholder")}
+                    onChange={({ value }) => desktopAllowedInput.set(value)}
+                    onBlur={saveDesktopAllowedApps}
+                    onSubmit={saveDesktopAllowedApps}
+                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                  />
+                  <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.allowed_apps_hint")}</Text>
+                </View>
+              </View>
+            </If>
           </View>
 
           <View testID="security-trusted-projects" class="rounded-xl border border-border">

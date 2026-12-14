@@ -536,6 +536,9 @@ pub struct AppConfig {
     /// Built-in CDP browser automation defaults (see BrowserConfig)
     #[serde(default)]
     pub browser: BrowserConfig,
+    /// Built-in Desktop / Computer Use settings (see DesktopConfig); disabled by default
+    #[serde(default)]
+    pub desktop: DesktopConfig,
     /// Developer options (UI diagnostics); off by default
     #[serde(default)]
     pub developer: DeveloperConfig,
@@ -567,6 +570,43 @@ pub struct BrowserConfig {
     /// Optional explicit Chrome/Edge/Chromium executable path (`None` = auto-detect).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
+}
+
+fn default_max_screenshot_edge() -> u32 {
+    1280
+}
+
+/// User-level configuration for the built-in `Desktop` (Computer Use) tool (`[desktop]`).
+///
+/// Disabled by default (`enabled = false`). When disabled, the `Desktop` tool schema
+/// is omitted from model requests (zero token overhead).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopConfig {
+    /// Master switch for local Desktop / Computer Use automation (default false).
+    #[serde(default)]
+    pub enabled: bool,
+    /// Additional sensitive application names or window titles blocked from desktop
+    /// inspection/input (merged with the built-in password manager denylist).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub denied_apps: Vec<String>,
+    /// Optional application/window allowlist. When non-empty, mutating desktop actions
+    /// may target only matching apps or window titles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_apps: Vec<String>,
+    /// Maximum longest-edge pixel size for desktop screenshots (default 1280).
+    #[serde(default = "default_max_screenshot_edge")]
+    pub max_screenshot_edge: u32,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            denied_apps: Vec::new(),
+            allowed_apps: Vec::new(),
+            max_screenshot_edge: default_max_screenshot_edge(),
+        }
+    }
 }
 
 impl AppConfig {
@@ -627,6 +667,32 @@ mod agents_config_tests {
             config.browser.executable.as_deref(),
             Some("C:/Program Files/Google/Chrome/Application/chrome.exe")
         );
+    }
+
+    #[test]
+    fn desktop_config_defaults_and_roundtrips() {
+        let default_cfg = AppConfig::default();
+        assert!(!default_cfg.desktop.enabled);
+        assert!(default_cfg.desktop.denied_apps.is_empty());
+        assert!(default_cfg.desktop.allowed_apps.is_empty());
+        assert_eq!(default_cfg.desktop.max_screenshot_edge, 1280);
+
+        let config: AppConfig = serde_json::from_value(serde_json::json!({
+            "providers": [],
+            "default_provider": "",
+            "default_model": "",
+            "desktop": {
+                "enabled": true,
+                "denied_apps": ["slack", "wechat"],
+                "allowed_apps": ["notepad"],
+                "max_screenshot_edge": 1024
+            }
+        }))
+        .expect("desktop config");
+        assert!(config.desktop.enabled);
+        assert_eq!(config.desktop.denied_apps, vec!["slack", "wechat"]);
+        assert_eq!(config.desktop.allowed_apps, vec!["notepad"]);
+        assert_eq!(config.desktop.max_screenshot_edge, 1024);
     }
 }
 

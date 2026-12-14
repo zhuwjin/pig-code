@@ -13,6 +13,7 @@ const DEFAULT_CAPABILITIES: BotCapabilities = {
   skills: true,
   network: true,
   browser: true,
+  desktop: false,
   subagents: false,
 };
 
@@ -25,6 +26,7 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.skills"
     | "settings.bots.cap.network"
     | "settings.bots.cap.browser"
+    | "settings.bots.cap.desktop"
     | "settings.bots.cap.subagents";
   descKey:
     | "settings.bots.cap.session_dispatch_desc"
@@ -33,6 +35,7 @@ const CAPABILITY_KEYS: Array<{
     | "settings.bots.cap.skills_desc"
     | "settings.bots.cap.network_desc"
     | "settings.bots.cap.browser_desc"
+    | "settings.bots.cap.desktop_desc"
     | "settings.bots.cap.subagents_desc";
 }> = [
   {
@@ -64,6 +67,11 @@ const CAPABILITY_KEYS: Array<{
     key: "browser",
     labelKey: "settings.bots.cap.browser",
     descKey: "settings.bots.cap.browser_desc",
+  },
+  {
+    key: "desktop",
+    labelKey: "settings.bots.cap.desktop",
+    descKey: "settings.bots.cap.desktop_desc",
   },
   {
     key: "subagents",
@@ -404,7 +412,7 @@ export function BotSettings(props: UiContext) {
                         </View>
                         <Switch
                           testID={`bot-cap-${item().key}`}
-                          checked={capabilities()[item().key]}
+                          checked={Boolean(capabilities()[item().key])}
                           accessibilityLabel={t(item().labelKey)}
                           onChange={({ checked }) => toggleCapability(item().key, checked)}
                           trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
@@ -515,6 +523,11 @@ export function BotSettings(props: UiContext) {
                     <If when={bot().capabilities.network}>
                       <View class="rounded-full border border-border px-2 py-0.5">
                         <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.network")}</Text>
+                      </View>
+                    </If>
+                    <If when={bot().capabilities.desktop}>
+                      <View class="rounded-full border border-border px-2 py-0.5">
+                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.desktop")}</Text>
                       </View>
                     </If>
                     <If when={bot().capabilities.subagents}>

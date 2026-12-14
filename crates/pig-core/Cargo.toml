@@ -6,6 +6,7 @@ autotests = false
 
 [dependencies]
 pig-browser = { path = "../pig-browser" }
+pig-desktop = { path = "../pig-desktop" }
 pig-protocol = { path = "../pig-protocol" }
 pig-provider = { path = "../pig-provider" }
 pig-utils = { path = "../pig-utils" }

@@ -288,6 +288,9 @@ impl Session {
             self.state
                 .browser
                 .set_defaults(tool::browser_defaults_from_config(&rt.config().browser));
+            self.state
+                .desktop
+                .set_config(tool::desktop_config_from_protocol(&rt.config().desktop));
         }
         let trusted = runtime
             .as_ref()

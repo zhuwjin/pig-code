@@ -74,6 +74,15 @@ impl Session {
         })
     }
 
+    fn desktop_enabled(&self) -> bool {
+        self.state.env.is_local()
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|rt| rt.config().desktop.enabled)
+            && self.tool_allowed_by_bot(tool::DESKTOP_TOOL)
+    }
+
     /// Root session tool set: built-ins + Agent/AgentSwarm + MCP + plugins,
     /// projected through the active Bot's capability boundaries and global-session
     /// workspace isolation.
@@ -85,6 +94,9 @@ impl Session {
             &self.profiles_summary,
             &self.plugin_tools.registry(),
         );
+        if self.desktop_enabled() {
+            tools.push(Box::new(tool::DesktopTool));
+        }
         if let Some(scope) = self.memory_tool_scope() {
             tools.extend(tool::memory_tools(scope));
         }
@@ -133,6 +145,9 @@ impl Session {
             &self.profiles_summary,
             &self.plugin_tools.registry(),
         );
+        if self.desktop_enabled() {
+            builtins.push(Box::new(tool::DesktopTool));
+        }
         if let Some(scope) = self.memory_tool_scope() {
             builtins.extend(tool::memory_tools(scope));
         }

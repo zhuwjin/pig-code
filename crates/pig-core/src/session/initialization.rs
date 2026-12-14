@@ -173,6 +173,9 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         state
             .browser
             .set_defaults(tool::browser_defaults_from_config(&cfg.browser));
+        state
+            .desktop
+            .set_config(tool::desktop_config_from_protocol(&cfg.desktop));
     }
     if let Some(bot) = &parts.bot {
         state.browser.set_profile(pig_browser::BrowserProfileConfig {
