@@ -410,6 +410,9 @@ pub enum Event {
         cwd: PathBuf,
         /// false = not a git repo (both lists empty)
         is_git: bool,
+        /// Current Git branch name (or short HEAD SHA when detached).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
         unstaged: Vec<GitFileChange>,
         staged: Vec<GitFileChange>,
     },

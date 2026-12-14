@@ -26,6 +26,8 @@
     "routines": "Routines",
     "search": "Search",
     "sessions": "Sessions",
+    "workspaces": "Workspaces",
+    "add_workspace": "Add workspace",
     "collapse_workspace": "Collapse workspace",
     "expand_workspace": "Expand workspace",
     "group_by_workspace": "Group by workspace",

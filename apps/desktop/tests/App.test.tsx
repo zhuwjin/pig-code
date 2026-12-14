@@ -114,7 +114,7 @@ test("creates, streams and replays a session", async () => {
   await app.waitFor("读取");
   expect(app.value("id:composer-input")).toBe("");
 
-  await app.press("id:new-task");
+  await app.keyboard.press("mod+n");
   await app.waitFor("auto-title selftest", { timeout: 10000 });
   await app.press("auto-title selftest");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
@@ -262,7 +262,7 @@ test("switches appearance, list view and folds the sidebar", async () => {
   await app.wait(300);
   await app.press("id:sidebar-toggle >> nth=0");
   await app.wait(300);
-  expect(app.count("id:new-task")).toBe(1);
+  expect(app.count("id:open-search")).toBe(1);
   expect(app.count("role:adjustable")).toBe(1);
 });
 

@@ -3135,6 +3135,15 @@ export class AgentStore {
     }
   }
 
+  addWorkspace(path: string, remoteDeviceId: string | null = null): void {
+    this.command({
+      AddWorkspace: {
+        path,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
+  }
+
   removeWorkspace(path: string, remoteDeviceId: string | null = null): void {
     this.command({
       RemoveWorkspace: {
@@ -4940,6 +4949,7 @@ export class AgentStore {
           if (!data.global && configuredCwd.length > 0 && !isPrivateBotWs) {
             this.cwd.set(configuredCwd);
             this.remoteDeviceId.set(configuredRemote);
+            this.refreshGitStatus();
           }
         }
         const cold = !this.configuredSessions.has(sessionId!);
@@ -5012,6 +5022,16 @@ export class AgentStore {
         break;
       case "GitStatus":
         this.gitStatus.set(data as GitStatusSnapshot);
+        break;
+      case "BranchChanged":
+        if (typeof data.cwd === "string" && data.cwd === this.cwd()) {
+          this.gitStatus.update((prev) =>
+            prev
+              ? { ...prev, is_git: true, branch: data.branch ?? null }
+              : { cwd: data.cwd, is_git: true, branch: data.branch ?? null, unstaged: [], staged: [] },
+          );
+          void this.refreshGitPrStatus();
+        }
         break;
       case "GitDiff":
         this.gitDiff.set(data as GitDiffSnapshot);

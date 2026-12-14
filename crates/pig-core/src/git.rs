@@ -316,6 +316,27 @@ pub fn checkout_with_env(
     }
 }
 
+/// Resolve the current Git branch name for `cwd`, falling back to short HEAD SHA
+/// when in detached HEAD state. Returns `None` outside a Git repository.
+pub fn git_current_branch_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Option<String> {
+    if let Some(branch) = run_git_with_env(env, cwd, &["symbolic-ref", "--short", "HEAD"]) {
+        let trimmed = branch.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let head = run_git_with_env(env, cwd, &["rev-parse", "--short", "HEAD"])?;
+    let trimmed = head.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 /// Workspace git change list: (unstaged, staged). Non-git directories return None.
 /// Same criteria as ZCode's gitCliRepo: porcelain for status, numstat for added/removed lines,
 /// untracked files read and line-counted per file (>1MB / binary with NUL counts as 0).

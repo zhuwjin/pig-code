@@ -75,8 +75,9 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("id:composer-input", { timeout: 10000 });
   await app.type("id:composer-input", "seed local workspace");
   await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   await app.waitFor("id:workspace-row", { timeout: 15000 });
-  await app.press("id:new-task");
+  await app.keyboard.press("mod+n");
   await app.waitFor("id:hero-cwd", { timeout: 10000 });
   await app.press("id:hero-cwd");
   await app.waitFor("id:hero-cwd-command", { timeout: 10000 });
@@ -107,7 +108,7 @@ test("manages SSH, WSL, and Docker remote devices with auto-upload provisioning"
   await app.waitFor("id:sidebar-bot-pig-architect", { timeout: 10000 });
   await app.press("id:sidebar-bot-pig-architect");
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
-  await app.press("id:new-task");
+  await app.keyboard.press("mod+n");
   await app.waitFor("id:sidebar-workspace-remote-badge", { timeout: 10000 });
   expect(app.count("id:session-list >> text:workspace")).toBe(1);
 });

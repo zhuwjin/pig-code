@@ -166,6 +166,7 @@ export interface GitFileChange {
 export interface GitStatusSnapshot {
   cwd: string;
   is_git: boolean;
+  branch?: string | null;
   unstaged: GitFileChange[];
   staged: GitFileChange[];
 }

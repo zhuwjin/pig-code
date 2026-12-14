@@ -58,14 +58,19 @@ async fn git_status_lists_unstaged_staged_and_untracked() {
     let status = collected.iter().find_map(|e| match e {
         Event::GitStatus {
             is_git,
+            branch,
             unstaged,
             staged,
             ..
-        } => Some((*is_git, unstaged.clone(), staged.clone())),
+        } => Some((*is_git, branch.clone(), unstaged.clone(), staged.clone())),
         _ => None,
     });
-    let (is_git, unstaged, staged) = status.expect("should receive GitStatus");
+    let (is_git, branch, unstaged, staged) = status.expect("should receive GitStatus");
     assert!(is_git, "a git repo should have is_git=true");
+    assert!(
+        branch.as_deref().is_some_and(|b| !b.is_empty()),
+        "a git repo should report its current branch"
+    );
 
     let a = unstaged
         .iter()
@@ -153,13 +158,13 @@ async fn git_status_non_repo_reports_not_git() {
         matches!(e, Event::GitStatus { .. })
     })
     .await;
-    let is_git = collected.iter().find_map(|e| match e {
-        Event::GitStatus { is_git, .. } => Some(*is_git),
+    let status = collected.iter().find_map(|e| match e {
+        Event::GitStatus { is_git, branch, .. } => Some((*is_git, branch.clone())),
         _ => None,
     });
     assert_eq!(
-        is_git,
-        Some(false),
-        "a non-git directory should have is_git=false"
+        status,
+        Some((false, None)),
+        "a non-git directory should have is_git=false and no branch"
     );
 }

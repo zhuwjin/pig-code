@@ -91,7 +91,7 @@ test("mounts show more when workspace sessions grow beyond the first page", asyn
     await app.type("id:composer-input", `session ${index}`);
     await app.press("id:send-button");
     await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
-    if (index < 5) await app.press("id:new-task");
+    if (index < 5) await app.keyboard.press("mod+n");
   }
   await app.waitFor("id:workspace-more");
   await app.press("id:workspace-more");
@@ -144,6 +144,14 @@ test("expands and collapses the workspace from both disclosure controls", async 
   expect(app.count("label:展开工作区")).toBe(1);
   await app.press("id:toggle-workspace");
   await app.waitFor(row);
+  expect(app.count(row)).toBe(1);
+
+  await app.waitFor("id:sidebar-workspaces-toggle");
+  expect(app.texts()).toContain("工作区");
+  await app.press("id:sidebar-workspaces-toggle");
+  await app.waitFor("id:workspace-row", { state: "gone" });
+  await app.press("id:sidebar-workspaces-toggle");
+  await app.waitFor("id:workspace-row");
   expect(app.count(row)).toBe(1);
 });
 
@@ -270,7 +278,7 @@ test("renames, pins, archives and deletes sessions through row actions", async (
   await app.press("label:恢复");
   await app.waitFor("id:pinned-sessions >> text:Renamed session", { timeout: 10000 });
 
-  await app.press("id:new-task");
+  await app.keyboard.press("mod+n");
   await app.type("id:composer-input", "read the mock file");
   await app.press("id:send-button");
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
@@ -336,7 +344,16 @@ test("renders unified sidebar with Needs You, Workspaces, and collapsible Bots &
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   await app.waitFor("id:bot-list >> text:auto-title selftest", { timeout: 10000 });
 
-  // Collapse Bots & Channels section and open Needs You inbox.
+  // Verify Workspaces label, add-workspace picker, collapse Bots & Channels, and open Needs You inbox.
+  expect(app.count("id:new-task")).toBe(0);
+  await app.waitFor("id:sidebar-workspaces-toggle", { timeout: 10000 });
+  expect(app.texts()).toContain("工作区");
+  await app.press("id:sidebar-add-workspace");
+  await app.waitFor("id:directory-picker-dialog", { timeout: 10000 });
+  await app.waitFor("正在读取目录…", { state: "gone", timeout: 10000 });
+  await app.press("id:directory-picker-confirm");
+  await app.waitFor("id:directory-picker-dialog", { state: "gone", timeout: 10000 });
+  await app.waitFor("id:workspace-row-0", { timeout: 10000 });
   await app.press("id:sidebar-bots-toggle");
   await app.waitFor("id:bot-list", { state: "gone", timeout: 10000 });
   await app.press("id:sidebar-nav-needs-you");

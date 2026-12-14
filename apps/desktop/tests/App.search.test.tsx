@@ -336,7 +336,7 @@ test("unifies Project, Task, Bot, and Team global search end-to-end", async () =
   await app.waitFor("id:bot-thread-main", { timeout: 10000 });
 
   // 3. Even after returning to a new Project task, Global Search still finds Bot/Channel items in one unified view.
-  await app.press("id:new-task");
+  await app.keyboard.press("mod+n");
   await app.press("id:open-search");
   await app.waitFor("id:global-search-input", { timeout: 10000 });
   await app.type("id:global-search-input", "bot_isolated_needle_99");

@@ -8,6 +8,7 @@ import { sessionWorkspacePath, workspaceIdentityKey, workspaceName, workspaceOpt
 import { SidebarBrand } from "./brand";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { BotQuickCreateDialog } from "./bot-quick-create";
+import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
 import { taskRefLabel, taskStatusClass, taskStatusLabelKey } from "./task-dialog";
@@ -228,9 +229,11 @@ export function Sidebar(props: UiContext & {
   const openWorkspaceMenuKey = signal<string | null>(null);
   const quickCreateOpen = signal(false);
   const teamCreateOpen = signal(false);
+  const addWorkspaceOpen = signal(false);
   const botExpandedMap = signal<Record<string, boolean>>({});
   const channelExpandedMap = signal<Record<string, boolean>>({});
   const archivedExpanded = signal(false);
+  const workspacesSectionExpanded = signal(true);
   const botsSectionExpanded = signal(true);
   const hoveredSession = signal<string | null>(null);
   const renaming = signal<
@@ -530,29 +533,40 @@ export function Sidebar(props: UiContext & {
                 onPress={() => store.openSession(session().id)}
               >
                 <If when={!detailed()}>
-                  <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-                    <If when={store.taskBySessionId(session().id)}>
-                      {(linkedTask) => (
-                        <Text
-                          testID={`session-task-badge-${session().id}`}
-                          class="shrink-0 rounded bg-primary/15 px-1 py-0.5 font-mono text-[10px] font-semibold text-primary"
-                        >
-                          {taskRefLabel(linkedTask())}
-                        </Text>
-                      )}
-                    </If>
-                    <SessionTitle session={session} selected={() => !isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
-                    <View class="flex-row items-center gap-1.5 group-hover:hidden">
-                      <If when={Boolean(session().worktree_branch)}>
+                  <View class="min-w-0 flex-1 gap-0.5">
+                    <View class="min-w-0 flex-row items-center gap-1.5">
+                      <If when={store.taskBySessionId(session().id)}>
+                        {(linkedTask) => (
+                          <Text
+                            testID={`session-task-badge-${session().id}`}
+                            class="shrink-0 rounded bg-primary/15 px-1 py-0.5 font-mono text-[10px] font-semibold text-primary"
+                          >
+                            {taskRefLabel(linkedTask())}
+                          </Text>
+                        )}
+                      </If>
+                      <SessionTitle session={session} selected={() => !isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
+                      <View class="flex-row items-center gap-1.5 group-hover:hidden">
+                        <SessionTiming store={store} session={session} />
+                      </View>
+                    </View>
+                    <If when={Boolean(session().worktree_branch)}>
+                      <View class="min-w-0 flex-row items-center gap-1">
                         <Icon
                           testID={`session-worktree-icon-${session().id}`}
                           name="git-branch"
-                          size={11}
-                          color={token("muted-foreground")}
+                          size={10}
+                          color={token("primary")}
                         />
-                      </If>
-                      <SessionTiming store={store} session={session} />
-                    </View>
+                        <Text
+                          testID={`session-worktree-branch-${session().id}`}
+                          style={{ numberOfLines: 1 }}
+                          class="min-w-0 flex-1 text-left font-mono text-[11px] text-muted-foreground"
+                        >
+                          {session().worktree_branch}
+                        </Text>
+                      </View>
+                    </If>
                   </View>
                 </If>
                 <If when={detailed()}>
@@ -674,21 +688,6 @@ export function Sidebar(props: UiContext & {
             </View>
           </Button>
           <Button
-            testID="new-task"
-            accessibilityLabel={t("sidebar.new_task")}
-            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
-            onPress={() => store.newTask()}
-          >
-            <View class="flex-row items-center gap-2">
-              <Icon name="plus" />
-              <Text class="text-sm text-sidebar-foreground">{t("sidebar.new_task")}</Text>
-              <View class="flex-1" />
-              <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
-                {platform.os === "macos" ? "⌘N" : "Ctrl+N"}
-              </Text>
-            </View>
-          </Button>
-          <Button
             testID="open-search"
             accessibilityLabel={t("sidebar.search")}
             class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
@@ -778,7 +777,30 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={props.mode === "workspace"}>
         <View class="flex-row items-center gap-1 pl-3 pr-2 py-0.5">
-          <Text class="flex-1 text-xs text-muted-foreground">{t("sidebar.sessions")}</Text>
+          <Button
+            testID="sidebar-workspaces-toggle"
+            class="group flex-row items-center gap-1 py-0.5"
+            onPress={() => workspacesSectionExpanded.update((open) => !open)}
+          >
+            <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+              {t(sidebarView() === "flat" ? "sidebar.sessions" : "sidebar.workspaces")}
+            </Text>
+            <Icon
+              name={workspacesSectionExpanded() ? "chevron-down" : "chevron-right"}
+              size={12}
+              color={token("foreground")}
+              class="shrink-0 opacity-60 group-hover:opacity-100"
+            />
+          </Button>
+          <View class="flex-1" />
+          <Button
+            testID="sidebar-add-workspace"
+            accessibilityLabel={t("sidebar.add_workspace")}
+            class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
+            onPress={() => addWorkspaceOpen.set(true)}
+          >
+            <Icon name="plus" size={12} color={token("secondary-foreground")} />
+          </Button>
           <If when={sidebarView() === "workspace"}>
             <Button
               testID="toggle-workspace"
@@ -843,7 +865,7 @@ export function Sidebar(props: UiContext & {
           </Menu>
         </View>
       </If>
-      <If when={props.mode === "workspace" && sidebarView() === "flat"}>
+      <If when={props.mode === "workspace" && sidebarView() === "flat" && workspacesSectionExpanded()}>
         <List
           testID="session-list"
           each={flatSessions()}
@@ -856,7 +878,8 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={props.mode === "workspace" && sidebarView() === "workspace"}>
         <Scroll class="flex-1" contentClass="gap-2 px-2 pb-2">
-          <View testID="session-list" class="gap-1">
+          <If when={workspacesSectionExpanded()}>
+            <View testID="session-list" class="gap-1">
             <Each of={workspaceGroups()} key={(group) => group.key}>
               {(group, groupIndex) => {
                 const groupSessions = () => sessionsForGroup(group());
@@ -974,22 +997,27 @@ export function Sidebar(props: UiContext & {
                 );
               }}
             </Each>
-          </View>
+            </View>
+          </If>
 
           <View testID="sidebar-bots-section" class="mt-2 border-t border-sidebar-border/70 pt-2">
             <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
               <Button
                 testID="sidebar-bots-toggle"
-                class="min-w-0 flex-1 flex-row items-center gap-1 rounded-(--radius) py-0.5 hover:bg-sidebar-accent"
+                class="group flex-row items-center gap-1 py-0.5"
                 onPress={() => botsSectionExpanded.update((open) => !open)}
               >
+                <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+                  {t("sidebar.bots_and_channels")}
+                </Text>
                 <Icon
                   name={botsSectionExpanded() ? "chevron-down" : "chevron-right"}
                   size={12}
-                  color={token("muted-foreground")}
+                  color={token("foreground")}
+                  class="shrink-0 opacity-60 group-hover:opacity-100"
                 />
-                <Text class="text-xs text-muted-foreground">{t("sidebar.bots_and_channels")}</Text>
               </Button>
+              <View class="flex-1" />
               <Button
                 testID="sidebar-quick-create-bot"
                 accessibilityLabel={t("bot.quick_create.button")}
@@ -1018,9 +1046,6 @@ export function Sidebar(props: UiContext & {
             <If when={botsSectionExpanded()}>
               <View testID="bot-list" class="gap-1">
                 <View testID="team-channel-list" class="gap-1">
-                  <If when={store.teamChannels().length > 0}>
-                    <Text class="px-1 pt-0.5 text-[11px] text-muted-foreground">{t("sidebar.channels")}</Text>
-                  </If>
                   <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
               {(ch) => {
                 const chSelected = () => store.activeTeamChannelId() === ch().channel_id;
@@ -1628,6 +1653,21 @@ export function Sidebar(props: UiContext & {
         open={teamCreateOpen()}
         onClose={() => teamCreateOpen.set(false)}
       />
+      <If when={addWorkspaceOpen()}>
+        <DirectoryPicker
+          {...props}
+          initialPath={store.activeWorkspacePath() || null}
+          onSelect={(path, remoteDeviceId) => {
+            store.addWorkspace(path, remoteDeviceId ?? null);
+            workspacesSectionExpanded.set(true);
+            if (!store.current()) {
+              store.selectHeroWorkspace(path, remoteDeviceId ?? null);
+            }
+            addWorkspaceOpen.set(false);
+          }}
+          onClose={() => addWorkspaceOpen.set(false)}
+        />
+      </If>
     </View>
   );
 }

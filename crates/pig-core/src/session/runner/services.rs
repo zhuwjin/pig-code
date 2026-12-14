@@ -102,18 +102,21 @@ impl Manager {
             let cwd2 = cwd.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let env = resolver.resolve(remote_device_id.as_deref()).ok()?;
-                crate::git::git_status_with_env(&env, &cwd2)
+                let (unstaged, staged) = crate::git::git_status_with_env(&env, &cwd2)?;
+                let branch = crate::git::git_current_branch_with_env(&env, &cwd2);
+                Some((branch, unstaged, staged))
             })
             .await;
             if let Ok(result) = result {
-                let (is_git, unstaged, staged) = match result {
-                    Some((unstaged, staged)) => (true, unstaged, staged),
-                    None => (false, vec![], vec![]),
+                let (is_git, branch, unstaged, staged) = match result {
+                    Some((branch, unstaged, staged)) => (true, branch, unstaged, staged),
+                    None => (false, None, vec![], vec![]),
                 };
                 let _ = tx
                     .send(Event::GitStatus {
                         cwd,
                         is_git,
+                        branch,
                         unstaged,
                         staged,
                     })

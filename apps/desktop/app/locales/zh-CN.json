@@ -26,6 +26,8 @@
     "routines": "例行任务",
     "search": "搜索",
     "sessions": "会话",
+    "workspaces": "工作区",
+    "add_workspace": "新增工作区",
     "collapse_workspace": "折叠工作区",
     "expand_workspace": "展开工作区",
     "group_by_workspace": "按工作区分组",

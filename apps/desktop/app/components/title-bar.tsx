@@ -171,6 +171,23 @@ export function TitleBar(props: UiContext & {
   };
   const isMainBotActive = () => store.current() === null || store.current() === mainThreadId();
   const isBotTabStrip = () => activeChannel() !== null || activeBot() !== null;
+  const currentSessionMeta = () => {
+    const sid = store.current();
+    return sid ? (store.sessions().find((session) => session.id === sid) ?? null) : null;
+  };
+  const samePath = (a: string | null | undefined, b: string | null | undefined) => {
+    if (!a || !b) return false;
+    const norm = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    return norm(a) === norm(b);
+  };
+  const activeWorktreeBranch = () => currentSessionMeta()?.worktree_branch?.trim() || null;
+  const activeBranch = () => {
+    const wtBranch = activeWorktreeBranch();
+    if (wtBranch) return wtBranch;
+    const git = store.gitStatus();
+    if (!git?.is_git || !git.branch?.trim()) return null;
+    return samePath(git.cwd, store.cwd()) ? git.branch.trim() : null;
+  };
   return (
     <View
       testID="title-bar"
@@ -409,6 +426,21 @@ export function TitleBar(props: UiContext & {
                 ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
                 : "Pig Code v0.1.0"}
             </Text>
+            <If when={store.current() !== null && activeBranch() !== null}>
+              <View
+                testID="title-branch-badge"
+                class="shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5"
+              >
+                <Icon
+                  size={11}
+                  color={activeWorktreeBranch() ? token("primary") : token("muted-foreground")}
+                  name="git-branch"
+                />
+                <Text style={{ numberOfLines: 1 }} class="max-w-44 font-mono text-[11px] text-muted-foreground">
+                  {activeBranch()!}
+                </Text>
+              </View>
+            </If>
             <If when={store.gitPrStatus()}>
               {(activePr) => {
                 const prTone = () =>
