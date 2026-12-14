@@ -255,6 +255,8 @@
       "no_description": "No description provided.",
       "when_to_use": "When to use: {value}",
       "toggle": "Enable or disable {name}",
+      "read_only_badge": "Read-only",
+      "external_read_only": "External skill directory (enable/disable only)",
       "plugin_managed": "Provided by {name}",
       "view": "View",
       "loading": "Loading skills…",
@@ -291,6 +293,8 @@
         "saving": "Saving…",
         "read_only": "Read-only plugin skill",
         "plugin_note": "This skill is provided by {name}. Manage its files from the plugin package; you can still enable or disable it here.",
+        "external_read_only": "Read-only external skill",
+        "external_note": "This skill comes from an external .agents/skills directory and cannot be modified or deleted here; you can still enable or disable it.",
         "content_unavailable": "The SKILL.md content is unavailable. Its metadata and enable switch are still available."
       },
       "error": {

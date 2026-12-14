@@ -413,15 +413,12 @@ test("views and maintains user skills with project trust boundaries", async () =
   expect(app.count("text:选择其他项目…")).toBe(0);
   await app.press("id:skills-workspace-trigger");
   expect(app.enabled("id:skills-create")).toBe(false);
-  expect(app.enabled("id:skill-toggle-settings-test-skill")).toBe(false);
-  await app.press("id:skill-open-settings-test-skill");
-  await app.waitFor("id:skill-editor");
-  expect(app.count("id:skill-editor-save")).toBe(0);
-  await app.press("id:skill-editor-close");
-  await app.waitFor("id:skill-editor", { state: "gone" });
+  expect(app.count("id:skill-card-settings-test-skill")).toBe(0);
+  expect(app.texts()).toContain("信任此工作区后才会显示其中的项目技能。");
   await app.press("id:skills-trust-workspace");
   await app.waitFor("id:skills-untrusted", { state: "gone", timeout: 10000 });
   await app.waitUntil(() => app.enabled("id:skills-create"), { timeout: 10000 });
+  expect(app.count("id:skill-card-settings-test-skill")).toBe(0);
   await app.press("id:skills-scope-user");
   await app.waitFor("id:skill-card-settings-test-skill");
 

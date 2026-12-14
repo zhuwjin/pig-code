@@ -1073,3 +1073,167 @@ async fn host_project_skill_queries_accept_persisted_session_workspaces() {
 
     agent.close().await.expect("close second agent");
 }
+
+#[tokio::test]
+async fn host_agents_skills_are_read_only_and_toggleable() {
+    let (config_path, dir, data_dir) = setup("host-agents-skills-ro");
+    let user_agents_dir = pig_utils::skills::user_agents_root(&data_dir)
+        .expect("user agents root")
+        .join("ext-user-skill");
+    std::fs::create_dir_all(&user_agents_dir).expect("create user agents skill dir");
+    let user_skill_md = user_agents_dir.join("SKILL.md");
+    let user_original = "---\nname: ext-user-skill\ndescription: Shared user skill\n---\nUser body\n";
+    std::fs::write(&user_skill_md, user_original).expect("write user agents skill");
+
+    let proj_agents_dir = pig_utils::skills::project_agents_root(&dir).join("ext-project-skill");
+    std::fs::create_dir_all(&proj_agents_dir).expect("create project agents skill dir");
+    let proj_skill_md = proj_agents_dir.join("SKILL.md");
+    let proj_original =
+        "---\nname: ext-project-skill\ndescription: Shared project skill\n---\nProject body\n";
+    std::fs::write(&proj_skill_md, proj_original).expect("write project agents skill");
+
+    let agent = pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir);
+    let _session = common::new_session(&agent, dir.clone()).await;
+
+    let project_scope = PluginScope::Project {
+        workspace: dir.clone(),
+    };
+    let snapshot = host_skill_snapshot(&agent, "agents-query", project_scope.clone())
+        .await
+        .expect("query skills snapshot");
+
+    let user_skill = snapshot
+        .skills
+        .skills
+        .iter()
+        .find(|s| s.name == "ext-user-skill")
+        .expect("user .agents skill should be discovered");
+    assert!(user_skill.read_only);
+    assert!(user_skill.enabled);
+    assert!(user_skill.package.is_none());
+    assert_eq!(user_skill.markdown.as_deref(), Some(user_original));
+
+    let proj_skill = snapshot
+        .skills
+        .skills
+        .iter()
+        .find(|s| s.name == "ext-project-skill")
+        .expect("project .agents skill should be discovered");
+    assert!(proj_skill.read_only);
+    assert!(proj_skill.enabled);
+    assert!(proj_skill.package.is_none());
+
+    // Toggle disable & re-enable works for both user and project .agents/skills entries.
+    let disabled_user = host_skill_action(
+        &agent,
+        "agents-disable-user",
+        SkillAction::SetEnabled {
+            scope: PluginScope::User,
+            path: user_skill.path.clone(),
+            enabled: false,
+        },
+    )
+    .await
+    .expect("disable user .agents skill");
+    assert!(
+        disabled_user
+            .skills
+            .skills
+            .iter()
+            .any(|s| s.name == "ext-user-skill" && !s.enabled)
+    );
+
+    let disabled_proj = host_skill_action(
+        &agent,
+        "agents-disable-proj",
+        SkillAction::SetEnabled {
+            scope: project_scope.clone(),
+            path: proj_skill.path.clone(),
+            enabled: false,
+        },
+    )
+    .await
+    .expect("disable project .agents skill");
+    assert!(
+        disabled_proj
+            .skills
+            .skills
+            .iter()
+            .any(|s| s.name == "ext-project-skill" && !s.enabled)
+    );
+
+    // Update and Delete MUST be rejected for both user and project .agents/skills entries.
+    let err = host_skill_action(
+        &agent,
+        "agents-update-user",
+        SkillAction::Update {
+            scope: PluginScope::User,
+            dir_name: "ext-user-skill".into(),
+            markdown: "---\nname: ext-user-skill\ndescription: Hacked\n---\nBody\n".into(),
+        },
+    )
+    .await
+    .expect_err("updating user .agents skill must fail");
+    assert!(
+        matches!(err, pig_protocol::CoreError::PluginPermission { ref detail } if detail.contains("read-only")),
+        "expected read-only permission error, got: {err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&user_skill_md).unwrap(),
+        user_original
+    );
+
+    let err = host_skill_action(
+        &agent,
+        "agents-delete-user",
+        SkillAction::Delete {
+            scope: PluginScope::User,
+            dir_name: "ext-user-skill".into(),
+        },
+    )
+    .await
+    .expect_err("deleting user .agents skill must fail");
+    assert!(
+        matches!(err, pig_protocol::CoreError::PluginPermission { ref detail } if detail.contains("read-only")),
+        "got: {err:?}"
+    );
+    assert!(user_skill_md.is_file());
+
+    let err = host_skill_action(
+        &agent,
+        "agents-update-proj",
+        SkillAction::Update {
+            scope: project_scope.clone(),
+            dir_name: "ext-project-skill".into(),
+            markdown: "---\nname: ext-project-skill\ndescription: Hacked\n---\nBody\n".into(),
+        },
+    )
+    .await
+    .expect_err("updating project .agents skill must fail");
+    assert!(
+        matches!(err, pig_protocol::CoreError::PluginPermission { ref detail } if detail.contains("read-only")),
+        "got: {err:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&proj_skill_md).unwrap(),
+        proj_original
+    );
+
+    let err = host_skill_action(
+        &agent,
+        "agents-delete-proj",
+        SkillAction::Delete {
+            scope: project_scope,
+            dir_name: "ext-project-skill".into(),
+        },
+    )
+    .await
+    .expect_err("deleting project .agents skill must fail");
+    assert!(
+        matches!(err, pig_protocol::CoreError::PluginPermission { ref detail } if detail.contains("read-only")),
+        "got: {err:?}"
+    );
+    assert!(proj_skill_md.is_file());
+
+    agent.close().await.expect("close agent");
+}

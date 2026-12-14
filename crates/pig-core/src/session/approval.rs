@@ -336,6 +336,11 @@ impl Session {
             pig_utils::skills::SkillSource::Project,
         )
         .len();
+        count += pig_utils::skills::discover_read_only_root(
+            &pig_utils::skills::project_agents_root(&self.agent.cwd),
+            pig_utils::skills::SkillSource::Project,
+        )
+        .len();
         count += crate::agent::load_profiles_with_trust(
             &self.agent.cwd,
             &self.data_dir,

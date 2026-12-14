@@ -255,6 +255,8 @@
       "no_description": "未提供描述。",
       "when_to_use": "适用场景：{value}",
       "toggle": "启用或停用{name}",
+      "read_only_badge": "只读",
+      "external_read_only": "外部技能目录（仅支持启用/停用）",
       "plugin_managed": "由 {name} 提供",
       "view": "查看",
       "loading": "正在加载技能…",
@@ -291,6 +293,8 @@
         "saving": "正在保存…",
         "read_only": "插件技能为只读",
         "plugin_note": "此技能由 {name} 提供。请在插件包中维护其文件；你仍可在此处启用或停用它。",
+        "external_read_only": "外部技能为只读",
+        "external_note": "此技能来自外部 .agents/skills 目录，不可在此处修改或删除；你仍可启用或停用它。",
         "content_unavailable": "无法读取 SKILL.md 内容，但仍可查看元数据并切换启用状态。"
       },
       "error": {

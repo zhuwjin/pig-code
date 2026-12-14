@@ -6,8 +6,10 @@
 //! name overrides the user-level one **when the workspace is trusted**. The
 //! directory layout is the same two-layer scheme as agent profiles:
 //! `{data_dir}/skills/` (user level) + `{cwd}/.pigcode/skills/` (project
-//! level). Every discovery/loading entry point takes the workspace-trust
-//! decision explicitly; an untrusted workspace contributes no project skills.
+//! level), plus read-only shared agent directories `~/.agents/skills/` (user)
+//! and `{cwd}/.agents/skills/` (project). Every discovery/loading entry point
+//! takes the workspace-trust decision explicitly; an untrusted workspace
+//! contributes no project skills.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -49,14 +51,37 @@ pub struct Skill {
     pub source: SkillSource,
     /// Whether SKILL.md has frontmatter (without it name=directory name and description is empty)
     pub has_frontmatter: bool,
+    /// True for read-only external roots (`~/.agents/skills/`, `{cwd}/.agents/skills/`) where
+    /// only enable/disable toggling is permitted.
+    pub read_only: bool,
 }
 
 pub fn user_root(data_dir: &Path) -> PathBuf {
     data_dir.join("skills")
 }
 
+/// Shared user-level read-only skills directory (`~/.agents/skills/`).
+///
+/// Resolves via `home_dir()` when `data_dir` is the default `~/.pigcode`, and as
+/// `<data_dir_parent>/.agents/skills` when an isolated `data_dir` (e.g. `PIG_DATA_DIR`
+/// in tests) is supplied so tests stay isolated from the host user's home directory.
+pub fn user_agents_root(data_dir: &Path) -> Option<PathBuf> {
+    if data_dir == crate::paths::default_data_dir() {
+        return crate::paths::home_dir().map(|home| home.join(".agents").join("skills"));
+    }
+    data_dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join(".agents").join("skills"))
+}
+
 pub fn project_root(cwd: &Path) -> PathBuf {
     cwd.join(".pigcode").join("skills")
+}
+
+/// Shared project-level read-only skills directory (`{cwd}/.agents/skills/`).
+pub fn project_agents_root(cwd: &Path) -> PathBuf {
+    cwd.join(".agents").join("skills")
 }
 
 /// Scan one skill root: the root's own SKILL.md + SKILL.md in one level of
@@ -64,6 +89,15 @@ pub fn project_root(cwd: &Path) -> PathBuf {
 /// directories are unsupported). A missing directory = empty. Entries that
 /// fail to read/parse are skipped.
 pub fn discover_root(root: &Path, source: SkillSource) -> Vec<Skill> {
+    discover_root_with_access(root, source, false)
+}
+
+/// Scan a read-only external skill root (`~/.agents/skills/` or `{cwd}/.agents/skills/`).
+pub fn discover_read_only_root(root: &Path, source: SkillSource) -> Vec<Skill> {
+    discover_root_with_access(root, source, true)
+}
+
+fn discover_root_with_access(root: &Path, source: SkillSource, read_only: bool) -> Vec<Skill> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if root.join(SKILL_FILE).is_file() {
         dirs.push(root.to_path_buf());
@@ -112,6 +146,7 @@ pub fn discover_root(root: &Path, source: SkillSource) -> Vec<Skill> {
             directory: dir,
             source,
             has_frontmatter: parsed.frontmatter.is_some(),
+            read_only,
         });
     }
     skills
@@ -119,23 +154,30 @@ pub fn discover_root(root: &Path, source: SkillSource) -> Vec<Skill> {
 
 /// Two-layer discovery under one workspace-trust decision: an untrusted
 /// workspace contributes no project skills, a trusted one keeps the project
-/// override. Same-name project entries replace the user entry wholesale (same
-/// policy as agent profiles); the result is sorted by name. The enable/disable
-/// state is not applied here (the UI wants to show disabled entries; the
-/// caller filters itself).
+/// override. Within each layer, Pig Code's writable `.pigcode/skills` root
+/// overrides the read-only `.agents/skills` root of the same name. Same-name
+/// project entries replace user entries wholesale; the result is sorted by
+/// name. The enable/disable state is not applied here (the UI wants to show
+/// disabled entries; the caller filters itself).
 ///
 /// `trusted` is the decision **for `cwd`** (`WorkspaceTrust::admits(cwd)` in
 /// core), not a global switch: a token minted for another root must not be
 /// reduced to `is_trusted()` here.
 pub fn discover_with_trust(cwd: &Path, data_dir: &Path, trusted: bool) -> Vec<Skill> {
-    let user = discover_root(&user_root(data_dir), SkillSource::User);
-    let project = if trusted {
-        discover_root(&project_root(cwd), SkillSource::Project)
-    } else {
-        Vec::new()
-    };
+    let mut ordered = Vec::new();
+    if let Some(root) = user_agents_root(data_dir) {
+        ordered.extend(discover_read_only_root(&root, SkillSource::User));
+    }
+    ordered.extend(discover_root(&user_root(data_dir), SkillSource::User));
+    if trusted {
+        ordered.extend(discover_read_only_root(
+            &project_agents_root(cwd),
+            SkillSource::Project,
+        ));
+        ordered.extend(discover_root(&project_root(cwd), SkillSource::Project));
+    }
     let mut by_name: HashMap<String, Skill> = HashMap::new();
-    for skill in user.into_iter().chain(project) {
+    for skill in ordered {
         by_name.insert(skill.name.clone(), skill);
     }
     let mut skills: Vec<Skill> = by_name.into_values().collect();
@@ -808,5 +850,76 @@ mod tests {
             err.contains("demo"),
             "the error should list available skills: {err}"
         );
+    }
+
+    #[test]
+    fn discover_loads_read_only_agents_roots_with_precedence_and_trust() {
+        let tmp = TempDir::new("agents-roots");
+        let data = tmp.0.join(".pigcode");
+        let ws = tmp.0.join("ws");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let user_agents = user_agents_root(&data).expect("user agents root");
+        assert_eq!(user_agents, tmp.0.join(".agents").join("skills"));
+        let proj_agents = project_agents_root(&ws);
+        assert_eq!(proj_agents, ws.join(".agents").join("skills"));
+
+        write_skill(
+            &user_agents,
+            "shared-user",
+            "---\nname: shared-user\ndescription: from ~/.agents/skills\n---\nuser agents body",
+        );
+        write_skill(
+            &user_agents,
+            "overridden",
+            "---\nname: overridden\ndescription: user agents version\n---\nbody",
+        );
+        write_skill(
+            &user_root(&data),
+            "overridden",
+            "---\nname: overridden\ndescription: user pigcode version\n---\nbody",
+        );
+        write_skill(
+            &proj_agents,
+            "shared-project",
+            "---\nname: shared-project\ndescription: from .agents/skills\n---\nproject agents body",
+        );
+        write_skill(
+            &proj_agents,
+            "proj-override",
+            "---\nname: proj-override\ndescription: project agents version\n---\nbody",
+        );
+        write_skill(
+            &project_root(&ws),
+            "proj-override",
+            "---\nname: proj-override\ndescription: project pigcode version\n---\nbody",
+        );
+
+        // Untrusted workspace sees ~/.agents/skills and ~/.pigcode/skills, but NOT .agents/skills.
+        let untrusted = discover_with_trust(&ws, &data, false);
+        let shared_user = find_skill(&untrusted, "shared-user").expect("user agents skill");
+        assert!(shared_user.read_only);
+        assert_eq!(shared_user.source, SkillSource::User);
+        let overridden = find_skill(&untrusted, "overridden").expect("user pigcode overrides user agents");
+        assert!(!overridden.read_only);
+        assert_eq!(overridden.description, "user pigcode version");
+        assert!(find_skill(&untrusted, "shared-project").is_none());
+
+        // Trusted workspace also sees .agents/skills (read-only), overridden by .pigcode/skills.
+        let trusted = discover_with_trust(&ws, &data, true);
+        let shared_proj = find_skill(&trusted, "shared-project").expect("project agents skill");
+        assert!(shared_proj.read_only);
+        assert_eq!(shared_proj.source, SkillSource::Project);
+        let proj_override =
+            find_skill(&trusted, "proj-override").expect("project pigcode overrides project agents");
+        assert!(!proj_override.read_only);
+        assert_eq!(proj_override.description, "project pigcode version");
+
+        // Enable/disable toggling works on read-only ~/.agents/skills entries via skills-state.json.
+        write_skills_state(&data, &shared_user.path, false);
+        let enabled = discover_enabled_with_trust(&ws, &data, true);
+        assert!(find_skill(&enabled, "shared-user").is_none());
+        assert!(find_skill(&enabled, "shared-project").is_some());
     }
 }

@@ -867,6 +867,7 @@ export interface PluginSkillInfo {
   overrides_user: boolean;
   has_frontmatter: boolean;
   markdown?: string | null;
+  read_only?: boolean;
 }
 
 export interface PluginSkillsSnapshot {

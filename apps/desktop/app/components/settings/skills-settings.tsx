@@ -25,6 +25,10 @@ function sourceLabelKey(skill: PluginSkillInfo): MessageKey {
   return skill.scope === "user" ? "settings.skills.source.user" : "settings.skills.source.project";
 }
 
+function isReadOnlySkill(skill: PluginSkillInfo): boolean {
+  return Boolean(skill.package || skill.read_only);
+}
+
 function workspaceLabel(scope: PluginScope, workspaces: PluginWorkspace[]): string {
   if (scope === "user") return t("settings.skills.source.user");
   const workspace = workspaces.find((item) => item.path === scope.project.workspace);
@@ -63,7 +67,13 @@ export function SkillsSettings(props: UiContext) {
       name: workspace.name,
       current: workspace.current,
     }));
-  const skills = () => snapshot()?.skills.skills ?? [];
+  const skills = () => {
+    const list = snapshot()?.skills.skills ?? [];
+    if (scopeKind() === "project") {
+      return list.filter((skill) => skill.scope !== "user");
+    }
+    return list;
+  };
   const filteredSkills = () => {
     const query = search().trim().toLowerCase();
     if (!query) return skills();
@@ -138,7 +148,7 @@ export function SkillsSettings(props: UiContext) {
   };
 
   const openSkill = (skill: PluginSkillInfo) => {
-    const mode: EditorMode = skill.package || skill.markdown == null || !trusted() ? "view" : "edit";
+    const mode: EditorMode = isReadOnlySkill(skill) || skill.markdown == null || !trusted() ? "view" : "edit";
     editorMode.set(mode);
     editorScope.set(skill.scope);
     editorSkill.set(skill);
@@ -199,7 +209,7 @@ export function SkillsSettings(props: UiContext) {
   };
 
   const confirmDelete = async (skill: PluginSkillInfo) => {
-    if (skill.package || deleting() || mutating()) return;
+    if (isReadOnlySkill(skill) || deleting() || mutating()) return;
     deleting.set(true);
     operationError.set("");
     try {
@@ -424,6 +434,11 @@ export function SkillsSettings(props: UiContext) {
                   <View class="rounded bg-muted px-1.5 py-0.5">
                     <Text class="text-xs text-muted-foreground">{t(sourceLabelKey(skill()))}</Text>
                   </View>
+                  <If when={!skill().package && Boolean(skill().read_only)}>
+                    <View class="rounded bg-muted px-1.5 py-0.5">
+                      <Text class="text-xs text-muted-foreground">{t("settings.skills.read_only_badge")}</Text>
+                    </View>
+                  </If>
                   <If when={skill().overrides_user}>
                     <View class="rounded bg-muted px-1.5 py-0.5">
                       <Text class="text-xs text-muted-foreground">{t("settings.skills.override")}</Text>
@@ -468,16 +483,21 @@ export function SkillsSettings(props: UiContext) {
                   {t("settings.skills.plugin_managed", { name: skill().package! })}
                 </Text>
               </If>
-              <If when={!skill().package}>
+              <If when={!skill().package && Boolean(skill().read_only)}>
+                <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
+                  {t("settings.skills.external_read_only")}
+                </Text>
+              </If>
+              <If when={!isReadOnlySkill(skill())}>
                 <View class="flex-1" />
               </If>
               <Button testID={`skill-open-${skill().dir_name}`} class={OUTLINE_BUTTON} onPress={() => openSkill(skill())}>
-                <Icon name={skill().package || skill().markdown == null || !trusted() ? "eye" : "pen-line"} size={13} color={token("foreground")} />
+                <Icon name={isReadOnlySkill(skill()) || skill().markdown == null || !trusted() ? "eye" : "pen-line"} size={13} color={token("foreground")} />
                 <Text class="text-xs text-foreground">
-                  {t(skill().package || skill().markdown == null || !trusted() ? "settings.skills.view" : "common.edit")}
+                  {t(isReadOnlySkill(skill()) || skill().markdown == null || !trusted() ? "settings.skills.view" : "common.edit")}
                 </Text>
               </Button>
-              <If when={!skill().package}>
+              <If when={!isReadOnlySkill(skill())}>
                 <Button
                   testID={`skill-delete-${skill().dir_name}`}
                   disabled={deleting() || mutating() || !trusted()}
@@ -534,6 +554,14 @@ export function SkillsSettings(props: UiContext) {
                   <Text class="text-xs font-medium text-foreground">{t("settings.skills.editor.read_only")}</Text>
                   <Text class="text-xs leading-5 text-muted-foreground">
                     {t("settings.skills.editor.plugin_note", { name: editorSkill()?.package ?? "" })}
+                  </Text>
+                </View>
+              </If>
+              <If when={editorMode() === "view" && !editorSkill()?.package && Boolean(editorSkill()?.read_only)}>
+                <View class="gap-1 rounded-xl border border-border bg-muted/40 px-3 py-2.5">
+                  <Text class="text-xs font-medium text-foreground">{t("settings.skills.editor.external_read_only")}</Text>
+                  <Text class="text-xs leading-5 text-muted-foreground">
+                    {t("settings.skills.editor.external_note")}
                   </Text>
                 </View>
               </If>

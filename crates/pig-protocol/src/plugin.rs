@@ -985,6 +985,8 @@ pub struct PluginSkillInfo {
     pub overrides_user: bool,
     pub has_frontmatter: bool,
     pub markdown: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

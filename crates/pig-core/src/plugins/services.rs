@@ -76,7 +76,9 @@ fn skills_snapshot(
 ) -> PluginSkillsSnapshot {
     let data_dir = &registry.data_dir;
     let user_path = skills::user_root(data_dir);
+    let user_agents_path = skills::user_agents_root(data_dir);
     let project_path = workspace.map(skills::project_root);
+    let project_agents_path = workspace.map(skills::project_agents_root);
     let disabled = skills::load_disabled_map(data_dir);
     let mut rows = Vec::new();
     if let Ok(packages) = enabled_packages(registry, trust) {
@@ -87,6 +89,7 @@ fn skills_snapshot(
                         &package.root.join(contribution.path),
                         PluginScope::User,
                         &disabled,
+                        true,
                     )
                     .into_iter()
                     .map(|mut skill| {
@@ -98,17 +101,33 @@ fn skills_snapshot(
             }
         }
     }
-    rows.extend(discover(&user_path, PluginScope::User, &disabled));
-    if let (Some(root), Some(workspace)) = (&project_path, workspace)
+    if let Some(root) = &user_agents_path {
+        rows.extend(discover(root, PluginScope::User, &disabled, true));
+    }
+    rows.extend(discover(&user_path, PluginScope::User, &disabled, false));
+    if let Some(workspace) = workspace
         && trust.admits(workspace)
     {
-        rows.extend(discover(
-            root,
-            PluginScope::Project {
-                workspace: workspace.to_path_buf(),
-            },
-            &disabled,
-        ));
+        if let Some(root) = &project_agents_path {
+            rows.extend(discover(
+                root,
+                PluginScope::Project {
+                    workspace: workspace.to_path_buf(),
+                },
+                &disabled,
+                true,
+            ));
+        }
+        if let Some(root) = &project_path {
+            rows.extend(discover(
+                root,
+                PluginScope::Project {
+                    workspace: workspace.to_path_buf(),
+                },
+                &disabled,
+                false,
+            ));
+        }
     }
     let mut merged = Vec::new();
     for mut skill in rows {
@@ -140,8 +159,14 @@ fn discover(
     root: &Path,
     scope: PluginScope,
     disabled: &std::collections::HashSet<String>,
+    read_only: bool,
 ) -> Vec<PluginSkillInfo> {
-    skills::discover_root(root, SkillSource::User)
+    let found = if read_only {
+        skills::discover_read_only_root(root, SkillSource::User)
+    } else {
+        skills::discover_root(root, SkillSource::User)
+    };
+    found
         .into_iter()
         .map(|skill| PluginSkillInfo {
             name: skill.name,
@@ -159,6 +184,7 @@ fn discover(
             overrides_user: false,
             has_frontmatter: skill.has_frontmatter,
             markdown: None,
+            read_only: skill.read_only,
         })
         .collect()
 }
@@ -480,6 +506,14 @@ pub fn save_skill(
             )));
         }
         std::fs::create_dir(&directory).map_err(|error| write_error(error.to_string()))?;
+    } else if std::fs::symlink_metadata(&directory).is_err() {
+        if is_read_only_agents_skill(data_dir, scope, dir_name) {
+            return Err(permission(
+                "skills in .agents/skills are read-only and cannot be modified or deleted",
+            ));
+        }
+        crate::config::require_real_directory(&directory)
+            .map_err(|error| write_error(error.to_string()))?;
     }
     crate::config::ensure_real_directory(&directory)
         .map_err(|error| write_error(error.to_string()))?;
@@ -492,15 +526,33 @@ pub fn delete_skill(data_dir: &Path, scope: &PluginScope, dir_name: &str) -> Res
         return Err(write_error("invalid skill directory name"));
     }
     let root = skill_root(data_dir, scope)?;
+    let directory = root.join(dir_name);
+    if std::fs::symlink_metadata(&directory).is_err()
+        && is_read_only_agents_skill(data_dir, scope, dir_name)
+    {
+        return Err(permission(
+            "skills in .agents/skills are read-only and cannot be modified or deleted",
+        ));
+    }
     if matches!(scope, PluginScope::Project { .. }) {
         crate::config::require_real_directory(root.parent().unwrap_or(&root))
             .map_err(|error| write_error(error.to_string()))?;
     }
     crate::config::require_real_directory(&root).map_err(|error| write_error(error.to_string()))?;
-    let directory = root.join(dir_name);
     crate::config::require_real_directory(&directory)
         .map_err(|error| write_error(error.to_string()))?;
     std::fs::remove_dir_all(directory).map_err(|error| write_error(error.to_string()))
+}
+
+fn is_read_only_agents_skill(data_dir: &Path, scope: &PluginScope, dir_name: &str) -> bool {
+    let agents_root = match scope {
+        PluginScope::User => skills::user_agents_root(data_dir),
+        PluginScope::Project { workspace } if workspace.is_absolute() => {
+            Some(skills::project_agents_root(workspace))
+        }
+        PluginScope::Project { .. } => None,
+    };
+    agents_root.is_some_and(|root| root.join(dir_name).join(skills::SKILL_FILE).is_file())
 }
 
 pub fn set_skill_enabled(
@@ -512,14 +564,15 @@ pub fn set_skill_enabled(
     config: Option<&pig_protocol::AppConfig>,
 ) -> Result<(), CoreError> {
     let mut roots = vec![skills::user_root(data_dir)];
-    roots.extend(
-        workspaces
-            .iter()
-            .filter(|workspace| {
-                crate::config::WorkspaceTrust::for_config(config, workspace).admits(workspace)
-            })
-            .map(|workspace| skills::project_root(workspace)),
-    );
+    if let Some(root) = skills::user_agents_root(data_dir) {
+        roots.push(root);
+    }
+    for workspace in workspaces.iter().filter(|workspace| {
+        crate::config::WorkspaceTrust::for_config(config, workspace).admits(workspace)
+    }) {
+        roots.push(skills::project_root(workspace));
+        roots.push(skills::project_agents_root(workspace));
+    }
     {
         let registry = plugins.lock().expect("plugin registry lock");
         if let Ok(packages) = enabled_packages(
@@ -568,6 +621,11 @@ pub fn set_skill_enabled(
             #[cfg(windows)]
             let root = dunce::simplified(&root).to_path_buf();
             canonical.starts_with(root)
+        })
+        || roots.iter().any(|root| {
+            skills::discover_root(root, SkillSource::User)
+                .into_iter()
+                .any(|skill| skill.path == path)
         });
     if path.file_name().and_then(|name| name.to_str()) != Some(skills::SKILL_FILE)
         || !inside_managed_root
