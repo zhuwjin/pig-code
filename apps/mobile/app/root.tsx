@@ -151,20 +151,63 @@ export function MobileApp(props: { controller?: MobileAppController }) {
     </View>
   );
 
-  const renderCompactHeaderTitle = (title: string, subtitle?: string) => (
-    <View class="min-w-0 flex-1 justify-center">
+  const connectionStatusColor = (): string => {
+    switch (controller.store.connectionState()) {
+      case "connected":
+        return token("success");
+      case "connecting":
+      case "reconnecting":
+        return token("warning");
+      case "disconnected":
+        return token("destructive");
+      default:
+        return token("muted-foreground");
+    }
+  };
+
+  const renderCompactHeaderTitle = (title: () => string, subtitle?: () => string) => (
+    <View class="min-w-0 flex-1 justify-center gap-0.5">
       <Text style={{ numberOfLines: 1 }} class="text-[15px] font-semibold leading-5 text-foreground">
-        {title}
+        {title()}
       </Text>
-      <If when={Boolean(subtitle)}>
-        <Text style={{ numberOfLines: 1 }} class="text-[11px] leading-4 text-muted-foreground">
-          {subtitle}
-        </Text>
+      <If when={Boolean(subtitle?.()) || Boolean(controller.activeDeviceLabel())}>
+        <View class="min-w-0 flex-row items-center gap-1.5">
+          <If when={Boolean(subtitle?.())}>
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-[11px] leading-4 text-muted-foreground">
+              {subtitle?.() ?? ""}
+            </Text>
+          </If>
+          <If when={Boolean(controller.activeDeviceLabel())}>
+            <Button
+              testID="mobile-header-host-status"
+              class="min-w-0 shrink flex-row items-center gap-1 rounded-full bg-muted/70 px-1.5 py-0.5"
+              onPress={() => {
+                if (controller.store.connectionState() === "disconnected") {
+                  controller.hapticSelect();
+                  void controller.store.reconnectNow();
+                }
+              }}
+            >
+              <View
+                class="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: connectionStatusColor() }}
+              />
+              <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-[10px] font-medium leading-3 text-foreground/85">
+                {controller.activeDeviceLabel()}
+              </Text>
+            </Button>
+          </If>
+        </View>
       </If>
     </View>
   );
 
-  const renderFallbackHeader = (title: string, subtitle?: string, onBack?: () => void, right?: ReturnType<typeof renderControlsButton>) => (
+  const renderFallbackHeader = (
+    title: () => string,
+    subtitle?: () => string,
+    onBack?: () => void,
+    right?: ReturnType<typeof renderControlsButton>,
+  ) => (
     <View class="flex-row items-center gap-2 border-b border-border/60 bg-background px-3 py-2.5">
       <If when={Boolean(onBack)}>
         <Button
@@ -303,16 +346,16 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                 <NavPage
                   title={sessionTitle(chatRoute.sessionId)}
                   headerTitle={renderCompactHeaderTitle(
-                    sessionTitle(chatRoute.sessionId),
-                    sessionSubtitle(chatRoute.sessionId),
+                    () => sessionTitle(chatRoute.sessionId),
+                    () => sessionSubtitle(chatRoute.sessionId),
                   )}
                   headerRight={renderControlsButton(controlsOpen)}
                   headerClass="bg-background text-foreground"
                   headerShadowVisible={false}
                   hidesBottomBarWhenPushed
                   header={renderFallbackHeader(
-                    sessionTitle(chatRoute.sessionId),
-                    sessionSubtitle(chatRoute.sessionId),
+                    () => sessionTitle(chatRoute.sessionId),
+                    () => sessionSubtitle(chatRoute.sessionId),
                     () => rootNav.pop(),
                     renderControlsButton(controlsOpen),
                   )}
@@ -333,12 +376,12 @@ export function MobileApp(props: { controller?: MobileAppController }) {
             return (
               <NavPage
                 title={channelTitle(channelRoute.channelId)}
-                headerTitle={renderCompactHeaderTitle(channelTitle(channelRoute.channelId))}
+                headerTitle={renderCompactHeaderTitle(() => channelTitle(channelRoute.channelId))}
                 headerClass="bg-background text-foreground"
                 headerShadowVisible={false}
                 hidesBottomBarWhenPushed
                 header={renderFallbackHeader(
-                  channelTitle(channelRoute.channelId),
+                  () => channelTitle(channelRoute.channelId),
                   undefined,
                   () => rootNav.pop(),
                 )}

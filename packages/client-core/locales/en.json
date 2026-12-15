@@ -429,7 +429,8 @@
       "lan_pairing_uri": "Pairing link (pigcode://)",
       "lan_copy_uri": "Copy pairing link",
       "lan_copy_token": "Copy token",
-      "lan_copied": "Copied to clipboard"
+      "lan_copied": "Copied to clipboard",
+      "lan_qr_hint": "Scan with your phone camera to open Pig Code and pair automatically."
     },
     "developer": {
       "title": "Developer options",
@@ -2199,7 +2200,8 @@
       "confirm_relay_body": "Switch Relay server to {url}?",
       "confirm_connect": "Connect",
       "cancel": "Cancel",
-      "add_connection": "Add Connection"
+      "add_connection": "Add Connection",
+      "lan_qr_tip": "Tip: You can also scan the QR code in Pig Code Desktop → Settings → Remote Access using your phone camera."
     },
     "chats": {
       "title": "Chats",
@@ -2214,7 +2216,20 @@
       "approval_badge": "Needs Approval",
       "question_badge": "Question",
       "create_button": "Start Chat",
-      "global_sessions": "General"
+      "global_sessions": "General",
+      "pinned_section": "Pinned",
+      "manage_session": "Session Actions",
+      "pin": "Pin to top",
+      "unpin": "Unpin",
+      "rename": "Rename",
+      "rename_placeholder": "Enter session title…",
+      "save_rename": "Save",
+      "regenerate_title": "Regenerate Title",
+      "archive": "Archive",
+      "delete": "Delete Session",
+      "delete_confirm": "Delete this session permanently?",
+      "show_archived": "Archived ({count})",
+      "unarchive": "Unarchive"
     },
     "chat": {
       "placeholder": "Message Pig Code…",

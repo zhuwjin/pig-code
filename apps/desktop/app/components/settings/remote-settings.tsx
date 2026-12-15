@@ -1,5 +1,6 @@
-import { Clipboard, Scroll, Text, View, signal, token } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
+import { qrSvgDataUrl } from "../../../../../packages/client-core/qr";
 import { t } from "../../i18n";
 import type { DeviceCodeStartResponse, RelayDeviceInfo } from "../../daemon-client";
 import type { UiContext } from "../../ui-context";
@@ -393,23 +394,44 @@ export function RemoteSettings(props: UiContext) {
 
             <If when={Boolean(lan()?.enabled)}>
               <View class="gap-3 rounded-lg bg-muted/40 p-3">
-                <View class="gap-1">
-                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_ws_url")}</Text>
-                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
-                    {lan()?.ws_url ?? ""}
-                  </Text>
-                </View>
-                <View class="gap-1">
-                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_token")}</Text>
-                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
-                    {lan()?.token ?? ""}
-                  </Text>
-                </View>
-                <View class="gap-1">
-                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_pairing_uri")}</Text>
-                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
-                    {lan()?.pairing_uri ?? ""}
-                  </Text>
+                <View class="flex-row items-start gap-4">
+                  <If when={Boolean(lan()?.pairing_uri)}>
+                    <View
+                      testID="lan-pairing-qr"
+                      class="shrink-0 items-center gap-1.5"
+                    >
+                      <View class="overflow-hidden rounded-xl border border-border bg-white p-2">
+                        <Image
+                          src={qrSvgDataUrl(lan()!.pairing_uri!)}
+                          class="h-36 w-36"
+                          style={{ objectFit: "contain" }}
+                        />
+                      </View>
+                      <Text class="max-w-36 text-center text-[11px] leading-4 text-muted-foreground">
+                        {t("settings.remote.lan_qr_hint")}
+                      </Text>
+                    </View>
+                  </If>
+                  <View class="min-w-0 flex-1 gap-3">
+                    <View class="gap-1">
+                      <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_ws_url")}</Text>
+                      <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                        {lan()?.ws_url ?? ""}
+                      </Text>
+                    </View>
+                    <View class="gap-1">
+                      <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_token")}</Text>
+                      <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                        {lan()?.token ?? ""}
+                      </Text>
+                    </View>
+                    <View class="gap-1">
+                      <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_pairing_uri")}</Text>
+                      <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                        {lan()?.pairing_uri ?? ""}
+                      </Text>
+                    </View>
+                  </View>
                 </View>
                 <View class="flex-row flex-wrap items-center gap-2 pt-1">
                   <Button

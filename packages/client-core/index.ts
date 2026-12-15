@@ -11,4 +11,5 @@ export * from "./themes";
 export * from "./notifications";
 export * from "./daemon-client";
 export * from "./relay-client";
+export * from "./qr";
 export * from "./store";

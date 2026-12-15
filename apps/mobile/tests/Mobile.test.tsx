@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { parsePairingUri } from "../../../packages/client-core";
+import { encodeQrMatrix, parsePairingUri, qrSvgDataUrl } from "../../../packages/client-core";
 
 test("parsePairingUri validates LAN and Relay pairing links safely", () => {
   const lan = parsePairingUri(
@@ -57,6 +57,9 @@ test("navigates chats, tool details, controls/stats sheet, inbox, bots, and sett
   // Open chat detail and inspect grouped timeline, markdown rendering, tool sheet, and stats/controls sheet.
   await app.press("id:mobile-session-row-s-mobile-1");
   await app.waitFor("id:mobile-chat-detail");
+  // Connected host badge shows in the compact chat header.
+  expect(app.shows("id:mobile-header-host-status")).toBe(true);
+  expect(app.texts()).toContain("Office PC");
   // TabBar is hidden when pushed into ChatDetail.
   expect(app.shows("id:mobile-tab-bar-fallback")).toBe(false);
   // Markdown text is parsed (bold markers stripped) and inline approval is shown.
@@ -159,4 +162,57 @@ test("handles multi-question skip-preserves-answer, aux todos/changes, attach sk
   await app.press("id:mobile-model-opt-deepseek-deepseek-flash");
   await app.waitFor("id:mobile-controls-sheet");
   expect(app.texts()).toContain("DeepSeek Flash");
+});
+
+test("encodeQrMatrix and qrSvgDataUrl produce valid ISO 18004 QR codes for LAN pairing URIs", () => {
+  const uri = "pigcode://connect?mode=lan&url=ws%3A%2F%2F192.168.88.225%3A60375%2F&token=0123456789abcdef0123456789abcdef&name=DESKTOP-8VJKFRS";
+  const matrix = encodeQrMatrix(uri);
+  expect(matrix.version).toBeGreaterThanOrEqual(5);
+  expect(matrix.size).toBe(matrix.version * 4 + 17);
+  // Top-left finder corners and dark module must be dark (1).
+  expect(matrix.modules[0]).toBe(1);
+  expect(matrix.modules[3 * matrix.size + 3]).toBe(1);
+  expect(matrix.modules[(matrix.size - 8) * matrix.size + 8]).toBe(1);
+  const url = qrSvgDataUrl(uri);
+  expect(url.startsWith("data:image/svg+xml;base64,")).toBe(true);
+});
+
+test("groups sessions by workspace and supports collapse, pin, rename, and delete confirmation", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "android",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "dark",
+  });
+  await app.waitFor("id:mobile-chats-screen");
+  await app.waitFor("id:mobile-group-ws:/work/pig-code");
+  // Bot-owned sessions and their private workspaces stay in the Bots tab, never under Chats.
+  expect(app.texts()).not.toContain("pig-architect");
+  expect(app.shows("id:mobile-session-row-s-bot-hidden")).toBe(false);
+
+  // Collapse workspace group and verify session rows hide, then re-expand.
+  await app.press("id:mobile-group-ws:/work/pig-code");
+  await app.waitFor("id:mobile-session-row-s-mobile-1", { state: "gone" });
+  await app.press("id:mobile-group-ws:/work/pig-code");
+  await app.waitFor("id:mobile-session-row-s-mobile-1");
+
+  // Open session management sheet -> verify Pin / Rename / Archive / Delete actions.
+  await app.press("id:mobile-session-menu-s-mobile-1");
+  await app.waitFor("id:mobile-session-actions-sheet");
+  await app.waitFor("id:mobile-session-pin");
+  await app.waitFor("id:mobile-session-rename");
+  await app.waitFor("id:mobile-session-archive");
+
+  // Test inline rename view opens and closes cleanly.
+  await app.press("id:mobile-session-rename");
+  await app.waitFor("id:mobile-session-rename-input");
+  await app.press("id:mobile-session-actions-close");
+  await app.waitFor("id:mobile-session-actions-sheet", { state: "gone" });
+
+  // Test delete confirmation guard.
+  await app.press("id:mobile-session-menu-s-mobile-1");
+  await app.waitFor("id:mobile-session-delete");
+  await app.press("id:mobile-session-delete");
+  await app.waitFor("id:mobile-session-delete-confirm");
 });

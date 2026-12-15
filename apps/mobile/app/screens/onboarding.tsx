@@ -250,6 +250,7 @@ export function OnboardingScreen(props: {
                 <Icon name="clipboard" size={15} color={token("foreground")} />
                 <Text class="text-sm font-medium text-foreground">{t("mobile.connect.paste_pairing")}</Text>
               </Button>
+              <Text class="text-xs leading-5 text-muted-foreground">{t("mobile.connect.lan_qr_tip")}</Text>
 
               <View class="gap-1.5">
                 <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_url")}</Text>

@@ -38,6 +38,17 @@ export function ConnectedMobileFixture() {
       archived: false,
       global: false,
     },
+    {
+      id: "s-bot-hidden",
+      title: "Architect private chat",
+      cwd: "/bots/pig-architect",
+      bot_id: "bot-arch",
+      created_at: Math.floor(Date.now() / 1000) - 90,
+      updated_at: Math.floor(Date.now() / 1000) - 30,
+      pinned: false,
+      archived: false,
+      global: false,
+    },
   ]);
   store.turns.set({
     "s-mobile-1": [

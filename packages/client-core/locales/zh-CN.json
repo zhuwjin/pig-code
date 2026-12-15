@@ -429,7 +429,8 @@
       "lan_pairing_uri": "配对链接（pigcode://）",
       "lan_copy_uri": "复制配对链接",
       "lan_copy_token": "复制令牌",
-      "lan_copied": "已复制到剪贴板"
+      "lan_copied": "已复制到剪贴板",
+      "lan_qr_hint": "使用手机系统相机扫码即可自动拉起 Pig Code 并完成配对。"
     },
     "developer": {
       "title": "开发者选项",
@@ -2199,7 +2200,8 @@
       "confirm_relay_body": "确认切换到 Relay 服务 {url}？",
       "confirm_connect": "确认连接",
       "cancel": "取消",
-      "add_connection": "添加连接"
+      "add_connection": "添加连接",
+      "lan_qr_tip": "提示：也可以直接用手机系统相机扫描桌面端「设置 → 远程访问」里的局域网二维码一键配对。"
     },
     "chats": {
       "title": "对话",
@@ -2214,7 +2216,20 @@
       "approval_badge": "待审批",
       "question_badge": "待回答",
       "create_button": "开始对话",
-      "global_sessions": "通用"
+      "global_sessions": "通用",
+      "pinned_section": "已置顶",
+      "manage_session": "会话操作",
+      "pin": "置顶会话",
+      "unpin": "取消置顶",
+      "rename": "重命名",
+      "rename_placeholder": "输入新的会话标题…",
+      "save_rename": "保存",
+      "regenerate_title": "重新生成标题",
+      "archive": "归档会话",
+      "delete": "删除会话",
+      "delete_confirm": "确认永久删除该会话？",
+      "show_archived": "已归档 ({count})",
+      "unarchive": "取消归档"
     },
     "chat": {
       "placeholder": "给 Pig Code 发消息…",
