@@ -1,0 +1,404 @@
+import {
+  Notifications,
+  Text,
+  UrlScheme,
+  View,
+  cleanup,
+  effect,
+  lifecycle,
+  network,
+  safeArea,
+  signal,
+  token,
+  untracked,
+} from "nsh";
+import { Button, Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
+import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
+import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
+import { Icon, iconSvgMarkup } from "./components/icon";
+import { MobileAppController } from "./connection";
+import { BotsScreen } from "./screens/bots";
+import { ChannelChatScreen } from "./screens/channel-chat";
+import { ChatDetailScreen } from "./screens/chat-detail";
+import { ChatsScreen } from "./screens/chats";
+import { InboxScreen } from "./screens/inbox";
+import { OnboardingScreen } from "./screens/onboarding";
+import { SettingsScreen } from "./screens/settings";
+
+type RootRoute =
+  | { kind: "tabs" }
+  | { kind: "chat"; sessionId: string }
+  | { kind: "channel"; channelId: string };
+
+export function MobileApp(props: { controller?: MobileAppController }) {
+  const controller = props.controller ?? new MobileAppController();
+  const activeTab = signal(0);
+  const showAddConnection = signal(false);
+  const rootNav = createNavStack<RootRoute>([{ kind: "tabs" }]);
+
+  void controller.hydrate();
+
+  // Deep-link pairing: `pigcode://connect?...` always opens an explicit confirmation dialog.
+  const initialUrl = UrlScheme.url();
+  if (initialUrl) controller.handleIncomingUrl(initialUrl);
+  const stopUrlListener = UrlScheme.on("open", ({ url }) => {
+    controller.handleIncomingUrl(url);
+  });
+
+  // Foreground resume & network recovery automatically reconnect on edge transitions only.
+  let wasBackground = false;
+  let wasOffline = false;
+  effect(() => {
+    const state = lifecycle();
+    const online = network().online;
+    const resumedFromBackground = wasBackground && state === "active";
+    const regainedNetwork = wasOffline && online;
+    wasBackground = state !== "active";
+    wasOffline = !online;
+    if (resumedFromBackground || regainedNetwork) {
+      const target = untracked(() => controller.activeTarget());
+      const conn = untracked(() => controller.store.connectionState());
+      if (target && conn === "disconnected") {
+        void controller.store.reconnectNow().catch(() => {});
+      }
+    }
+  });
+
+  // Keep OS app icon badge synced with Inbox count.
+  effect(() => {
+    const count = controller.inboxCount();
+    void Notifications.setBadge(count).catch(() => {});
+  });
+
+  // Android back button coordination: close add-connection modal, else pop pushed chat/channel, else return to Chats tab.
+  const stopBackListener = BackHandler.on("press", () => {
+    if (showAddConnection()) {
+      showAddConnection.set(false);
+      return true;
+    }
+    if (rootNav.routes().length > 1) {
+      rootNav.pop();
+      return true;
+    }
+    if (activeTab() !== 0) {
+      activeTab.set(0);
+      return true;
+    }
+    return false;
+  });
+
+  cleanup(() => {
+    stopUrlListener();
+    stopBackListener();
+  });
+
+  const openSession = (sessionId: string) => {
+    controller.store.openSession(sessionId);
+    rootNav.push({ kind: "chat", sessionId });
+  };
+
+  const openChannel = (channelId: string) => {
+    rootNav.push({ kind: "channel", channelId });
+  };
+
+  const sessionMeta = (sessionId: string) =>
+    controller.store.sessions().find((s) => s.id === sessionId);
+
+  const sessionTitle = (sessionId: string): string =>
+    sessionMeta(sessionId)?.title || t("store.new_task");
+
+  const sessionSubtitle = (sessionId: string): string => {
+    const meta = sessionMeta(sessionId);
+    if (!meta) return "";
+    const path = sessionWorkspacePath(meta);
+    return meta.global || !path ? t("mobile.chats.global_sessions") : workspaceName(path);
+  };
+
+  const channelTitle = (channelId: string): string => {
+    const ch = controller.store.teamChannels().find((c) => c.channel_id === channelId);
+    return ch ? `#${ch.name}` : `#${channelId}`;
+  };
+
+  const tabItems = () => {
+    const count = controller.inboxCount();
+    return [
+      {
+        title: t("mobile.tabs.chats"),
+        icon: MobileTabIcon({ svg: iconSvgMarkup("message-square") }),
+      },
+      {
+        title: t("mobile.tabs.inbox"),
+        icon: MobileTabIcon({ svg: iconSvgMarkup("inbox") }),
+        badge: count > 0 ? String(count) : null,
+      },
+      {
+        title: t("mobile.tabs.bots"),
+        icon: MobileTabIcon({ svg: iconSvgMarkup("bot") }),
+      },
+      {
+        title: t("mobile.tabs.settings"),
+        icon: MobileTabIcon({ svg: iconSvgMarkup("settings") }),
+      },
+    ];
+  };
+
+  const renderTabTopBar = (title: string) => (
+    <View
+      class="flex-row items-center justify-between border-b border-border/60 bg-background px-4 pb-2.5"
+      style={{ paddingTop: Math.max(12, safeArea().top + 8) }}
+    >
+      <Text class="text-lg font-semibold tracking-tight text-foreground">{title}</Text>
+    </View>
+  );
+
+  const renderCompactHeaderTitle = (title: string, subtitle?: string) => (
+    <View class="min-w-0 flex-1 justify-center">
+      <Text style={{ numberOfLines: 1 }} class="text-[15px] font-semibold leading-5 text-foreground">
+        {title}
+      </Text>
+      <If when={Boolean(subtitle)}>
+        <Text style={{ numberOfLines: 1 }} class="text-[11px] leading-4 text-muted-foreground">
+          {subtitle}
+        </Text>
+      </If>
+    </View>
+  );
+
+  const renderFallbackHeader = (title: string, subtitle?: string, onBack?: () => void, right?: ReturnType<typeof renderControlsButton>) => (
+    <View class="flex-row items-center gap-2 border-b border-border/60 bg-background px-3 py-2.5">
+      <If when={Boolean(onBack)}>
+        <Button
+          accessibilityLabel={t("mobile.chat.close")}
+          class="h-8 w-8 items-center justify-center rounded-full"
+          onPress={() => onBack?.()}
+        >
+          <Icon name="chevron-left" size={20} color={token("foreground")} />
+        </Button>
+      </If>
+      {renderCompactHeaderTitle(title, subtitle)}
+      <If when={Boolean(right)}>{right}</If>
+    </View>
+  );
+
+  const renderControlsButton = (controlsOpen: ReturnType<typeof signal<boolean>>) => (
+    <Button
+      testID="mobile-header-controls"
+      accessibilityLabel={t("mobile.chat.controls")}
+      class="h-8 w-8 items-center justify-center rounded-full"
+      onPress={() => {
+        controller.hapticSelect();
+        controlsOpen.set(true);
+      }}
+    >
+      <Icon name="sliders-horizontal" size={17} color={token("foreground")} />
+    </Button>
+  );
+
+  const needsOnboarding = () =>
+    controller.hydrated() && !controller.activeTarget() && !showAddConnection();
+
+  return (
+    <View testID="pig-mobile-root" class="flex-1 bg-background">
+      <If when={needsOnboarding() || showAddConnection()}>
+        <OnboardingScreen
+          controller={controller}
+          onConnected={() => showAddConnection.set(false)}
+          onClose={showAddConnection() ? () => showAddConnection.set(false) : undefined}
+        />
+      </If>
+
+      <If when={!needsOnboarding() && !showAddConnection()}>
+        <NavStack state={rootNav} class="flex-1">
+          {(route) => {
+            if (route.kind === "tabs") {
+              return (
+                <NavPage headerVisible={false} class="flex-1 bg-background">
+                  <View class="flex-1 bg-background">
+                    <View class="flex-1">
+                      <If when={activeTab() === 0}>
+                        <View class="flex-1 bg-background">
+                          <ChatsScreen
+                            controller={controller}
+                            onOpenSession={openSession}
+                            onAddConnection={() => showAddConnection.set(true)}
+                          />
+                        </View>
+                      </If>
+
+                      <If when={activeTab() === 1}>
+                        <View class="flex-1 bg-background">
+                          {renderTabTopBar(t("mobile.inbox.title"))}
+                          <InboxScreen
+                            controller={controller}
+                            onOpenSession={openSession}
+                          />
+                        </View>
+                      </If>
+
+                      <If when={activeTab() === 2}>
+                        <View class="flex-1 bg-background">
+                          {renderTabTopBar(t("mobile.bots.title"))}
+                          <BotsScreen
+                            controller={controller}
+                            onOpenSession={openSession}
+                            onOpenChannel={openChannel}
+                          />
+                        </View>
+                      </If>
+
+                      <If when={activeTab() === 3}>
+                        <View class="flex-1 bg-background">
+                          {renderTabTopBar(t("mobile.settings.title"))}
+                          <SettingsScreen
+                            controller={controller}
+                            onAddConnection={() => showAddConnection.set(true)}
+                          />
+                        </View>
+                      </If>
+                    </View>
+
+                    {/* Native System TabBar on iOS / Android, clean fallback bar on desktop preview/tests */}
+                    <If when={hasMobileTabBar}>
+                      <TabBar
+                        testID="mobile-tab-bar"
+                        items={tabItems()}
+                        selectedIndex={activeTab()}
+                        onChange={({ index }) => {
+                          controller.hapticSelect();
+                          activeTab.set(index);
+                        }}
+                        class="bg-background"
+                      />
+                    </If>
+                    <If when={!hasMobileTabBar}>
+                      <View
+                        testID="mobile-tab-bar-fallback"
+                        class="flex-row border-t border-border bg-background px-2 pt-2"
+                        style={{ paddingBottom: Math.max(8, safeArea().bottom) }}
+                      >
+                        <Each of={tabItems()} key={(item) => item.title}>
+                          {(item, index) => (
+                            <Button
+                              testID={`mobile-tab-${index()}`}
+                              class="flex-1 items-center gap-1 py-1"
+                              onPress={() => activeTab.set(index())}
+                            >
+                              <Text class={activeTab() === index() ? "text-xs font-semibold text-primary" : "text-xs text-muted-foreground"}>
+                                {item().badge ? `${item().title} (${item().badge})` : item().title}
+                              </Text>
+                            </Button>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+                </NavPage>
+              );
+            }
+
+            if (route.kind === "chat") {
+              const chatRoute = route;
+              const controlsOpen = signal(false);
+              return (
+                <NavPage
+                  title={sessionTitle(chatRoute.sessionId)}
+                  headerTitle={renderCompactHeaderTitle(
+                    sessionTitle(chatRoute.sessionId),
+                    sessionSubtitle(chatRoute.sessionId),
+                  )}
+                  headerRight={renderControlsButton(controlsOpen)}
+                  headerClass="bg-background text-foreground"
+                  headerShadowVisible={false}
+                  hidesBottomBarWhenPushed
+                  header={renderFallbackHeader(
+                    sessionTitle(chatRoute.sessionId),
+                    sessionSubtitle(chatRoute.sessionId),
+                    () => rootNav.pop(),
+                    renderControlsButton(controlsOpen),
+                  )}
+                  class="flex-1 bg-background"
+                >
+                  <ChatDetailScreen
+                    controller={controller}
+                    sessionId={chatRoute.sessionId}
+                    controlsOpen={controlsOpen}
+                    onOpenSession={openSession}
+                    onBack={() => rootNav.pop()}
+                  />
+                </NavPage>
+              );
+            }
+
+            const channelRoute = route;
+            return (
+              <NavPage
+                title={channelTitle(channelRoute.channelId)}
+                headerTitle={renderCompactHeaderTitle(channelTitle(channelRoute.channelId))}
+                headerClass="bg-background text-foreground"
+                headerShadowVisible={false}
+                hidesBottomBarWhenPushed
+                header={renderFallbackHeader(
+                  channelTitle(channelRoute.channelId),
+                  undefined,
+                  () => rootNav.pop(),
+                )}
+                class="flex-1 bg-background"
+              >
+                <ChannelChatScreen
+                  controller={controller}
+                  channelId={channelRoute.channelId}
+                />
+              </NavPage>
+            );
+          }}
+        </NavStack>
+      </If>
+
+      {/* Untrusted pigcode:// Deep-Link Confirmation Dialog */}
+      <Dialog
+        open={controller.pendingPairing() !== null}
+        onOpenChange={({ open }) => {
+          if (!open) controller.pendingPairing.set(null);
+        }}
+        backdropClass="bg-black/60"
+        class="mx-6 rounded-2xl border border-border bg-popover p-5 shadow-xl"
+        accessibilityLabel={t("mobile.connect.confirm_title")}
+      >
+        <If when={controller.pendingPairing() !== null}>
+          {() => {
+            const pending = controller.pendingPairing()!;
+            const body = pending.mode === "lan"
+              ? t("mobile.connect.confirm_lan_body", { name: pending.name, url: pending.url })
+              : t("mobile.connect.confirm_relay_body", { url: pending.relayUrl });
+            return (
+              <View class="gap-4">
+                <Text class="text-base font-semibold text-foreground">{t("mobile.connect.confirm_title")}</Text>
+                <Text class="text-sm text-muted-foreground">{body}</Text>
+                <View class="flex-row justify-end gap-2">
+                  <Button
+                    testID="mobile-pair-cancel"
+                    class="rounded-xl border border-border px-4 py-2"
+                    onPress={() => controller.pendingPairing.set(null)}
+                  >
+                    <Text class="text-sm text-foreground">{t("mobile.connect.cancel")}</Text>
+                  </Button>
+                  <Button
+                    testID="mobile-pair-confirm"
+                    class="rounded-xl bg-primary px-4 py-2"
+                    onPress={() => {
+                      void controller.confirmPendingPairing().then(() => showAddConnection.set(false));
+                    }}
+                  >
+                    <Text class="text-sm font-medium text-primary-foreground">
+                      {t("mobile.connect.confirm_connect")}
+                    </Text>
+                  </Button>
+                </View>
+              </View>
+            );
+          }}
+        </If>
+      </Dialog>
+    </View>
+  );
+}

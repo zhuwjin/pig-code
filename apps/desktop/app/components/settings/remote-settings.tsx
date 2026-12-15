@@ -15,8 +15,11 @@ export function RemoteSettings(props: UiContext) {
   const approveMessage = signal("");
   const pairing = signal<DeviceCodeStartResponse | null>(null);
   const pairingNotice = signal("");
+  const lanCopied = signal("");
+  void store.refreshLanStatus();
 
   const status = () => store.relayStatus();
+  const lan = () => store.lanStatus();
   const busy = () => store.relayBusy() || store.switchingDevice();
   const activeDevice = () => store.activeDevice();
 
@@ -363,6 +366,89 @@ export function RemoteSettings(props: UiContext) {
               </Each>
             </View>
           </If>
+
+          <View testID="lan-pairing-card" class="gap-4 rounded-xl border border-border p-4">
+            <View class="flex-row items-center justify-between gap-3">
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-sm font-medium text-foreground">{t("settings.remote.lan_title")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_description")}</Text>
+              </View>
+              <Button
+                testID="lan-toggle-button"
+                disabled={store.lanBusy()}
+                class={lan()?.enabled
+                  ? "shrink-0 rounded-(--radius) border border-destructive/40 px-3 py-1.5 hover:bg-destructive/10 disabled:opacity-40"
+                  : "shrink-0 rounded-(--radius) bg-primary px-3 py-1.5 hover:opacity-90 disabled:opacity-40"}
+                onPress={() => void store.setLanEnabled(!lan()?.enabled)}
+              >
+                <Text class={lan()?.enabled ? "text-xs font-medium text-destructive" : "text-xs font-medium text-primary-foreground"}>
+                  {lan()?.enabled ? t("settings.remote.lan_disable") : t("settings.remote.lan_enable")}
+                </Text>
+              </Button>
+            </View>
+
+            <If when={store.lanError().length > 0}>
+              <Text class="text-xs text-destructive">{store.lanError()}</Text>
+            </If>
+
+            <If when={Boolean(lan()?.enabled)}>
+              <View class="gap-3 rounded-lg bg-muted/40 p-3">
+                <View class="gap-1">
+                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_ws_url")}</Text>
+                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                    {lan()?.ws_url ?? ""}
+                  </Text>
+                </View>
+                <View class="gap-1">
+                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_token")}</Text>
+                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                    {lan()?.token ?? ""}
+                  </Text>
+                </View>
+                <View class="gap-1">
+                  <Text class="text-xs text-muted-foreground">{t("settings.remote.lan_pairing_uri")}</Text>
+                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-foreground">
+                    {lan()?.pairing_uri ?? ""}
+                  </Text>
+                </View>
+                <View class="flex-row flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    testID="lan-copy-uri"
+                    class="rounded-(--radius) border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                    onPress={() => {
+                      const uri = lan()?.pairing_uri;
+                      if (!uri) return;
+                      void Clipboard.write({ text: uri }).then(() => lanCopied.set(t("settings.remote.lan_copied")));
+                    }}
+                  >
+                    <Text class="text-xs text-foreground">{t("settings.remote.lan_copy_uri")}</Text>
+                  </Button>
+                  <Button
+                    testID="lan-copy-token"
+                    class="rounded-(--radius) border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                    onPress={() => {
+                      const tok = lan()?.token;
+                      if (!tok) return;
+                      void Clipboard.write({ text: tok }).then(() => lanCopied.set(t("settings.remote.lan_copied")));
+                    }}
+                  >
+                    <Text class="text-xs text-foreground">{t("settings.remote.lan_copy_token")}</Text>
+                  </Button>
+                  <Button
+                    testID="lan-rotate-token"
+                    disabled={store.lanBusy()}
+                    class="rounded-(--radius) border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+                    onPress={() => void store.rotateLanToken()}
+                  >
+                    <Text class="text-xs text-foreground">{t("settings.remote.lan_rotate")}</Text>
+                  </Button>
+                  <If when={lanCopied().length > 0}>
+                    <Text class="text-xs text-primary">{lanCopied()}</Text>
+                  </If>
+                </View>
+              </View>
+            </If>
+          </View>
         </View>
       </Scroll>
     </View>

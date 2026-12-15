@@ -1,0 +1,299 @@
+import { Clipboard, Scroll, Text, View, safeArea, signal, token } from "nsh";
+import { Button, Input } from "nsh/base";
+import { t } from "../../../../packages/client-core";
+import { Icon } from "../components/icon";
+import type { MobileAppController } from "../connection";
+
+export function OnboardingScreen(props: {
+  controller: MobileAppController;
+  onConnected?: () => void;
+  onClose?: () => void;
+}) {
+  const { controller } = props;
+  const tab = signal<"relay" | "lan">("relay");
+  const relayUrl = signal(controller.relaySession()?.relayUrl || "https://");
+  const username = signal(controller.relaySession()?.username || "");
+  const password = signal("");
+  const phoneName = signal("");
+  const lanUrl = signal("");
+  const lanToken = signal("");
+  const lanName = signal("");
+  const localError = signal("");
+
+  const submitRelay = async (mode: "login" | "register") => {
+    localError.set("");
+    if (!relayUrl().trim() || !username().trim() || !password()) return;
+    const ok = await controller.signInRelay(
+      mode,
+      relayUrl().trim(),
+      username().trim(),
+      password(),
+      phoneName().trim() || t("mobile.connect.device_name_placeholder"),
+    );
+    if (ok) {
+      password.set("");
+      if (controller.activeTarget()) props.onConnected?.();
+    }
+  };
+
+  const submitLan = async () => {
+    localError.set("");
+    if (!lanUrl().trim() || !lanToken().trim()) return;
+    const ok = await controller.connectLanHost({
+      url: lanUrl().trim(),
+      token: lanToken().trim(),
+      name: lanName().trim() || undefined,
+    });
+    if (ok) props.onConnected?.();
+  };
+
+  const pastePairing = async () => {
+    localError.set("");
+    try {
+      const text = (await Clipboard.readText()).trim();
+      if (!controller.handleIncomingUrl(text)) {
+        localError.set(t("mobile.connect.paste_invalid"));
+      }
+    } catch {
+      localError.set(t("mobile.connect.paste_invalid"));
+    }
+  };
+
+  const insets = () => safeArea();
+
+  return (
+    <View
+      testID="mobile-onboarding"
+      class="flex-1 bg-background"
+      style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}
+    >
+      <Scroll class="flex-1">
+        <View class="gap-5 px-5 py-6">
+          <View class="flex-row items-center justify-between">
+            <View class="flex-row items-center gap-3">
+              <Icon name="pig" size={32} />
+              <Text class="text-xl font-semibold text-foreground">{t("mobile.connect.title")}</Text>
+            </View>
+            <If when={Boolean(props.onClose)}>
+              <Button
+                testID="onboarding-close"
+                accessibilityLabel={t("mobile.chat.close")}
+                class="h-9 w-9 items-center justify-center rounded-full bg-muted"
+                onPress={() => props.onClose?.()}
+              >
+                <Icon name="x" size={16} color={token("foreground")} />
+              </Button>
+            </If>
+          </View>
+
+          <Text class="text-sm text-muted-foreground">{t("mobile.connect.subtitle")}</Text>
+
+          <View class="flex-row gap-1.5 rounded-xl bg-muted p-1">
+            <Button
+              testID="connect-tab-relay"
+              class={tab() === "relay"
+                ? "flex-1 items-center rounded-lg bg-background py-2"
+                : "flex-1 items-center rounded-lg py-2"}
+              onPress={() => {
+                controller.hapticSelect();
+                tab.set("relay");
+              }}
+            >
+              <Text class={tab() === "relay" ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+                {t("mobile.connect.mode_relay")}
+              </Text>
+            </Button>
+            <Button
+              testID="connect-tab-lan"
+              class={tab() === "lan"
+                ? "flex-1 items-center rounded-lg bg-background py-2"
+                : "flex-1 items-center rounded-lg py-2"}
+              onPress={() => {
+                controller.hapticSelect();
+                tab.set("lan");
+              }}
+            >
+              <Text class={tab() === "lan" ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
+                {t("mobile.connect.mode_lan")}
+              </Text>
+            </Button>
+          </View>
+
+          <If when={(localError() || controller.error()).length > 0}>
+            <View testID="onboarding-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5">
+              <Text class="text-xs text-destructive">{localError() || controller.error()}</Text>
+            </View>
+          </If>
+
+          <If when={tab() === "relay"}>
+            <View class="gap-4">
+              <If when={!controller.relaySession()}>
+                <View class="gap-3 rounded-2xl border border-border bg-card p-4">
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.relay_url")}</Text>
+                    <Input
+                      testID="mobile-relay-url"
+                      value={relayUrl()}
+                      placeholder={t("mobile.connect.relay_url_placeholder")}
+                      onChange={({ value }) => relayUrl.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.username")}</Text>
+                    <Input
+                      testID="mobile-relay-username"
+                      value={username()}
+                      placeholder={t("mobile.connect.username")}
+                      onChange={({ value }) => username.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.password")}</Text>
+                    <Input
+                      testID="mobile-relay-password"
+                      value={password()}
+                      masked
+                      placeholder={t("mobile.connect.password")}
+                      onChange={({ value }) => password.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.device_name")}</Text>
+                    <Input
+                      testID="mobile-relay-device-name"
+                      value={phoneName()}
+                      placeholder={t("mobile.connect.device_name_placeholder")}
+                      onChange={({ value }) => phoneName.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="flex-row gap-2.5 pt-1">
+                    <Button
+                      testID="mobile-relay-signin"
+                      disabled={controller.busy()}
+                      class="flex-1 items-center rounded-xl bg-primary py-3 disabled:opacity-40"
+                      onPress={() => void submitRelay("login")}
+                    >
+                      <Text class="text-sm font-medium text-primary-foreground">{t("mobile.connect.sign_in")}</Text>
+                    </Button>
+                    <Button
+                      testID="mobile-relay-register"
+                      disabled={controller.busy()}
+                      class="flex-1 items-center rounded-xl border border-border py-3 disabled:opacity-40"
+                      onPress={() => void submitRelay("register")}
+                    >
+                      <Text class="text-sm font-medium text-foreground">{t("mobile.connect.register")}</Text>
+                    </Button>
+                  </View>
+                </View>
+              </If>
+
+              <If when={Boolean(controller.relaySession())}>
+                <View class="gap-3 rounded-2xl border border-border bg-card p-4">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-sm font-medium text-foreground">{t("mobile.connect.choose_device")}</Text>
+                    <Button
+                      testID="mobile-relay-refresh-devices"
+                      class="rounded-lg border border-border px-2.5 py-1"
+                      onPress={() => void controller.refreshRelayDevices()}
+                    >
+                      <Text class="text-xs text-foreground">{t("settings.remote.refresh")}</Text>
+                    </Button>
+                  </View>
+                  <If when={controller.relayDevices().length === 0}>
+                    <Text class="text-xs text-muted-foreground">{t("mobile.connect.no_devices")}</Text>
+                  </If>
+                  <Each of={controller.relayDevices()} key={(d) => d.device_id}>
+                    {(device) => (
+                      <Button
+                        testID={`mobile-pick-device-${device().device_id}`}
+                        disabled={!device().online || controller.busy()}
+                        class="flex-row items-center justify-between rounded-xl border border-border bg-background px-3.5 py-3 disabled:opacity-40"
+                        onPress={() => {
+                          void controller.connectRelayDevice(device()).then(() => {
+                            if (controller.activeTarget()) props.onConnected?.();
+                          });
+                        }}
+                      >
+                        <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                          <Icon
+                            name={device().online ? "wifi" : "wifi-off"}
+                            size={16}
+                            color={device().online ? token("success") : token("muted-foreground")}
+                          />
+                          <View class="min-w-0 flex-1">
+                            <Text class="text-sm font-medium text-foreground">{device().name}</Text>
+                            <Text class="text-xs text-muted-foreground">
+                              {`${device().os}/${device().arch} · ${device().online ? t("settings.remote.online") : t("settings.remote.offline")}`}
+                            </Text>
+                          </View>
+                        </View>
+                        <Icon name="chevron-right" size={16} color={token("muted-foreground")} />
+                      </Button>
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+          </If>
+
+          <If when={tab() === "lan"}>
+            <View class="gap-3 rounded-2xl border border-border bg-card p-4">
+              <Button
+                testID="mobile-paste-pairing"
+                class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-muted/60 py-2.5"
+                onPress={() => void pastePairing()}
+              >
+                <Icon name="clipboard" size={15} color={token("foreground")} />
+                <Text class="text-sm font-medium text-foreground">{t("mobile.connect.paste_pairing")}</Text>
+              </Button>
+
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_url")}</Text>
+                <Input
+                  testID="mobile-lan-url"
+                  value={lanUrl()}
+                  placeholder={t("mobile.connect.lan_url_placeholder")}
+                  onChange={({ value }) => lanUrl.set(value)}
+                  class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
+                />
+              </View>
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_token")}</Text>
+                <Input
+                  testID="mobile-lan-token"
+                  value={lanToken()}
+                  masked
+                  placeholder={t("mobile.connect.lan_token_placeholder")}
+                  onChange={({ value }) => lanToken.set(value)}
+                  class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
+                />
+              </View>
+              <View class="gap-1.5">
+                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_name")}</Text>
+                <Input
+                  testID="mobile-lan-name"
+                  value={lanName()}
+                  placeholder={t("mobile.connect.lan_name_placeholder")}
+                  onChange={({ value }) => lanName.set(value)}
+                  class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                />
+              </View>
+              <Button
+                testID="mobile-lan-connect"
+                disabled={controller.busy()}
+                class="mt-1 items-center rounded-xl bg-primary py-3 disabled:opacity-40"
+                onPress={() => void submitLan()}
+              >
+                <Text class="text-sm font-medium text-primary-foreground">{t("mobile.connect.connect_lan")}</Text>
+              </Button>
+            </View>
+          </If>
+        </View>
+      </Scroll>
+    </View>
+  );
+}

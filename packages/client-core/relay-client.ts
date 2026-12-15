@@ -1,0 +1,224 @@
+import type {
+  DeviceCodePollResult,
+  DeviceCodeStartResponse,
+  RelayDeviceInfo,
+} from "./daemon-client";
+
+export interface RelayAuthSession {
+  relayUrl: string;
+  sessionToken: string;
+  userId: string;
+  username: string;
+  deviceId: string;
+  deviceName: string;
+}
+
+export type ParsedPairingTarget =
+  | {
+      mode: "lan";
+      url: string;
+      token: string;
+      name: string;
+    }
+  | {
+      mode: "relay";
+      relayUrl: string;
+      code?: string;
+    };
+
+export function normalizeRelayBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+async function relayFetchJson<T>(
+  relayUrl: string,
+  path: string,
+  init: {
+    method?: string;
+    token?: string | null;
+    body?: Record<string, unknown>;
+  } = {},
+): Promise<T> {
+  const base = normalizeRelayBaseUrl(relayUrl);
+  if (!base) throw new Error("Relay URL is required");
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (init.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (init.token) {
+    headers.Authorization = `Bearer ${init.token}`;
+  }
+  const response = await fetch(`${base}${path}`, {
+    method: init.method ?? "GET",
+    headers,
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text.trim()) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!response.ok) {
+        throw new Error(`Relay request failed (${response.status}): ${text.slice(0, 200)}`);
+      }
+    }
+  }
+  if (!response.ok) {
+    const detail = typeof parsed.error === "string" && parsed.error
+      ? parsed.error
+      : `Relay request failed (${response.status})`;
+    throw new Error(detail);
+  }
+  return parsed as unknown as T;
+}
+
+interface RawAuthResponse {
+  session_token?: string;
+  user?: { user_id?: string; username?: string };
+  device?: { device_id?: string; name?: string };
+  device_id?: string;
+  device_name?: string;
+}
+
+function parseAuthResponse(relayUrl: string, raw: RawAuthResponse, fallbackName: string): RelayAuthSession {
+  const sessionToken = raw.session_token?.trim() ?? "";
+  if (!sessionToken) {
+    throw new Error("Relay server did not return a session token");
+  }
+  return {
+    relayUrl: normalizeRelayBaseUrl(relayUrl),
+    sessionToken,
+    userId: raw.user?.user_id ?? "",
+    username: raw.user?.username ?? "",
+    deviceId: raw.device?.device_id ?? raw.device_id ?? "",
+    deviceName: raw.device?.name ?? raw.device_name ?? fallbackName,
+  };
+}
+
+export async function relayLoginDirect(params: {
+  relayUrl: string;
+  username: string;
+  password: string;
+  deviceName: string;
+  os: string;
+  arch?: string;
+}): Promise<RelayAuthSession> {
+  const raw = await relayFetchJson<RawAuthResponse>(params.relayUrl, "/api/v1/auth/login", {
+    method: "POST",
+    body: {
+      username: params.username.trim(),
+      password: params.password,
+      device_name: params.deviceName,
+      os: params.os,
+      arch: params.arch ?? "mobile",
+    },
+  });
+  return parseAuthResponse(params.relayUrl, raw, params.deviceName);
+}
+
+export async function relayRegisterDirect(params: {
+  relayUrl: string;
+  username: string;
+  password: string;
+  deviceName: string;
+  os: string;
+  arch?: string;
+}): Promise<RelayAuthSession> {
+  const raw = await relayFetchJson<RawAuthResponse>(params.relayUrl, "/api/v1/auth/register", {
+    method: "POST",
+    body: {
+      username: params.username.trim(),
+      password: params.password,
+      device_name: params.deviceName,
+      os: params.os,
+      arch: params.arch ?? "mobile",
+    },
+  });
+  return parseAuthResponse(params.relayUrl, raw, params.deviceName);
+}
+
+export async function relayFetchDevicesDirect(
+  relayUrl: string,
+  sessionToken: string,
+): Promise<RelayDeviceInfo[]> {
+  const raw = await relayFetchJson<{ devices?: RelayDeviceInfo[] } | RelayDeviceInfo[]>(
+    relayUrl,
+    "/api/v1/devices",
+    { token: sessionToken },
+  );
+  if (Array.isArray(raw)) return raw;
+  return Array.isArray(raw.devices) ? raw.devices : [];
+}
+
+export async function relayStartDeviceCodeDirect(
+  relayUrl: string,
+  deviceName: string,
+  os: string,
+): Promise<DeviceCodeStartResponse> {
+  return relayFetchJson<DeviceCodeStartResponse>(relayUrl, "/api/v1/auth/device/start", {
+    method: "POST",
+    body: { device_name: deviceName, os, arch: "mobile" },
+  });
+}
+
+export async function relayPollDeviceCodeDirect(
+  relayUrl: string,
+  deviceCode: string,
+): Promise<DeviceCodePollResult> {
+  return relayFetchJson<DeviceCodePollResult>(relayUrl, "/api/v1/auth/device/poll", {
+    method: "POST",
+    body: { device_code: deviceCode },
+  });
+}
+
+function parseQueryString(query: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const rawKey = eq >= 0 ? part.slice(0, eq) : part;
+    const rawVal = eq >= 0 ? part.slice(eq + 1) : "";
+    try {
+      const key = decodeURIComponent(rawKey.replace(/\+/g, " "));
+      const val = decodeURIComponent(rawVal.replace(/\+/g, " "));
+      out[key] = val;
+    } catch {
+      // Ignore malformed percent-encoding segments.
+    }
+  }
+  return out;
+}
+
+/**
+ * Parse an untrusted `pigcode://connect?...` deep link or pasted pairing string.
+ * Callers MUST still ask for explicit user confirmation before connecting.
+ */
+export function parsePairingUri(raw: string): ParsedPairingTarget | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return null;
+  const match = /^pigcode:\/\/connect\?(.+)$/i.exec(trimmed);
+  if (!match) return null;
+  const params = parseQueryString(match[1]);
+  const mode = (params.mode ?? "").toLowerCase();
+  if (mode === "lan") {
+    const url = (params.url ?? "").trim();
+    const token = (params.token ?? "").trim();
+    if (!/^wss?:\/\/[^\s/]+(:\d+)?(\/.*)?$/i.test(url)) return null;
+    if (token.length < 6) return null;
+    const name = (params.name ?? "").trim() || url.replace(/^wss?:\/\//i, "").replace(/\/.*$/, "");
+    return { mode: "lan", url, token, name };
+  }
+  if (mode === "relay") {
+    const relayUrl = normalizeRelayBaseUrl(params.url ?? "");
+    if (!/^https?:\/\/[^\s/]+/i.test(relayUrl)) return null;
+    const code = (params.code ?? "").trim() || undefined;
+    return { mode: "relay", relayUrl, ...(code ? { code } : {}) };
+  }
+  return null;
+}

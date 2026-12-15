@@ -1,4 +1,4 @@
-import zhAliases from "../../locales/icon-aliases.zh-CN.json";
+import zhAliases from "../../../../../packages/client-core/locales/icon-aliases.zh-CN.json";
 import { ICON_CATALOG, type IconMeta } from "./icon-catalog";
 
 const ALIASES: [string, string][] = [

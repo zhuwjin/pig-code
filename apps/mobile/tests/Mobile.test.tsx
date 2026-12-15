@@ -1,0 +1,91 @@
+import { expect, open, test } from "nsh/test";
+import { parsePairingUri } from "../../../packages/client-core";
+
+test("parsePairingUri validates LAN and Relay pairing links safely", () => {
+  const lan = parsePairingUri(
+    "pigcode://connect?mode=lan&url=ws%3A%2F%2F192.168.1.25%3A45678%2F&token=secret-token-123&name=DevBox",
+  );
+  expect(lan).toEqual({
+    mode: "lan",
+    url: "ws://192.168.1.25:45678/",
+    token: "secret-token-123",
+    name: "DevBox",
+  });
+
+  const relay = parsePairingUri("pigcode://connect?mode=relay&url=https%3A%2F%2Frelay.pigcode.dev");
+  expect(relay).toEqual({
+    mode: "relay",
+    relayUrl: "https://relay.pigcode.dev",
+  });
+
+  // Reject unsafe schemes, short tokens, and newline injection.
+  expect(parsePairingUri("pigcode://connect?mode=lan&url=javascript:alert(1)&token=abcdef123")).toBe(null);
+  expect(parsePairingUri("pigcode://connect?mode=lan&url=ws://127.0.0.1:9999/&token=123")).toBe(null);
+  expect(parsePairingUri("pigcode://connect?mode=lan&url=ws://127.0.0.1:9999/\n&token=abcdef123")).toBe(null);
+});
+
+test("renders onboarding dual-mode connection tabs on Android", async () => {
+  const app = await open("../App.tsx", {
+    platform: "android",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "dark",
+  });
+  await app.waitFor("id:mobile-onboarding");
+  expect(app.texts()).toContain("连接 Pig Code");
+  expect(app.texts()).toContain("Pig Relay 中继");
+  expect(app.texts()).toContain("局域网直连");
+
+  await app.press("id:connect-tab-lan");
+  await app.waitFor("id:mobile-lan-url");
+  expect(app.texts()).toContain("粘贴 pigcode:// 配对链接");
+});
+
+test("navigates chats, tool details, controls/stats sheet, inbox, bots, and settings on Android", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "android",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "dark",
+  });
+  await app.waitFor("id:mobile-chats-screen");
+  expect(app.texts()).toContain("Office PC");
+  expect(app.texts()).toContain("Fix mobile layout");
+
+  // Open chat detail and inspect grouped timeline, markdown rendering, tool sheet, and stats/controls sheet.
+  await app.press("id:mobile-session-row-s-mobile-1");
+  await app.waitFor("id:mobile-chat-detail");
+  // TabBar is hidden when pushed into ChatDetail.
+  expect(app.shows("id:mobile-tab-bar-fallback")).toBe(false);
+  // Markdown text is parsed (bold markers stripped) and inline approval is shown.
+  expect(app.texts().some((line) => line.includes("Everything is") && line.includes("green"))).toBe(true);
+  expect(app.shows("id:mobile-inline-approval")).toBe(true);
+
+  // Expand the grouped activity timeline row, then open the tool detail sheet.
+  await app.press("id:activity-r1");
+  await app.waitFor("id:mobile-tool-card-t1");
+  await app.press("id:mobile-tool-card-t1");
+  await app.waitFor("id:mobile-tool-sheet-close");
+  expect(app.texts()).toContain("Cargo.toml");
+  await app.press("id:mobile-tool-sheet-close");
+  await app.waitFor("id:mobile-tool-sheet-close", { state: "gone" });
+
+  await app.press("id:mobile-chat-controls-btn");
+  expect(app.texts()).toContain("最近 5 步首 Token");
+  expect(app.texts()).toContain("最近 5 步解码速度");
+});
+
+test("renders English mobile UI cleanly on iOS viewport", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "ios",
+    locale: "en",
+    width: 390,
+    height: 844,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:mobile-chats-screen");
+  expect(app.texts()).toContain("Connected");
+  expect(app.texts()).toContain("Fix mobile layout");
+});

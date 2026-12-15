@@ -96,3 +96,11 @@ jobs:
       - name: Run NSH desktop tests
         working-directory: apps/desktop
         run: nsh test
+
+      - name: Check NSH mobile app
+        working-directory: apps/mobile
+        run: nsh check
+
+      - name: Run NSH mobile tests
+        working-directory: apps/mobile
+        run: nsh test

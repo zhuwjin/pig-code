@@ -3,8 +3,8 @@ import type { CanvasRenderingContext2D } from "nsh";
 import { expect, open, test } from "nsh/test";
 import { iconTint, paintIcon } from "../app/components/icon";
 import { ICON_ELEMENTS } from "../app/components/icon-elements";
-import en from "../app/locales/en.json";
-import zhCN from "../app/locales/zh-CN.json";
+import en from "../../../packages/client-core/locales/en.json";
+import zhCN from "../../../packages/client-core/locales/zh-CN.json";
 import { ThemeStore } from "../app/theme";
 
 function catalogKeys(value: Record<string, unknown>, prefix = ""): string[] {

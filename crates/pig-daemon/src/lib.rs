@@ -2,6 +2,7 @@ mod client;
 pub mod code_highlight;
 pub mod control_plane;
 pub mod expert;
+pub mod lan;
 pub mod process_sample;
 mod protocol;
 pub mod relay;

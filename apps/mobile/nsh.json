@@ -1,0 +1,19 @@
+{
+  "name": "Pig Code",
+  "id": "com.pigcode.mobile",
+  "version": "1.0.0",
+  "build": 1,
+  "theme": "theme.json",
+  "appearance": "system",
+  "schemes": ["pigcode"],
+  "capabilities": {
+    "network": {
+      "hosts": ["*"]
+    },
+    "application": true,
+    "clipboard": true,
+    "picker": true,
+    "openUrl": true,
+    "notifications": true
+  }
+}

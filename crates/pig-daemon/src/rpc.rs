@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::code_highlight::highlight_spans;
 use crate::control_plane::ControlPlaneService;
+use crate::lan::LanManager;
 use crate::process_sample::ProcessSampler;
 use crate::relay::RelayManager;
 use crate::remote_devices::{RemoteDeviceInput, RemoteDeviceManager};
@@ -26,6 +27,7 @@ pub struct RpcContext {
     pub process_sampler: Arc<ProcessSampler>,
     pub search_backfill_checked: Arc<AtomicBool>,
     pub relay: RelayManager,
+    pub lan: LanManager,
     pub remote_devices: RemoteDeviceManager,
     pub routines: RoutineManager,
     pub control_plane: ControlPlaneService,
@@ -470,6 +472,26 @@ pub async fn handle_rpc(
             tokio::task::spawn_blocking(move || plugins.install(&downloaded.package_path, &root))
                 .await
                 .map_err(|error| error.to_string())?
+        }
+        "lan.status" => {
+            let status = ctx.lan.status();
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "lan.enable" => {
+            let port = params
+                .get("port")
+                .and_then(Value::as_u64)
+                .and_then(|p| u16::try_from(p).ok());
+            let status = ctx.lan.enable(ctx.clone(), port).await?;
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "lan.disable" => {
+            let status = ctx.lan.disable();
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        "lan.rotate_token" => {
+            let status = ctx.lan.rotate_token(ctx.clone()).await?;
+            serde_json::to_value(status).map_err(|error| error.to_string())
         }
         "relay.status" => {
             let status = ctx.relay.status();

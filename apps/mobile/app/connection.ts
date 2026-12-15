@@ -1,0 +1,295 @@
+import { Storage, platform, setColorScheme, signal } from "nsh";
+import { Haptics } from "nsh/mobile";
+import {
+  AgentStore,
+  setDefaultCriticalAttention,
+  setLanguagePreference,
+  type DaemonTarget,
+  type LanguagePreference,
+  type ParsedPairingTarget,
+  type RelayAuthSession,
+  type RelayDeviceInfo,
+  parsePairingUri,
+  relayFetchDevicesDirect,
+  relayLoginDirect,
+  relayRegisterDirect,
+} from "../../../packages/client-core";
+
+export interface SavedLanHost {
+  id: string;
+  name: string;
+  url: string;
+  token: string;
+  addedAtMs: number;
+}
+
+export type AppearancePreference = "system" | "light" | "dark";
+
+interface PersistedMobileState {
+  relay?: RelayAuthSession | null;
+  lanHosts?: SavedLanHost[];
+  activeTarget?: DaemonTarget | null;
+  appearance?: AppearancePreference;
+  language?: LanguagePreference;
+  haptics?: boolean;
+}
+
+const STORAGE_KEY = "pigcode.mobile.v1";
+
+export class MobileAppController {
+  readonly store: AgentStore;
+  readonly hydrated = signal(false);
+  readonly relaySession = signal<RelayAuthSession | null>(null);
+  readonly relayDevices = signal<RelayDeviceInfo[]>([]);
+  readonly lanHosts = signal<SavedLanHost[]>([]);
+  readonly activeTarget = signal<DaemonTarget | null>(null);
+  readonly appearance = signal<AppearancePreference>("system");
+  readonly language = signal<LanguagePreference>("system");
+  readonly hapticsEnabled = signal(true);
+  readonly busy = signal(false);
+  readonly error = signal("");
+  readonly pendingPairing = signal<ParsedPairingTarget | null>(null);
+
+  constructor(initialStore?: AgentStore) {
+    setDefaultCriticalAttention(() => {
+      if (this.hapticsEnabled()) {
+        Haptics.notification("warning");
+      }
+    });
+    this.store = initialStore ?? new AgentStore(false, false);
+  }
+
+  hapticSelect(): void {
+    if (this.hapticsEnabled()) Haptics.selection();
+  }
+
+  hapticImpact(style: "light" | "medium" | "heavy" = "light"): void {
+    if (this.hapticsEnabled()) Haptics.impact(style);
+  }
+
+  hapticNotify(kind: "success" | "warning" | "error" = "success"): void {
+    if (this.hapticsEnabled()) Haptics.notification(kind);
+  }
+
+  async hydrate(): Promise<void> {
+    try {
+      const raw = await Storage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedMobileState;
+        if (parsed.relay) this.relaySession.set(parsed.relay);
+        if (Array.isArray(parsed.lanHosts)) this.lanHosts.set(parsed.lanHosts);
+        if (parsed.appearance) this.applyAppearance(parsed.appearance, false);
+        if (parsed.language) this.applyLanguage(parsed.language, false);
+        if (typeof parsed.haptics === "boolean") this.hapticsEnabled.set(parsed.haptics);
+        if (parsed.activeTarget && parsed.activeTarget.kind !== "local") {
+          this.activeTarget.set(parsed.activeTarget);
+          void this.store.connectTarget(parsed.activeTarget).catch((err) => {
+            this.error.set(err instanceof Error ? err.message : String(err));
+          });
+        }
+        if (parsed.relay) {
+          void this.refreshRelayDevices();
+        }
+      }
+    } catch {
+      // Ignore corrupt storage and start fresh.
+    } finally {
+      this.hydrated.set(true);
+    }
+  }
+
+  private async persist(): Promise<void> {
+    const payload: PersistedMobileState = {
+      relay: this.relaySession(),
+      lanHosts: this.lanHosts(),
+      activeTarget: this.activeTarget(),
+      appearance: this.appearance(),
+      language: this.language(),
+      haptics: this.hapticsEnabled(),
+    };
+    try {
+      await Storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota / unavailable storage errors in tests.
+    }
+  }
+
+  applyAppearance(mode: AppearancePreference, save = true): void {
+    this.appearance.set(mode);
+    setColorScheme(mode);
+    if (save) void this.persist();
+  }
+
+  applyLanguage(lang: LanguagePreference, save = true): void {
+    this.language.set(lang);
+    setLanguagePreference(lang);
+    if (save) void this.persist();
+  }
+
+  setHapticsEnabled(enabled: boolean): void {
+    this.hapticsEnabled.set(enabled);
+    if (enabled) Haptics.selection();
+    void this.persist();
+  }
+
+  async signInRelay(
+    mode: "login" | "register",
+    relayUrl: string,
+    username: string,
+    password: string,
+    deviceName: string,
+  ): Promise<boolean> {
+    this.busy.set(true);
+    this.error.set("");
+    try {
+      const osName = platform.os === "ios" ? "ios" : platform.os === "android" ? "android" : "mobile";
+      const session = mode === "register"
+        ? await relayRegisterDirect({ relayUrl, username, password, deviceName, os: osName })
+        : await relayLoginDirect({ relayUrl, username, password, deviceName, os: osName });
+      this.relaySession.set(session);
+      await this.persist();
+      await this.refreshRelayDevices();
+      const online = this.relayDevices().find((d) => d.online && d.device_id !== session.deviceId);
+      if (online) {
+        await this.connectRelayDevice(online);
+      }
+      this.hapticNotify("success");
+      return true;
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+      this.hapticNotify("error");
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async refreshRelayDevices(): Promise<void> {
+    const session = this.relaySession();
+    if (!session) return;
+    try {
+      const devices = await relayFetchDevicesDirect(session.relayUrl, session.sessionToken);
+      // Exclude our own phone record when listing controllable desktop daemons.
+      this.relayDevices.set(devices.filter((d) => d.device_id !== session.deviceId));
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async connectRelayDevice(device: RelayDeviceInfo): Promise<void> {
+    const session = this.relaySession();
+    if (!session) return;
+    this.busy.set(true);
+    this.error.set("");
+    const target: DaemonTarget = {
+      kind: "remote",
+      relayUrl: session.relayUrl,
+      sessionToken: session.sessionToken,
+      deviceId: device.device_id,
+      deviceName: device.name,
+    };
+    try {
+      this.activeTarget.set(target);
+      await this.persist();
+      await this.store.connectTarget(target);
+      this.hapticNotify("success");
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+      this.hapticNotify("error");
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async connectLanHost(params: { url: string; token: string; name?: string }): Promise<boolean> {
+    const url = params.url.trim();
+    const token = params.token.trim();
+    if (!url || !token) return false;
+    const name = params.name?.trim() || url.replace(/^wss?:\/\//i, "").replace(/\/.*$/, "");
+    const host: SavedLanHost = {
+      id: `lan-${url}`,
+      name,
+      url,
+      token,
+      addedAtMs: Date.now(),
+    };
+    this.lanHosts.update((list) => [host, ...list.filter((item) => item.url !== url)]);
+    const target: DaemonTarget = {
+      kind: "lan",
+      url,
+      token,
+      deviceName: name,
+    };
+    this.busy.set(true);
+    this.error.set("");
+    try {
+      this.activeTarget.set(target);
+      await this.persist();
+      await this.store.connectTarget(target);
+      this.hapticNotify("success");
+      return true;
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+      this.hapticNotify("error");
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  removeLanHost(id: string): void {
+    const removed = this.lanHosts().find((item) => item.id === id);
+    this.lanHosts.update((list) => list.filter((item) => item.id !== id));
+    const active = this.activeTarget();
+    if (removed && active?.kind === "lan" && active.url === removed.url) {
+      void this.disconnect();
+    }
+    void this.persist();
+  }
+
+  async disconnect(): Promise<void> {
+    this.activeTarget.set(null);
+    await this.store.disconnect();
+    await this.persist();
+  }
+
+  async signOutRelay(): Promise<void> {
+    const active = this.activeTarget();
+    this.relaySession.set(null);
+    this.relayDevices.set([]);
+    if (active?.kind === "remote") {
+      this.activeTarget.set(null);
+      await this.store.disconnect();
+    }
+    await this.persist();
+  }
+
+  handleIncomingUrl(rawUrl: string): boolean {
+    const parsed = parsePairingUri(rawUrl);
+    if (!parsed) return false;
+    this.pendingPairing.set(parsed);
+    return true;
+  }
+
+  async confirmPendingPairing(): Promise<void> {
+    const pending = this.pendingPairing();
+    this.pendingPairing.set(null);
+    if (!pending) return;
+    if (pending.mode === "lan") {
+      await this.connectLanHost({ url: pending.url, token: pending.token, name: pending.name });
+    }
+  }
+
+  activeDeviceLabel(): string {
+    const target = this.activeTarget();
+    if (!target) return "";
+    if (target.kind === "remote" || target.kind === "lan") return target.deviceName;
+    return "Local";
+  }
+
+  inboxCount(): number {
+    const approvals = Object.values(this.store.approvals()).reduce((sum, list) => sum + list.length, 0);
+    const questions = Object.values(this.store.questions()).filter((item) => item !== null).length;
+    return approvals + questions;
+  }
+}

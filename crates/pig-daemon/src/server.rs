@@ -1259,7 +1259,7 @@ fn acquire_instance_lock(data_dir: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -1360,6 +1360,7 @@ pub async fn serve_with_ready(
         state.clone(),
         agent.clone(),
     );
+    let lan = crate::lan::LanManager::new(agent.clone(), state.clone());
     let routines = crate::routines::RoutineManager::new(config.data_dir.clone(), agent.ops.clone())
         .with_broadcast(broadcast.clone());
     let team = crate::team::TeamManager::new(config.data_dir.clone(), agent.ops.clone())
@@ -1386,6 +1387,7 @@ pub async fn serve_with_ready(
         process_sampler: Arc::new(crate::process_sample::ProcessSampler::new()),
         search_backfill_checked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         relay: relay.clone(),
+        lan: lan.clone(),
         remote_devices: remote_devices.clone(),
         routines: routines.clone(),
         control_plane: control_plane.clone(),
@@ -1708,6 +1710,16 @@ async fn handle_connection(
         }
     }
 
+    handle_authenticated_ws_connection(stream, agent, state, token, rpc_ctx).await
+}
+
+pub(crate) async fn handle_authenticated_ws_connection(
+    stream: TcpStream,
+    agent: Arc<AgentHandle>,
+    state: Arc<Mutex<SharedState>>,
+    token: String,
+    rpc_ctx: crate::rpc::RpcContext,
+) -> Result<(), String> {
     let expected = format!("Bearer {token}");
     let mut websocket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
