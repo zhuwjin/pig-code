@@ -75,6 +75,9 @@ impl SessionGateSnapshot {
         // extra channel (all_root is schema-side only)
         extra.push(Box::new(tool::SendMessageTool));
         extra.push(Box::new(tool::RoutineFinishTool));
+        if self.state.env.is_local() && self.state.desktop.config().enabled {
+            extra.push(Box::new(tool::DesktopTool));
+        }
         if let Some(scope) = self.memory_scope.clone() {
             extra.extend(tool::memory_tools(scope));
         }

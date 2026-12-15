@@ -225,6 +225,10 @@ impl Tool for DesktopTool {
                 "type": "integer",
                 "description": "Click count for `click` (1 = single click [default], 2 = double click, 3 = triple click)."
             },
+            "background": {
+                "type": "boolean",
+                "description": "When true for `click`, attempt a best-effort background click delivered directly to the target window (via accessibility or OS window messages) without moving the cursor or bringing the window to the front. Some custom-drawn/Electron/Qt apps may ignore background clicks and still require normal foreground `click`."
+            },
             "duration_ms": {
                 "type": "integer",
                 "description": "Drag duration in milliseconds (default 300)."
@@ -278,7 +282,7 @@ impl Tool for DesktopTool {
             "type": "function",
             "function": {
                 "name": DESKTOP_TOOL,
-                "description": "Inspect and control local native desktop applications across Windows (UIA), macOS (AXUIElement), and Linux (AT-SPI2/X11/Wayland). Use `Browser` or `FetchURL` for web pages; use `Desktop` only for local OS windows and native apps. Prefer the semantic workflow first: `launch_app` or `list_windows` -> `focus_window` -> `snapshot` (or `find` / subtree `snapshot(root_ref=...)`) -> semantic actions (`click`, `type`, `select`, `check`, `uncheck`, `expand`, `collapse`, `scroll_to`) by `@dN` ref -> `wait_for` for UI state transitions. For custom-drawn or canvas UIs, use `screenshot` (optionally `annotate: true` for Set-of-Mark overlays) and coordinate `click`/`hover`/`drag`/`scroll` in image pixels (automatically mapped to host screen/DPI coordinates).",
+                "description": "Inspect and control local native desktop applications across Windows (UIA), macOS (AXUIElement), and Linux (AT-SPI2/X11/Wayland). Use `Browser` or `FetchURL` for web pages; use `Desktop` only for local OS windows and native apps. Prefer the semantic workflow first: `launch_app` or `list_windows` -> `snapshot` (or `find` / subtree `snapshot(root_ref=...)`) -> semantic actions (`click`, `type`, `select`, `check`, `uncheck`, `expand`, `collapse`, `scroll_to`) by `@dN` ref (native accessibility actions run in the background without stealing focus). For custom-drawn or canvas UIs, use `screenshot` (optionally `annotate: true`) and coordinate `click`/`hover`/`drag`/`scroll` (pass `background: true` on `click` to attempt non-intrusive background clicking without raising the window, or normal `click`/`focus_window` when the target app requires foreground focus).",
                 "parameters": {
                     "type": "object",
                     "properties": props,
@@ -569,11 +573,13 @@ impl Tool for DesktopTool {
                 "click" => {
                     let click_args = pig_desktop::ClickArgs {
                         ref_id: args["ref"].as_str().map(str::to_string),
+                        window_id: args["window_id"].as_str().map(str::to_string),
                         x: args["x"].as_f64(),
                         y: args["y"].as_f64(),
                         coord_mode: parse_coord_mode(args["coord_mode"].as_str()),
                         button: parse_mouse_button(args["button"].as_str()),
                         count: args["count"].as_u64().unwrap_or(1).clamp(1, 3) as u8,
+                        background: args["background"].as_bool().unwrap_or(false),
                     };
                     let out = desktop.click(click_args).await?;
                     Ok(ToolEffect::plain(out))

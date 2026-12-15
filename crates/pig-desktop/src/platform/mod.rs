@@ -144,6 +144,17 @@ pub(crate) trait PlatformAdapter: Send + Sync {
     /// Scroll an offscreen or clipped accessibility element into view.
     fn scroll_element_into_view(&self, window_id: &str, runtime_id: &[i32])
     -> Result<bool, String>;
+    /// Best-effort background click delivered directly to `window_id` at `(screen_x, screen_y)`
+    /// without moving the physical cursor or bringing the window to the foreground.
+    /// Returns `Ok(true)` if dispatched, or `Ok(false)` if unsupported on the target.
+    fn background_click(
+        &self,
+        window_id: &str,
+        screen_x: i32,
+        screen_y: i32,
+        button: crate::input::MouseButton,
+        count: u8,
+    ) -> Result<bool, String>;
 }
 
 pub(crate) fn current_adapter() -> Box<dyn PlatformAdapter> {

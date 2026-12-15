@@ -288,7 +288,7 @@ fn resolve_atspi_window(
     }
     if let Some(req) = requested {
         let mut best: Option<(i64, AtspiWindowTarget)> = None;
-        for cand in candidates {
+        for cand in &candidates {
             let mut score = 0i64;
             if req.pid != 0 && cand.info.pid == req.pid {
                 score += 8_000;
@@ -317,7 +317,7 @@ fn resolve_atspi_window(
                 score += 500;
             }
             if best.as_ref().is_none_or(|(s, _)| score > *s) {
-                best = Some((score, cand));
+                best = Some((score, cand.clone()));
             }
         }
         if let Some((score, win)) = best {
@@ -344,10 +344,11 @@ fn descend_atspi_path(
         if idx < 0 {
             return None;
         }
-        let acc = atspi_proxy(conn, &cur_dest, &cur_path, "org.a11y.atspi.Accessible")?;
-        let (next_dest, next_path) = acc
-            .call::<_, _, (String, OwnedObjectPath)>("GetChildAtIndex", &(idx,))
-            .ok()?;
+        let (next_dest, next_path) = {
+            let acc = atspi_proxy(conn, &cur_dest, &cur_path, "org.a11y.atspi.Accessible")?;
+            acc.call::<_, _, (String, OwnedObjectPath)>("GetChildAtIndex", &(idx,))
+                .ok()?
+        };
         if !next_dest.is_empty() {
             cur_dest = next_dest;
         }
@@ -994,6 +995,71 @@ impl PlatformAdapter for LinuxAdapter {
         if let Some(comp) = atspi_proxy(&conn, &dest, &path, "org.a11y.atspi.Component") {
             // ATSPI_SCROLL_ANYWHERE = 6
             if comp.call::<_, _, bool>("ScrollTo", &(6u32,)).unwrap_or(false) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn background_click(
+        &self,
+        window_id: &str,
+        screen_x: i32,
+        screen_y: i32,
+        button: crate::input::MouseButton,
+        count: u8,
+    ) -> Result<bool, String> {
+        // 1. Try AT-SPI2 Component.GetAccessibleAtPoint -> DoAction (works on both Wayland & X11).
+        if let Ok(conn) = connect_atspi() {
+            let req = self.resolve_window_info(window_id);
+            if let Ok(target) = resolve_atspi_window(&conn, req.as_ref(), Some(window_id)) {
+                let hit = {
+                    atspi_proxy(
+                        &conn,
+                        &target.dest,
+                        &target.path,
+                        "org.a11y.atspi.Component",
+                    )
+                    .and_then(|comp| {
+                        comp.call::<_, _, (String, OwnedObjectPath)>(
+                            "GetAccessibleAtPoint",
+                            &(screen_x, screen_y, 0u32),
+                        )
+                        .ok()
+                    })
+                };
+                if let Some((hit_dest, hit_path)) = hit {
+                    let dest = if hit_dest.is_empty() {
+                        target.dest.clone()
+                    } else {
+                        hit_dest
+                    };
+                    let path = hit_path.as_str();
+                    if !path.is_empty() && path != "/org/a11y/atspi/null" {
+                        let preferred: &[&str] = match button {
+                            crate::input::MouseButton::Right => &["menu", "show menu", "click"],
+                            _ => &["click", "press", "activate", "toggle"],
+                        };
+                        if atspi_do_action(&conn, &dest, path, preferred) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+        // 2. X11 fallback: xdotool XSendEvent click targeted directly to window_id without raising it.
+        if !is_wayland() && window_id.starts_with("0x") && cmd_exists("xdotool") {
+            let btn = match button {
+                crate::input::MouseButton::Left => "1",
+                crate::input::MouseButton::Middle => "2",
+                crate::input::MouseButton::Right => "3",
+            };
+            let repeat = count.clamp(1, 3).to_string();
+            let status = Command::new("xdotool")
+                .args(["click", "--window", window_id, "--repeat", &repeat, btn])
+                .stderr(Stdio::null())
+                .status();
+            if status.is_ok_and(|s| s.success()) {
                 return Ok(true);
             }
         }

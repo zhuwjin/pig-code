@@ -114,11 +114,13 @@ pub struct CaptureResult {
 #[derive(Clone, Debug, Default)]
 pub struct ClickArgs {
     pub ref_id: Option<String>,
+    pub window_id: Option<String>,
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub coord_mode: CoordMode,
     pub button: MouseButton,
     pub count: u8,
+    pub background: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -578,19 +580,23 @@ impl DesktopSession {
         let cfg = self.require_enabled()?;
         let _guard = self.lock.lock().await;
         let count = args.count.max(1);
+        let button = args.button;
+        let background = args.background;
 
         if let Some(ref raw_ref) = args.ref_id {
             let entry = self.resolve_ref(raw_ref)?;
-            let button = args.button;
             return tokio::task::spawn_blocking(move || {
                 let adapter = platform::current_adapter();
                 let (cx, cy) = entry.bounds.center();
+                // Validate the target window itself first — do NOT check screen occlusion
+                // before attempting native semantic invocation so UIA/AX/AT-SPI2 actions can
+                // run silently in the background even if Pig Code is in front!
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,
                     "click",
                     Some(&entry.window_id),
-                    Some((cx, cy)),
+                    None,
                 )?;
                 if button == MouseButton::Left
                     && count == 1
@@ -600,12 +606,24 @@ impl DesktopSession {
                         .unwrap_or(false)
                 {
                     return Ok(format!(
-                        "Invoked {} \"{}\" ({}) via accessibility action",
+                        "Invoked {} \"{}\" ({}) via background accessibility action",
+                        entry.role, entry.name, entry.ref_id
+                    ));
+                }
+                if background {
+                    if adapter.background_click(&entry.window_id, cx, cy, button, count)? {
+                        return Ok(format!(
+                            "Sent background {:?} click x{count} to {} \"{}\" ({}) at ({cx}, {cy}) without raising window",
+                            button, entry.role, entry.name, entry.ref_id
+                        ));
+                    }
+                    return Err(format!(
+                        "Background click is not supported on {} \"{}\" ({}); retry without `background: true` to focus and click.",
                         entry.role, entry.name, entry.ref_id
                     ));
                 }
                 let _ = adapter.focus_window(&entry.window_id);
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(60));
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,
@@ -630,10 +648,48 @@ impl DesktopSession {
                     .to_string());
             }
         };
-        let button = args.button;
+        let target_wid = args
+            .window_id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.active_window_id.read().ok().and_then(|g| g.clone()));
+
+        if background {
+            let wid = target_wid.ok_or_else(|| {
+                "`click` with `background: true` requires `ref`, `window_id`, or an active session window."
+                    .to_string()
+            })?;
+            return tokio::task::spawn_blocking(move || {
+                let adapter = platform::current_adapter();
+                verify_window_and_point(adapter.as_ref(), &cfg, "click", Some(&wid), None)?;
+                if adapter.background_click(&wid, x, y, button, count)? {
+                    return Ok(format!(
+                        "Sent background {:?} click x{count} to window {wid} at screen ({x}, {y}) without raising window",
+                        button
+                    ));
+                }
+                Err(format!(
+                    "Background click at ({x}, {y}) on window {wid} was not supported; retry without `background: true`."
+                ))
+            })
+            .await
+            .map_err(|e| format!("desktop background click task failed: {e}"))?;
+        }
+
         tokio::task::spawn_blocking(move || {
             let adapter = platform::current_adapter();
-            verify_window_and_point(adapter.as_ref(), &cfg, "click", None, Some((x, y)))?;
+            if let Some(ref wid) = target_wid {
+                verify_window_and_point(adapter.as_ref(), &cfg, "click", Some(wid), None)?;
+                let is_fg = adapter
+                    .foreground_window()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|w| w.id == *wid);
+                if !is_fg {
+                    let _ = adapter.focus_window(wid);
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+            }
+            verify_window_and_point(adapter.as_ref(), &cfg, "click", target_wid.as_deref(), Some((x, y)))?;
             input::click_at(x, y, button, count)?;
             Ok(format!("Clicked {:?} x{count} at screen ({x}, {y})", button))
         })
@@ -654,7 +710,7 @@ impl DesktopSession {
                 &cfg,
                 action_name,
                 Some(&entry.window_id),
-                Some((cx, cy)),
+                None,
             )?;
             if !entry.runtime_id.is_empty()
                 && adapter
@@ -677,7 +733,7 @@ impl DesktopSession {
             };
             if !already {
                 let _ = adapter.focus_window(&entry.window_id);
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(60));
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,
@@ -712,7 +768,7 @@ impl DesktopSession {
                 &cfg,
                 action_name,
                 Some(&entry.window_id),
-                Some((cx, cy)),
+                None,
             )?;
             if !entry.runtime_id.is_empty()
                 && adapter
@@ -729,7 +785,7 @@ impl DesktopSession {
             }
             if entry.expanded != Some(expanded) {
                 let _ = adapter.focus_window(&entry.window_id);
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(60));
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,
@@ -767,7 +823,7 @@ impl DesktopSession {
                 &cfg,
                 "select",
                 Some(&entry.window_id),
-                Some((cx, cy)),
+                None,
             )?;
             if !entry.runtime_id.is_empty()
                 && adapter
@@ -787,7 +843,7 @@ impl DesktopSession {
             }
             if option.is_none() {
                 let _ = adapter.focus_window(&entry.window_id);
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(60));
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,
@@ -909,7 +965,7 @@ impl DesktopSession {
                     &cfg,
                     "type",
                     Some(&entry.window_id),
-                    Some((cx, cy)),
+                    None,
                 )?;
                 if !args.submit
                     && !args.paste
@@ -928,7 +984,7 @@ impl DesktopSession {
                     ));
                 }
                 let _ = adapter.focus_window(&entry.window_id);
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(60));
                 verify_window_and_point(
                     adapter.as_ref(),
                     &cfg,

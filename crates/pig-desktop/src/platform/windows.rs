@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, SAFEARRAY,
 };
@@ -9,7 +10,8 @@ use windows::Win32::System::Ole::{
     SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
@@ -29,10 +31,13 @@ use windows::Win32::UI::Accessibility::{
     UIA_TreeControlTypeId, UIA_TreeItemControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WM_CLOSE,
+    BringWindowToTop, CWP_SKIPINVISIBLE, ChildWindowFromPointEx, EnumWindows, GA_ROOT, GW_OWNER,
+    GetAncestor, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow,
+    IsWindowVisible, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WM_CLOSE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
     WindowFromPoint,
 };
 use windows::core::{BSTR, Interface, PWSTR};
@@ -476,9 +481,60 @@ impl PlatformAdapter for WindowsAdapter {
         unsafe {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
             }
+
+            // Windows blocks background processes from calling SetForegroundWindow directly
+            // (foreground lock). Temporarily attach input queues to the current foreground
+            // thread and target thread, plus perform a transient TOPMOST -> NOTOPMOST Z-order
+            // lift so the target window reliably rises above Pig Code without staying pinned.
+            let fg = GetForegroundWindow();
+            let cur_tid = GetCurrentThreadId();
+            let fg_tid = if fg.0 != 0 {
+                GetWindowThreadProcessId(fg, None)
+            } else {
+                0
+            };
+            let target_tid = GetWindowThreadProcessId(hwnd, None);
+
+            let attached_fg = fg_tid != 0
+                && fg_tid != cur_tid
+                && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+            let attached_target = target_tid != 0
+                && target_tid != cur_tid
+                && target_tid != fg_tid
+                && AttachThreadInput(cur_tid, target_tid, true).as_bool();
+
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
+
+            if attached_target {
+                let _ = AttachThreadInput(cur_tid, target_tid, false);
+            }
+            if attached_fg {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
         }
+        std::thread::sleep(std::time::Duration::from_millis(50));
         let fg = unsafe { GetForegroundWindow() };
         window_info_from_hwnd(hwnd, fg)
             .ok_or_else(|| format!("Failed to inspect focused window `{window_id}`"))
@@ -820,5 +876,76 @@ impl PlatformAdapter for WindowsAdapter {
             }
         }
         Ok(false)
+    }
+
+    fn background_click(
+        &self,
+        window_id: &str,
+        screen_x: i32,
+        screen_y: i32,
+        button: crate::input::MouseButton,
+        count: u8,
+    ) -> Result<bool, String> {
+        let root_hwnd = parse_hwnd(window_id)?;
+        // Descend into any visible child HWND at the target point so child Win32 controls
+        // receive the click at their own client coordinates.
+        let mut target_hwnd = root_hwnd;
+        let mut client_pt = POINT {
+            x: screen_x,
+            y: screen_y,
+        };
+        if !unsafe { ScreenToClient(target_hwnd, &mut client_pt) }.as_bool() {
+            return Ok(false);
+        }
+        for _ in 0..8 {
+            let child = unsafe { ChildWindowFromPointEx(target_hwnd, client_pt, CWP_SKIPINVISIBLE) };
+            if child.0 == 0 || child == target_hwnd {
+                break;
+            }
+            let mut next_pt = POINT {
+                x: screen_x,
+                y: screen_y,
+            };
+            if !unsafe { ScreenToClient(child, &mut next_pt) }.as_bool() {
+                break;
+            }
+            target_hwnd = child;
+            client_pt = next_pt;
+        }
+
+        let packed = (((client_pt.y as i16 as u16) as usize) << 16)
+            | ((client_pt.x as i16 as u16) as usize);
+        let lparam = LPARAM(packed as isize);
+        let (down_msg, up_msg, dbl_msg, btn_flag) = match button {
+            crate::input::MouseButton::Left => {
+                (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, 0x0001usize)
+            }
+            crate::input::MouseButton::Right => {
+                (WM_RBUTTONDOWN, WM_RBUTTONUP, WM_RBUTTONDBLCLK, 0x0002usize)
+            }
+            crate::input::MouseButton::Middle => (
+                WM_MBUTTONDOWN,
+                WM_MBUTTONUP,
+                WM_MBUTTONDBLCLK,
+                0x0010usize,
+            ),
+        };
+
+        let clicks = count.clamp(1, 3);
+        unsafe {
+            let _ = PostMessageW(target_hwnd, WM_MOUSEMOVE, WPARAM(0), lparam);
+            for i in 0..clicks {
+                let msg = if i == 1 { dbl_msg } else { down_msg };
+                PostMessageW(target_hwnd, msg, WPARAM(btn_flag), lparam)
+                    .map_err(|e| format!("PostMessageW mouse down failed: {e}"))?;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                PostMessageW(target_hwnd, up_msg, WPARAM(0), lparam)
+                    .map_err(|e| format!("PostMessageW mouse up failed: {e}"))?;
+                if i + 1 < clicks {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
+        Ok(true)
     }
 }

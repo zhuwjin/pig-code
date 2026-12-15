@@ -96,6 +96,12 @@ unsafe extern "C" {
         value: CFTypeRef,
     ) -> i32;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> i32;
+    fn AXUIElementCopyElementAtPosition(
+        application: AXUIElementRef,
+        x: f32,
+        y: f32,
+        element: *mut AXUIElementRef,
+    ) -> i32;
     fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> u8;
     fn AXValueCreate(the_type: u32, value_ptr: *const c_void) -> AXValueRef;
 }
@@ -861,5 +867,48 @@ impl PlatformAdapter for MacosAdapter {
             return Ok(false);
         };
         Ok(ax_perform(el.as_ptr(), "AXScrollToVisible"))
+    }
+
+    fn background_click(
+        &self,
+        window_id: &str,
+        screen_x: i32,
+        screen_y: i32,
+        button: crate::input::MouseButton,
+        _count: u8,
+    ) -> Result<bool, String> {
+        if unsafe { AXIsProcessTrusted() } == 0 {
+            return Ok(false);
+        }
+        let info = self.find_window_info(window_id)?;
+        let Some(app_el) = CfRef::adopt(unsafe { AXUIElementCreateApplication(info.pid as i32) })
+        else {
+            return Ok(false);
+        };
+        let mut hit: AXUIElementRef = ptr::null();
+        let err = unsafe {
+            AXUIElementCopyElementAtPosition(
+                app_el.as_ptr(),
+                screen_x as f32,
+                screen_y as f32,
+                &mut hit,
+            )
+        };
+        if err != AX_ERROR_SUCCESS {
+            return Ok(false);
+        }
+        let Some(el) = CfRef::adopt(hit) else {
+            return Ok(false);
+        };
+        let actions: &[&str] = match button {
+            crate::input::MouseButton::Right => &["AXShowMenu", "AXPress"],
+            _ => &["AXPress", "AXConfirm", "AXPick"],
+        };
+        for act in actions {
+            if ax_perform(el.as_ptr(), act) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
