@@ -5,6 +5,7 @@ export * from "./commands";
 export * from "./i18n";
 export * from "./icon-types";
 export * from "./icon-elements";
+export * from "./provider-icons";
 export * from "./conversation";
 export * from "./themes";
 export * from "./notifications";

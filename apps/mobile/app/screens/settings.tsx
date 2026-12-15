@@ -177,10 +177,20 @@ export function SettingsScreen(props: {
 
           {/* Haptics & OS Settings */}
           <View class="gap-3 rounded-2xl border border-border bg-card p-4">
-            <View class="flex-row items-center justify-between">
-              <Text class="text-sm text-foreground">{t("mobile.settings.haptics")}</Text>
+            <View class="flex-row items-center justify-between gap-3">
+              <Button
+                class="min-w-0 flex-1"
+                onPress={() => controller.setHapticsEnabled(!controller.hapticsEnabled())}
+              >
+                <Text class="text-left text-sm text-foreground">{t("mobile.settings.haptics")}</Text>
+              </Button>
               <Switch
+                testID="mobile-haptics-switch"
+                accessibilityLabel={t("mobile.settings.haptics")}
                 checked={controller.hapticsEnabled()}
+                hitSlop={10}
+                trackClass="h-6 w-11 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                thumbClass="h-5 w-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-5"
                 onChange={({ checked }) => controller.setHapticsEnabled(checked)}
               />
             </View>

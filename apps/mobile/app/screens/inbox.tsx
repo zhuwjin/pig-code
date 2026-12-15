@@ -1,5 +1,5 @@
-import { Scroll, Text, View, signal, token } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Scroll, Text, View, token } from "nsh";
+import { Button } from "nsh/base";
 import {
   t,
   type PendingApproval,
@@ -7,6 +7,7 @@ import {
   type SessionMeta,
 } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
+import { MobileQuestionCard } from "../components/question-card";
 import type { MobileAppController } from "../connection";
 
 export function InboxScreen(props: {
@@ -15,7 +16,6 @@ export function InboxScreen(props: {
 }) {
   const { controller } = props;
   const { store } = controller;
-  const customAnswers = signal<Record<string, string>>({});
 
   const sessionTitle = (sessionId: string): string =>
     store.sessions().find((s) => s.id === sessionId)?.title || t("store.new_task");
@@ -130,12 +130,11 @@ export function InboxScreen(props: {
               </Text>
               <Each of={questionEntries()} key={(e) => e.question.requestId}>
                 {(entry) => {
-                  const first = () => entry().question.questions[0];
                   const reqId = () => entry().question.requestId;
                   return (
                     <View
                       testID={`mobile-inbox-question-${reqId()}`}
-                      class="gap-2.5 rounded-2xl border border-info/40 bg-card p-4"
+                      class="gap-3 rounded-2xl border border-info/40 bg-card p-4"
                     >
                       <View class="flex-row items-center justify-between gap-2">
                         <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
@@ -151,46 +150,12 @@ export function InboxScreen(props: {
                           <Text class="text-[11px] text-foreground">{t("mobile.inbox.open_session")}</Text>
                         </Button>
                       </View>
-                      <Text class="text-sm text-foreground">{first()?.question ?? ""}</Text>
-                      <View class="flex-row flex-wrap gap-2">
-                        <Each of={first()?.options ?? []} key={(o) => o.label}>
-                          {(opt) => (
-                            <Button
-                              class="rounded-xl border border-border bg-muted/50 px-3 py-2"
-                              onPress={() => {
-                                controller.hapticNotify("success");
-                                store.answerQuestionForSession(entry().sessionId, [[opt().label]]);
-                              }}
-                            >
-                              <Text class="text-xs font-medium text-foreground">{opt().label}</Text>
-                            </Button>
-                          )}
-                        </Each>
-                      </View>
-                      <View class="flex-row items-center gap-2 pt-1">
-                        <Input
-                          value={customAnswers()[reqId()] ?? ""}
-                          placeholder={t("mobile.inbox.custom_answer")}
-                          onChange={({ value }) =>
-                            customAnswers.update((all) => ({ ...all, [reqId()]: value }))
-                          }
-                          class="flex-1 rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground"
-                        />
-                        <Button
-                          class="rounded-xl bg-primary px-3.5 py-2"
-                          onPress={() => {
-                            const text = (customAnswers()[reqId()] ?? "").trim();
-                            if (!text) return;
-                            controller.hapticNotify("success");
-                            store.answerQuestionForSession(entry().sessionId, [[text]]);
-                            customAnswers.update((all) => ({ ...all, [reqId()]: "" }));
-                          }}
-                        >
-                          <Text class="text-xs font-medium text-primary-foreground">
-                            {t("mobile.inbox.submit_answers")}
-                          </Text>
-                        </Button>
-                      </View>
+                      <MobileQuestionCard
+                        controller={controller}
+                        sessionId={entry().sessionId}
+                        question={entry().question}
+                        compact
+                      />
                     </View>
                   );
                 }}

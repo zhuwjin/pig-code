@@ -28,6 +28,16 @@ export function ConnectedMobileFixture() {
       archived: false,
       global: false,
     },
+    {
+      id: "s-mobile-2",
+      title: "Multi-question & P0 check",
+      cwd: "/work/pig-code",
+      created_at: Math.floor(Date.now() / 1000) - 180,
+      updated_at: Math.floor(Date.now() / 1000) - 60,
+      pinned: false,
+      archived: false,
+      global: false,
+    },
   ]);
   store.turns.set({
     "s-mobile-1": [
@@ -138,6 +148,117 @@ export function ConnectedMobileFixture() {
       updated_at_ms: Date.now(),
     } as never,
   ]);
+
+  store.questions.set({
+    "s-mobile-2": {
+      requestId: "q-multi-1",
+      questions: [
+        {
+          header: "Database",
+          question: "Which storage backend should we use?",
+          multi_select: false,
+          options: [
+            { label: "SQLite", description: "Embedded zero-config database" },
+            { label: "Postgres", description: "External relational server" },
+          ],
+        },
+        {
+          header: "Cache",
+          question: "Add Redis caching layer?",
+          multi_select: true,
+          options: [
+            { label: "In-memory LRU", description: "Local process cache" },
+            { label: "Redis", description: "Shared network cache" },
+          ],
+        },
+      ],
+    },
+  });
+  store.todos.set({
+    "s-mobile-2": [
+      { content: "Build multi-question card", status: "done" },
+      { content: "Verify diff sheet", status: "in_progress" },
+    ],
+  });
+  store.sessionChanges.set({
+    "s-mobile-2": {
+      "src/main.rs": {
+        path: "src/main.rs",
+        additions: 12,
+        deletions: 3,
+        unified_diff: "--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-    println!(\"old\");\n+    println!(\"new\");\n }\n",
+      },
+    },
+  });
+  store.queues.set({
+    "s-mobile-2": {
+      steer: [],
+      pending: [
+        {
+          id: "q-item-1",
+          text: "Run cargo test after finishing",
+          images: [],
+        },
+      ],
+      paused: null,
+      held: null,
+    },
+  });
+  store.skillSnapshots.set({
+    user: {
+      skills: {
+        project_trusted: true,
+        skills: [
+          {
+            name: "review-pr",
+            description: "Review pull request diff carefully",
+            scope: "user",
+            enabled: true,
+          },
+        ],
+      },
+    } as never,
+  });
+  store.config.set({
+    default_provider: "demo",
+    default_model: "demo-reasoner",
+    providers: [
+      {
+        id: "demo",
+        name: "Demo",
+        enabled: true,
+        models: [
+          {
+            id: "demo-reasoner",
+            name: "Demo Reasoner",
+            enabled: true,
+            context_window: 200_000,
+            reasoning_levels: ["low", "medium", "high"],
+            default_reasoning_level: "medium",
+          },
+        ],
+      },
+      {
+        id: "deepseek",
+        name: "DeepSeek",
+        icon: "deepseek",
+        enabled: true,
+        models: [
+          {
+            id: "deepseek-flash",
+            name: "DeepSeek Flash",
+            icon: "deepseek",
+            enabled: true,
+            input_image: true,
+            context_window: 1_000_000,
+            reasoning_levels: ["low", "high"],
+            default_reasoning_level: "high",
+          },
+        ],
+      },
+    ],
+  } as never);
+  store.selectModel("demo", "demo-reasoner");
 
   return <MobileApp controller={controller} />;
 }

@@ -101,6 +101,7 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
   const displayText = () => taskMsg()?.content ?? item().text;
   const long = () => userMessageIsLong(displayText());
   const open = () => store.isExpanded(`user-${item().id}`);
+  const copied = () => Boolean(store.copiedItems()[`user-copy-${item().id}`]);
   const segments = () => mentionSegments(
     displayText(),
     item().files ?? [],
@@ -179,6 +180,26 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
               <Icon name={open() ? "chevron-up" : "chevron-down"} size={13} color={token("muted-foreground")} />
             </Button>
           </View>
+        </If>
+      </View>
+      <View class="flex-row items-center gap-1.5 pr-1">
+        <If when={item().sentAtMs > 0}>
+          <Text class="text-[10px] text-muted-foreground">{formatClock(item().sentAtMs)}</Text>
+        </If>
+        <If when={displayText().length > 0}>
+          <Button
+            testID={`mobile-copy-user-${item().id}`}
+            accessibilityLabel={t("messages.copy_user")}
+            class="h-6 w-6 items-center justify-center rounded-md"
+            onPress={() => {
+              void Clipboard.write({ text: displayText() }).then(() => {
+                props.controller.hapticSelect();
+                store.markCopied(`user-copy-${item().id}`);
+              });
+            }}
+          >
+            <Icon name={copied() ? "check" : "copy"} size={11} color={token(copied() ? "success" : "muted-foreground")} />
+          </Button>
         </If>
       </View>
     </View>

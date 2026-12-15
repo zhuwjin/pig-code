@@ -2,6 +2,7 @@ import {
   Clipboard,
   Image,
   List,
+  type ListRef,
   Picker,
   Scroll,
   Text,
@@ -28,12 +29,19 @@ import {
   type ConversationRow,
   type ExecMode,
   type MarkdownItem,
+  type QueueItem,
   type ToolItem,
 } from "../../../../packages/client-core";
+import { MobileAttachSheet, MobileAuxStrip, MobileQueuePanel } from "../components/chat-overlays";
 import { MobileConversationRow, MobileConversationTail } from "../components/conversation-rows";
 import { Icon } from "../components/icon";
 import { MarkdownView } from "../components/markdown";
+import { ProviderIcon } from "../components/provider-icon";
+import { MobileQuestionCard } from "../components/question-card";
 import type { MobileAppController } from "../connection";
+
+const FOLLOW_THRESHOLD = 24;
+const SCROLL_FAB_THRESHOLD = 140;
 
 function formatSpeed(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(0)} tok/s`;
@@ -51,10 +59,21 @@ export function ChatDetailScreen(props: {
 
   const draft = signal("");
   const controlsOpen = props.controlsOpen ?? signal(false);
+  const controlsView = signal<"main" | "models">("main");
+  const modelQuery = signal("");
+  const selectedProviderFilter = signal<string | null>(null);
+  const statsOpen = signal(false);
+  const attachOpen = signal(false);
   const selectedTool = signal<ToolItem | null>(null);
   const previewImageSrc = signal<string | null>(null);
   const summarySheetText = signal<string | null>(null);
   const copiedToolOutput = signal(false);
+  const showScrollToBottom = signal(false);
+
+  let listRef: ListRef | undefined;
+  let lastContentHeight = 0;
+  let lastViewportHeight = 0;
+  let distanceFromEnd = 0;
 
   const items = () => store.items()[sessionId] ?? [];
   const turns = () => store.turns()[sessionId] ?? [];
@@ -93,6 +112,10 @@ export function ChatDetailScreen(props: {
   const usage = () => store.contextUsage()[sessionId];
   const totals = () => store.sessionTotals();
   const currentMode = () => modeForPermissions(store.configuration().permissions);
+  const reasoningLevel = () => store.configuration().reasoningLevel;
+  const reasoningOptions = () => store.reasoningOptions();
+  const reasoningLabel = () =>
+    reasoningOptions().find((opt) => opt.id === reasoningLevel())?.label ?? "";
 
   const recentSpeed = () => {
     const u = usage();
@@ -116,17 +139,49 @@ export function ChatDetailScreen(props: {
     return Math.round(Math.max(0, Math.min(1, u.used / u.total)) * 100);
   };
 
+  const canSend = () =>
+    draft().trim().length > 0
+    || store.draftImages().length > 0
+    || store.draftSkills().length > 0
+    || store.draftFiles().length > 0;
+
   const handleSend = () => {
     const text = draft().trim();
     const images = store.draftImages();
-    if (!text && images.length === 0) return;
+    const skills = store.draftSkills();
+    const files = store.draftFiles();
+    if (!text && images.length === 0 && skills.length === 0 && files.length === 0) return;
     controller.hapticImpact("light");
     if (store.current() !== sessionId) {
       store.openSession(sessionId);
     }
-    store.draft.set(text);
+    const prefix = [
+      ...skills.filter((name) => !text.includes(`/${name}`)).map((name) => `/${name}`),
+      ...files.filter((path) => !text.includes(`@${path}`)).map((path) => `@${path}`),
+    ].join(" ");
+    const fullText = prefix ? (text ? `${prefix} ${text}` : prefix) : text;
+    store.draft.set(fullText);
     store.send(isRunning() ? "queue" : "steer");
     draft.set("");
+  };
+
+  const handleEditQueued = (item: QueueItem) => {
+    store.editQueued(item);
+    draft.set(store.draft());
+  };
+
+  const handleAddSkill = (name: string) => {
+    const current = store.draftSkills();
+    if (!current.includes(name)) {
+      store.draftSkills.set([...current, name]);
+    }
+  };
+
+  const handleAddFile = (path: string) => {
+    const current = store.draftFiles();
+    if (!current.includes(path)) {
+      store.draftFiles.set([...current, path]);
+    }
   };
 
   const handlePickPhoto = async () => {
@@ -146,6 +201,17 @@ export function ChatDetailScreen(props: {
     }
   };
 
+  const scrollToLatest = () => {
+    controller.hapticSelect();
+    if (distanceFromEnd > lastViewportHeight && lastContentHeight > lastViewportHeight) {
+      listRef?.scrollToOffset({
+        offset: Math.max(0, lastContentHeight - lastViewportHeight * 1.5),
+        animated: false,
+      });
+    }
+    setTimeout(() => listRef?.scrollToEnd({ animated: true }), 40);
+  };
+
   const kbHeight = () => keyboardFrame().height;
   const bottomInset = () => (kbHeight() > 0 ? kbHeight() : Math.max(8, safeArea().bottom));
 
@@ -156,48 +222,104 @@ export function ChatDetailScreen(props: {
     { id: "full", label: t("mobile.chat.mode_full") },
   ];
 
-  const allModels = () =>
-    store.modelOptions().map(({ provider, model }) => ({
-      providerId: provider.id,
-      modelId: model.id,
-      label: typeof model.display_name === "string" && model.display_name ? model.display_name : model.id,
-    }));
+  const selectedModelInfo = () => store.selectedModel();
+
+  const providerGroups = () => {
+    const q = modelQuery().trim().toLowerCase();
+    const filterId = selectedProviderFilter();
+    const options = store.modelOptions();
+    const providers = (store.config()?.providers ?? []).filter((p) => p.enabled);
+    return providers
+      .map((provider) => ({
+        provider,
+        models: options.filter(({ provider: p, model }) => {
+          if (p.id !== provider.id) return false;
+          if (!q) return true;
+          const displayName = typeof model.display_name === "string" ? model.display_name : "";
+          return `${p.name} ${model.name ?? ""} ${displayName} ${model.id}`.toLowerCase().includes(q);
+        }),
+      }))
+      .filter((group) => group.models.length > 0 && (!filterId || group.provider.id === filterId));
+  };
+
+  const allProviderTabs = () => {
+    const options = store.modelOptions();
+    return (store.config()?.providers ?? []).filter(
+      (provider) => provider.enabled && options.some((opt) => opt.provider.id === provider.id),
+    );
+  };
+
+  const closeControls = () => {
+    controlsOpen.set(false);
+    controlsView.set("main");
+    modelQuery.set("");
+    selectedProviderFilter.set(null);
+  };
+
+  const hasDraftAttachments = () =>
+    store.draftImages().length > 0
+    || store.draftSkills().length > 0
+    || store.draftFiles().length > 0;
 
   return (
     <View testID="mobile-chat-detail" class="flex-1 bg-background" style={{ paddingBottom: bottomInset() }}>
-      {/* Grouped Conversation Timeline */}
-      <List<ConversationRow>
-        testID="mobile-message-list"
-        class="flex-1"
-        contentClass="pt-2 pb-2"
-        each={rows()}
-        keyExtractor={(row) => row.id}
-        estimatedItemSize={48}
-        initialScrollAtEnd
-        footer={<MobileConversationTail controller={controller} sessionId={sessionId} />}
-        empty={
-          <View class="items-center justify-center gap-2.5 px-8 py-20">
-            <Icon name="pig" size={36} />
-            <Text class="text-center text-sm text-muted-foreground">{t("mobile.chat.empty_chat")}</Text>
+      {/* Grouped Conversation Timeline with Smart Follow-Bottom */}
+      <View class="relative min-h-0 flex-1">
+        <List<ConversationRow>
+          ref={(node) => { listRef = node; }}
+          testID="mobile-message-list"
+          class="flex-1"
+          contentClass="pt-2 pb-2"
+          each={rows()}
+          keyExtractor={(row) => row.id}
+          estimatedItemSize={48}
+          initialScrollAtEnd
+          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: FOLLOW_THRESHOLD }}
+          onScroll={(event) => {
+            lastContentHeight = event.contentSize.height;
+            lastViewportHeight = event.size.height;
+            distanceFromEnd = event.contentSize.height - event.offset.y - event.size.height;
+            showScrollToBottom.set(distanceFromEnd > SCROLL_FAB_THRESHOLD);
+          }}
+          footer={<MobileConversationTail controller={controller} sessionId={sessionId} />}
+          empty={
+            <View class="items-center justify-center gap-2.5 px-8 py-20">
+              <Icon name="pig" size={36} />
+              <Text class="text-center text-sm text-muted-foreground">{t("mobile.chat.empty_chat")}</Text>
+            </View>
+          }
+        >
+          {(row) => (
+            <MobileConversationRow
+              controller={controller}
+              sessionId={sessionId}
+              row={row}
+              textFor={textFor}
+              onSelectTool={(tool) => {
+                copiedToolOutput.set(false);
+                selectedTool.set(tool);
+              }}
+              onImage={(src) => previewImageSrc.set(src)}
+              onOpenSummary={(text) => summarySheetText.set(text)}
+              onOpenSession={props.onOpenSession}
+            />
+          )}
+        </List>
+
+        {/* Floating Scroll-to-Bottom Pill when scrolled up */}
+        <If when={showScrollToBottom()}>
+          <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
+            <Button
+              testID="mobile-scroll-bottom"
+              class="flex-row items-center gap-1.5 rounded-full border border-border bg-popover px-3.5 py-2 shadow-lg"
+              onPress={scrollToLatest}
+            >
+              <Icon name="arrow-down" size={14} color={token("muted-foreground")} />
+              <Text class="text-xs font-medium text-foreground">{t("messages.latest")}</Text>
+            </Button>
           </View>
-        }
-      >
-        {(row) => (
-          <MobileConversationRow
-            controller={controller}
-            sessionId={sessionId}
-            row={row}
-            textFor={textFor}
-            onSelectTool={(tool) => {
-              copiedToolOutput.set(false);
-              selectedTool.set(tool);
-            }}
-            onImage={(src) => previewImageSrc.set(src)}
-            onOpenSummary={(text) => summarySheetText.set(text)}
-            onOpenSession={props.onOpenSession}
-          />
-        )}
-      </List>
+        </If>
+      </View>
 
       {/* Pinned Inline Approvals for this session */}
       <If when={approvals().length > 0}>
@@ -244,52 +366,88 @@ export function ChatDetailScreen(props: {
         </View>
       </If>
 
-      {/* Pinned Inline Question quick action */}
+      {/* Full Multi-Question Card (supports multi-page, multi-select, custom answer, and Skip) */}
       <If when={approvals().length === 0 && pendingQuestion() !== null}>
-        {() => {
-          const req = () => pendingQuestion()!;
-          const firstQ = () => req().questions[0];
-          return (
-            <View testID="mobile-inline-question" class="mx-3 mb-2 gap-2 rounded-2xl border border-info/40 bg-card p-3.5 shadow-sm">
-              <Text class="text-xs font-semibold text-info">{firstQ()?.question ?? ""}</Text>
+        {() => (
+          <MobileQuestionCard
+            controller={controller}
+            sessionId={sessionId}
+            question={pendingQuestion()!}
+          />
+        )}
+      </If>
+
+      {/* Session Aux Strip (Todos / Cumulative Changes / Background Jobs) */}
+      <If when={approvals().length === 0 && pendingQuestion() === null}>
+        <MobileAuxStrip controller={controller} sessionId={sessionId} />
+      </If>
+
+      {/* Queued Messages Strip */}
+      <MobileQueuePanel
+        controller={controller}
+        sessionId={sessionId}
+        onEditQueued={handleEditQueued}
+      />
+
+      {/* Sleek Desktop-Inspired Elevated Composer */}
+      <View class="mx-3 mt-0.5 rounded-3xl border border-border bg-composer px-3 pb-2 pt-2.5">
+        {/* Draft photo, skill, and file attachment chips */}
+        <If when={hasDraftAttachments()}>
+          <View class="mb-2 gap-2 px-1">
+            <If when={store.draftImages().length > 0}>
+              <View class="flex-row flex-wrap gap-2">
+                <Each of={store.draftImages()} key={(img) => img.id}>
+                  {(img) => (
+                    <View class="relative">
+                      <Image src={img().preview} class="h-14 w-14 rounded-xl border border-border" style={{ objectFit: "cover" }} />
+                      <Button
+                        class="absolute -right-1 -top-1 h-5 w-5 items-center justify-center rounded-full bg-destructive"
+                        onPress={() => store.removeDraftImage(img().id)}
+                      >
+                        <Icon name="x" size={10} color="#ffffff" />
+                      </Button>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+
+            <If when={store.draftSkills().length > 0 || store.draftFiles().length > 0}>
               <View class="flex-row flex-wrap gap-1.5">
-                <Each of={firstQ()?.options ?? []} key={(o) => o.label}>
-                  {(opt) => (
+                <Each of={store.draftSkills()} key={(name) => name}>
+                  {(name) => (
                     <Button
-                      class="rounded-xl border border-border bg-muted/50 px-3 py-1.5"
+                      testID={`mobile-draft-skill-${name()}`}
+                      class="flex-row items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1"
                       onPress={() => {
-                        controller.hapticNotify("success");
-                        store.answerQuestionForSession(sessionId, [[opt().label]]);
+                        controller.hapticSelect();
+                        store.draftSkills.set(store.draftSkills().filter((item) => item !== name()));
                       }}
                     >
-                      <Text class="text-xs font-medium text-foreground">{opt().label}</Text>
+                      <Icon name="sparkles" size={11} color={token("primary")} />
+                      <Text class="text-xs font-medium text-primary">{`/${name()}`}</Text>
+                      <Icon name="x" size={11} color={token("primary")} />
+                    </Button>
+                  )}
+                </Each>
+                <Each of={store.draftFiles()} key={(path) => path}>
+                  {(path) => (
+                    <Button
+                      testID={`mobile-draft-file-${path()}`}
+                      class="flex-row items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-1"
+                      onPress={() => {
+                        controller.hapticSelect();
+                        store.draftFiles.set(store.draftFiles().filter((item) => item !== path()));
+                      }}
+                    >
+                      <Icon name="file-text" size={11} color={token("muted-foreground")} />
+                      <Text class="text-xs text-foreground">{path().split(/[\\/]/).pop() ?? path()}</Text>
+                      <Icon name="x" size={11} color={token("muted-foreground")} />
                     </Button>
                   )}
                 </Each>
               </View>
-            </View>
-          );
-        }}
-      </If>
-
-      {/* Sleek Desktop-Inspired Elevated Composer */}
-      <View class="mx-3 mt-1 rounded-3xl border border-border bg-composer px-3 pb-2 pt-2.5">
-        {/* Draft photo previews */}
-        <If when={store.draftImages().length > 0}>
-          <View class="mb-2 flex-row flex-wrap gap-2 px-1">
-            <Each of={store.draftImages()} key={(img) => img.id}>
-              {(img) => (
-                <View class="relative">
-                  <Image src={img().preview} class="h-14 w-14 rounded-xl border border-border" style={{ objectFit: "cover" }} />
-                  <Button
-                    class="absolute -right-1 -top-1 h-5 w-5 items-center justify-center rounded-full bg-destructive"
-                    onPress={() => store.removeDraftImage(img().id)}
-                  >
-                    <Icon name="x" size={10} color="#ffffff" />
-                  </Button>
-                </View>
-              )}
-            </Each>
+            </If>
           </View>
         </If>
 
@@ -308,9 +466,12 @@ export function ChatDetailScreen(props: {
           <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
             <Button
               testID="mobile-attach-photo"
-              accessibilityLabel={t("mobile.chat.attach_photo")}
+              accessibilityLabel={t("mobile.chat.attach_menu")}
               class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted/60"
-              onPress={() => void handlePickPhoto()}
+              onPress={() => {
+                controller.hapticSelect();
+                attachOpen.set(true);
+              }}
             >
               <Icon name="plus" size={17} color={token("muted-foreground")} />
             </Button>
@@ -323,10 +484,17 @@ export function ChatDetailScreen(props: {
                 controlsOpen.set(true);
               }}
             >
-              <Icon name="sliders-horizontal" size={12} color={token("muted-foreground")} />
+              <ProviderIcon
+                icon={() => selectedModelInfo()?.model.icon ?? selectedModelInfo()?.provider.icon ?? null}
+                kind="model"
+                size={14}
+              />
               <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-[11px] font-medium text-foreground">
                 {store.currentModel() || t("mobile.chat.controls")}
               </Text>
+              <If when={reasoningLabel().length > 0}>
+                <Text class="shrink-0 text-[10px] text-muted-foreground">{reasoningLabel()}</Text>
+              </If>
               <If when={store.configuration().planEnabled}>
                 <Text class="shrink-0 rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">Plan</Text>
               </If>
@@ -336,10 +504,11 @@ export function ChatDetailScreen(props: {
           <View class="shrink-0 flex-row items-center gap-2">
             <If when={Boolean(usage())}>
               <Button
+                testID="mobile-chat-stats-btn"
                 class="rounded-full px-1.5 py-1"
                 onPress={() => {
                   controller.hapticSelect();
-                  controlsOpen.set(true);
+                  statsOpen.set(true);
                 }}
               >
                 <Text class="font-mono text-[11px] text-muted-foreground">
@@ -348,7 +517,7 @@ export function ChatDetailScreen(props: {
               </Button>
             </If>
 
-            <If when={isRunning() && draft().trim().length === 0}>
+            <If when={isRunning() && !canSend()}>
               <Button
                 testID="mobile-chat-stop"
                 accessibilityLabel={t("mobile.chat.stop")}
@@ -361,11 +530,11 @@ export function ChatDetailScreen(props: {
                 <Icon name="square" size={12} color="#ffffff" />
               </Button>
             </If>
-            <If when={!isRunning() || draft().trim().length > 0}>
+            <If when={!isRunning() || canSend()}>
               <Button
                 testID="mobile-chat-send"
                 accessibilityLabel={t("mobile.chat.send")}
-                disabled={draft().trim().length === 0 && store.draftImages().length === 0}
+                disabled={!canSend()}
                 class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary disabled:opacity-35"
                 onPress={handleSend}
               >
@@ -376,10 +545,25 @@ export function ChatDetailScreen(props: {
         </View>
       </View>
 
-      {/* Session Controls & Stats Sheet */}
+      {/* Composer `+` Attach Menu (Photos / Skills / Workspace Files / Compact) */}
+      <MobileAttachSheet
+        controller={controller}
+        sessionId={sessionId}
+        open={() => attachOpen()}
+        onOpenChange={(open) => attachOpen.set(open)}
+        onPickPhoto={() => void handlePickPhoto()}
+        onSelectSkill={handleAddSkill}
+        onSelectFile={handleAddFile}
+        onCompact={() => store.compactSession(sessionId)}
+      />
+
+      {/* Session Controls Sheet (Model Picker Drill-Down / Reasoning / Permissions / Plan Mode) */}
       <Sheet
         open={controlsOpen()}
-        onOpenChange={({ open }) => controlsOpen.set(open)}
+        onOpenChange={({ open }) => {
+          if (!open) closeControls();
+          else controlsOpen.set(true);
+        }}
         side="bottom"
         closeOnSwipe
         detents={["medium", "large"]}
@@ -389,114 +573,401 @@ export function ChatDetailScreen(props: {
         popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
         accessibilityLabel={t("mobile.chat.controls")}
       >
-        <Scroll class="flex-1">
-          <View class="gap-5 pb-4">
-            <Text class="text-base font-semibold text-foreground">{t("mobile.chat.controls")}</Text>
+        {/* Main Controls View */}
+        <If when={controlsView() === "main"}>
+          <Scroll class="flex-1">
+            <View testID="mobile-controls-sheet" class="gap-5 pb-4">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-base font-semibold text-foreground">{t("mobile.chat.controls")}</Text>
+                <Button
+                  testID="mobile-controls-sheet-close"
+                  accessibilityLabel={t("mobile.chat.close")}
+                  class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+                  onPress={closeControls}
+                >
+                  <Icon name="x" size={14} color={token("foreground")} />
+                </Button>
+              </View>
 
-            {/* Permissions */}
-            <View class="gap-2">
-              <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chat.permissions")}</Text>
-              <View class="flex-row flex-wrap gap-2">
-                <Each of={modes} key={(m) => m.id}>
-                  {(m) => (
-                    <Button
-                      class={currentMode() === m().id
-                        ? "rounded-xl border border-primary bg-primary/15 px-3 py-2"
-                        : "rounded-xl border border-border bg-background px-3 py-2"}
-                      onPress={() => {
-                        controller.hapticSelect();
-                        store.setPermissions(permissionsForMode(m().id));
-                      }}
-                    >
-                      <Text class={currentMode() === m().id ? "text-xs font-medium text-primary" : "text-xs text-foreground"}>
-                        {m().label}
+              {/* Current Model Selector Row (drills into provider-grouped Model Picker) */}
+              <If when={allProviderTabs().length > 0}>
+                <View class="gap-2">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chat.model")}</Text>
+                  <Button
+                    testID="mobile-open-model-picker"
+                    class="flex-row items-center gap-3 rounded-xl border border-border bg-background px-3.5 py-3"
+                    onPress={() => {
+                      controller.hapticSelect();
+                      controlsView.set("models");
+                    }}
+                  >
+                    <ProviderIcon
+                      icon={() => selectedModelInfo()?.model.icon ?? selectedModelInfo()?.provider.icon ?? null}
+                      kind="model"
+                      size={22}
+                    />
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
+                        {selectedModelInfo()?.model.name || store.currentModel() || t("composer.select_model")}
                       </Text>
-                    </Button>
-                  )}
-                </Each>
+                      <If when={Boolean(selectedModelInfo())}>
+                        <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">
+                          {`${selectedModelInfo()!.provider.name} · ${formatTokens(selectedModelInfo()!.model.context_window)}`}
+                        </Text>
+                      </If>
+                    </View>
+                    <Icon name="chevron-right" size={16} color={token("muted-foreground")} />
+                  </Button>
+                </View>
+              </If>
+
+              {/* Reasoning Effort */}
+              <If when={reasoningOptions().length > 0}>
+                <View class="gap-2">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chat.reasoning")}</Text>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Each of={reasoningOptions()} key={(opt) => opt.id}>
+                      {(opt) => {
+                        const active = () => reasoningLevel() === opt().id;
+                        return (
+                          <Button
+                            testID={`mobile-reasoning-${opt().id}`}
+                            class={active()
+                              ? "rounded-xl border border-primary bg-primary/15 px-3 py-2"
+                              : "rounded-xl border border-border bg-background px-3 py-2"}
+                            onPress={() => {
+                              controller.hapticSelect();
+                              store.setReasoning(opt().id);
+                            }}
+                          >
+                            <Text class={active() ? "text-xs font-medium text-primary" : "text-xs text-foreground"}>
+                              {opt().label}
+                            </Text>
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+              </If>
+
+              {/* Permissions */}
+              <View class="gap-2">
+                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chat.permissions")}</Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Each of={modes} key={(m) => m.id}>
+                    {(m) => (
+                      <Button
+                        class={currentMode() === m().id
+                          ? "rounded-xl border border-primary bg-primary/15 px-3 py-2"
+                          : "rounded-xl border border-border bg-background px-3 py-2"}
+                        onPress={() => {
+                          controller.hapticSelect();
+                          store.setPermissions(permissionsForMode(m().id));
+                        }}
+                      >
+                        <Text class={currentMode() === m().id ? "text-xs font-medium text-primary" : "text-xs text-foreground"}>
+                          {m().label}
+                        </Text>
+                      </Button>
+                    )}
+                  </Each>
+                </View>
+              </View>
+
+              {/* Plan Mode */}
+              <View class="flex-row items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5">
+                <Button
+                  class="min-w-0 flex-1"
+                  onPress={() => {
+                    controller.hapticSelect();
+                    store.setPlanMode(!store.configuration().planEnabled);
+                  }}
+                >
+                  <Text class="text-left text-sm text-foreground">{t("mobile.chat.plan_mode")}</Text>
+                </Button>
+                <Switch
+                  testID="mobile-plan-mode-switch"
+                  accessibilityLabel={t("mobile.chat.plan_mode")}
+                  checked={store.configuration().planEnabled}
+                  hitSlop={10}
+                  trackClass="h-6 w-11 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                  thumbClass="h-5 w-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-5"
+                  onChange={({ checked }) => {
+                    controller.hapticSelect();
+                    store.setPlanMode(checked);
+                  }}
+                />
               </View>
             </View>
+          </Scroll>
+        </If>
 
-            {/* Plan Mode */}
-            <View class="flex-row items-center justify-between rounded-xl border border-border bg-background px-3.5 py-2.5">
-              <Text class="text-sm text-foreground">{t("mobile.chat.plan_mode")}</Text>
-              <Switch
-                checked={store.configuration().planEnabled}
-                onChange={({ checked }) => {
-                  controller.hapticSelect();
-                  store.setPlanMode(checked);
-                }}
-              />
+        {/* Provider-Grouped Model Picker Drill-Down View */}
+        <If when={controlsView() === "models"}>
+          <View testID="mobile-model-picker-view" class="flex-1 gap-3 pb-2">
+            <View class="flex-row items-center justify-between gap-2">
+              <View class="flex-row items-center gap-2">
+                <Button
+                  testID="mobile-model-picker-back"
+                  class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+                  onPress={() => {
+                    controller.hapticSelect();
+                    controlsView.set("main");
+                  }}
+                >
+                  <Icon name="chevron-left" size={16} color={token("foreground")} />
+                </Button>
+                <Text class="text-base font-semibold text-foreground">{t("composer.select_model")}</Text>
+              </View>
+              <Button
+                accessibilityLabel={t("mobile.chat.close")}
+                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+                onPress={closeControls}
+              >
+                <Icon name="x" size={14} color={token("foreground")} />
+              </Button>
             </View>
 
-            {/* Model picker */}
-            <If when={allModels().length > 0}>
-              <View class="gap-2">
-                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chat.model")}</Text>
-                <View class="gap-1.5">
-                  <Each of={allModels()} key={(m) => `${m.providerId}/${m.modelId}`}>
-                    {(m) => {
-                      const active = () => store.currentModel() === m().modelId || store.currentModel() === m().label;
+            {/* Search Input */}
+            <Input
+              testID="mobile-model-search"
+              value={modelQuery()}
+              placeholder={t("composer.search_models")}
+              onChange={({ value }) => modelQuery.set(value)}
+              class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+
+            {/* Horizontal Provider Filter Chips when 2+ providers exist */}
+            <If when={allProviderTabs().length > 1}>
+              <Scroll horizontal bounces={false} class="shrink-0">
+                <View class="flex-row items-center gap-1.5 pb-0.5">
+                  <Button
+                    testID="mobile-provider-filter-all"
+                    class={selectedProviderFilter() === null
+                      ? "rounded-full border border-primary bg-primary/15 px-3 py-1.5"
+                      : "rounded-full border border-border bg-background px-3 py-1.5"}
+                    onPress={() => {
+                      controller.hapticSelect();
+                      selectedProviderFilter.set(null);
+                    }}
+                  >
+                    <Text class={selectedProviderFilter() === null ? "text-xs font-medium text-primary" : "text-xs text-foreground"}>
+                      {t("mobile.chat.all_providers")}
+                    </Text>
+                  </Button>
+                  <Each of={allProviderTabs()} key={(p) => p.id}>
+                    {(provider) => {
+                      const active = () => selectedProviderFilter() === provider().id;
                       return (
                         <Button
+                          testID={`mobile-provider-filter-${provider().id}`}
                           class={active()
-                            ? "flex-row items-center justify-between rounded-xl border border-primary bg-primary/10 px-3.5 py-2.5"
-                            : "flex-row items-center justify-between rounded-xl border border-border bg-background px-3.5 py-2.5"}
+                            ? "flex-row items-center gap-1.5 rounded-full border border-primary bg-primary/15 px-3 py-1.5"
+                            : "flex-row items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5"}
                           onPress={() => {
                             controller.hapticSelect();
-                            store.selectModel(m().providerId, m().modelId);
+                            selectedProviderFilter.set(active() ? null : provider().id);
                           }}
                         >
-                          <Text class="text-sm text-foreground">{m().label}</Text>
-                          <If when={active()}>
-                            <Icon name="check" size={16} color={token("primary")} />
-                          </If>
+                          <ProviderIcon icon={provider().icon} kind="provider" size={14} />
+                          <Text class={active() ? "text-xs font-medium text-primary" : "text-xs text-foreground"}>
+                            {provider().name}
+                          </Text>
                         </Button>
                       );
                     }}
                   </Each>
                 </View>
-              </View>
+              </Scroll>
             </If>
 
-            {/* Session Stats */}
+            {/* Grouped Model List */}
+            <Scroll class="flex-1">
+              <View class="gap-4 pb-4">
+                <If when={providerGroups().length === 0}>
+                  <Text class="py-8 text-center text-xs text-muted-foreground">{t("composer.no_models")}</Text>
+                </If>
+                <Each of={providerGroups()} key={(g) => g.provider.id}>
+                  {(group) => (
+                    <View class="gap-1.5">
+                      <View class="flex-row items-center gap-2 px-1">
+                        <ProviderIcon icon={group().provider.icon} kind="provider" size={16} />
+                        <Text class="text-xs font-semibold text-muted-foreground">
+                          {group().provider.name}
+                        </Text>
+                      </View>
+                      <Each of={group().models} key={(opt) => `${opt.provider.id}/${opt.model.id}`}>
+                        {(opt) => {
+                          const entry = () => opt();
+                          const active = () =>
+                            selectedModelInfo()?.provider.id === entry().provider.id
+                            && selectedModelInfo()?.model.id === entry().model.id;
+                          const displayName = (): string => {
+                            const custom = entry().model.display_name;
+                            if (typeof custom === "string" && custom) return custom;
+                            return entry().model.name || entry().model.id;
+                          };
+                          return (
+                            <Button
+                              testID={`mobile-model-opt-${entry().provider.id}-${entry().model.id}`}
+                              class={active()
+                                ? "flex-row items-center gap-2.5 rounded-xl border border-primary bg-primary/10 px-3.5 py-2.5"
+                                : "flex-row items-center gap-2.5 rounded-xl border border-border bg-background px-3.5 py-2.5"}
+                              onPress={() => {
+                                controller.hapticSelect();
+                                store.selectModel(entry().provider.id, entry().model.id);
+                                controlsView.set("main");
+                              }}
+                            >
+                              <ProviderIcon
+                                icon={entry().model.icon ?? entry().provider.icon}
+                                kind="model"
+                                size={20}
+                              />
+                              <View class="min-w-0 flex-1 gap-0.5">
+                                <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
+                                  {displayName()}
+                                </Text>
+                                <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+                                  {`${entry().model.id} · ${formatTokens(entry().model.context_window)}`}
+                                </Text>
+                              </View>
+                              <If when={Boolean(entry().model.input_image)}>
+                                <Text class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                                  {t("settings.models.vision")}
+                                </Text>
+                              </If>
+                              <If when={active()}>
+                                <Icon name="check" size={16} color={token("primary")} />
+                              </If>
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </Scroll>
+          </View>
+        </If>
+      </Sheet>
+
+      {/* Dedicated Session Stats & Context Sheet */}
+      <Sheet
+        open={statsOpen()}
+        onOpenChange={({ open }) => statsOpen.set(open)}
+        side="bottom"
+        closeOnSwipe
+        detents={["medium", "large"]}
+        grabber
+        grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
+        backdropClass="bg-black/50"
+        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        accessibilityLabel={t("mobile.chat.stats")}
+      >
+        <Scroll class="flex-1">
+          <View testID="mobile-stats-sheet" class="gap-4 pb-4">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="text-base font-semibold text-foreground">{t("mobile.chat.stats")}</Text>
+              <Button
+                testID="mobile-stats-sheet-close"
+                accessibilityLabel={t("mobile.chat.close")}
+                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+                onPress={() => statsOpen.set(false)}
+              >
+                <Icon name="x" size={14} color={token("foreground")} />
+              </Button>
+            </View>
+
             <If when={Boolean(usage())}>
-              <View class="gap-2 rounded-xl border border-border bg-background p-3.5">
-                <Text class="text-xs font-semibold text-foreground">{t("mobile.chat.stats")}</Text>
-                <View class="flex-row justify-between">
-                  <Text class="text-xs text-muted-foreground">{t("status.recent_ttft")}</Text>
-                  <Text class="font-mono text-xs text-foreground">
-                    {recentTtftMs() === null ? "—" : formatCompactDuration(recentTtftMs()!)}
-                  </Text>
-                </View>
-                <View class="flex-row justify-between">
-                  <Text class="text-xs text-muted-foreground">{t("status.recent_speed")}</Text>
-                  <Text class="font-mono text-xs text-foreground">{formatSpeed(recentSpeed())}</Text>
-                </View>
-                <View class="flex-row justify-between">
-                  <Text class="text-xs text-muted-foreground">{t("status.decode_speed")}</Text>
-                  <Text class="font-mono text-xs text-foreground">{formatSpeed(avgSpeed())}</Text>
-                </View>
-                <View class="flex-row justify-between">
-                  <Text class="text-xs text-muted-foreground">{t("status.context_used", { percent: contextPercent() })}</Text>
-                  <Text class="font-mono text-xs text-foreground">
-                    {`${formatTokens(usage()?.used ?? 0)} / ${formatTokens(usage()?.total ?? 0)}`}
-                  </Text>
-                </View>
-              </View>
-            </If>
+              {() => {
+                const u = () => usage()!;
+                const promptTokens = () => (u().input ?? 0) + (u().cacheRead ?? 0);
+                const cacheHitPct = () =>
+                  promptTokens() > 0 ? `${(((u().cacheRead ?? 0) / promptTokens()) * 100).toFixed(1)}%` : "—";
+                return (
+                  <View class="gap-4">
+                    {/* Context Window Progress */}
+                    <View class="gap-2 rounded-2xl border border-border bg-background p-3.5">
+                      <View class="flex-row items-center justify-between">
+                        <Text class="text-xs font-medium text-muted-foreground">
+                          {t("status.context_used", { percent: contextPercent() })}
+                        </Text>
+                        <Text class="font-mono text-xs text-foreground">
+                          {`${formatTokens(u().used)} / ${formatTokens(u().total)}`}
+                        </Text>
+                      </View>
+                      <View class="h-2 w-full overflow-hidden rounded-full bg-muted">
+                        <View
+                          class={contextPercent() >= 85 ? "h-2 rounded-full bg-destructive" : contextPercent() >= 65 ? "h-2 rounded-full bg-warning" : "h-2 rounded-full bg-primary"}
+                          style={{ width: `${Math.max(2, Math.min(100, contextPercent()))}%` }}
+                        />
+                      </View>
+                    </View>
 
-            <Button
-              testID="mobile-compact-btn"
-              class="items-center rounded-xl border border-border py-2.5"
-              onPress={() => {
-                controller.hapticSelect();
-                controlsOpen.set(false);
-                store.compactSession(sessionId);
+                    {/* Speed & Activity */}
+                    <View class="gap-2 rounded-2xl border border-border bg-background p-3.5">
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("status.completed_turns")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{String(totals().turns)}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("status.api_steps")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{String(u().steps || totals().steps)}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("status.recent_ttft")}</Text>
+                        <Text class="font-mono text-xs text-foreground">
+                          {recentTtftMs() === null ? "—" : formatCompactDuration(recentTtftMs()!)}
+                        </Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("status.recent_speed")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{formatSpeed(recentSpeed())}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("status.decode_speed")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{formatSpeed(avgSpeed())}</Text>
+                      </View>
+                    </View>
+
+                    {/* Token & Cache Usage */}
+                    <View class="gap-2 rounded-2xl border border-border bg-background p-3.5">
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("turn.cache_hit")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{cacheHitPct()}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("turn.input")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{formatTokens(u().input ?? 0)}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("turn.cache_read")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{formatTokens(u().cacheRead ?? 0)}</Text>
+                      </View>
+                      <View class="flex-row justify-between">
+                        <Text class="text-xs text-muted-foreground">{t("turn.output")}</Text>
+                        <Text class="font-mono text-xs text-foreground">{formatTokens(u().output ?? 0)}</Text>
+                      </View>
+                    </View>
+
+                    <Button
+                      testID="mobile-compact-btn"
+                      class="items-center rounded-xl border border-border py-2.5"
+                      onPress={() => {
+                        controller.hapticSelect();
+                        statsOpen.set(false);
+                        store.compactSession(sessionId);
+                      }}
+                    >
+                      <Text class="text-sm font-medium text-foreground">{t("mobile.chat.compact")}</Text>
+                    </Button>
+                  </View>
+                );
               }}
-            >
-              <Text class="text-sm font-medium text-foreground">{t("mobile.chat.compact")}</Text>
-            </Button>
+            </If>
           </View>
         </Scroll>
       </Sheet>

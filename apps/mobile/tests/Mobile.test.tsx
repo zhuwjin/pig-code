@@ -72,7 +72,17 @@ test("navigates chats, tool details, controls/stats sheet, inbox, bots, and sett
   await app.press("id:mobile-tool-sheet-close");
   await app.waitFor("id:mobile-tool-sheet-close", { state: "gone" });
 
+  // Controls sheet (model/permissions/plan) and Stats sheet (TTFT/speed/context) are separate sheets.
   await app.press("id:mobile-chat-controls-btn");
+  await app.waitFor("id:mobile-controls-sheet");
+  expect(app.texts()).toContain("权限模式");
+  await app.press("id:mobile-plan-mode-switch");
+  await app.press("id:mobile-controls-sheet-close");
+  await app.waitFor("id:mobile-controls-sheet", { state: "gone" });
+  expect(app.texts()).toContain("Plan");
+
+  await app.press("id:mobile-chat-stats-btn");
+  await app.waitFor("id:mobile-stats-sheet");
   expect(app.texts()).toContain("最近 5 步首 Token");
   expect(app.texts()).toContain("最近 5 步解码速度");
 });
@@ -88,4 +98,65 @@ test("renders English mobile UI cleanly on iOS viewport", async () => {
   await app.waitFor("id:mobile-chats-screen");
   expect(app.texts()).toContain("Connected");
   expect(app.texts()).toContain("Fix mobile layout");
+});
+
+test("handles multi-question skip-preserves-answer, aux todos/changes, attach skills, queue, and reasoning", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "android",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "dark",
+  });
+  await app.waitFor("id:mobile-chats-screen");
+  await app.press("id:mobile-session-row-s-mobile-2");
+  await app.waitFor("id:mobile-chat-detail");
+
+  // Multi-question card: answer Q1 (SQLite), advance to Q2, then skip Q2 -> card completes.
+  await app.waitFor("id:mobile-question-card-q-multi-1");
+  expect(app.texts()).toContain("Which storage backend should we use?");
+  await app.press("id:mobile-question-opt-0-0");
+  await app.press("id:mobile-question-next");
+  expect(app.texts()).toContain("Add Redis caching layer?");
+  await app.press("id:mobile-question-skip");
+  await app.waitFor("id:mobile-question-card-q-multi-1", { state: "gone" });
+
+  // Once question closes, aux strip (Todos + Changes) and Queue panel appear cleanly.
+  await app.waitFor("id:mobile-aux-todos");
+  await app.waitFor("id:mobile-aux-changes");
+  await app.waitFor("id:mobile-queue-panel");
+  expect(app.texts()).toContain("Run cargo test after finishing");
+
+  // Open Todos sheet and verify items, then close and open Changes Diff sheet.
+  await app.press("id:mobile-aux-todos");
+  await app.waitFor("id:mobile-todos-sheet");
+  expect(app.texts()).toContain("Build multi-question card");
+  await app.press("id:mobile-todos-sheet-close");
+  await app.waitFor("id:mobile-todos-sheet", { state: "gone" });
+
+  await app.press("id:mobile-aux-changes");
+  await app.waitFor("id:mobile-changes-sheet");
+  expect(app.texts()).toContain("src/main.rs");
+  await app.press("id:mobile-changes-sheet-close");
+  await app.waitFor("id:mobile-changes-sheet", { state: "gone" });
+
+  // Open `+` attach sheet, browse skills, and attach `/review-pr` chip into composer.
+  await app.press("id:mobile-attach-photo");
+  await app.waitFor("id:mobile-attach-sheet");
+  await app.press("id:mobile-attach-pick-skill");
+  await app.waitFor("id:mobile-skill-item-review-pr");
+  await app.press("id:mobile-skill-item-review-pr");
+  await app.waitFor("id:mobile-draft-skill-review-pr");
+
+  // Open controls sheet, drill into provider-grouped model picker, filter by provider, select model, and switch reasoning.
+  await app.press("id:mobile-chat-controls-btn");
+  await app.waitFor("id:mobile-reasoning-high");
+  await app.press("id:mobile-reasoning-high");
+  await app.press("id:mobile-open-model-picker");
+  await app.waitFor("id:mobile-model-picker-view");
+  await app.press("id:mobile-provider-filter-deepseek");
+  await app.waitFor("id:mobile-model-opt-deepseek-deepseek-flash");
+  await app.press("id:mobile-model-opt-deepseek-deepseek-flash");
+  await app.waitFor("id:mobile-controls-sheet");
+  expect(app.texts()).toContain("DeepSeek Flash");
 });
