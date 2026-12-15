@@ -18,6 +18,7 @@ export function OnboardingScreen(props: {
   const lanUrl = signal("");
   const lanToken = signal("");
   const lanName = signal("");
+  const manualLan = signal(false);
   const localError = signal("");
 
   const submitRelay = async (mode: "login" | "register") => {
@@ -241,56 +242,124 @@ export function OnboardingScreen(props: {
           </If>
 
           <If when={tab() === "lan"}>
-            <View class="gap-3 rounded-2xl border border-border bg-card p-4">
-              <Button
-                testID="mobile-paste-pairing"
-                class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-muted/60 py-2.5"
-                onPress={() => void pastePairing()}
-              >
-                <Icon name="clipboard" size={15} color={token("foreground")} />
-                <Text class="text-sm font-medium text-foreground">{t("mobile.connect.paste_pairing")}</Text>
-              </Button>
-              <Text class="text-xs leading-5 text-muted-foreground">{t("mobile.connect.lan_qr_tip")}</Text>
+            <View class="gap-4 rounded-2xl border border-border bg-card p-5">
+              {/* QR-First Pairing View (default) */}
+              <If when={!manualLan()}>
+                <View testID="mobile-lan-scan-view" class="items-center gap-4">
+                  <View class="h-20 w-20 items-center justify-center rounded-2xl border border-border bg-muted/40">
+                    <Icon name="scan-qr-code" size={38} color={token("foreground")} />
+                  </View>
+                  <Text class="text-base font-semibold text-foreground">
+                    {t("mobile.connect.lan_scan_title")}
+                  </Text>
 
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_url")}</Text>
-                <Input
-                  testID="mobile-lan-url"
-                  value={lanUrl()}
-                  placeholder={t("mobile.connect.lan_url_placeholder")}
-                  onChange={({ value }) => lanUrl.set(value)}
-                  class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
-                />
-              </View>
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_token")}</Text>
-                <Input
-                  testID="mobile-lan-token"
-                  value={lanToken()}
-                  masked
-                  placeholder={t("mobile.connect.lan_token_placeholder")}
-                  onChange={({ value }) => lanToken.set(value)}
-                  class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
-                />
-              </View>
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_name")}</Text>
-                <Input
-                  testID="mobile-lan-name"
-                  value={lanName()}
-                  placeholder={t("mobile.connect.lan_name_placeholder")}
-                  onChange={({ value }) => lanName.set(value)}
-                  class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
-                />
-              </View>
-              <Button
-                testID="mobile-lan-connect"
-                disabled={controller.busy()}
-                class="mt-1 items-center rounded-xl bg-primary py-3 disabled:opacity-40"
-                onPress={() => void submitLan()}
-              >
-                <Text class="text-sm font-medium text-primary-foreground">{t("mobile.connect.connect_lan")}</Text>
-              </Button>
+                  <View class="w-full gap-2.5 rounded-xl bg-muted/40 p-3.5">
+                    <View class="flex-row items-start gap-2.5">
+                      <View class="mt-0.5 h-5 w-5 shrink-0 items-center justify-center rounded-full bg-background border border-border">
+                        <Text class="text-[11px] font-semibold text-foreground">1</Text>
+                      </View>
+                      <Text class="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+                        {t("mobile.connect.lan_scan_step1")}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-start gap-2.5">
+                      <View class="mt-0.5 h-5 w-5 shrink-0 items-center justify-center rounded-full bg-background border border-border">
+                        <Text class="text-[11px] font-semibold text-foreground">2</Text>
+                      </View>
+                      <Text class="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+                        {t("mobile.connect.lan_scan_step2")}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Button
+                    testID="mobile-paste-pairing"
+                    class="w-full flex-row items-center justify-center gap-2 rounded-xl bg-primary py-3"
+                    onPress={() => void pastePairing()}
+                  >
+                    <Icon name="clipboard" size={15} color={token("primary-foreground")} />
+                    <Text class="text-sm font-medium text-primary-foreground">
+                      {t("mobile.connect.paste_pairing")}
+                    </Text>
+                  </Button>
+
+                  <Button
+                    testID="mobile-lan-manual-toggle"
+                    class="w-full flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5"
+                    onPress={() => {
+                      controller.hapticSelect();
+                      manualLan.set(true);
+                    }}
+                  >
+                    <Icon name="keyboard" size={15} color={token("muted-foreground")} />
+                    <Text class="text-sm font-medium text-foreground">
+                      {t("mobile.connect.lan_manual_connect")}
+                    </Text>
+                  </Button>
+                </View>
+              </If>
+
+              {/* Manual Input View (revealed only when user taps Manual Connection) */}
+              <If when={manualLan()}>
+                <View testID="mobile-lan-manual-view" class="gap-3">
+                  <View class="flex-row items-center justify-between gap-2 pb-1">
+                    <Text class="text-sm font-semibold text-foreground">
+                      {t("mobile.connect.lan_manual_connect")}
+                    </Text>
+                    <Button
+                      testID="mobile-lan-back-scan"
+                      class="flex-row items-center gap-1 rounded-full bg-muted/60 px-2.5 py-1"
+                      onPress={() => {
+                        controller.hapticSelect();
+                        manualLan.set(false);
+                      }}
+                    >
+                      <Icon name="scan-qr-code" size={12} color={token("foreground")} />
+                      <Text class="text-xs text-foreground">{t("mobile.connect.lan_back_to_scan")}</Text>
+                    </Button>
+                  </View>
+
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_url")}</Text>
+                    <Input
+                      testID="mobile-lan-url"
+                      value={lanUrl()}
+                      placeholder={t("mobile.connect.lan_url_placeholder")}
+                      onChange={({ value }) => lanUrl.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_token")}</Text>
+                    <Input
+                      testID="mobile-lan-token"
+                      value={lanToken()}
+                      masked
+                      placeholder={t("mobile.connect.lan_token_placeholder")}
+                      onChange={({ value }) => lanToken.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
+                    />
+                  </View>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.lan_name")}</Text>
+                    <Input
+                      testID="mobile-lan-name"
+                      value={lanName()}
+                      placeholder={t("mobile.connect.lan_name_placeholder")}
+                      onChange={({ value }) => lanName.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+                  <Button
+                    testID="mobile-lan-connect"
+                    disabled={controller.busy()}
+                    class="mt-1 items-center rounded-xl bg-primary py-3 disabled:opacity-40"
+                    onPress={() => void submitLan()}
+                  >
+                    <Text class="text-sm font-medium text-primary-foreground">{t("mobile.connect.connect_lan")}</Text>
+                  </Button>
+                </View>
+              </If>
             </View>
           </If>
         </View>

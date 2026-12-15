@@ -38,8 +38,16 @@ test("renders onboarding dual-mode connection tabs on Android", async () => {
   expect(app.texts()).toContain("局域网直连");
 
   await app.press("id:connect-tab-lan");
-  await app.waitFor("id:mobile-lan-url");
+  await app.waitFor("id:mobile-lan-scan-view");
+  expect(app.texts()).toContain("扫码连接桌面端");
   expect(app.texts()).toContain("粘贴 pigcode:// 配对链接");
+  // Manual inputs stay hidden until the user taps "Manual Connection".
+  expect(app.shows("id:mobile-lan-url")).toBe(false);
+
+  await app.press("id:mobile-lan-manual-toggle");
+  await app.waitFor("id:mobile-lan-url");
+  await app.press("id:mobile-lan-back-scan");
+  await app.waitFor("id:mobile-lan-scan-view");
 });
 
 test("navigates chats, tool details, controls/stats sheet, inbox, bots, and settings on Android", async () => {

@@ -2201,7 +2201,12 @@
       "confirm_connect": "Connect",
       "cancel": "Cancel",
       "add_connection": "Add Connection",
-      "lan_qr_tip": "Tip: You can also scan the QR code in Pig Code Desktop → Settings → Remote Access using your phone camera."
+      "lan_qr_tip": "Tip: You can also scan the QR code in Pig Code Desktop → Settings → Remote Access using your phone camera.",
+      "lan_scan_title": "Scan Desktop QR Code",
+      "lan_scan_step1": "Open Pig Code Desktop → Settings → Remote Access and enable LAN access.",
+      "lan_scan_step2": "Point your phone's system camera at the QR code to launch Pig Code and pair automatically.",
+      "lan_manual_connect": "Manual Connection",
+      "lan_back_to_scan": "Back to QR Scan"
     },
     "chats": {
       "title": "Chats",
