@@ -621,24 +621,27 @@ impl Session {
                     .get_session(&self.agent.id)
                     .is_some_and(|m| m.title_source == pig_protocol::TitleSource::Seed);
                 if needs_title {
-                    let inputs = if first_message {
-                        vec![title_material.clone()]
+                    let input = if first_message {
+                        TitleInput::SinglePrompt(title_material.clone())
                     } else {
-                        let mut inputs = self
+                        let mut turns = self
                             .rollout
                             .as_ref()
-                            .map(|r| collect_rollout_title_inputs(r.path(), MAX_TITLE_PROMPTS))
+                            .map(|r| collect_rollout_title_turns(r.path(), MAX_TITLE_TURNS))
                             .unwrap_or_default();
-                        if inputs.is_empty() && !title_material.is_empty() {
-                            inputs.push(title_material.clone());
+                        if turns.is_empty() && !title_material.is_empty() {
+                            turns.push(TitleTurn {
+                                user: title_material.clone(),
+                                assistant: None,
+                            });
                         }
-                        inputs
+                        TitleInput::Conversation(turns)
                     };
                     spawn_title_generation(
                         &self.store,
                         &self.title_tasks,
                         &self.agent.id,
-                        inputs,
+                        input,
                         config,
                         false,
                         tx,

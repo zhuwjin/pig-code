@@ -101,7 +101,8 @@ pub use runner::agent_loop;
 pub(crate) use timing::{SharedTurnTiming, TimingKind, TurnTiming};
 pub use title::TITLE_PROMPT_MARKER;
 pub(crate) use title::{
-    MAX_TITLE_PROMPTS, TitleTasks, collect_rollout_title_inputs, spawn_title_generation,
+    MAX_TITLE_TURNS, TitleInput, TitleTasks, TitleTurn, collect_rollout_title_turns,
+    spawn_title_generation,
     turn_title_material,
 };
 pub(crate) use turn::pointer_file_references;

@@ -1324,8 +1324,8 @@ impl Manager {
             return;
         };
         let rollout_path = self.sessions_dir.join(format!("{session_id}.jsonl"));
-        let inputs = collect_rollout_title_inputs(&rollout_path, MAX_TITLE_PROMPTS);
-        if inputs.is_empty() {
+        let turns = collect_rollout_title_turns(&rollout_path, MAX_TITLE_TURNS);
+        if turns.is_empty() {
             return;
         }
         let resolved = if let Some(entry) = self.sessions.get(&session_id) {
@@ -1365,7 +1365,7 @@ impl Manager {
             &self.store,
             &self.title_tasks,
             &session_id,
-            inputs,
+            TitleInput::Conversation(turns),
             &resolved,
             true,
             &event_tx,
