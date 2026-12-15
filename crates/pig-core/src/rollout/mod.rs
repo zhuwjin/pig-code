@@ -381,6 +381,10 @@ pub enum RolloutRecord {
         cache_read: u64,
         output: u64,
         used: u64,
+        #[serde(default)]
+        api_ms: u64,
+        #[serde(default)]
+        ttft_ms: u64,
         /// The turn's durable identity (see TurnStats.turn_id).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,

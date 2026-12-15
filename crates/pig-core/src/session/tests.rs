@@ -27,6 +27,8 @@ fn step(input: u64, cache_read: u64, output: u64) -> RolloutRecord {
         cache_read,
         output,
         used: 0,
+        api_ms: 0,
+        ttft_ms: 0,
         turn_id: None,
     }
 }
@@ -130,13 +132,24 @@ fn crashed_tail_turn_sums_step_usage() {
             cache_read: 2,
             output: 3,
             used: 0,
+            api_ms: 600,
+            ttft_ms: 150,
             turn_id: Some("t1-1".into()),
         },
         step(4, 5, 6),
     ];
     assert_eq!(
         uncounted_tail_usage(&records),
-        Some((5, 7, 9, Some("t1-1".to_string())))
+        Some(UncountedTailUsage {
+            input: 5,
+            cache_read: 7,
+            output: 9,
+            api_ms: 600,
+            ttft_ms: 150,
+            ttft_steps: 1,
+            api_steps: 2,
+            turn_id: Some("t1-1".to_string()),
+        })
     );
 }
 
@@ -303,12 +316,23 @@ fn crashed_tail_turn_keeps_its_durable_turn_identity() {
             cache_read: 2,
             output: 3,
             used: 12,
+            api_ms: 400,
+            ttft_ms: 100,
             turn_id: Some("turn-x".into()),
         },
     ];
     assert_eq!(
         uncounted_tail_usage(&records),
-        Some((10, 2, 3, Some("turn-x".into())))
+        Some(UncountedTailUsage {
+            input: 10,
+            cache_read: 2,
+            output: 3,
+            api_ms: 400,
+            ttft_ms: 100,
+            ttft_steps: 1,
+            api_steps: 1,
+            turn_id: Some("turn-x".into()),
+        })
     );
 }
 

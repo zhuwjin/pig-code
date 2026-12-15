@@ -897,10 +897,10 @@ async fn server_blocks_only_pause_never_poisons_the_compatible_wire() {
 /// silently restarting from the user message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pause_preflight_does_not_drop_the_paused_segment() {
-    // trigger = 128000 - 100000 - 13000 = 15000; the paused response reports
+    // trigger = 92000 - 64000 - 13000 = 15000; the paused response reports
     // used=120000 and its native result is large enough to exceed the tail
     // budget.
-    let (config_path, dir, data_dir, log) = setup_window("preserve", 128_000, 100_000);
+    let (config_path, dir, data_dir, log) = setup_window("preserve", 92_000, 64_000);
     let agent =
         pig_core::spawn_agent_with_data_dir(Some(config_path), dir.clone(), data_dir.clone());
     let session_id = common::new_session(&agent, dir.clone()).await;

@@ -168,7 +168,7 @@ pub(crate) fn tail_budget(
     required_tokens: u64,
 ) -> u64 {
     context_window
-        .saturating_sub(max_output_tokens + COMPACT_CONTEXT_BUFFER)
+        .saturating_sub(compact_output_reserve(max_output_tokens) + COMPACT_CONTEXT_BUFFER)
         .saturating_sub(leading_tokens + tools_tokens + required_tokens)
 }
 

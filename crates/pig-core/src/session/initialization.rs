@@ -572,7 +572,7 @@ impl Session {
         // normal path). Timing fields are unknowable after a crash (zeros) and
         // the in-flight request's usage is lost either way.
         let mut recovery_append_error: Option<CoreError> = None;
-        if let Some((input, cache_read, output, turn_id)) = uncounted_tail_usage(&records) {
+        if let Some(tail) = uncounted_tail_usage(&records) {
             // The rollout file's mtime approximates when the interrupted turn ended.
             let ended_at_ms = std::fs::metadata(sessions_dir.join(format!("{id}.jsonl")))
                 .and_then(|m| m.modified())
@@ -581,15 +581,15 @@ impl Session {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or_else(crate::model_io::now_ms);
             let recovered = RolloutRecord::TurnStats {
-                input,
-                cache_read,
-                output,
+                input: tail.input,
+                cache_read: tail.cache_read,
+                output: tail.output,
                 duration_ms: 0,
                 ended_at_ms,
-                api_ms: 0,
-                ttft_ms: 0,
-                ttft_steps: 0,
-                api_steps: 0,
+                api_ms: tail.api_ms,
+                ttft_ms: tail.ttft_ms,
+                ttft_steps: tail.ttft_steps,
+                api_steps: tail.api_steps,
                 tool_ms: 0,
                 user_wait_ms: 0,
                 tool_exec_ms: 0,
@@ -600,7 +600,7 @@ impl Session {
                 overhead_ms: 0,
                 has_usage: true,
                 finish_reason: None,
-                turn_id,
+                turn_id: tail.turn_id,
             };
             if let Err(error) = rollout.append(&recovered) {
                 tracing::warn!(
@@ -830,15 +830,34 @@ pub(super) fn surviving_prompt_snapshot(
         .map(|(_, snapshot)| snapshot)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct UncountedTailUsage {
+    pub(super) input: u64,
+    pub(super) cache_read: u64,
+    pub(super) output: u64,
+    pub(super) api_ms: u64,
+    pub(super) ttft_ms: u64,
+    pub(super) ttft_steps: u64,
+    pub(super) api_steps: u64,
+    pub(super) turn_id: Option<String>,
+}
+
 /// Sum the tail turn's per-request usage when it was never counted: records
 /// after the last User record hold StepUsage but no TurnStats (a turn that
 /// ends normally — or is interrupted, which writes TurnStats at cancel time —
-/// always closes with TurnStats). Returns (input, cache_read, output,
-/// turn_id); None when the tail turn was counted or consumed nothing.
-pub(super) fn uncounted_tail_usage(
-    records: &[RolloutRecord],
-) -> Option<(u64, u64, u64, Option<String>)> {
-    let (mut input, mut cache_read, mut output, mut counted) = (0u64, 0u64, 0u64, false);
+/// always closes with TurnStats). Returns None when the tail turn was counted
+/// or consumed nothing.
+pub(super) fn uncounted_tail_usage(records: &[RolloutRecord]) -> Option<UncountedTailUsage> {
+    let (
+        mut input,
+        mut cache_read,
+        mut output,
+        mut api_ms,
+        mut ttft_ms,
+        mut ttft_steps,
+        mut api_steps,
+        mut counted,
+    ) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, false);
     let mut turn_id = None;
     for record in records.iter().rev() {
         if matches!(record, RolloutRecord::User { .. }) {
@@ -849,12 +868,20 @@ pub(super) fn uncounted_tail_usage(
                 input: i,
                 cache_read: c,
                 output: o,
+                api_ms: step_api_ms,
+                ttft_ms: step_ttft_ms,
                 turn_id: step_turn,
                 ..
             } => {
                 input += i;
                 cache_read += c;
                 output += o;
+                api_ms += step_api_ms;
+                api_steps += 1;
+                if *step_ttft_ms > 0 {
+                    ttft_ms += step_ttft_ms;
+                    ttft_steps += 1;
+                }
                 if turn_id.is_none() {
                     turn_id = step_turn.clone();
                 }
@@ -863,7 +890,16 @@ pub(super) fn uncounted_tail_usage(
             _ => {}
         }
     }
-    (!counted && input + cache_read + output > 0).then_some((input, cache_read, output, turn_id))
+    (!counted && input + cache_read + output > 0).then_some(UncountedTailUsage {
+        input,
+        cache_read,
+        output,
+        api_ms,
+        ttft_ms,
+        ttft_steps,
+        api_steps,
+        turn_id,
+    })
 }
 
 /// Load permission rules for a workspace under one trust decision: the user

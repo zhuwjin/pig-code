@@ -49,10 +49,7 @@ pub(crate) fn image_tokens_for_dimensions(width: u32, height: u32) -> u64 {
 /// tokens; falls back to [`DEFAULT_IMAGE_TOKENS`] when the payload is not a
 /// decodable image header. Never charges raw base64 length.
 fn estimate_image_tokens(image: &ChatImage) -> u64 {
-    let Ok(bytes) = pig_utils::image::base64_decode(&image.data_base64) else {
-        return DEFAULT_IMAGE_TOKENS;
-    };
-    match pig_utils::image::image_dimensions(&bytes) {
+    match pig_utils::image::image_dimensions_from_base64(&image.data_base64) {
         Some((width, height)) => image_tokens_for_dimensions(width, height),
         None => DEFAULT_IMAGE_TOKENS,
     }

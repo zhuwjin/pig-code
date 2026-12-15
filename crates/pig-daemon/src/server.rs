@@ -25,6 +25,81 @@ use crate::{
 };
 
 pub(crate) const SUBSCRIBER_CHANNEL_CAPACITY: usize = DAEMON_HISTORY + 64;
+/// Byte budget for the in-memory projected event replay buffer. Large
+/// `ConversationSnapshot` / tool-output batches are evicted oldest-first once
+/// this budget is exceeded while always keeping the newest batch.
+const DAEMON_HISTORY_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+struct HistoryEntry {
+    batch: ProjectedEventBatch,
+    bytes: usize,
+}
+
+fn estimate_item_bytes(item: &pig_protocol::ConversationItem) -> usize {
+    use pig_protocol::ConversationItem;
+    match item {
+        ConversationItem::User { text, files, .. } => {
+            128 + text.len() + files.iter().map(String::len).sum::<usize>()
+        }
+        ConversationItem::Markdown { text, .. } | ConversationItem::Reasoning { text, .. } => {
+            128 + text.len()
+        }
+        ConversationItem::Tool {
+            summary,
+            detail,
+            output,
+            edit,
+            ..
+        } => {
+            192 + summary.len()
+                + detail.len()
+                + output.len()
+                + edit
+                    .as_ref()
+                    .map_or(0, |d| d.path.len() + d.unified_diff.len())
+        }
+        ConversationItem::Note { text, summary, .. } => {
+            128 + text.len() + summary.as_ref().map_or(0, String::len)
+        }
+        ConversationItem::Notification { notifications, .. } => 128 + notifications.len() * 256,
+        ConversationItem::Expert { text, .. } => 160 + text.len(),
+    }
+}
+
+fn estimate_event_bytes(event: &Event) -> usize {
+    match event {
+        Event::ConversationSnapshot { items, .. } => {
+            128 + items.iter().map(estimate_item_bytes).sum::<usize>()
+        }
+        Event::ConversationUpdate { item, .. } => 96 + estimate_item_bytes(item),
+        Event::ConversationTextDelta { delta, .. } => 96 + delta.len(),
+        Event::TextDelta { delta, .. } | Event::ReasoningDelta { delta, .. } => 96 + delta.len(),
+        Event::TextDone { full_text, .. } => 96 + full_text.len(),
+        Event::ToolCallBegin {
+            input_summary,
+            detail,
+            ..
+        } => 128 + input_summary.len() + detail.len(),
+        Event::ToolCallEnd { output, edit, .. } => {
+            128 + output.len()
+                + edit
+                    .as_ref()
+                    .map_or(0, |d| d.path.len() + d.unified_diff.len())
+        }
+        Event::FileChanged {
+            path, unified_diff, ..
+        } => 128 + path.len() + unified_diff.len(),
+        Event::ContextCompacted { note, summary, .. } => {
+            128 + note.len() + summary.as_ref().map_or(0, String::len)
+        }
+        Event::UserMessage { text, .. } => 128 + text.len(),
+        _ => 128,
+    }
+}
+
+fn estimate_batch_bytes(batch: &ProjectedEventBatch) -> usize {
+    96 + batch.events.iter().map(estimate_event_bytes).sum::<usize>()
+}
 const PONG_CHANNEL_CAPACITY: usize = 16;
 pub(crate) const MAX_DISPATCH_QUESTION_AUTO_REPLIES: u32 = 5;
 
@@ -205,6 +280,10 @@ impl SessionOverlay {
                 input_total,
                 output_total,
                 steps_total,
+                decode_ms_total,
+                recent_output,
+                recent_decode_ms,
+                recent_ttft_ms,
                 ..
             } => {
                 self.context_usage = Some(ContextUsageSnapshot {
@@ -214,6 +293,10 @@ impl SessionOverlay {
                     input_total: *input_total,
                     output_total: *output_total,
                     steps_total: *steps_total,
+                    decode_ms_total: *decode_ms_total,
+                    recent_output: *recent_output,
+                    recent_decode_ms: *recent_decode_ms,
+                    recent_ttft_ms: *recent_ttft_ms,
                 });
             }
             Event::ContextBreakdownChanged { breakdown, .. } => {
@@ -297,7 +380,9 @@ impl Subscriber {
 pub(crate) struct SharedState {
     epoch: String,
     latest: u64,
-    history: VecDeque<ProjectedEventBatch>,
+    history: VecDeque<HistoryEntry>,
+    history_bytes: usize,
+    max_history_bytes: usize,
     projection: ProjectionRegistry,
     sessions: HashMap<String, SessionOverlay>,
     dispatches: HashMap<String, ActiveDispatchState>,
@@ -313,6 +398,8 @@ impl SharedState {
             epoch,
             latest: 0,
             history: VecDeque::with_capacity(DAEMON_HISTORY),
+            history_bytes: 0,
+            max_history_bytes: DAEMON_HISTORY_MAX_BYTES,
             projection: ProjectionRegistry::new(),
             sessions: HashMap::new(),
             dispatches: HashMap::new(),
@@ -543,7 +630,7 @@ impl SharedState {
         let oldest = self
             .history
             .front()
-            .map_or(self.latest.saturating_add(1), |batch| batch.sequence);
+            .map_or(self.latest.saturating_add(1), |entry| entry.batch.sequence);
         let can_replay = after.as_ref().is_some_and(|cursor| {
             cursor.epoch == self.epoch
                 && cursor.sequence <= self.latest
@@ -559,16 +646,17 @@ impl SharedState {
             let sequence = start.sequence;
             self.history
                 .iter()
-                .filter(|batch| {
-                    batch.sequence > sequence
+                .filter(|entry| {
+                    entry.batch.sequence > sequence
                         && session_filter.as_ref().is_none_or(|allowed| {
-                            batch
+                            entry
+                                .batch
                                 .session_id
                                 .as_deref()
                                 .is_none_or(|sid| allowed.contains(sid))
                         })
                 })
-                .cloned()
+                .map(|entry| entry.batch.clone())
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -682,6 +770,7 @@ impl SharedState {
                 }
             }
             Op::DeleteSession { session_id } => {
+                self.projection.remove_session(session_id);
                 self.sessions.remove(session_id);
                 self.dispatches.remove(session_id);
                 self.loading_sessions.remove(session_id);
@@ -761,6 +850,11 @@ impl SharedState {
         let Some(session_id) = event.session_id() else {
             return;
         };
+        if matches!(event, Event::SessionUnloaded { .. }) {
+            self.sessions.remove(session_id);
+            self.loading_sessions.remove(session_id);
+            return;
+        }
         if let Event::SessionConfigured {
             cwd,
             model,
@@ -914,9 +1008,18 @@ impl SharedState {
             session_id: envelope.session_id.clone(),
             events,
         };
-        self.history.push_back(batch.clone());
-        if self.history.len() > DAEMON_HISTORY {
-            self.history.pop_front();
+        let bytes = estimate_batch_bytes(&batch);
+        self.history_bytes = self.history_bytes.saturating_add(bytes);
+        self.history.push_back(HistoryEntry {
+            batch: batch.clone(),
+            bytes,
+        });
+        while self.history.len() > DAEMON_HISTORY
+            || (self.history.len() > 1 && self.history_bytes > self.max_history_bytes)
+        {
+            if let Some(evicted) = self.history.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(evicted.bytes);
+            }
         }
         let replay_complete = matches!(envelope.event, Event::SessionReplayComplete { .. });
         let completed_snapshot = replay_complete
@@ -960,6 +1063,7 @@ impl SharedState {
         self.epoch = snapshot.epoch;
         self.latest = snapshot.cursor;
         self.history.clear();
+        self.history_bytes = 0;
         self.sessions.clear();
         self.loading_sessions.clear();
         for envelope in &snapshot.events {
@@ -1963,6 +2067,10 @@ mod tests {
                     input_total: 800,
                     output_total: 250,
                     steps_total: 2,
+                    decode_ms_total: 500,
+                    recent_output: 250,
+                    recent_decode_ms: 500,
+                    recent_ttft_ms: 180,
                 },
             ),
             envelope(
@@ -2342,5 +2450,109 @@ mod tests {
         assert_eq!(turn.duration_ms, Some(3000));
         assert_eq!(turn.stats.as_ref().map(|s| s.output), Some(440));
         assert_eq!(turn.stats.as_ref().map(|s| s.api_steps), Some(1));
+    }
+
+    #[test]
+    fn session_unloaded_clears_overlay_and_projection_for_transparent_reload() {
+        let mut state = SharedState::new("epoch-1".to_string());
+        let (tx, _rx) = async_channel::bounded(32);
+        let subscriber = state.subscribe(None, None, tx);
+        assert!(state.begin_attach(subscriber, "s1"));
+        for envelope in [
+            envelope(
+                1,
+                Event::SessionConfigured {
+                    session_id: "s1".to_string(),
+                    cwd: PathBuf::from("/tmp/work"),
+                    model: "m".to_string(),
+                    provider_name: "p".to_string(),
+                    provider_id: None,
+                    model_id: None,
+                    reasoning_level: None,
+                    permissions: pig_protocol::PermissionSettings::default(),
+                    plan_enabled: false,
+                    bot_id: None,
+                    global: false,
+                    remote_device_id: None,
+                    channel_id: None,
+                },
+            ),
+            envelope(
+                2,
+                Event::UserMessage {
+                    session_id: "s1".to_string(),
+                    text: "hello".to_string(),
+                    files: vec![],
+                    skills: vec![],
+                    image_nums: vec![],
+                    sent_at_ms: 1,
+                },
+            ),
+            envelope(
+                3,
+                Event::SessionReplayComplete {
+                    session_id: "s1".to_string(),
+                },
+            ),
+        ] {
+            assert!(state.publish_envelope(&envelope).is_none());
+        }
+        assert!(state.sessions.get("s1").is_some_and(|s| s.ready));
+        assert_eq!(state.projection.session_items("s1").len(), 1);
+        assert!(!state.begin_attach(subscriber, "s1"));
+
+        // Eviction clears both projection and overlay so the next attach reloads cleanly.
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    4,
+                    Event::SessionUnloaded {
+                        session_id: "s1".to_string(),
+                    },
+                ))
+                .is_none()
+        );
+        assert!(!state.sessions.contains_key("s1"));
+        assert!(state.projection.session_items("s1").is_empty());
+        assert!(state.begin_attach(subscriber, "s1"));
+    }
+
+    #[test]
+    fn history_enforces_byte_budget_and_requests_resync_when_evicted() {
+        let mut state = SharedState::new("epoch-1".to_string());
+        state.max_history_bytes = 2_048;
+        for seq in 1..=5u64 {
+            assert!(
+                state
+                    .publish_envelope(&envelope(
+                        seq,
+                        Event::TextDone {
+                            session_id: "s1".to_string(),
+                            item_id: format!("item-{seq}"),
+                            full_text: "x".repeat(900),
+                        },
+                    ))
+                    .is_none()
+            );
+        }
+        assert!(state.history.len() <= 2);
+        assert!(state.history_bytes <= 2_048);
+
+        let (tx, rx) = async_channel::bounded(16);
+        let _sub = state.subscribe(
+            Some(EventCursor {
+                epoch: "epoch-1".to_string(),
+                sequence: 1,
+            }),
+            None,
+            tx,
+        );
+        let Ok(DaemonMessage::Subscription {
+            resync_required, ..
+        }) = rx.try_recv()
+        else {
+            panic!("expected subscription message");
+        };
+        assert!(resync_required);
     }
 }

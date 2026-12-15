@@ -77,7 +77,7 @@ pub(crate) use gate_context::GateCtx;
 pub(crate) use images::compression_note;
 pub use images::project_images;
 #[cfg(test)]
-use initialization::{surviving_prompt_snapshot, uncounted_tail_usage};
+use initialization::{UncountedTailUsage, surviving_prompt_snapshot, uncounted_tail_usage};
 pub(crate) use media::project_tool_media;
 use media::{tool_documents_to_chat, tool_images_to_chat};
 pub use model::ModelSelection;

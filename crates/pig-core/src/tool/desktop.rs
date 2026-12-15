@@ -1,5 +1,5 @@
 use super::*;
-use pig_utils::image::{base64_encode, encode_image_for_model};
+use pig_utils::image::{base64_encode, encode_screenshot_for_model};
 
 pub const DESKTOP_TOOL: &str = "Desktop";
 
@@ -536,7 +536,7 @@ impl Tool for DesktopTool {
                     let shot = desktop.screenshot(target, annotate).await?;
                     let decoded = image::load_from_memory(&shot.png_bytes)
                         .map_err(|e| format!("Failed to decode desktop screenshot: {e}"))?;
-                    let compressed = encode_image_for_model(decoded, "image/png")
+                    let compressed = encode_screenshot_for_model(decoded)
                         .map_err(|e| format!("Failed to encode desktop screenshot: {e}"))?;
                     let width = compressed.width;
                     let height = compressed.height;

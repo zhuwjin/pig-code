@@ -907,8 +907,13 @@ impl Session {
     /// totals. Called exactly once per step on every exit that opened a request
     /// cycle — success, failure and cancellation alike, so an interrupted step
     /// still shows up in the turn's model time, TTFT and speed.
-    pub(super) fn charge_step_time(&mut self, started: Instant, first_token: Option<Instant>) {
-        let ended = Instant::now();
+    pub(super) fn charge_step_time(
+        &mut self,
+        started: Instant,
+        first_token: Option<Instant>,
+        ended: Option<Instant>,
+    ) {
+        let ended = ended.unwrap_or_else(Instant::now).max(started);
         let elapsed_ms = ended.duration_since(started).as_millis() as u64;
         self.run_state
             .timing

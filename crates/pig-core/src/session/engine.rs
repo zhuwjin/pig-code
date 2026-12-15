@@ -94,6 +94,7 @@ pub(crate) struct StepRuntime {
     /// Step-scoped model clock; set once after the preflight compaction.
     pub(crate) step_started: Option<Instant>,
     pub(crate) step_first_token_at: Option<Instant>,
+    pub(crate) step_ended: Option<Instant>,
     /// One reactive overflow recovery per step.
     pub(crate) recovery_attempted: bool,
     pub(crate) paused: bool,
@@ -150,6 +151,7 @@ impl StepRuntime {
             step_item_ids: Vec::new(),
             step_started: None,
             step_first_token_at: None,
+            step_ended: None,
             recovery_attempted: false,
             paused: false,
             assistant_row: 0,

@@ -30,9 +30,9 @@ async fn missing_usage_clears_the_anchor_before_a_large_tool_result() {
             &config(
                 &format!("http://127.0.0.1:{port}/v1"),
                 ApiFormat::OpenAiChat,
-                // trigger = 128000 - 100000 - 13000 = 15000.
-                128_000,
-                100_000,
+                // trigger = 92000 - 64000 - 13000 = 15000.
+                92_000,
+                64_000,
             ),
         ),
     )

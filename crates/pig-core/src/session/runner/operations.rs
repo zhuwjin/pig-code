@@ -32,7 +32,6 @@ impl Manager {
         let task_notify_tx = self.task_notify_tx.clone();
         let env_resolver = self.environment_resolver.clone();
         let config = &mut self.config;
-        let sessions = &mut self.sessions;
         let id_counter = &mut self.id_counter;
         let bot = bot_id
             .as_deref()
@@ -240,6 +239,9 @@ impl Manager {
                 let state = session.state.clone();
                 let entry_runtime = session.runtime_config_cloned();
                 let plugin_dispatcher = session.plugin_tools.dispatcher();
+                let last_touched = self.next_touch();
+                self.evicted_sessions.remove(&id);
+                let sessions = &mut self.sessions;
                 sessions.insert(
                     id.clone(),
                     SessionEntry {
@@ -267,6 +269,7 @@ impl Manager {
                         steerable: false,
                         mcp_status: None,
                         plugin_surfaces_stale: false,
+                        last_touched,
                     },
                 );
                 store.lock().expect("store lock").upsert_session(&meta);
@@ -324,6 +327,7 @@ impl Manager {
                         },
                     );
                 }
+                self.evict_idle_sessions(&event_tx, Some(&id));
             }
             Err(error) => emit(
                 &event_tx,
@@ -481,6 +485,9 @@ impl Manager {
                         && let Some(used) = session.run_state.last_total_tokens
                         && let Ok(resolved) = resolve_entry(entry)
                     {
+                        let (recent_output, recent_decode_ms) =
+                            session.run_state.recent_decode_totals();
+                        let recent_ttft_ms = session.run_state.recent_ttft_avg_ms();
                         emit(
                             &event_tx,
                             Event::ContextUsage {
@@ -491,6 +498,10 @@ impl Manager {
                                 input_total: session.run_state.input_total,
                                 output_total: session.run_state.output_total,
                                 steps_total: session.run_state.steps_total,
+                                decode_ms_total: session.run_state.decode_ms_total,
+                                recent_output,
+                                recent_decode_ms,
+                                recent_ttft_ms,
                             },
                         );
                         // The composition panel's rows belong to the
@@ -510,9 +521,12 @@ impl Manager {
                     }
                 }
             }
-            self.replay_loaded_session(&event_tx, session_id);
+            self.touch_session(&session_id);
+            self.replay_loaded_session(&event_tx, session_id.clone());
+            self.evict_idle_sessions(&event_tx, Some(&session_id));
             return;
         }
+        self.evicted_sessions.remove(&session_id);
         let mut resume_meta = store.lock().expect("store lock").get_session(&session_id);
         if let Some(meta) = resume_meta.as_mut()
             && meta.remote_device_id.is_none()
@@ -601,6 +615,8 @@ impl Manager {
                 let entry_runtime = session.runtime_config_cloned();
                 let plugin_dispatcher = session.plugin_tools.dispatcher();
                 let pending: super::PendingMailbox = Arc::new(Mutex::new(Default::default()));
+                let last_touched = self.next_touch();
+                let sessions = &mut self.sessions;
                 sessions.insert(
                     session_id.clone(),
                     SessionEntry {
@@ -628,6 +644,7 @@ impl Manager {
                         steerable: false,
                         mcp_status: None,
                         plugin_surfaces_stale: false,
+                        last_touched,
                     },
                 );
                 // Switching back to an already-open session: re-emit
@@ -791,6 +808,8 @@ impl Manager {
                     && let Some(used) = session.run_state.last_total_tokens
                     && let Ok(resolved) = resolve_entry(entry)
                 {
+                    let (recent_output, recent_decode_ms) = session.run_state.recent_decode_totals();
+                    let recent_ttft_ms = session.run_state.recent_ttft_avg_ms();
                     emit(
                         &event_tx,
                         Event::ContextUsage {
@@ -801,6 +820,10 @@ impl Manager {
                             input_total: session.run_state.input_total,
                             output_total: session.run_state.output_total,
                             steps_total: session.run_state.steps_total,
+                            decode_ms_total: session.run_state.decode_ms_total,
+                            recent_output,
+                            recent_decode_ms,
+                            recent_ttft_ms,
                         },
                     );
                     let breakdown = estimate::context_breakdown(
@@ -821,6 +844,7 @@ impl Manager {
                         session_id: session_id.clone(),
                     },
                 );
+                self.evict_idle_sessions(&event_tx, Some(&session_id));
             }
             Err(error) => emit(
                 &event_tx,
@@ -831,6 +855,131 @@ impl Manager {
                 },
             ),
         }
+    }
+
+    pub(super) fn rehydrate_if_evicted(
+        &mut self,
+        event_tx: &async_channel::Sender<Event>,
+        session_id: &str,
+    ) {
+        if self.sessions.contains_key(session_id) {
+            self.touch_session(session_id);
+            return;
+        }
+        if !self.evicted_sessions.contains(session_id) || self.deleted_sessions.contains(session_id)
+        {
+            return;
+        }
+        let store = self.store.clone();
+        let data_dir = self.data_dir.clone();
+        let default_cwd = self.default_cwd.clone();
+        let config = self.config.clone();
+        let config_path = self.config_path.clone();
+        let sessions_dir = self.sessions_dir.clone();
+        let pending = self.pending.clone();
+        let pending_questions = self.pending_questions.clone();
+        let task_notify_tx = self.task_notify_tx.clone();
+        let resume_meta = store.lock().expect("store lock").get_session(session_id);
+        let resume_remote_id = resume_meta
+            .as_ref()
+            .and_then(|meta| meta.remote_device_id.clone());
+        let Ok(env) = self.environment_resolver.resolve(resume_remote_id.as_deref()) else {
+            return;
+        };
+        let resume_cwd = resume_meta
+            .as_ref()
+            .filter(|meta| !meta.global && !meta.cwd.as_os_str().is_empty())
+            .map(|meta| meta.cwd.clone())
+            .unwrap_or_else(|| {
+                if resume_meta.as_ref().is_some_and(|meta| meta.global) {
+                    data_dir.clone()
+                } else {
+                    default_cwd.clone()
+                }
+            });
+        let runtime_cwd = if !env.is_local() {
+            &data_dir
+        } else {
+            &resume_cwd
+        };
+        let session_runtime = layered_runtime_with_trust_root(
+            config.as_ref(),
+            &config_path,
+            runtime_cwd,
+            resume_meta
+                .as_ref()
+                .and_then(|meta| meta.worktree_repo_root.as_deref()),
+            self.credentials.clone(),
+            &self.plugins,
+        );
+        let Ok((mut session, records)) = Session::load_with_env(
+            session_id,
+            &sessions_dir,
+            pending,
+            pending_questions,
+            store.clone(),
+            data_dir,
+            task_notify_tx,
+            &self.plugins,
+            session_runtime,
+            env,
+        ) else {
+            return;
+        };
+        session.control_plane = self.control_plane.clone();
+        session.title_tasks = self.title_tasks.clone();
+        session.state.agents.attach_event_journal(event_tx.clone());
+        let meta = store.lock().expect("store lock").get_session(session_id);
+        let selection = meta.as_ref().and_then(meta_to_selection);
+        if let Some(meta) = &meta {
+            session.set_permissions(meta.permissions);
+            session.set_plan_mode(meta.plan_enabled);
+        }
+        session.restore_state_from_records(&records);
+        let cwd = session.agent.cwd.clone();
+        let state = session.state.clone();
+        let entry_runtime = session.runtime_config_cloned();
+        let plugin_dispatcher = session.plugin_tools.dispatcher();
+        let pending_mailbox: super::PendingMailbox = Arc::new(Mutex::new(Default::default()));
+        let restored = restore_pending(&store, session_id);
+        let queue_seq = restored_queue_seq(&restored);
+        pending_mailbox
+            .lock()
+            .expect("pending lock")
+            .extend(restored);
+        let last_touched = self.next_touch();
+        self.evicted_sessions.remove(session_id);
+        self.sessions.insert(
+            session_id.to_string(),
+            SessionEntry {
+                session: Some(session),
+                plugin_dispatcher,
+                state,
+                cwd,
+                worktree_repo_root: meta.as_ref().and_then(|m| m.worktree_repo_root.clone()),
+                remote_device_id: meta.as_ref().and_then(|m| m.remote_device_id.clone()),
+                runtime: entry_runtime,
+                cancel: None,
+                active_claim: None,
+                active_run: None,
+                retry: None,
+                model_override: selection,
+                reasoning_level: meta.as_ref().and_then(|m| m.reasoning_level.clone()),
+                last_permissions: meta.as_ref().map(|m| m.permissions).unwrap_or_default(),
+                pending: pending_mailbox,
+                steer_signal: tokio::sync::watch::channel(0).0,
+                notifications: Arc::new(Mutex::new(Default::default())),
+                queue_seq,
+                auto_drain: true,
+                cancel_promote: false,
+                pending_plan: None,
+                steerable: false,
+                mcp_status: None,
+                plugin_surfaces_stale: false,
+                last_touched,
+            },
+        );
+        self.evict_idle_sessions(event_tx, Some(session_id));
     }
     pub(super) fn list_bots(&mut self, event_tx: async_channel::Sender<Event>) {
         let bots = self.store.lock().expect("store lock").list_bots();
@@ -1259,6 +1408,7 @@ impl Manager {
         super::reject_session_approvals(&pending, &session_id);
         super::drop_session_questions(&pending_questions, &session_id);
         self.deleted_sessions.insert(session_id.clone());
+        self.evicted_sessions.remove(&session_id);
         self.pending_replays.retain(|id| id != &session_id);
         let pending_already = self.pending_deletions.contains_key(&session_id);
         self.pending_deletions

@@ -7,6 +7,15 @@ use super::*;
 /// Reserved headroom inside the model's context window for the next response
 /// and provider framing.
 pub(crate) const COMPACT_CONTEXT_BUFFER: u64 = 13_000;
+/// Cap on the per-step output token reservation deducted from the context window
+/// when computing the auto-compaction watermark and tail budget. Models with
+/// huge nominal `max_output_tokens` (e.g. 128K–384K on a 1M window) would
+/// otherwise trigger compaction far too early (e.g. at 60% occupancy).
+pub(crate) const COMPACT_MAX_OUTPUT_RESERVE: u64 = 64_000;
+
+pub(crate) fn compact_output_reserve(max_output_tokens: u64) -> u64 {
+    max_output_tokens.min(COMPACT_MAX_OUTPUT_RESERVE)
+}
 /// Changed-file paths named in the compact note. The note is model-facing
 /// context, not a git report: a long dirty workspace must not spend the tail
 /// budget on a path dump.
@@ -57,9 +66,9 @@ pub(crate) enum CompactOutcome {
 
 /// The point where the budget can accept the model's next request.
 pub(crate) fn compact_trigger(config: &ResolvedModel) -> u64 {
-    config
-        .context_window
-        .saturating_sub(config.max_output_tokens + COMPACT_CONTEXT_BUFFER)
+    config.context_window.saturating_sub(
+        compact_output_reserve(config.max_output_tokens) + COMPACT_CONTEXT_BUFFER,
+    )
 }
 
 /// Scan the durable session JSONL rollout on disk and partition its lines
@@ -522,11 +531,14 @@ impl Session {
         );
         // Refresh the capacity chip immediately (skipped when no model is configured; no window to report)
         if let Some(config) = config {
-            let (cache_read_total, input_total, output_total, steps_total) = (
+            let (recent_output, recent_decode_ms) = self.run_state.recent_decode_totals();
+            let recent_ttft_ms = self.run_state.recent_ttft_avg_ms();
+            let (cache_read_total, input_total, output_total, steps_total, decode_ms_total) = (
                 self.run_state.cache_read_total,
                 self.run_state.input_total,
                 self.run_state.output_total,
                 self.run_state.steps_total,
+                self.run_state.decode_ms_total,
             );
             let total = config.context_window;
             self.emit(
@@ -538,6 +550,10 @@ impl Session {
                     input_total,
                     output_total,
                     steps_total,
+                    decode_ms_total,
+                    recent_output,
+                    recent_decode_ms,
+                    recent_ttft_ms,
                 },
                 tx,
             );

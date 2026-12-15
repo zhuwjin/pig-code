@@ -156,6 +156,22 @@ impl Session {
         // the live context figure.
         self.run_state.api_steps += 1;
         self.run_state.steps_total += 1;
+        let first_token_at = attempt.first_token_at;
+        if let Some(at) = first_token_at {
+            rt.step_first_token_at.get_or_insert(at);
+        }
+        let api_ended = Instant::now();
+        rt.step_ended = Some(api_ended);
+        let api_elapsed = api_ended.duration_since(api_started);
+        let api_elapsed_ms = api_elapsed.as_millis() as u64;
+        let request_ttft_ms = first_token_at
+            .map(|at| at.duration_since(api_started).as_millis() as u64)
+            .unwrap_or(0)
+            .min(api_elapsed_ms);
+        let step_decode_ms = api_elapsed_ms.saturating_sub(request_ttft_ms);
+        if first_token_at.is_some() {
+            self.run_state.record_ttft_step(request_ttft_ms);
+        }
         let mut step_usage = crate::model_io::ModelIoUsage::default();
         if let Some(usage) = attempt.usage {
             let ProviderUsage {
@@ -173,6 +189,9 @@ impl Session {
             self.run_state.input_total += input;
             self.run_state.cache_read_total += cache_read;
             self.run_state.output_total += output;
+            if first_token_at.is_some() {
+                self.run_state.record_decode_step(output, step_decode_ms);
+            }
             self.run_state.last_total_tokens = Some(used);
             step_usage = crate::model_io::ModelIoUsage {
                 input,
@@ -187,13 +206,22 @@ impl Session {
                 cache_read,
                 output,
                 used,
+                api_ms: api_elapsed_ms,
+                ttft_ms: if first_token_at.is_some() {
+                    request_ttft_ms
+                } else {
+                    0
+                },
                 turn_id: self.run_state.usage_turn_id.clone(),
             });
-            let (input_total, cache_read_total, output_total, steps_total) = (
+            let (recent_output, recent_decode_ms) = self.run_state.recent_decode_totals();
+            let recent_ttft_ms = self.run_state.recent_ttft_avg_ms();
+            let (input_total, cache_read_total, output_total, steps_total, decode_ms_total) = (
                 self.run_state.input_total,
                 self.run_state.cache_read_total,
                 self.run_state.output_total,
                 self.run_state.steps_total,
+                self.run_state.decode_ms_total,
             );
             self.emit(
                 |session_id| Event::ContextUsage {
@@ -204,22 +232,17 @@ impl Session {
                     input_total,
                     output_total,
                     steps_total,
+                    decode_ms_total,
+                    recent_output,
+                    recent_decode_ms,
+                    recent_ttft_ms,
                 },
                 tx,
             );
         }
-        let first_token_at = attempt.first_token_at;
-        if let Some(at) = first_token_at {
-            rt.step_first_token_at.get_or_insert(at);
-        }
         let forwarded_content = attempt.forwarded_content;
         let failure_present = attempt.failure.is_some();
         let step_error = attempt.failure.as_ref().map(pig_provider::core_error_en);
-        let api_elapsed = api_started.elapsed();
-        let request_ttft_ms = first_token_at
-            .map(|at| at.duration_since(api_started).as_millis() as u64)
-            .unwrap_or(0)
-            .min(api_elapsed.as_millis() as u64);
         let incomplete = attempt.finish_reason.is_incomplete();
         let io_finish = if attempt.preempted {
             "preempted"
@@ -362,6 +385,7 @@ impl Session {
                         self.charge_step_time(
                             rt.step_started.unwrap_or_else(Instant::now),
                             rt.step_first_token_at,
+                            rt.step_ended,
                         );
                         return AttemptAction::Terminal(engine::StepOutcome::Cancelled);
                     }
@@ -383,6 +407,7 @@ impl Session {
             self.charge_step_time(
                 rt.step_started.unwrap_or_else(Instant::now),
                 rt.step_first_token_at,
+                rt.step_ended,
             );
             return AttemptAction::Terminal(engine::StepOutcome::Failed);
         }
@@ -391,6 +416,7 @@ impl Session {
             self.charge_step_time(
                 rt.step_started.unwrap_or_else(Instant::now),
                 rt.step_first_token_at,
+                rt.step_ended,
             );
             return AttemptAction::Terminal(engine::StepOutcome::Cancelled);
         }
@@ -440,6 +466,7 @@ impl Session {
         self.charge_step_time(
             rt.step_started.unwrap_or_else(Instant::now),
             rt.step_first_token_at,
+            rt.step_ended,
         );
 
         // The durable assistant record is written before the TextDone boundary:

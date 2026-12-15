@@ -129,6 +129,9 @@ pub(super) struct SessionEntry {
     /// A plugin snapshot changed while a turn owned the Session: the
     /// wrap-up refreshes hooks/skills/profiles/tools/MCP before the next turn.
     pub(super) plugin_surfaces_stale: bool,
+    /// Monotonic touch sequence updated whenever this session is created,
+    /// opened, acted on, or finishes a turn; used for idle LRU eviction.
+    pub(super) last_touched: u64,
 }
 
 impl SessionEntry {

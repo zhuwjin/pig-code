@@ -293,6 +293,10 @@ impl Session {
                     self.run_state.cache_read_total += cache_read;
                     self.run_state.output_total += output;
                     self.run_state.steps_total += api_steps;
+                    let decode_ms = api_ms.saturating_sub(*ttft_ms);
+                    if *ttft_ms > 0 && decode_ms > 0 && *output > 0 {
+                        self.run_state.decode_ms_total += decode_ms;
+                    }
                     let has_stats = *has_usage
                         || *user_wait_ms > 0
                         || *tool_exec_ms > 0
@@ -345,9 +349,20 @@ impl Session {
                         tx,
                     );
                 }
-                RolloutRecord::StepUsage { used, .. } => {
+                RolloutRecord::StepUsage {
+                    output,
+                    used,
+                    api_ms,
+                    ttft_ms,
+                    ..
+                } => {
                     // Usage watermark = total tokens of a single request; overwritten per record, the last one wins
                     self.run_state.last_total_tokens = Some(*used);
+                    if *ttft_ms > 0 {
+                        self.run_state.record_ttft_step(*ttft_ms);
+                        self.run_state
+                            .record_recent_decode_step(*output, api_ms.saturating_sub(*ttft_ms));
+                    }
                 }
                 // Stop-hook continuation context: model-visible only, no UI event
                 RolloutRecord::HookContext { .. } => {}
@@ -451,6 +466,107 @@ impl Session {
                 },
                 tx,
             );
+        }
+    }
+
+    /// Silent state restoration for transparent rehydration of an LRU-evicted
+    /// session without emitting duplicate replay events to attached clients.
+    pub(crate) fn restore_state_from_records(&mut self, records: &[RolloutRecord]) {
+        for record in records {
+            match record {
+                RolloutRecord::Compact { used_after, .. } => {
+                    if let Some(used) = used_after {
+                        self.run_state.last_total_tokens = Some(*used);
+                    }
+                }
+                RolloutRecord::ContextReset => {
+                    self.run_state.last_total_tokens = Some(0);
+                }
+                RolloutRecord::StepUsage {
+                    output,
+                    used,
+                    api_ms,
+                    ttft_ms,
+                    ..
+                } => {
+                    self.run_state.last_total_tokens = Some(*used);
+                    if *ttft_ms > 0 {
+                        self.run_state.record_ttft_step(*ttft_ms);
+                        self.run_state
+                            .record_recent_decode_step(*output, api_ms.saturating_sub(*ttft_ms));
+                    }
+                }
+                RolloutRecord::TurnStats {
+                    input,
+                    cache_read,
+                    output,
+                    duration_ms,
+                    ended_at_ms,
+                    api_ms,
+                    ttft_ms,
+                    ttft_steps,
+                    api_steps,
+                    tool_ms,
+                    user_wait_ms,
+                    tool_exec_ms,
+                    tool_wall_ms,
+                    compact_ms,
+                    hook_ms,
+                    review_ms,
+                    overhead_ms,
+                    has_usage,
+                    turn_id,
+                    ..
+                } => {
+                    self.run_state.input_total += input;
+                    self.run_state.cache_read_total += cache_read;
+                    self.run_state.output_total += output;
+                    self.run_state.steps_total += api_steps;
+                    let decode_ms = api_ms.saturating_sub(*ttft_ms);
+                    if *ttft_ms > 0 && decode_ms > 0 && *output > 0 {
+                        self.run_state.decode_ms_total += decode_ms;
+                    }
+                    let has_stats = *has_usage
+                        || *user_wait_ms > 0
+                        || *tool_exec_ms > 0
+                        || *tool_wall_ms > 0
+                        || *compact_ms > 0
+                        || *hook_ms > 0
+                        || *review_ms > 0;
+                    let stats = has_stats.then_some(pig_protocol::TurnUsageStats {
+                        input: *input,
+                        cache_read: *cache_read,
+                        output: *output,
+                        duration_ms: *duration_ms,
+                        api_ms: *api_ms,
+                        ttft_ms: *ttft_ms,
+                        ttft_steps: *ttft_steps,
+                        api_steps: *api_steps,
+                        tool_ms: *tool_ms,
+                        user_wait_ms: *user_wait_ms,
+                        tool_exec_ms: *tool_exec_ms,
+                        tool_wall_ms: *tool_wall_ms,
+                        compact_ms: *compact_ms,
+                        hook_ms: *hook_ms,
+                        review_ms: *review_ms,
+                        overhead_ms: *overhead_ms,
+                        ended_at_ms: *ended_at_ms,
+                    });
+                    self.run_state.history.push(pig_protocol::PluginTurnStats {
+                        id: turn_id.clone(),
+                        index: self.run_state.history.len() as u64,
+                        duration_ms: *duration_ms,
+                        stats,
+                    });
+                }
+                _ => {}
+            }
+        }
+        let todos_json = self.store.lock().expect("store lock").get_todos(&self.agent.id);
+        if let Some(json) = todos_json
+            && let Ok(items) = serde_json::from_str::<Vec<pig_protocol::TodoItem>>(&json)
+        {
+            *self.state.todos.lock().expect("todos lock") = items;
         }
     }
 }

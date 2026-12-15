@@ -1137,6 +1137,7 @@ mod tests {
             steerable: false,
             mcp_status: None,
             plugin_surfaces_stale: false,
+            last_touched: 0,
         }
     }
 

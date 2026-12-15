@@ -82,6 +82,13 @@ impl BrowserProcess {
             ));
         }
 
+        // Prevent Chromium's Windows startup blank-password probe
+        // (`password_manager_util_win.cc` -> `LogonUser(user, ".", "", ...)`)
+        // from emitting Event ID 4625 (0xc000006a) and locking out local Windows
+        // accounts when launching fresh temporary profiles.
+        #[cfg(windows)]
+        let _ = seed_windows_local_state(&options.profile_dir);
+
         let mut cmd = Command::new(&options.executable);
         if options.headless {
             cmd.arg("--headless=new");
@@ -100,6 +107,7 @@ impl BrowserProcess {
             .arg("--disable-sync")
             .arg("--disable-dev-shm-usage")
             .arg("--metrics-recording-only")
+            .arg("--disable-save-password-bubble")
             .arg("--password-store=basic")
             .arg("--use-mock-keychain")
             .arg(format!(
@@ -331,9 +339,38 @@ fn attach_windows_job(pid: u32) -> Option<WindowsJobGuard> {
     }
 }
 
+/// Pre-seed Chromium's `Local State` on Windows for fresh profile directories so
+/// `password_manager_util_win.cc` skips its startup `LogonUser(user, ".", "", ...)`
+/// blank-password probe (which otherwise logs Security Event 4625 / 0xc000006a and
+/// can lock out local Windows accounts with lockout policies).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn seed_windows_local_state(profile_dir: &std::path::Path) -> std::io::Result<()> {
+    let local_state = profile_dir.join("Local State");
+    if local_state.exists() {
+        return Ok(());
+    }
+    // Chromium `base::Time` stores microseconds since 1601-01-01 00:00:00 UTC.
+    // Offset between 1601-01-01 and 1970-01-01 is 11_644_473_600 seconds.
+    // Add 10 years of headroom so `sam_last_changed <= pref_last_changed` always holds.
+    const WINDOWS_TO_UNIX_EPOCH_SECS: u64 = 11_644_473_600;
+    const TEN_YEARS_SECS: u64 = 10 * 365 * 24 * 3600;
+    let unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1_700_000_000);
+    let win_us = unix_secs
+        .saturating_add(WINDOWS_TO_UNIX_EPOCH_SECS)
+        .saturating_add(TEN_YEARS_SECS)
+        .saturating_mul(1_000_000);
+    let payload = format!(
+        r#"{{"password_manager":{{"is_biometric_avaliable":false,"os_password_blank":false,"os_password_last_changed":"{win_us}"}}}}"#
+    );
+    std::fs::write(local_state, payload)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_devtools_listening_line;
+    use super::{parse_devtools_listening_line, seed_windows_local_state};
 
     #[test]
     fn parses_devtools_ws_url_from_stderr_line() {
@@ -343,5 +380,35 @@ mod tests {
             Some("ws://127.0.0.1:51234/devtools/browser/abc-123")
         );
         assert_eq!(parse_devtools_listening_line("unrelated stderr noise"), None);
+    }
+
+    #[test]
+    fn seeds_local_state_without_overwriting_existing_profile() {
+        let dir = std::env::temp_dir().join(format!(
+            "pig-browser-seed-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        seed_windows_local_state(&dir).unwrap();
+        let raw = std::fs::read_to_string(dir.join("Local State")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(json["password_manager"]["os_password_blank"], false);
+        let ts: u64 = json["password_manager"]["os_password_last_changed"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(ts > 13_000_000_000_000_000);
+
+        // Must never overwrite an existing Local State file.
+        std::fs::write(dir.join("Local State"), r#"{"custom":true}"#).unwrap();
+        seed_windows_local_state(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Local State")).unwrap(),
+            r#"{"custom":true}"#
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

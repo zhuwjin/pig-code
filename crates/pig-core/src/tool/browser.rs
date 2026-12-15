@@ -1,5 +1,5 @@
 use super::*;
-use pig_utils::image::{base64_encode, encode_image_for_model};
+use pig_utils::image::{base64_encode, encode_screenshot_for_model};
 
 pub const BROWSER_TOOL: &str = "Browser";
 
@@ -290,7 +290,7 @@ impl Tool for BrowserTool {
                     let shot = ctx.state.browser.screenshot(full_page).await?;
                     let decoded = image::load_from_memory(&shot.png_bytes)
                         .map_err(|error| format!("Failed to decode browser screenshot: {error}"))?;
-                    let compressed = encode_image_for_model(decoded, "image/png")
+                    let compressed = encode_screenshot_for_model(decoded)
                         .map_err(|error| format!("Failed to encode browser screenshot: {error}"))?;
                     let width = compressed.width;
                     let height = compressed.height;

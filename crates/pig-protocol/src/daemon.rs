@@ -94,6 +94,14 @@ pub struct ContextUsageSnapshot {
     pub output_total: u64,
     #[serde(default)]
     pub steps_total: u64,
+    #[serde(default)]
+    pub decode_ms_total: u64,
+    #[serde(default)]
+    pub recent_output: u64,
+    #[serde(default)]
+    pub recent_decode_ms: u64,
+    #[serde(default)]
+    pub recent_ttft_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

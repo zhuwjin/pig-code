@@ -313,6 +313,10 @@ function snapshotToEvents(snapshot: Record<string, any>): Record<string, any>[] 
         input_total: u.input_total ?? 0,
         output_total: u.output_total ?? 0,
         steps_total: u.steps_total ?? 0,
+        decode_ms_total: u.decode_ms_total ?? 0,
+        recent_output: u.recent_output ?? 0,
+        recent_decode_ms: u.recent_decode_ms ?? 0,
+        recent_ttft_ms: u.recent_ttft_ms ?? 0,
       },
     });
   }

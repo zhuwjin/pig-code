@@ -358,6 +358,11 @@ pub enum Event {
     SessionReplayComplete {
         session_id: String,
     },
+    /// An idle session was evicted from memory by the core LRU cache and will
+    /// be transparently reloaded from disk on its next access.
+    SessionUnloaded {
+        session_id: String,
+    },
     SessionList {
         sessions: Vec<SessionMeta>,
     },
@@ -648,6 +653,14 @@ pub enum Event {
         output_total: u64,
         #[serde(default)]
         steps_total: u64,
+        #[serde(default)]
+        decode_ms_total: u64,
+        #[serde(default)]
+        recent_output: u64,
+        #[serde(default)]
+        recent_decode_ms: u64,
+        #[serde(default)]
+        recent_ttft_ms: u64,
     },
     /// Heuristic composition of the context, re-emitted whenever the surface
     /// changes (before each request, after a reply is appended, after a
@@ -1024,6 +1037,7 @@ impl Event {
         match self {
             Self::SessionConfigured { session_id, .. }
             | Self::SessionReplayComplete { session_id, .. }
+            | Self::SessionUnloaded { session_id, .. }
             | Self::SessionTitleChanged { session_id, .. }
             | Self::McpServerList { session_id, .. }
             | Self::McpOAuthUrl { session_id, .. }

@@ -110,6 +110,10 @@ impl ProjectionRegistry {
             .is_some_and(|state| state.active_turn.is_some())
     }
 
+    pub fn remove_session(&mut self, session_id: &str) {
+        self.conversation.remove_session(session_id);
+    }
+
     pub fn project(&mut self, envelope: &EventEnvelope) -> Projected {
         if self
             .epoch
@@ -155,8 +159,19 @@ impl ConversationProjection {
         }
     }
 
+    pub fn remove_session(&mut self, session_id: &str) {
+        self.sessions.remove(session_id);
+        self.subagents.remove(session_id);
+        self.run_status
+            .retain(|(session, _), _| session != session_id);
+    }
+
     pub fn project(&mut self, event: &Event) -> Projected {
         match event {
+            Event::SessionUnloaded { session_id } => {
+                self.remove_session(session_id);
+                Projected::only(Vec::new())
+            }
             Event::SessionReplayComplete { session_id } => {
                 let Some(state) = self.sessions.get(session_id) else {
                     return Projected::pass(event);
@@ -172,10 +187,7 @@ impl ConversationProjection {
                 }])
             }
             Event::SessionConfigured { session_id, .. } => {
-                self.sessions.remove(session_id);
-                self.subagents.remove(session_id);
-                self.run_status
-                    .retain(|(session, _), _| session != session_id);
+                self.remove_session(session_id);
                 Projected::pass(event)
             }
             Event::TurnStarted {

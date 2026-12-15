@@ -5424,6 +5424,10 @@ export class AgentStore {
             input: data.input_total ?? 0,
             output: data.output_total ?? 0,
             steps: data.steps_total ?? 0,
+            decodeMs: data.decode_ms_total ?? 0,
+            recentOutput: data.recent_output ?? 0,
+            recentDecodeMs: data.recent_decode_ms ?? 0,
+            recentTtftMs: data.recent_ttft_ms ?? 0,
           },
         }));
         break;

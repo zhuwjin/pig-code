@@ -33,6 +33,43 @@ pub(super) enum DeletionProgress {
 }
 
 const SESSION_DELETE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+/// Maximum number of idle sessions kept resident in memory (each idle session
+/// retains its full model history and media payloads). Older idle sessions are
+/// evicted and transparently reloaded from disk on next access.
+const MAX_IDLE_RESIDENT_SESSIONS: usize = 4;
+
+fn op_rehydrate_session_id(op: &Op) -> Option<&str> {
+    match op {
+        Op::SendMessage { session_id, .. }
+        | Op::SendExecutionMessage { session_id, .. }
+        | Op::EnqueueSessionNotification { session_id, .. }
+        | Op::AppendExpertTurn { session_id, .. }
+        | Op::BindSessionWorkspace { session_id, .. }
+        | Op::SetPermissions { session_id, .. }
+        | Op::SetPlanMode { session_id, .. }
+        | Op::SetModel { session_id, .. }
+        | Op::SetReasoning { session_id, .. }
+        | Op::RevertFile { session_id, .. }
+        | Op::Compact { session_id, .. }
+        | Op::ClearContext { session_id }
+        | Op::RecallLastMessage { session_id }
+        | Op::CancelQueued { session_id, .. }
+        | Op::ReorderQueued { session_id, .. }
+        | Op::MoveQueuedLane { session_id, .. }
+        | Op::SendQueuedNow { session_id, .. }
+        | Op::ResumeQueue { session_id }
+        | Op::ResolveHeldQueue { session_id, .. }
+        | Op::ListAgents { session_id }
+        | Op::AgentOutput { session_id, .. }
+        | Op::LoadSubagent { session_id, .. }
+        | Op::ListMcpServers { session_id }
+        | Op::StartMcpOAuth { session_id, .. }
+        | Op::ClearMcpOAuth { session_id, .. }
+        | Op::TrustProjectHooks { session_id } => Some(session_id.as_str()),
+        Op::QuerySkills { session_id, .. } => session_id.as_deref(),
+        _ => None,
+    }
+}
 
 pub(super) struct Manager {
     config_path: PathBuf,
@@ -49,6 +86,9 @@ pub(super) struct Manager {
     store: std::sync::Arc<std::sync::Mutex<Store>>,
     plugins: crate::plugins::SharedPluginRegistry,
     sessions: HashMap<String, SessionEntry>,
+    evicted_sessions: std::collections::HashSet<String>,
+    touch_seq: u64,
+    max_idle_resident_sessions: usize,
     deleted_sessions: std::collections::HashSet<String>,
     pending_deletions: HashMap<String, PendingDeletion>,
     deletion_tx: tokio::sync::mpsc::Sender<DeletionProgress>,
@@ -161,6 +201,9 @@ impl Manager {
             store,
             plugins: crate::plugins::PluginRegistry::shared(data_dir.clone()),
             sessions: HashMap::new(),
+            evicted_sessions: std::collections::HashSet::new(),
+            touch_seq: 0,
+            max_idle_resident_sessions: MAX_IDLE_RESIDENT_SESSIONS,
             deleted_sessions: std::collections::HashSet::new(),
             pending_deletions: HashMap::new(),
             deletion_tx,
@@ -175,6 +218,75 @@ impl Manager {
         }
     }
 
+    pub(super) fn next_touch(&mut self) -> u64 {
+        self.touch_seq = self.touch_seq.wrapping_add(1);
+        self.touch_seq
+    }
+
+    pub(super) fn touch_session(&mut self, session_id: &str) {
+        let seq = self.next_touch();
+        if let Some(entry) = self.sessions.get_mut(session_id) {
+            entry.last_touched = seq;
+        }
+    }
+
+    fn is_session_evictable(&self, session_id: &str, entry: &SessionEntry) -> bool {
+        if entry.session.is_none()
+            || entry.cancel.is_some()
+            || entry.active_run.is_some()
+            || entry.active_claim.is_some()
+            || entry.pending_plan.is_some()
+            || self.pending_deletions.contains_key(session_id)
+            || self.pending_replays.iter().any(|id| id == session_id)
+            || self.plugin_waiters.iter().any(|w| w.session_id == session_id)
+        {
+            return false;
+        }
+        if !entry.pending.lock().expect("pending lock").is_empty() {
+            return false;
+        }
+        if !entry
+            .notifications
+            .lock()
+            .expect("notification lock")
+            .is_empty()
+        {
+            return false;
+        }
+        !entry.state.has_active_background_work()
+    }
+
+    pub(super) fn evict_idle_sessions(
+        &mut self,
+        event_tx: &async_channel::Sender<Event>,
+        keep_session_id: Option<&str>,
+    ) {
+        let idle_count = self
+            .sessions
+            .values()
+            .filter(|entry| entry.session.is_some())
+            .count();
+        let excess = idle_count.saturating_sub(self.max_idle_resident_sessions);
+        if excess == 0 {
+            return;
+        }
+        let mut candidates: Vec<(String, u64)> = self
+            .sessions
+            .iter()
+            .filter(|(sid, entry)| {
+                keep_session_id != Some(sid.as_str()) && self.is_session_evictable(sid, entry)
+            })
+            .map(|(sid, entry)| (sid.clone(), entry.last_touched))
+            .collect();
+        candidates.sort_by_key(|(_, touched)| *touched);
+        for (sid, _) in candidates.into_iter().take(excess) {
+            if self.sessions.remove(&sid).is_some() {
+                self.evicted_sessions.insert(sid.clone());
+                emit(event_tx, Event::SessionUnloaded { session_id: sid });
+            }
+        }
+    }
+
     /// Dispatch one Op. Returns false when the manager must shut down.
     fn handle_op(
         &mut self,
@@ -182,6 +294,10 @@ impl Manager {
         event_tx: async_channel::Sender<Event>,
         turns: &mut FuturesUnordered<TurnFuture>,
     ) -> bool {
+        if let Some(session_id) = op_rehydrate_session_id(&op) {
+            let sid = session_id.to_string();
+            self.rehydrate_if_evicted(&event_tx, &sid);
+        }
         // Fork = persist a derived new session, then open it via the OpenSession cold path
         // (SessionConfigured + full replay reuse; the UI switches automatically through existing flows)
         let op = match op {
@@ -731,9 +847,11 @@ impl Manager {
             }
         }
         let pending_replays = std::mem::take(&mut self.pending_replays);
-        for session_id in pending_replays {
-            self.replay_loaded_session(&event_tx, session_id);
+        for replay_sid in pending_replays {
+            self.replay_loaded_session(&event_tx, replay_sid);
         }
+        self.touch_session(&session_id);
+        self.evict_idle_sessions(&event_tx, Some(&session_id));
     }
 }
 

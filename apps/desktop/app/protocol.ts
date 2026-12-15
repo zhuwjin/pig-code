@@ -547,6 +547,10 @@ export interface ContextUsage {
   input: number;
   output?: number;
   steps?: number;
+  decodeMs?: number;
+  recentOutput?: number;
+  recentDecodeMs?: number;
+  recentTtftMs?: number;
 }
 
 export interface PluginContextUsage {

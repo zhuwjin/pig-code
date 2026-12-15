@@ -753,6 +753,25 @@ impl SessionToolState {
         self.tasks.restore(tasks);
     }
 
+    pub fn has_active_background_work(&self) -> bool {
+        if self.pty.active_count() > 0 {
+            return true;
+        }
+        if self
+            .task_snapshot()
+            .iter()
+            .any(|task| matches!(task.status, pig_protocol::JobStatus::Running))
+        {
+            return true;
+        }
+        if let Some(runtime) = self.agents.runtime_snapshot()
+            && runtime.runs.iter().any(|run| run.status.is_active())
+        {
+            return true;
+        }
+        false
+    }
+
     pub fn task_snapshot(&self) -> Vec<pig_protocol::JobSummary> {
         let mut summaries = crate::job::snapshot(&self.tasks);
         let Some(runtime) = self.agents.runtime_snapshot() else {

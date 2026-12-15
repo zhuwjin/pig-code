@@ -106,16 +106,28 @@ export function SessionStatusBar(props: UiContext) {
   const usage = () => props.store.currentUsage();
   const totalSteps = () => Math.max(totals().steps, usage()?.steps ?? 0);
   const totalOutput = () => Math.max(totals().output, usage()?.output ?? 0);
-  const speed = () => {
+  const avgSpeed = () => {
     const current = totals();
-    return current.decodeMs > 0 && current.output > 0
-      ? current.output / (current.decodeMs / 1000)
-      : null;
+    const liveDecodeMs = usage()?.decodeMs ?? 0;
+    const decodeMs = Math.max(current.decodeMs, liveDecodeMs);
+    const output = current.decodeMs >= liveDecodeMs ? current.output : totalOutput();
+    return decodeMs > 0 && output > 0 ? output / (decodeMs / 1000) : null;
   };
+  const recentSpeed = () => {
+    const current = usage();
+    const decodeMs = current?.recentDecodeMs ?? 0;
+    const output = current?.recentOutput ?? 0;
+    return decodeMs > 0 && output > 0 ? output / (decodeMs / 1000) : null;
+  };
+  const recentTtftMs = () => {
+    const ms = usage()?.recentTtftMs ?? 0;
+    return ms > 0 ? ms : null;
+  };
+  const displaySpeed = () => recentSpeed() ?? avgSpeed();
   const activityLabel = () => {
     const current = totals();
     const activity = t("status.turns_steps", { turns: current.turns, steps: totalSteps() });
-    return speed() === null ? activity : `${activity} · ${formatSpeedReading(speed(), 0)}`;
+    return displaySpeed() === null ? activity : `${activity} · ${formatSpeedReading(displaySpeed(), 0)}`;
   };
   const activityRows = () => {
     const current = totals();
@@ -138,13 +150,19 @@ export function SessionStatusBar(props: UiContext) {
       { label: t("status.api_steps"), value: String(totalSteps()) },
       { label: t("status.model_time"), value: formatStatDuration(current.apiMs) },
       ...timingRows,
+      ...(recentTtftMs() === null
+        ? []
+        : [{ label: t("status.recent_ttft"), value: formatStatDuration(recentTtftMs()!) }]),
       {
         label: t("status.first_token"),
         value: current.ttftMs > 0 && current.ttftSteps > 0
           ? formatStatDuration(current.ttftMs / current.ttftSteps)
           : "—",
       },
-      { label: t("status.decode_speed"), value: formatSpeedReading(speed(), 0) },
+      ...(recentSpeed() === null
+        ? []
+        : [{ label: t("status.recent_speed"), value: formatSpeedReading(recentSpeed(), 0) }]),
+      { label: t("status.decode_speed"), value: formatSpeedReading(avgSpeed(), 0) },
     ];
   };
   const promptTokens = () => {

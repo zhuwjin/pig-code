@@ -134,8 +134,100 @@ pub const MAX_MEDIA_FILE_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_MEDIA_PIXELS: u64 = 100_000_000;
 /// Default scaling to a 2000px longest edge (no scaling when full_resolution=true)
 const MEDIA_MAX_EDGE: u32 = 2000;
-/// PNG output over 4MB without alpha → fall back to JPEG q85 (shared by the scaled and unscaled encoding paths)
-pub const MAX_PNG_BYTES: usize = 4 * 1024 * 1024;
+/// PNG output over 1MB without real transparency → fall back to JPEG q85
+/// (shared by the scaled and unscaled encoding paths).
+pub const MAX_PNG_BYTES: usize = 1024 * 1024;
+
+/// Decode at most `max_decoded_bytes` bytes from the beginning of a base64 string.
+/// Used to probe image headers (PNG/GIF/WebP/JPEG dimensions) without allocating
+/// and decoding multi-megabyte image payloads on every token-estimate pass.
+pub fn base64_decode_prefix(text: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, String> {
+    if max_decoded_bytes == 0 {
+        return Ok(Vec::new());
+    }
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const INVALID: u8 = 0xFF;
+    const DECODE: [u8; 256] = {
+        let mut table = [INVALID; 256];
+        let mut index = 0;
+        while index < 64 {
+            table[ALPHABET[index] as usize] = index as u8;
+            index += 1;
+        }
+        table
+    };
+    let mut out = Vec::with_capacity(max_decoded_bytes.min(text.len() / 4 * 3 + 3));
+    let mut quad = [0u32; 4];
+    let mut qlen = 0usize;
+    for ch in text.chars() {
+        let byte = match ch {
+            '=' | '\n' | '\r' | ' ' => continue,
+            _ if ch.is_ascii() => ch as u8,
+            _ => return Err(format!("invalid base64 character: {ch:?}")),
+        };
+        let value = DECODE[byte as usize];
+        if value == INVALID {
+            return Err(format!("invalid base64 character: {ch:?}"));
+        }
+        quad[qlen] = value as u32;
+        qlen += 1;
+        if qlen == 4 {
+            let n = (quad[0] << 18) | (quad[1] << 12) | (quad[2] << 6) | quad[3];
+            out.push((n >> 16) as u8);
+            if out.len() >= max_decoded_bytes {
+                return Ok(out);
+            }
+            out.push((n >> 8) as u8);
+            if out.len() >= max_decoded_bytes {
+                return Ok(out);
+            }
+            out.push(n as u8);
+            if out.len() >= max_decoded_bytes {
+                return Ok(out);
+            }
+            qlen = 0;
+        }
+    }
+    if qlen == 1 {
+        return Err("truncated base64 input".to_string());
+    }
+    if qlen >= 2 && out.len() < max_decoded_bytes {
+        let n = (quad[0] << 18) | (quad[1] << 12) | (if qlen > 2 { quad[2] << 6 } else { 0 });
+        out.push((n >> 16) as u8);
+        if qlen > 2 && out.len() < max_decoded_bytes {
+            out.push((n >> 8) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Probe image pixel dimensions directly from a base64-encoded payload while
+/// decoding only the small header prefix (64B for PNG/GIF/WebP, 32KB for JPEG).
+pub fn image_dimensions_from_base64(data_base64: &str) -> Option<(u32, u32)> {
+    let head = base64_decode_prefix(data_base64, 64).ok()?;
+    if let Some(dims) = image_dimensions(&head) {
+        return Some(dims);
+    }
+    // JPEG SOF markers can appear after EXIF/ICC segments; try a bounded 32KB prefix first.
+    if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        if let Ok(prefix) = base64_decode_prefix(data_base64, 32 * 1024) {
+            if let Some(dims) = image_dimensions(&prefix) {
+                return Some(dims);
+            }
+        }
+    }
+    let full = base64_decode(data_base64).ok()?;
+    image_dimensions(&full)
+}
+
+/// True only when the image actually contains at least one non-opaque pixel (`alpha < 255`).
+/// Opaque RGBA screenshots (very common from OS/browser capture) return `false`.
+fn has_real_transparency(image: &image::DynamicImage) -> bool {
+    if !image.color().has_alpha() {
+        return false;
+    }
+    image.to_rgba8().pixels().any(|p| p[3] < 255)
+}
 
 /// Compression product (the image that enters the model budget)
 pub struct CompressedImage {
@@ -168,7 +260,7 @@ pub fn encode_image_for_model(
             "Image too large ({w}×{h}); crop a section with the region parameter"
         ));
     }
-    let has_alpha = image.color().has_alpha();
+    let has_alpha = has_real_transparency(&image);
     let prefer_png = has_alpha || matches!(source_mime, "image/png" | "image/gif" | "image/webp");
     let mut media_type = if prefer_png {
         "image/png"
@@ -191,6 +283,39 @@ pub fn encode_image_for_model(
     Ok(CompressedImage {
         bytes: encoded,
         media_type: media_type.to_string(),
+        width: w,
+        height: h,
+    })
+}
+
+/// Compact encoding for opaque automated screenshots (`Browser` / `Desktop`):
+/// scales to `MEDIA_MAX_EDGE` and encodes directly as RGB8 JPEG (quality 82),
+/// shrinking payload size ~10x compared to lossless PNG to avoid HTTP 413 limits
+/// and cut daemon RAM / rollout replay overhead.
+pub fn encode_screenshot_for_model(
+    mut image: image::DynamicImage,
+) -> Result<CompressedImage, String> {
+    let (mut w, mut h) = (image.width(), image.height());
+    if w.max(h) > MEDIA_MAX_EDGE {
+        let scale = MEDIA_MAX_EDGE as f32 / w.max(h) as f32;
+        let (nw, nh) = (
+            (w as f32 * scale).round().max(1.) as u32,
+            (h as f32 * scale).round().max(1.) as u32,
+        );
+        image = image.resize(nw, nh, image::imageops::FilterType::Triangle);
+        w = nw;
+        h = nh;
+    }
+    if w as u64 * h as u64 > MAX_MEDIA_PIXELS {
+        return Err(format!("Image too large ({w}×{h})"));
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 82)
+        .encode_image(&image.to_rgb8())
+        .map_err(|e| format!("Failed to encode screenshot JPEG: {e}"))?;
+    Ok(CompressedImage {
+        bytes: buf.into_inner(),
+        media_type: "image/jpeg".to_string(),
         width: w,
         height: h,
     })
@@ -247,4 +372,32 @@ pub fn encode_jpeg(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
         .encode_image(&image.to_rgb8())
         .map_err(|e| format!("Failed to encode image: {e}"))?;
     Ok(buf.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_encoder_outputs_compact_jpeg_and_prefix_prober_reads_dimensions() {
+        let mut rgba = image::RgbaImage::new(320, 180);
+        for (x, y, px) in rgba.enumerate_pixels_mut() {
+            *px = image::Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255]);
+        }
+        let shot = encode_screenshot_for_model(image::DynamicImage::ImageRgba8(rgba)).unwrap();
+        assert_eq!(shot.media_type, "image/jpeg");
+        assert_eq!((shot.width, shot.height), (320, 180));
+        let b64 = base64_encode(&shot.bytes);
+        assert_eq!(image_dimensions_from_base64(&b64), Some((320, 180)));
+    }
+
+    #[test]
+    fn transparent_png_keeps_png_and_prefix_prober_reads_png_dimensions() {
+        let mut rgba = image::RgbaImage::new(64, 48);
+        rgba.put_pixel(0, 0, image::Rgba([255, 0, 0, 128]));
+        let enc = encode_image_for_model(image::DynamicImage::ImageRgba8(rgba), "image/png").unwrap();
+        assert_eq!(enc.media_type, "image/png");
+        let b64 = base64_encode(&enc.bytes);
+        assert_eq!(image_dimensions_from_base64(&b64), Some((64, 48)));
+    }
 }

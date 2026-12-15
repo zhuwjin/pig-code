@@ -507,6 +507,8 @@ impl Manager {
                 let session = entry.session.as_mut().expect("session");
                 session.clear_context(&event_tx);
                 if let Some(total) = resolved_window {
+                    let (recent_output, recent_decode_ms) = session.run_state.recent_decode_totals();
+                    let recent_ttft_ms = session.run_state.recent_ttft_avg_ms();
                     emit(
                         &event_tx,
                         Event::ContextUsage {
@@ -517,6 +519,10 @@ impl Manager {
                             input_total: session.run_state.input_total,
                             output_total: session.run_state.output_total,
                             steps_total: session.run_state.steps_total,
+                            decode_ms_total: session.run_state.decode_ms_total,
+                            recent_output,
+                            recent_decode_ms,
+                            recent_ttft_ms,
                         },
                     );
                 }
