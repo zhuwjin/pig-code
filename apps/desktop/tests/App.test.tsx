@@ -354,7 +354,8 @@ test("renders the main shell in English for en-US", async () => {
     height: 800,
   });
   const texts = app.texts();
-  expect(texts).toContain("New task");
+  expect(texts).toContain("Needs You");
+  expect(texts).toContain("Tasks");
   expect(texts).toContain("Search");
   expect(texts).toContain("Summarize this workspace");
   expect(texts).toContain("Write unit tests");
