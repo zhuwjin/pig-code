@@ -665,6 +665,7 @@ impl SharedState {
             .try_send(DaemonMessage::Subscription {
                 cursor: start,
                 resync_required,
+                compression: None,
             })
             .is_ok();
         if delivered {
@@ -1077,6 +1078,7 @@ impl SharedState {
                 .try_send(DaemonMessage::Subscription {
                     cursor: cursor.clone(),
                     resync_required: true,
+                    compression: None,
                 })
                 .is_ok()
         });
@@ -1721,23 +1723,39 @@ pub(crate) async fn handle_authenticated_ws_connection(
     rpc_ctx: crate::rpc::RpcContext,
 ) -> Result<(), String> {
     let expected = format!("Bearer {token}");
-    let mut websocket =
-        tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+    let mut negotiated_compression = pig_protocol::WireCompression::None;
+    let mut websocket = tokio_tungstenite::accept_hdr_async(
+        stream,
+        |request: &Request, mut response: Response| {
             let authorized = request
                 .headers()
                 .get(AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
                 == Some(expected.as_str());
             if authorized {
+                negotiated_compression = pig_protocol::negotiate_compression(
+                    request
+                        .headers()
+                        .get(pig_protocol::WS_COMPRESSION_HEADER)
+                        .and_then(|value| value.to_str().ok()),
+                    request.uri().query(),
+                );
+                if let Some(token) = negotiated_compression.as_token() {
+                    response.headers_mut().insert(
+                        pig_protocol::WS_COMPRESSION_HEADER,
+                        tokio_tungstenite::tungstenite::http::HeaderValue::from_static(token),
+                    );
+                }
                 Ok(response)
             } else {
                 let mut response = ErrorResponse::new(Some("unauthorized".to_string()));
                 *response.status_mut() = StatusCode::UNAUTHORIZED;
                 Err(response)
             }
-        })
-        .await
-        .map_err(|error| error.to_string())?;
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let subscribe_request = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let frame = websocket
@@ -1782,12 +1800,23 @@ pub(crate) async fn handle_authenticated_ws_connection(
                     }
                 }
                 message = receiver.recv() => {
-                    let Ok(message) = message else {
+                    let Ok(mut message) = message else {
                         break;
                     };
-                    let encoded = serde_json::to_string(&message).map_err(|error| error.to_string())?;
+                    if let DaemonMessage::Subscription {
+                        compression: ref mut compression_field,
+                        ..
+                    } = message
+                    {
+                        *compression_field = negotiated_compression.as_token().map(str::to_string);
+                    }
+                    let encoded = pig_protocol::encode_json_frame(&message, negotiated_compression)?;
+                    let ws_msg = match encoded {
+                        pig_protocol::EncodedWireFrame::Text(text) => Message::text(text),
+                        pig_protocol::EncodedWireFrame::Binary(bytes) => Message::binary(bytes),
+                    };
                     writer
-                        .send(Message::text(encoded))
+                        .send(ws_msg)
                         .await
                         .map_err(|error| error.to_string())?;
                 }
@@ -1983,8 +2012,8 @@ fn normalize_default_cwd(op: &mut Op, default_cwd: &Path) {
 
 fn parse_request(message: Message) -> Result<DaemonRequest, String> {
     match message {
-        Message::Text(text) => serde_json::from_str(&text).map_err(|error| error.to_string()),
-        Message::Binary(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Message::Text(text) => pig_protocol::decode_text_json(&text),
+        Message::Binary(bytes) => pig_protocol::decode_binary_json(&bytes),
         Message::Close(_) => Err("daemon client closed".to_string()),
         _ => Err("expected a JSON daemon request".to_string()),
     }

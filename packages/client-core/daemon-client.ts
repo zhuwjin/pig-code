@@ -1,4 +1,10 @@
 import websocket, { type WebSocketConnection } from "websocket";
+import {
+  WS_COMPRESSION_GZIP,
+  WS_COMPRESSION_HEADER,
+  decodeWireFrame,
+  encodeWireFrame,
+} from "./wire";
 import type {
   BotParticipation,
   DispatchSessionState,
@@ -401,11 +407,6 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function decodeText(frame: string | Uint8Array): string {
-  if (typeof frame === "string") return frame;
-  return new TextDecoder().decode(frame);
-}
-
 type ConnectionStateListener = (state: DaemonConnectionState, error?: string | null) => void;
 
 export class DaemonAgent {
@@ -417,6 +418,7 @@ export class DaemonAgent {
   private targetGeneration = 0;
   private localEndpoint: DaemonEndpoint | null = null;
   private socket: WebSocketConnection | null = null;
+  private outboundGzip = false;
   private cursor: EventCursor | null = null;
   private activeSessionId: string | null = null;
   private connectPromise: Promise<void> | null = null;
@@ -486,6 +488,7 @@ export class DaemonAgent {
     this.targetGeneration += 1;
     const oldSocket = this.socket;
     this.socket = null;
+    this.outboundGzip = false;
     this.connectPromise = null;
     this.cursor = null;
     this.activeSessionId = null;
@@ -522,6 +525,7 @@ export class DaemonAgent {
     this.target = next;
     const oldSocket = this.socket;
     this.socket = null;
+    this.outboundGzip = false;
     this.connectPromise = null;
     this.cursor = null;
     this.activeSessionId = null;
@@ -641,7 +645,10 @@ export class DaemonAgent {
     }
     this.localEndpoint = endpoint;
     const conn = await websocket.connect(`ws://${endpoint.address}/`, {
-      headers: { Authorization: `Bearer ${endpoint.token}` },
+      headers: {
+        Authorization: `Bearer ${endpoint.token}`,
+        [WS_COMPRESSION_HEADER]: WS_COMPRESSION_GZIP,
+      },
     });
     const subscribeFrame = JSON.stringify({
       kind: "subscribe",
@@ -654,7 +661,10 @@ export class DaemonAgent {
   private async openRemoteSocket(target: Extract<DaemonTarget, { kind: "remote" }>): Promise<WebSocketConnection> {
     const url = relayWsUrl(target.relayUrl, `/ws/client/${encodeURIComponent(target.deviceId)}`);
     const conn = await websocket.connect(url, {
-      headers: { Authorization: `Bearer ${target.sessionToken}` },
+      headers: {
+        Authorization: `Bearer ${target.sessionToken}`,
+        [WS_COMPRESSION_HEADER]: WS_COMPRESSION_GZIP,
+      },
     });
     const subscribeFrame = JSON.stringify({
       kind: "subscribe",
@@ -670,7 +680,10 @@ export class DaemonAgent {
       ? normalized
       : `ws://${normalized}`;
     const conn = await websocket.connect(url, {
-      headers: { Authorization: `Bearer ${target.token}` },
+      headers: {
+        Authorization: `Bearer ${target.token}`,
+        [WS_COMPRESSION_HEADER]: WS_COMPRESSION_GZIP,
+      },
     });
     const subscribeFrame = JSON.stringify({
       kind: "subscribe",
@@ -750,8 +763,9 @@ export class DaemonAgent {
       void this.ensureConnected().catch(() => {});
       return;
     }
+    const payload = encodeWireFrame(frame, this.outboundGzip);
     this.writeChain = this.writeChain
-      .then(() => socket.write(frame))
+      .then(() => socket.write(payload))
       .catch(() => {
         // Disconnect will be observed and handled by the read loop.
       });
@@ -762,7 +776,8 @@ export class DaemonAgent {
     if (!socket || this.queuedFrames.length === 0) return;
     const frames = this.queuedFrames.splice(0);
     for (const frame of frames) {
-      this.writeChain = this.writeChain.then(() => socket.write(frame)).catch(() => {});
+      const payload = encodeWireFrame(frame, this.outboundGzip);
+      this.writeChain = this.writeChain.then(() => socket.write(payload)).catch(() => {});
     }
     await this.writeChain;
   }
@@ -773,7 +788,7 @@ export class DaemonAgent {
         while (!this.disposed) {
           const frame = await conn.read();
           if (frame === null) break;
-          this.handleMessage(decodeText(frame));
+          this.handleMessage(decodeWireFrame(frame));
         }
       } catch (error) {
         if (!this.disposed) {
@@ -796,6 +811,7 @@ export class DaemonAgent {
     }
     switch (message.kind) {
       case "subscription": {
+        this.outboundGzip = message.compression === WS_COMPRESSION_GZIP;
         if (message.cursor) this.cursor = message.cursor as EventCursor;
         if (message.resync_required) {
           void this.sendBootstrap(true);
@@ -948,6 +964,7 @@ export class DaemonAgent {
   private handleDisconnect(conn: WebSocketConnection, reason: string): void {
     if (this.socket !== conn) return;
     this.socket = null;
+    this.outboundGzip = false;
     this.connectPromise = null;
     for (const [, pending] of this.pendingRpcs) {
       pending.reject(new Error(reason));
@@ -1041,7 +1058,10 @@ export class DaemonAgent {
       throw new Error("local pig-daemon endpoint is unavailable");
     }
     const conn = await websocket.connect(`ws://${endpoint.address}/`, {
-      headers: { Authorization: `Bearer ${endpoint.token}` },
+      headers: {
+        Authorization: `Bearer ${endpoint.token}`,
+        [WS_COMPRESSION_HEADER]: WS_COMPRESSION_GZIP,
+      },
     });
     const id = `local-rpc-${++this.rpcSeq}`;
     try {
@@ -1052,7 +1072,7 @@ export class DaemonAgent {
         if (frame === null) {
           throw new Error("local pig-daemon closed before RPC replied");
         }
-        const message = JSON.parse(decodeText(frame)) as Record<string, any>;
+        const message = JSON.parse(decodeWireFrame(frame)) as Record<string, any>;
         if (message.kind === "rpc_result" && message.id === id) {
           if (typeof message.error === "string" && message.error.length > 0) {
             throw new Error(message.error);

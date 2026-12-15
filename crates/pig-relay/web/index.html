@@ -714,10 +714,14 @@
         }
 
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
-        const wsUrl = `${proto}//${location.host}/ws/client/${encodeURIComponent(deviceId)}?token=${encodeURIComponent(state.token)}`;
+        const supportsGzip = typeof DecompressionStream === "function";
+        const compressQuery = supportsGzip ? "&compress=gzip" : "";
+        const wsUrl = `${proto}//${location.host}/ws/client/${encodeURIComponent(deviceId)}?token=${encodeURIComponent(state.token)}${compressQuery}`;
         setConnectionBadge("busy", `Connecting ${dev.name}...`);
         const ws = new WebSocket(wsUrl);
+        ws.binaryType = "arraybuffer";
         state.ws = ws;
+        let decodeChain = Promise.resolve();
 
         ws.onopen = () => {
           state.connected = true;
@@ -732,11 +736,28 @@
         };
 
         ws.onmessage = (event) => {
-          try {
-            handleDaemonMessage(JSON.parse(event.data));
-          } catch (e) {
-            console.error("Bad daemon message", e);
-          }
+          const data = event.data;
+          decodeChain = decodeChain
+            .then(async () => {
+              let text;
+              if (typeof data === "string") {
+                text = data;
+              } else if (data instanceof ArrayBuffer) {
+                const bytes = new Uint8Array(data);
+                if (supportsGzip && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+                  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+                  text = await new Response(stream).text();
+                } else {
+                  text = new TextDecoder().decode(bytes);
+                }
+              } else {
+                return;
+              }
+              handleDaemonMessage(JSON.parse(text));
+            })
+            .catch((e) => {
+              console.error("Bad daemon message", e);
+            });
         };
 
         ws.onerror = () => {

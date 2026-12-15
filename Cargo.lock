@@ -3102,6 +3102,7 @@ dependencies = [
 name = "pig-protocol"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "semver",
  "serde",
  "serde_json",

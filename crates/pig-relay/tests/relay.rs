@@ -429,9 +429,11 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         DaemonMessage::Subscription {
             cursor,
             resync_required,
+            compression,
         } => {
             assert_eq!(cursor, saved_cursor);
             assert!(!resync_required);
+            assert_eq!(compression.as_deref(), Some("gzip"));
         }
         other => panic!("expected Subscription with matching cursor, got {other:?}"),
     }
@@ -637,4 +639,205 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
     )
     .expect("parse status after logout");
     assert!(!after_logout.configured);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_websocket_negotiates_gzip_and_preserves_legacy_text_clients() {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use pig_protocol::{
+        DaemonRequest, WS_COMPRESSION_HEADER, decode_binary_json, decode_text_json, is_gzip_payload,
+    };
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+    use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+
+    let mock_port = mock::start_mock_server();
+    let relay_dir = new_temp_dir("relay-gzip");
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let relay_cfg = RelayServerConfig {
+        bind: "127.0.0.1:0".parse().expect("bind addr"),
+        data_dir: relay_dir.0.clone(),
+        public_url: None,
+        allow_registration: true,
+    };
+    tokio::spawn(async move {
+        let _ = pig_relay::serve_with_ready(relay_cfg, Some(ready_tx)).await;
+    });
+    let relay_addr = ready_rx.await.expect("relay ready");
+    let relay_url = format!("http://{relay_addr}");
+
+    let dev_dir = new_temp_dir("dev-gzip");
+    let (endpoint, ws_dir, _data) = spawn_test_daemon(&dev_dir.0, mock_port).await;
+    let large_body =
+        "pub fn handle_event(ev: &Event) -> Result<(), String> { Ok(()) }\n".repeat(400);
+    let large_path = ws_dir.join("large_sample.rs");
+    std::fs::write(&large_path, &large_body).expect("write large sample file");
+    let client = DaemonClient::connect(endpoint, None)
+        .await
+        .expect("connect local daemon");
+    let status: RelayConnectionStatus = serde_json::from_value(
+        call_rpc(
+            &client,
+            "relay.register",
+            json!({
+                "relay_url": relay_url,
+                "username": "gzipuser",
+                "password": "password-1234",
+                "device_name": "Gzip-Box",
+            }),
+        )
+        .await
+        .expect("relay.register"),
+    )
+    .expect("parse relay status");
+    let session_token = status.session_token.expect("session_token");
+    let device_id = status.device_id.expect("device_id");
+    let _ = wait_relay_connected(&client).await;
+
+    // 1. Client negotiating gzip via `?compress=gzip` (like browser web console).
+    let gz_url = format!(
+        "ws://{relay_addr}/ws/client/{device_id}?token={session_token}&compress=gzip"
+    );
+    let (mut gz_ws, gz_resp) = tokio_tungstenite::connect_async(gz_url)
+        .await
+        .expect("connect compressed ws");
+    assert_eq!(
+        gz_resp
+            .headers()
+            .get(WS_COMPRESSION_HEADER)
+            .and_then(|v| v.to_str().ok()),
+        Some("gzip")
+    );
+    let sub = serde_json::to_string(&DaemonRequest::Subscribe {
+        after: None,
+        session_ids: None,
+    })
+    .unwrap();
+    gz_ws.send(WsMessage::text(sub.clone())).await.unwrap();
+    let sub_frame = tokio::time::timeout(Duration::from_secs(5), gz_ws.next())
+        .await
+        .expect("sub timeout")
+        .expect("sub frame")
+        .expect("sub ok");
+    let sub_msg: DaemonMessage = match sub_frame {
+        WsMessage::Text(text) => decode_text_json(&text).expect("decode sub text"),
+        other => panic!("expected small subscription text frame, got {other:?}"),
+    };
+    match sub_msg {
+        DaemonMessage::Subscription { compression, .. } => {
+            assert_eq!(compression.as_deref(), Some("gzip"));
+        }
+        other => panic!("expected Subscription, got {other:?}"),
+    }
+
+    // Trigger a large response (`fs.read_file` on a ~26 KiB source file) via a
+    // gzip-compressed binary RPC request to verify bidirectional gzip over relay.
+    let big_rpc = DaemonRequest::Rpc {
+        id: "rpc-big-1".to_string(),
+        method: "fs.read_file".to_string(),
+        params: json!({
+            "path": large_path.to_string_lossy(),
+            "padding": "x".repeat(4096),
+        }),
+    };
+    let encoded_req =
+        pig_protocol::encode_json_frame(&big_rpc, pig_protocol::WireCompression::Gzip)
+            .expect("encode big rpc");
+    let pig_protocol::EncodedWireFrame::Binary(req_bytes) = encoded_req else {
+        panic!("expected big RPC request to compress to binary");
+    };
+    assert!(is_gzip_payload(&req_bytes));
+    gz_ws.send(WsMessage::binary(req_bytes)).await.unwrap();
+
+    let mut saw_compressed_binary = false;
+    let rpc_value = loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), gz_ws.next())
+            .await
+            .expect("rpc reply timeout")
+            .expect("rpc frame")
+            .expect("rpc ok");
+        let msg: DaemonMessage = match frame {
+            WsMessage::Binary(bytes) => {
+                assert!(is_gzip_payload(&bytes), "binary frame should be gzip");
+                let decoded: DaemonMessage =
+                    decode_binary_json(&bytes).expect("decode gzip daemon msg");
+                let raw_len = serde_json::to_string(&decoded).unwrap().len();
+                assert!(
+                    bytes.len() < raw_len,
+                    "compressed bytes ({}) must be smaller than raw JSON ({raw_len})",
+                    bytes.len()
+                );
+                saw_compressed_binary = true;
+                decoded
+            }
+            WsMessage::Text(text) => decode_text_json(&text).expect("decode text"),
+            _ => continue,
+        };
+        if let DaemonMessage::RpcResult { id, result, error } = msg
+            && id == "rpc-big-1"
+        {
+            assert!(error.is_none(), "unexpected rpc error: {error:?}");
+            break result.expect("rpc result");
+        }
+    };
+    assert!(rpc_value.is_object());
+    assert!(
+        saw_compressed_binary,
+        "large config.get response must arrive as a gzip binary frame"
+    );
+
+    // 2. Legacy client without compression negotiation must still receive plain text frames.
+    let plain_url = format!("ws://{relay_addr}/ws/client/{device_id}");
+    let mut plain_req = plain_url.into_client_request().unwrap();
+    plain_req.headers_mut().insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {session_token}")).unwrap(),
+    );
+    let (mut plain_ws, plain_resp) = tokio_tungstenite::connect_async(plain_req)
+        .await
+        .expect("connect legacy ws");
+    assert!(plain_resp.headers().get(WS_COMPRESSION_HEADER).is_none());
+    plain_ws.send(WsMessage::text(sub)).await.unwrap();
+    let plain_sub = tokio::time::timeout(Duration::from_secs(5), plain_ws.next())
+        .await
+        .expect("plain sub timeout")
+        .expect("plain sub")
+        .expect("plain sub ok");
+    match plain_sub {
+        WsMessage::Text(text) => match decode_text_json::<DaemonMessage>(&text).unwrap() {
+            DaemonMessage::Subscription { compression, .. } => assert!(compression.is_none()),
+            other => panic!("expected Subscription, got {other:?}"),
+        },
+        other => panic!("legacy client must get text Subscription, got {other:?}"),
+    }
+    let plain_rpc = serde_json::to_string(&DaemonRequest::Rpc {
+        id: "rpc-plain-1".to_string(),
+        method: "fs.read_file".to_string(),
+        params: json!({ "path": large_path.to_string_lossy() }),
+    })
+    .unwrap();
+    plain_ws.send(WsMessage::text(plain_rpc)).await.unwrap();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), plain_ws.next())
+            .await
+            .expect("plain rpc timeout")
+            .expect("plain rpc frame")
+            .expect("plain rpc ok");
+        match frame {
+            WsMessage::Text(text) => {
+                let msg: DaemonMessage = decode_text_json(&text).unwrap();
+                if let DaemonMessage::RpcResult { id, error, .. } = msg
+                    && id == "rpc-plain-1"
+                {
+                    assert!(error.is_none());
+                    break;
+                }
+            }
+            WsMessage::Binary(_) => {
+                panic!("legacy client without gzip negotiation must never receive binary frames");
+            }
+            _ => {}
+        }
+    }
 }

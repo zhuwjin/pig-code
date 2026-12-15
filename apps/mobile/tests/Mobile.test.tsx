@@ -1,5 +1,12 @@
 import { expect, open, test } from "nsh/test";
-import { encodeQrMatrix, parsePairingUri, qrSvgDataUrl } from "../../../packages/client-core";
+import {
+  decodeWireFrame,
+  encodeQrMatrix,
+  encodeWireFrame,
+  isGzipPayload,
+  parsePairingUri,
+  qrSvgDataUrl,
+} from "../../../packages/client-core";
 
 test("parsePairingUri validates LAN and Relay pairing links safely", () => {
   const lan = parsePairingUri(
@@ -223,4 +230,35 @@ test("groups sessions by workspace and supports collapse, pin, rename, and delet
   await app.waitFor("id:mobile-session-delete");
   await app.press("id:mobile-session-delete");
   await app.waitFor("id:mobile-session-delete-confirm");
+});
+
+test("wire codec compresses large JSON frames with gzip and decodes text, raw binary, and gzip", () => {
+  const small = JSON.stringify({ kind: "op", op: { ListSessions: null } });
+  const encodedSmall = encodeWireFrame(small, true);
+  expect(typeof encodedSmall).toBe("string");
+  expect(decodeWireFrame(encodedSmall)).toBe(small);
+
+  const large = JSON.stringify({
+    kind: "snapshot",
+    items: Array.from({ length: 120 }, (_, i) => ({
+      id: `item-${i}`,
+      role: "assistant",
+      text: "fn handle_request(ctx: &Context) -> Result<(), Error> { Ok(()) }\n".repeat(4),
+    })),
+  });
+  // Disabled compression stays plain text.
+  expect(typeof encodeWireFrame(large, false)).toBe("string");
+
+  // Enabled compression produces gzip binary significantly smaller than raw JSON.
+  const encodedLarge = encodeWireFrame(large, true);
+  expect(encodedLarge instanceof Uint8Array).toBe(true);
+  const gzBytes = encodedLarge as Uint8Array;
+  expect(isGzipPayload(gzBytes)).toBe(true);
+  expect(gzBytes.byteLength * 5).toBeLessThan(large.length);
+  expect(decodeWireFrame(gzBytes)).toBe(large);
+
+  // Raw UTF-8 binary frames without gzip header still decode cleanly.
+  const rawBinary = new TextEncoder().encode(small);
+  expect(isGzipPayload(rawBinary)).toBe(false);
+  expect(decodeWireFrame(rawBinary)).toBe(small);
 });

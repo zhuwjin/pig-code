@@ -18,8 +18,9 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use pig_protocol::{
     BotSyncPayload, DaemonMessage, DaemonRequest, DeviceCodePollResponse, DeviceCodeStartResponse,
-    RELAY_PROTOCOL_VERSION, RelayAuthResponse, RelayDaemonFrame, RelayDeviceInfo, RelayServerFrame,
-    RelayUser,
+    EncodedWireFrame, RELAY_PROTOCOL_VERSION, RelayAuthResponse, RelayDaemonFrame, RelayDeviceInfo,
+    RelayServerFrame, RelayUser, WS_COMPRESSION_HEADER, WireCompression, decode_binary_json,
+    decode_text_json, encode_json_frame, negotiate_compression,
 };
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
@@ -557,12 +558,19 @@ async fn handle_daemon_ws_upgrade(
             Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
         }
     };
-    let (response, on_upgrade) = match prepare_ws_upgrade(req) {
-        Ok(pair) => pair,
+    let (response, on_upgrade, compression) = match prepare_ws_upgrade(req) {
+        Ok(triple) => triple,
         Err(response) => return response,
     };
     tokio::spawn(async move {
-        if let Err(error) = run_daemon_tunnel(state, on_upgrade, record.device_id, record.user_id).await
+        if let Err(error) = run_daemon_tunnel(
+            state,
+            on_upgrade,
+            record.device_id,
+            record.user_id,
+            compression,
+        )
+        .await
         {
             tracing::debug!("daemon tunnel ended: {error}");
         }
@@ -575,6 +583,7 @@ async fn run_daemon_tunnel(
     on_upgrade: OnUpgrade,
     device_id: String,
     user_id: String,
+    compression: WireCompression,
 ) -> Result<(), String> {
     let upgraded = on_upgrade.await.map_err(|error| error.to_string())?;
     let ws = WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await;
@@ -586,10 +595,14 @@ async fn run_daemon_tunnel(
 
     let writer = tokio::spawn(async move {
         while let Ok(frame) = server_rx.recv().await {
-            let Ok(text) = serde_json::to_string(&frame) else {
+            let Ok(encoded) = encode_json_frame(&frame, compression) else {
                 continue;
             };
-            if sink.send(WsMessage::Text(text.into())).await.is_err() {
+            let ws_msg = match encoded {
+                EncodedWireFrame::Text(text) => WsMessage::Text(text.into()),
+                EncodedWireFrame::Binary(bytes) => WsMessage::Binary(bytes.into()),
+            };
+            if sink.send(ws_msg).await.is_err() {
                 break;
             }
         }
@@ -600,13 +613,14 @@ async fn run_daemon_tunnel(
         let Ok(message) = next else {
             break;
         };
-        let text = match message {
-            WsMessage::Text(text) => text.to_string(),
+        let frame_res: Result<RelayDaemonFrame, String> = match message {
+            WsMessage::Text(text) => decode_text_json(&text),
+            WsMessage::Binary(bytes) => decode_binary_json(&bytes),
             WsMessage::Close(_) => break,
             WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
             _ => continue,
         };
-        let frame: RelayDaemonFrame = match serde_json::from_str(&text) {
+        let frame = match frame_res {
             Ok(frame) => frame,
             Err(error) => {
                 if let Some(daemon) = state.hub.get_daemon(&device_id).await {
@@ -711,12 +725,12 @@ async fn handle_client_ws_upgrade(
         return error_response(StatusCode::FORBIDDEN, "device belongs to another account");
     }
     let client_label = Some(user.username.clone());
-    let (response, on_upgrade) = match prepare_ws_upgrade(req) {
-        Ok(pair) => pair,
+    let (response, on_upgrade, compression) = match prepare_ws_upgrade(req) {
+        Ok(triple) => triple,
         Err(response) => return response,
     };
     tokio::spawn(async move {
-        if let Err(error) = run_client_proxy(on_upgrade, daemon, client_label).await {
+        if let Err(error) = run_client_proxy(on_upgrade, daemon, client_label, compression).await {
             tracing::debug!("relay client proxy ended: {error}");
         }
     });
@@ -727,6 +741,7 @@ async fn run_client_proxy(
     on_upgrade: OnUpgrade,
     daemon: OnlineDaemon,
     client_label: Option<String>,
+    compression: WireCompression,
 ) -> Result<(), String> {
     let upgraded = on_upgrade.await.map_err(|error| error.to_string())?;
     let ws = WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await;
@@ -762,11 +777,22 @@ async fn run_client_proxy(
     }
 
     let writer = tokio::spawn(async move {
-        while let Ok(message) = client_rx.recv().await {
-            let Ok(text) = serde_json::to_string(&message) else {
+        while let Ok(mut message) = client_rx.recv().await {
+            if let DaemonMessage::Subscription {
+                compression: ref mut negotiated,
+                ..
+            } = message
+            {
+                *negotiated = compression.as_token().map(str::to_string);
+            }
+            let Ok(encoded) = encode_json_frame(&message, compression) else {
                 continue;
             };
-            if sink.send(WsMessage::Text(text.into())).await.is_err() {
+            let ws_msg = match encoded {
+                EncodedWireFrame::Text(text) => WsMessage::Text(text.into()),
+                EncodedWireFrame::Binary(bytes) => WsMessage::Binary(bytes.into()),
+            };
+            if sink.send(ws_msg).await.is_err() {
                 break;
             }
         }
@@ -777,13 +803,14 @@ async fn run_client_proxy(
         let Ok(message) = next else {
             break;
         };
-        let text = match message {
-            WsMessage::Text(text) => text.to_string(),
+        let request_res: Result<DaemonRequest, String> = match message {
+            WsMessage::Text(text) => decode_text_json(&text),
+            WsMessage::Binary(bytes) => decode_binary_json(&bytes),
             WsMessage::Close(_) => break,
             WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
             _ => continue,
         };
-        let request: DaemonRequest = match serde_json::from_str(&text) {
+        let request = match request_res {
             Ok(request) => request,
             Err(error) => {
                 if let Some(tx) = daemon.clients.read().await.get(&stream_id).cloned() {
@@ -821,23 +848,33 @@ async fn run_client_proxy(
 
 fn prepare_ws_upgrade(
     req: Request<Incoming>,
-) -> Result<(Response<Full<Bytes>>, OnUpgrade), Response<Full<Bytes>>> {
+) -> Result<(Response<Full<Bytes>>, OnUpgrade, WireCompression), Response<Full<Bytes>>> {
     let key = req
         .headers()
         .get(SEC_WEBSOCKET_KEY)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
         .ok_or_else(|| error_response(StatusCode::BAD_REQUEST, "missing Sec-WebSocket-Key"))?;
+    let compression = negotiate_compression(
+        req.headers()
+            .get(WS_COMPRESSION_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        req.uri().query(),
+    );
     let accept = compute_websocket_accept(&key);
     let on_upgrade = hyper::upgrade::on(req);
-    let response = Response::builder()
+    let mut builder = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
         .header(UPGRADE, HeaderValue::from_static("websocket"))
         .header(CONNECTION, HeaderValue::from_static("Upgrade"))
-        .header(SEC_WEBSOCKET_ACCEPT, accept)
+        .header(SEC_WEBSOCKET_ACCEPT, accept);
+    if let Some(token) = compression.as_token() {
+        builder = builder.header(WS_COMPRESSION_HEADER, HeaderValue::from_static(token));
+    }
+    let response = builder
         .body(Full::new(Bytes::new()))
         .expect("build websocket upgrade response");
-    Ok((response, on_upgrade))
+    Ok((response, on_upgrade, compression))
 }
 
 fn authenticate_session(

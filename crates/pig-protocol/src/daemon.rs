@@ -222,6 +222,8 @@ pub enum DaemonMessage {
     Subscription {
         cursor: EventCursor,
         resync_required: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compression: Option<String>,
     },
     Batch(ProjectedEventBatch),
     Snapshot(SessionStateSnapshot),

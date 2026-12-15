@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use pig_protocol::{EventCursor, Op};
+use pig_protocol::{
+    EncodedWireFrame, EventCursor, Op, WS_COMPRESSION_GZIP, WS_COMPRESSION_HEADER, WireCompression,
+    decode_binary_json, decode_text_json, encode_json_frame, negotiate_compression,
+};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -102,8 +105,9 @@ impl DaemonClient {
         after: Option<EventCursor>,
         session_ids: Option<Vec<String>>,
     ) -> Result<Self, String> {
-        let websocket = open_websocket(&endpoint, after, session_ids.clone()).await?;
-        Ok(spawn_io(websocket, None, session_ids))
+        let (websocket, compression) =
+            open_websocket(&endpoint, after, session_ids.clone()).await?;
+        Ok(spawn_io(websocket, compression, None, session_ids))
     }
 
     pub async fn connect_remote(
@@ -111,8 +115,9 @@ impl DaemonClient {
         after: Option<EventCursor>,
         session_ids: Option<Vec<String>>,
     ) -> Result<Self, String> {
-        let websocket = open_remote_websocket(&remote, after, session_ids.clone()).await?;
-        Ok(spawn_io(websocket, None, session_ids))
+        let (websocket, compression) =
+            open_remote_websocket(&remote, after, session_ids.clone()).await?;
+        Ok(spawn_io(websocket, compression, None, session_ids))
     }
 
     pub async fn connect_remote_managed(
@@ -120,9 +125,11 @@ impl DaemonClient {
         after: Option<EventCursor>,
         session_ids: Option<Vec<String>>,
     ) -> Result<Self, String> {
-        let websocket = open_remote_websocket(&remote, after, session_ids.clone()).await?;
+        let (websocket, compression) =
+            open_remote_websocket(&remote, after, session_ids.clone()).await?;
         Ok(spawn_io(
             websocket,
+            compression,
             Some(ReconnectTarget::Remote(remote)),
             session_ids,
         ))
@@ -133,13 +140,16 @@ impl DaemonClient {
         let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
         let reconnect_config = config.clone();
         client_runtime().spawn(async move {
-            let result = open_websocket(&endpoint, None, None).await.map(|websocket| {
-                spawn_io(
-                    websocket,
-                    Some(ReconnectTarget::Local(reconnect_config)),
-                    None,
-                )
-            });
+            let result = open_websocket(&endpoint, None, None).await.map(
+                |(websocket, compression)| {
+                    spawn_io(
+                        websocket,
+                        compression,
+                        Some(ReconnectTarget::Local(reconnect_config)),
+                        None,
+                    )
+                },
+            );
             let _ = result_tx.send(result);
         });
         result_rx
@@ -148,11 +158,21 @@ impl DaemonClient {
     }
 }
 
+fn encode_ws_request(
+    request: &DaemonRequest,
+    compression: WireCompression,
+) -> Result<Message, String> {
+    match encode_json_frame(request, compression)? {
+        EncodedWireFrame::Text(text) => Ok(Message::text(text)),
+        EncodedWireFrame::Binary(bytes) => Ok(Message::binary(bytes)),
+    }
+}
+
 async fn open_remote_websocket(
     remote: &RemoteConnectConfig,
     after: Option<EventCursor>,
     session_ids: Option<Vec<String>>,
-) -> Result<DaemonSocket, String> {
+) -> Result<(DaemonSocket, WireCompression), String> {
     let url = crate::relay::relay_ws_endpoint(
         &remote.relay_url,
         &format!("/ws/client/{}", remote.device_id),
@@ -163,27 +183,40 @@ async fn open_remote_websocket(
     let authorization = HeaderValue::from_str(&format!("Bearer {}", remote.session_token))
         .map_err(|error| error.to_string())?;
     request.headers_mut().insert(AUTHORIZATION, authorization);
-    let (mut websocket, _) = tokio::time::timeout(
+    request.headers_mut().insert(
+        WS_COMPRESSION_HEADER,
+        HeaderValue::from_static(WS_COMPRESSION_GZIP),
+    );
+    let (mut websocket, response) = tokio::time::timeout(
         Duration::from_secs(10),
         tokio_tungstenite::connect_async(request),
     )
     .await
     .map_err(|_| "timed out connecting to pig-relay".to_string())?
     .map_err(|error| error.to_string())?;
-    let subscribe = serde_json::to_string(&DaemonRequest::Subscribe { after, session_ids })
-        .map_err(|error| error.to_string())?;
+    let compression = negotiate_compression(
+        response
+            .headers()
+            .get(WS_COMPRESSION_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        None,
+    );
+    let subscribe = encode_ws_request(
+        &DaemonRequest::Subscribe { after, session_ids },
+        compression,
+    )?;
     websocket
-        .send(Message::text(subscribe))
+        .send(subscribe)
         .await
         .map_err(|error| error.to_string())?;
-    Ok(websocket)
+    Ok((websocket, compression))
 }
 
 async fn open_websocket(
     endpoint: &DaemonEndpoint,
     after: Option<EventCursor>,
     session_ids: Option<Vec<String>>,
-) -> Result<DaemonSocket, String> {
+) -> Result<(DaemonSocket, WireCompression), String> {
     if endpoint.protocol != DAEMON_PROTOCOL_VERSION {
         return Err(format!(
             "unsupported daemon protocol {} (expected {})",
@@ -197,20 +230,33 @@ async fn open_websocket(
     let authorization = HeaderValue::from_str(&format!("Bearer {}", endpoint.token))
         .map_err(|error| error.to_string())?;
     request.headers_mut().insert(AUTHORIZATION, authorization);
-    let (mut websocket, _) = tokio::time::timeout(
+    request.headers_mut().insert(
+        WS_COMPRESSION_HEADER,
+        HeaderValue::from_static(WS_COMPRESSION_GZIP),
+    );
+    let (mut websocket, response) = tokio::time::timeout(
         Duration::from_secs(10),
         tokio_tungstenite::connect_async(request),
     )
     .await
     .map_err(|_| "timed out connecting to pig-daemon".to_string())?
     .map_err(|error| error.to_string())?;
-    let subscribe = serde_json::to_string(&DaemonRequest::Subscribe { after, session_ids })
-        .map_err(|error| error.to_string())?;
+    let compression = negotiate_compression(
+        response
+            .headers()
+            .get(WS_COMPRESSION_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        None,
+    );
+    let subscribe = encode_ws_request(
+        &DaemonRequest::Subscribe { after, session_ids },
+        compression,
+    )?;
     websocket
-        .send(Message::text(subscribe))
+        .send(subscribe)
         .await
         .map_err(|error| error.to_string())?;
-    Ok(websocket)
+    Ok((websocket, compression))
 }
 
 fn record_cursor(cursor: &Mutex<Option<EventCursor>>, message: &DaemonMessage) {
@@ -247,6 +293,7 @@ enum SessionOutcome {
 
 async fn drive_socket(
     websocket: DaemonSocket,
+    compression: WireCompression,
     op_receiver: &async_channel::Receiver<Op>,
     request_receiver: &async_channel::Receiver<DaemonRequest>,
     message_sender: &async_channel::Sender<DaemonMessage>,
@@ -255,16 +302,16 @@ async fn drive_socket(
 ) -> SessionOutcome {
     let (mut writer, mut reader) = websocket.split();
     if let Some(request) = pending_request.take() {
-        let encoded = match serde_json::to_string(&request) {
+        let encoded = match encode_ws_request(&request, compression) {
             Ok(encoded) => encoded,
             Err(error) => {
                 return SessionOutcome::Disconnected {
-                    reason: error.to_string(),
+                    reason: error,
                     unsent_request: None,
                 };
             }
         };
-        if let Err(error) = writer.send(Message::text(encoded)).await {
+        if let Err(error) = writer.send(encoded).await {
             return SessionOutcome::Disconnected {
                 reason: error.to_string(),
                 unsent_request: Some(request),
@@ -277,16 +324,16 @@ async fn drive_socket(
                 match operation {
                     Ok(op) => {
                         let req = DaemonRequest::Op { op };
-                        let encoded = match serde_json::to_string(&req) {
+                        let encoded = match encode_ws_request(&req, compression) {
                             Ok(encoded) => encoded,
                             Err(error) => {
                                 return SessionOutcome::Disconnected {
-                                    reason: error.to_string(),
+                                    reason: error,
                                     unsent_request: None,
                                 };
                             }
                         };
-                        if let Err(error) = writer.send(Message::text(encoded)).await {
+                        if let Err(error) = writer.send(encoded).await {
                             return SessionOutcome::Disconnected {
                                 reason: error.to_string(),
                                 unsent_request: Some(req),
@@ -299,16 +346,16 @@ async fn drive_socket(
             request = request_receiver.recv() => {
                 match request {
                     Ok(req) => {
-                        let encoded = match serde_json::to_string(&req) {
+                        let encoded = match encode_ws_request(&req, compression) {
                             Ok(encoded) => encoded,
                             Err(error) => {
                                 return SessionOutcome::Disconnected {
-                                    reason: error.to_string(),
+                                    reason: error,
                                     unsent_request: None,
                                 };
                             }
                         };
-                        if let Err(error) = writer.send(Message::text(encoded)).await {
+                        if let Err(error) = writer.send(encoded).await {
                             return SessionOutcome::Disconnected {
                                 reason: error.to_string(),
                                 unsent_request: Some(req),
@@ -321,7 +368,7 @@ async fn drive_socket(
             message = reader.next() => {
                 match message {
                     Some(Ok(Message::Text(text))) => {
-                        match serde_json::from_str::<DaemonMessage>(&text) {
+                        match decode_text_json::<DaemonMessage>(&text) {
                             Ok(message) => {
                                 record_cursor(task_cursor, &message);
                                 if message_sender.send(message).await.is_err() {
@@ -330,14 +377,14 @@ async fn drive_socket(
                             }
                             Err(error) => {
                                 return SessionOutcome::Disconnected {
-                                    reason: error.to_string(),
+                                    reason: error,
                                     unsent_request: None,
                                 };
                             }
                         }
                     }
                     Some(Ok(Message::Binary(bytes))) => {
-                        match serde_json::from_slice::<DaemonMessage>(&bytes) {
+                        match decode_binary_json::<DaemonMessage>(&bytes) {
                             Ok(message) => {
                                 record_cursor(task_cursor, &message);
                                 if message_sender.send(message).await.is_err() {
@@ -346,7 +393,7 @@ async fn drive_socket(
                             }
                             Err(error) => {
                                 return SessionOutcome::Disconnected {
-                                    reason: error.to_string(),
+                                    reason: error,
                                     unsent_request: None,
                                 };
                             }
@@ -383,7 +430,7 @@ async fn reconnect_socket(
     target: &ReconnectTarget,
     cursor: Option<EventCursor>,
     session_ids: Option<Vec<String>>,
-) -> Result<DaemonSocket, String> {
+) -> Result<(DaemonSocket, WireCompression), String> {
     const BACKOFF_MS: [u64; 5] = [100, 250, 500, 1000, 1500];
     let mut last_error = "daemon connection closed".to_string();
     for delay_ms in BACKOFF_MS {
@@ -424,6 +471,7 @@ async fn reconnect_socket(
 
 fn spawn_io(
     mut websocket: DaemonSocket,
+    mut compression: WireCompression,
     reconnect_target: Option<ReconnectTarget>,
     session_ids: Option<Vec<String>>,
 ) -> DaemonClient {
@@ -437,6 +485,7 @@ fn spawn_io(
         loop {
             match drive_socket(
                 websocket,
+                compression,
                 &op_receiver,
                 &request_receiver,
                 &message_sender,
@@ -466,8 +515,9 @@ fn spawn_io(
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .clone();
                     match reconnect_socket(target, resume_cursor, session_ids.clone()).await {
-                        Ok(next_socket) => {
+                        Ok((next_socket, next_compression)) => {
                             websocket = next_socket;
+                            compression = next_compression;
                             pending_request = unsent_request;
                         }
                         Err(error) => {

@@ -8,8 +8,10 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use pig_core::AgentHandle;
 use pig_protocol::{
     BotSyncPayload, DAEMON_PROTOCOL_VERSION, DaemonMessage, DaemonRequest, DeviceCodePollResponse,
-    DeviceCodeStartResponse, Op, RELAY_PROTOCOL_VERSION, RelayAuthResponse, RelayConnectionStatus,
-    RelayDaemonFrame, RelayDeviceInfo, RelayServerFrame,
+    DeviceCodeStartResponse, EncodedWireFrame, Op, RELAY_PROTOCOL_VERSION, RelayAuthResponse,
+    RelayConnectionStatus, RelayDaemonFrame, RelayDeviceInfo, RelayServerFrame,
+    WS_COMPRESSION_GZIP, WS_COMPRESSION_HEADER, decode_binary_json, decode_text_json,
+    encode_json_frame, negotiate_compression,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -646,14 +648,25 @@ impl RelayManager {
         let auth = HeaderValue::from_str(&format!("Bearer {}", creds.device_token))
             .map_err(|error| error.to_string())?;
         request.headers_mut().insert(AUTHORIZATION, auth);
+        request.headers_mut().insert(
+            WS_COMPRESSION_HEADER,
+            HeaderValue::from_static(WS_COMPRESSION_GZIP),
+        );
 
-        let (websocket, _) = tokio::time::timeout(
+        let (websocket, response) = tokio::time::timeout(
             Duration::from_secs(10),
             tokio_tungstenite::connect_async(request),
         )
         .await
         .map_err(|_| "timed out connecting to pig-relay".to_string())?
         .map_err(|error| format!("relay connect failed: {error}"))?;
+        let compression = negotiate_compression(
+            response
+                .headers()
+                .get(WS_COMPRESSION_HEADER)
+                .and_then(|value| value.to_str().ok()),
+            None,
+        );
 
         let (mut sink, mut stream) = websocket.split();
         let (frame_tx, frame_rx) =
@@ -675,10 +688,14 @@ impl RelayManager {
 
         let mut writer_task = tokio::spawn(async move {
             while let Ok(frame) = frame_rx.recv().await {
-                let Ok(encoded) = serde_json::to_string(&frame) else {
+                let Ok(encoded) = encode_json_frame(&frame, compression) else {
                     continue;
                 };
-                if let Err(error) = sink.send(WsMessage::text(encoded)).await {
+                let ws_msg = match encoded {
+                    EncodedWireFrame::Text(text) => WsMessage::text(text),
+                    EncodedWireFrame::Binary(bytes) => WsMessage::binary(bytes),
+                };
+                if let Err(error) = sink.send(ws_msg).await {
                     return Err(error.to_string());
                 }
             }
@@ -724,13 +741,14 @@ impl RelayManager {
                         Ok(message) => message,
                         Err(error) => break Err(error.to_string()),
                     };
-                    let text = match message {
-                        WsMessage::Text(text) => text.to_string(),
+                    let frame_res: Result<RelayServerFrame, String> = match message {
+                        WsMessage::Text(text) => decode_text_json(&text),
+                        WsMessage::Binary(bytes) => decode_binary_json(&bytes),
                         WsMessage::Close(_) => break Err("relay closed tunnel".to_string()),
                         WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
                         _ => continue,
                     };
-                    let frame: RelayServerFrame = match serde_json::from_str(&text) {
+                    let frame = match frame_res {
                         Ok(frame) => frame,
                         Err(error) => {
                             tracing::warn!(%error, "ignoring malformed relay server frame");
