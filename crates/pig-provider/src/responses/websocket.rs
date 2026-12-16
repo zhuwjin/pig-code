@@ -166,6 +166,9 @@ async fn connect_ws(config: &ResolvedModel, control: &CallControl) -> Result<WsS
         headers.insert("authorization", val);
     }
 
+    #[cfg(target_env = "musl")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let connect_fut = connect_async(request);
     let outcome = tokio::select! {
         biased;

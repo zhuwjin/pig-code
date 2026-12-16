@@ -653,6 +653,9 @@ impl RelayManager {
             HeaderValue::from_static(WS_COMPRESSION_GZIP),
         );
 
+        #[cfg(target_env = "musl")]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
         let (websocket, response) = tokio::time::timeout(
             Duration::from_secs(10),
             tokio_tungstenite::connect_async(request),
@@ -1129,4 +1132,38 @@ pub async fn logout_headless(data_dir: &Path) -> Result<(), String> {
     }
     delete_relay_credentials(data_dir);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn wss_connect_uses_working_tls_connector_without_panicking() {
+        #[cfg(target_env = "musl")]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        // Bind a plain TCP socket that closes immediately; the TLS handshake must
+        // fail cleanly with an Err rather than panicking over a missing TLS provider.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let addr = listener.local_addr().expect("local addr");
+        let accept_task = tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+
+        let url = format!("wss://127.0.0.1:{}/ws/daemon", addr.port());
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_tungstenite::connect_async(&url),
+        )
+        .await
+        .expect("wss connect should not time out");
+        assert!(
+            outcome.is_err(),
+            "plain closed socket must fail TLS handshake cleanly"
+        );
+        let _ = accept_task.await;
+    }
 }

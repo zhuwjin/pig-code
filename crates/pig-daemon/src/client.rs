@@ -187,6 +187,8 @@ async fn open_remote_websocket(
         WS_COMPRESSION_HEADER,
         HeaderValue::from_static(WS_COMPRESSION_GZIP),
     );
+    #[cfg(target_env = "musl")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (mut websocket, response) = tokio::time::timeout(
         Duration::from_secs(10),
         tokio_tungstenite::connect_async(request),
@@ -234,6 +236,8 @@ async fn open_websocket(
         WS_COMPRESSION_HEADER,
         HeaderValue::from_static(WS_COMPRESSION_GZIP),
     );
+    #[cfg(target_env = "musl")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (mut websocket, response) = tokio::time::timeout(
         Duration::from_secs(10),
         tokio_tungstenite::connect_async(request),
