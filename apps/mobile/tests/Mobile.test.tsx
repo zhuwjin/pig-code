@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { QrScanner } from "pig-qr-scanner";
 import {
   decodeWireFrame,
   encodeQrMatrix,
@@ -46,7 +47,9 @@ test("renders onboarding dual-mode connection tabs on Android", async () => {
 
   await app.press("id:connect-tab-lan");
   await app.waitFor("id:mobile-lan-scan-view");
+  await app.waitFor("id:mobile-lan-open-scanner");
   expect(app.texts()).toContain("扫码连接桌面端");
+  expect(app.texts()).toContain("扫描二维码");
   expect(app.texts()).toContain("粘贴 pigcode:// 配对链接");
   // Manual inputs stay hidden until the user taps "Manual Connection".
   expect(app.shows("id:mobile-lan-url")).toBe(false);
@@ -303,4 +306,29 @@ test("settings displays localized connection status and switches builtin color t
   await app.press("id:mobile-theme-picker-close");
   await app.waitFor("id:mobile-theme-picker-sheet", { state: "gone" });
   expect(app.texts()).toContain("Catppuccin Latte");
+});
+
+test("native pig-qr-scanner decodes real ISO 18004 LAN pairing QR codes in Rust", async () => {
+  const uri = "pigcode://connect?mode=lan&url=ws%3A%2F%2F192.168.88.225%3A60375%2F&token=0123456789abcdef0123456789abcdef&name=DESKTOP-8VJKFRS";
+  const matrix = encodeQrMatrix(uri);
+  const quiet = 4;
+  const scale = 6;
+  const side = (matrix.size + quiet * 2) * scale;
+  const pixels = new Uint8Array(side * side);
+  pixels.fill(255);
+  for (let my = 0; my < matrix.size; my++) {
+    for (let mx = 0; mx < matrix.size; mx++) {
+      if (matrix.modules[my * matrix.size + mx]) {
+        const x0 = (mx + quiet) * scale;
+        const y0 = (my + quiet) * scale;
+        for (let dy = 0; dy < scale; dy++) {
+          const row = (y0 + dy) * side + x0;
+          pixels.fill(0, row, row + scale);
+        }
+      }
+    }
+  }
+  const decoded = QrScanner.decodeGrayscale(pixels, side, side);
+  expect(decoded).toBe(uri);
+  expect(await QrScanner.available()).toBe(false);
 });

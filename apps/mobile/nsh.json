@@ -15,5 +15,13 @@
     "picker": true,
     "openUrl": true,
     "notifications": true
+  },
+  "android": {
+    "usesCleartextTraffic": true
+  },
+  "dependencies": {
+    "pig-qr-scanner": {
+      "path": "../../packages/pig-qr-scanner"
+    }
   }
 }

@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "pig-qr-scanner",
+      "version": "0.1.0",
+      "path": "../../packages/pig-qr-scanner",
+      "module": "pig-qr-scanner"
+    }
+  ]
+}

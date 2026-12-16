@@ -2,6 +2,7 @@ import { Clipboard, Scroll, Text, View, safeArea, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
 import { t } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
+import { NativeQrScannerOverlay, type ScannerUnavailableReason } from "../components/native-qr-scanner";
 import { SegmentedControl } from "../components/ui";
 import type { MobileAppController } from "../connection";
 
@@ -20,6 +21,7 @@ export function OnboardingScreen(props: {
   const lanToken = signal("");
   const lanName = signal("");
   const manualLan = signal(false);
+  const scannerOpen = signal(false);
   const localError = signal("");
 
   const submitRelay = async (mode: "login" | "register") => {
@@ -61,12 +63,34 @@ export function OnboardingScreen(props: {
     }
   };
 
+  const handleScannedCode = (code: string) => {
+    scannerOpen.set(false);
+    localError.set("");
+    if (controller.handleIncomingUrl(code)) {
+      controller.hapticNotify("success");
+    } else {
+      controller.hapticNotify("error");
+      localError.set(t("mobile.connect.scanner_invalid"));
+    }
+  };
+
+  const handleScannerUnavailable = (reason: ScannerUnavailableReason, detail?: string) => {
+    scannerOpen.set(false);
+    if (reason === "denied") {
+      localError.set(t("mobile.connect.scanner_permission_denied"));
+    } else if (detail) {
+      localError.set(`${t("mobile.connect.scanner_unavailable")} (${detail})`);
+    } else {
+      localError.set(t("mobile.connect.scanner_unavailable"));
+    }
+  };
+
   const insets = () => safeArea();
 
   return (
     <View
       testID="mobile-onboarding"
-      class="flex-1 bg-background"
+      class="relative flex-1 bg-background"
       style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}
     >
       <Scroll class="flex-1">
@@ -255,19 +279,34 @@ export function OnboardingScreen(props: {
                   </View>
 
                   <Button
-                    testID="mobile-paste-pairing"
+                    testID="mobile-lan-open-scanner"
                     class="w-full flex-row items-center justify-center gap-2 rounded-xl bg-primary py-3"
+                    onPress={() => {
+                      controller.hapticImpact("light");
+                      localError.set("");
+                      scannerOpen.set(true);
+                    }}
+                  >
+                    <Icon name="camera" size={16} color={token("primary-foreground")} />
+                    <Text class="text-sm font-medium text-primary-foreground">
+                      {t("mobile.connect.open_scanner")}
+                    </Text>
+                  </Button>
+
+                  <Button
+                    testID="mobile-paste-pairing"
+                    class="w-full flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5"
                     onPress={() => void pastePairing()}
                   >
-                    <Icon name="clipboard" size={15} color={token("primary-foreground")} />
-                    <Text class="text-sm font-medium text-primary-foreground">
+                    <Icon name="clipboard" size={15} color={token("foreground")} />
+                    <Text class="text-sm font-medium text-foreground">
                       {t("mobile.connect.paste_pairing")}
                     </Text>
                   </Button>
 
                   <Button
                     testID="mobile-lan-manual-toggle"
-                    class="w-full flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5"
+                    class="w-full flex-row items-center justify-center gap-2 rounded-xl border border-border/70 bg-muted/40 py-2.5"
                     onPress={() => {
                       controller.hapticSelect();
                       manualLan.set(true);
@@ -346,6 +385,14 @@ export function OnboardingScreen(props: {
           </If>
         </View>
       </Scroll>
+
+      <If when={scannerOpen()}>
+        <NativeQrScannerOverlay
+          onCode={handleScannedCode}
+          onClose={() => scannerOpen.set(false)}
+          onUnavailable={handleScannerUnavailable}
+        />
+      </If>
     </View>
   );
 }

@@ -1,0 +1,35 @@
+[package]
+name = "pig-qr-scanner"
+description = "Native live camera QR code scanner component and module (nshm) for Native Shell apps on Android and iOS."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.9.0"
+rqrr = "0.10"
+serde_json = "1"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "0.9.0", default-features = false }
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios = { version = "0.9.0", default-features = false }
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSString", "block2"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIResponder", "UIView", "objc2-core-foundation", "objc2-quartz-core"] }
+tokio = { version = "1", features = ["sync"] }
+
+[package.metadata.nsh.android]
+permissions = ["android.permission.CAMERA"]
+libraries = ["android/libs/pig-camera2.jar"]
+
+[package.metadata.nsh.ios.infoPlist]
+NSCameraUsageDescription = "Scan a pairing QR code with the camera."
