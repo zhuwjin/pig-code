@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal, token } from "nsh";
+import { Image, Scroll, Text, View, signal, token } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { AppSettings } from "nsh/mobile";
 import { t, type LanguagePreference } from "../../../../packages/client-core";
@@ -122,9 +122,33 @@ export function SettingsScreen(props: {
                 )}
               />
               <If when={Boolean(controller.relaySession()?.username)}>
-                <Text class="-mt-1.5 text-xs text-muted-foreground">
-                  {controller.relaySession()?.username ?? ""}
-                </Text>
+                <View class="flex-row items-center gap-2.5 rounded-xl border border-border/60 bg-background/60 px-3 py-2">
+                  <If when={Boolean(controller.relaySession()?.avatarUrl)}>
+                    <View class="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-border bg-muted">
+                      <Image
+                        src={controller.relaySession()!.avatarUrl!}
+                        style={{ objectFit: "cover", width: 32, height: 32 }}
+                      />
+                    </View>
+                  </If>
+                  <If when={!controller.relaySession()?.avatarUrl}>
+                    <View class="h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
+                      <Text class="text-xs font-semibold text-foreground">
+                        {(controller.relaySession()?.displayName || controller.relaySession()?.username || "?").slice(0, 2).toUpperCase()}
+                      </Text>
+                    </View>
+                  </If>
+                  <View class="min-w-0 flex-1">
+                    <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
+                      {controller.relaySession()?.displayName || controller.relaySession()?.username || ""}
+                    </Text>
+                    <If when={Boolean(controller.relaySession()?.displayName && controller.relaySession()?.displayName !== controller.relaySession()?.username)}>
+                      <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+                        {`@${controller.relaySession()?.username ?? ""}`}
+                      </Text>
+                    </If>
+                  </View>
+                </View>
               </If>
               <View class="gap-2">
                 <Each of={controller.relayDevices()} key={(d) => d.device_id}>

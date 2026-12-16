@@ -133,6 +133,8 @@ impl RelayStore {
             CREATE TABLE IF NOT EXISTS users (
                 user_id TEXT PRIMARY KEY,
                 username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                display_name TEXT,
+                avatar_url TEXT,
                 password_hash TEXT NOT NULL,
                 created_at_ms INTEGER NOT NULL
             );
@@ -235,7 +237,7 @@ impl RelayStore {
         let password_hash = hash_password(password);
         self.conn
             .execute(
-                "INSERT INTO users (user_id, username, password_hash, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO users (user_id, username, display_name, avatar_url, password_hash, created_at_ms) VALUES (?1, ?2, NULL, NULL, ?3, ?4)",
                 params![user_id, username, password_hash, created_at_ms as i64],
             )
             .map_err(|error| {
@@ -248,22 +250,33 @@ impl RelayStore {
         Ok(RelayUser {
             user_id,
             username,
+            display_name: None,
+            avatar_url: None,
             created_at_ms,
         })
     }
 
     pub fn authenticate_user(&self, username: &str, password: &str) -> Result<RelayUser, String> {
         let username = username.trim();
-        let row: Option<(String, String, String, i64)> = self
+        let row: Option<(String, String, Option<String>, Option<String>, String, i64)> = self
             .conn
             .query_row(
-                "SELECT user_id, username, password_hash, created_at_ms FROM users WHERE username = ?1",
+                "SELECT user_id, username, display_name, avatar_url, password_hash, created_at_ms FROM users WHERE username = ?1",
                 params![username],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        let Some((user_id, canonical_username, password_hash, created_at_ms)) = row else {
+        let Some((user_id, canonical_username, display_name, avatar_url, password_hash, created_at_ms)) = row else {
             return Err("invalid username or password".to_string());
         };
         if !verify_password(password, &password_hash) {
@@ -272,8 +285,45 @@ impl RelayStore {
         Ok(RelayUser {
             user_id,
             username: canonical_username,
+            display_name,
+            avatar_url,
             created_at_ms: created_at_ms.max(0) as u64,
         })
+    }
+
+    pub fn update_user_profile(
+        &mut self,
+        user_id: &str,
+        display_name: Option<&str>,
+        avatar_url: Option<&str>,
+    ) -> Result<RelayUser, String> {
+        let normalized_name = normalize_display_name(display_name)?;
+        let normalized_avatar = normalize_avatar_url(avatar_url)?;
+        self.conn
+            .execute(
+                "UPDATE users SET display_name = ?2, avatar_url = ?3 WHERE user_id = ?1",
+                params![
+                    user_id,
+                    normalized_name.as_deref(),
+                    normalized_avatar.as_deref()
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        self.conn
+            .query_row(
+                "SELECT user_id, username, display_name, avatar_url, created_at_ms FROM users WHERE user_id = ?1",
+                params![user_id],
+                |row| {
+                    Ok(RelayUser {
+                        user_id: row.get(0)?,
+                        username: row.get(1)?,
+                        display_name: row.get(2)?,
+                        avatar_url: row.get(3)?,
+                        created_at_ms: row.get::<_, i64>(4)?.max(0) as u64,
+                    })
+                },
+            )
+            .map_err(|error| error.to_string())
     }
 
     pub fn issue_session_token(&mut self, user_id: &str, label: &str) -> Result<String, String> {
@@ -294,7 +344,7 @@ impl RelayStore {
         self.conn
             .query_row(
                 r#"
-                SELECT u.user_id, u.username, u.created_at_ms
+                SELECT u.user_id, u.username, u.display_name, u.avatar_url, u.created_at_ms
                 FROM session_tokens s
                 JOIN users u ON u.user_id = s.user_id
                 WHERE s.token_hash = ?1 AND s.revoked = 0
@@ -304,7 +354,9 @@ impl RelayStore {
                     Ok(RelayUser {
                         user_id: row.get(0)?,
                         username: row.get(1)?,
-                        created_at_ms: row.get::<_, i64>(2)?.max(0) as u64,
+                        display_name: row.get(2)?,
+                        avatar_url: row.get(3)?,
+                        created_at_ms: row.get::<_, i64>(4)?.max(0) as u64,
                     })
                 },
             )
@@ -858,29 +910,50 @@ impl RelayStore {
                 ],
             )
             .map_err(|error| error.to_string())?;
+        let clean_name = normalize_display_name(profile.display_name.as_deref()).unwrap_or(None);
+        let clean_avatar = normalize_avatar_url(profile.avatar_url.as_deref()).unwrap_or(None);
+        let _ = self.conn.execute(
+            r#"
+            UPDATE users
+            SET display_name = COALESCE(display_name, ?2),
+                avatar_url = COALESCE(avatar_url, ?3)
+            WHERE user_id = ?1
+            "#,
+            params![user_id, clean_name.as_deref(), clean_avatar.as_deref()],
+        );
         Ok(())
     }
 
     pub fn resolve_or_create_oauth_user(
         &mut self,
         profile: &OAuthProfile,
-        allow_registration: bool,
+        allow_oauth_registration: bool,
     ) -> Result<RelayUser, String> {
-        let linked: Option<(String, String, i64)> = self
+        let clean_name = normalize_display_name(profile.display_name.as_deref()).unwrap_or(None);
+        let clean_avatar = normalize_avatar_url(profile.avatar_url.as_deref()).unwrap_or(None);
+        let linked: Option<(String, String, Option<String>, Option<String>, i64)> = self
             .conn
             .query_row(
                 r#"
-                SELECT u.user_id, u.username, u.created_at_ms
+                SELECT u.user_id, u.username, u.display_name, u.avatar_url, u.created_at_ms
                 FROM oauth_identities oi
                 JOIN users u ON u.user_id = oi.user_id
                 WHERE oi.provider = ?1 AND oi.provider_user_id = ?2
                 "#,
                 params![&profile.provider, &profile.provider_user_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        if let Some((user_id, username, created_at_ms)) = linked {
+        if let Some((user_id, username, existing_name, existing_avatar, created_at_ms)) = linked {
             let _ = self.conn.execute(
                 r#"
                 UPDATE oauth_identities
@@ -897,14 +970,27 @@ impl RelayStore {
                     profile.avatar_url.as_deref(),
                 ],
             );
+            let final_name = existing_name.or(clean_name);
+            let final_avatar = existing_avatar.or(clean_avatar);
+            let _ = self.conn.execute(
+                r#"
+                UPDATE users
+                SET display_name = COALESCE(display_name, ?2),
+                    avatar_url = COALESCE(avatar_url, ?3)
+                WHERE user_id = ?1
+                "#,
+                params![&user_id, final_name.as_deref(), final_avatar.as_deref()],
+            );
             return Ok(RelayUser {
                 user_id,
                 username,
+                display_name: final_name,
+                avatar_url: final_avatar,
                 created_at_ms: created_at_ms.max(0) as u64,
             });
         }
-        if !allow_registration {
-            return Err("account registration is disabled on this relay".to_string());
+        if !allow_oauth_registration {
+            return Err("OAuth account registration is disabled on this relay".to_string());
         }
         let base_name = derive_oauth_username(profile);
         let user_id = Uuid::new_v4().to_string();
@@ -921,10 +1007,12 @@ impl RelayStore {
                 format!("{prefix}-{suffix}")
             };
             match self.conn.execute(
-                "INSERT INTO users (user_id, username, password_hash, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO users (user_id, username, display_name, avatar_url, password_hash, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     &user_id,
                     &candidate,
+                    clean_name.as_deref(),
+                    clean_avatar.as_deref(),
                     OAUTH_ONLY_PASSWORD_SENTINEL,
                     created_at_ms as i64
                 ],
@@ -959,6 +1047,8 @@ impl RelayStore {
         Ok(RelayUser {
             user_id,
             username,
+            display_name: clean_name,
+            avatar_url: clean_avatar,
             created_at_ms,
         })
     }
@@ -991,11 +1081,11 @@ impl RelayStore {
     ) -> Result<Option<(RelayUser, String)>, String> {
         let code_hash = hash_token(code);
         let now = now_ms();
-        let row: Option<(String, String, i64, String, i64)> = self
+        let row: Option<(String, String, Option<String>, Option<String>, i64, String, i64)> = self
             .conn
             .query_row(
                 r#"
-                SELECT u.user_id, u.username, u.created_at_ms, c.label, c.expires_at_ms
+                SELECT u.user_id, u.username, u.display_name, u.avatar_url, u.created_at_ms, c.label, c.expires_at_ms
                 FROM oauth_exchange_codes c
                 JOIN users u ON u.user_id = c.user_id
                 WHERE c.code_hash = ?1
@@ -1008,6 +1098,8 @@ impl RelayStore {
                         row.get(2)?,
                         row.get(3)?,
                         row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
                     ))
                 },
             )
@@ -1017,7 +1109,7 @@ impl RelayStore {
             "DELETE FROM oauth_exchange_codes WHERE code_hash = ?1",
             params![code_hash],
         );
-        let Some((user_id, username, created_at_ms, label, expires_at_ms)) = row else {
+        let Some((user_id, username, display_name, avatar_url, created_at_ms, label, expires_at_ms)) = row else {
             return Ok(None);
         };
         if (expires_at_ms.max(0) as u64) < now {
@@ -1028,6 +1120,8 @@ impl RelayStore {
             RelayUser {
                 user_id,
                 username,
+                display_name,
+                avatar_url,
                 created_at_ms: created_at_ms.max(0) as u64,
             },
             session_token,
@@ -1137,13 +1231,15 @@ impl RelayStore {
         let user: RelayUser = self
             .conn
             .query_row(
-                "SELECT user_id, username, created_at_ms FROM users WHERE user_id = ?1",
+                "SELECT user_id, username, display_name, avatar_url, created_at_ms FROM users WHERE user_id = ?1",
                 params![user_id],
                 |row| {
                     Ok(RelayUser {
                         user_id: row.get(0)?,
                         username: row.get(1)?,
-                        created_at_ms: row.get::<_, i64>(2)?.max(0) as u64,
+                        display_name: row.get(2)?,
+                        avatar_url: row.get(3)?,
+                        created_at_ms: row.get::<_, i64>(4)?.max(0) as u64,
                     })
                 },
             )
@@ -1433,6 +1529,31 @@ fn is_safe_memory_filename(name: &str) -> bool {
         && !name.contains('/')
         && !name.contains('\\')
         && !name.contains("..")
+}
+
+fn normalize_display_name(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > 80 {
+        return Err("display name must be 80 characters or fewer".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn normalize_avatar_url(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() > 512 {
+        return Err("avatar URL is too long".to_string());
+    }
+    let parsed =
+        url::Url::parse(trimmed).map_err(|_| "avatar URL must be a valid http(s) URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("avatar URL must use http or https".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 fn derive_oauth_username(profile: &OAuthProfile) -> String {

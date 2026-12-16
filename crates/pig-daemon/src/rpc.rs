@@ -519,6 +519,10 @@ pub async fn handle_rpc(
                 .await?;
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
+        "relay.providers" => {
+            let relay_url = required_str(&params, "relay_url")?;
+            ctx.relay.fetch_providers(relay_url).await
+        }
         "relay.device_start" => {
             let relay_url = required_str(&params, "relay_url")?;
             let device_name = params.get("device_name").and_then(Value::as_str);

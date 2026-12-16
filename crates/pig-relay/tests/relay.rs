@@ -150,7 +150,8 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
                 bind: "127.0.0.1:0".parse().unwrap(),
                 data_dir: relay_data_dir,
                 public_url: None,
-                allow_registration: true,
+                allow_password_registration: true,
+                allow_oauth_registration: true,
                 oauth: OAuthConfig::default(),
             },
             Some(relay_tx),
@@ -662,7 +663,8 @@ async fn relay_websocket_negotiates_gzip_and_preserves_legacy_text_clients() {
         bind: "127.0.0.1:0".parse().expect("bind addr"),
         data_dir: relay_dir.0.clone(),
         public_url: None,
-        allow_registration: true,
+        allow_password_registration: true,
+        allow_oauth_registration: true,
         oauth: OAuthConfig::default(),
     };
     tokio::spawn(async move {
@@ -906,14 +908,15 @@ async fn oauth_google_github_and_admin_console_apis() {
         }
     });
 
-    // 2. Start pig-relay with both Google & GitHub OAuth configured against the mock.
+    // 2. Start pig-relay with password registration disabled and OAuth registration enabled.
     let relay_dir = new_temp_dir("relay-oauth");
     let (ready_tx, ready_rx) = oneshot::channel();
     let cfg = RelayServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: relay_dir.0.clone(),
         public_url: None,
-        allow_registration: true,
+        allow_password_registration: false,
+        allow_oauth_registration: true,
         oauth: OAuthConfig {
             google: Some(OAuthProviderConfig {
                 client_id: "g-client".to_string(),
@@ -944,7 +947,7 @@ async fn oauth_google_github_and_admin_console_apis() {
         .build()
         .unwrap();
 
-    // Verify /api/v1/auth/providers advertises Google & GitHub.
+    // Verify /api/v1/auth/providers advertises split registration flags + Google & GitHub.
     let providers: Value = no_redirect
         .get(format!("{relay_url}/api/v1/auth/providers"))
         .send()
@@ -954,8 +957,19 @@ async fn oauth_google_github_and_admin_console_apis() {
         .await
         .unwrap();
     assert_eq!(providers["allow_registration"], true);
+    assert_eq!(providers["allow_password_registration"], false);
+    assert_eq!(providers["allow_oauth_registration"], true);
     assert_eq!(providers["oauth"]["google"], true);
     assert_eq!(providers["oauth"]["github"], true);
+
+    // Password registration must be rejected when allow_password_registration=false.
+    let blocked_pw_reg = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/register"))
+        .json(&json!({ "username": "spammer", "password": "password-1234" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_pw_reg.status(), reqwest::StatusCode::FORBIDDEN);
 
     // 3. Google OAuth sign-in flow: start -> callback -> exchange code.
     let start_resp = no_redirect
@@ -1019,8 +1033,13 @@ async fn oauth_google_github_and_admin_console_apis() {
         .expect("session_token")
         .to_string();
     assert_eq!(exchanged["user"]["username"], "octo.dev");
+    assert_eq!(exchanged["user"]["display_name"], "Octo Dev");
+    assert_eq!(
+        exchanged["user"]["avatar_url"],
+        "https://example.com/avatar.png"
+    );
 
-    // /api/v1/auth/me reports has_password=false and linked google identity.
+    // /api/v1/auth/me reports display_name, avatar_url, has_password=false, and linked google identity.
     let me: Value = no_redirect
         .get(format!("{relay_url}/api/v1/auth/me"))
         .bearer_auth(&session_token)
@@ -1030,9 +1049,28 @@ async fn oauth_google_github_and_admin_console_apis() {
         .json()
         .await
         .unwrap();
+    assert_eq!(me["display_name"], "Octo Dev");
+    assert_eq!(me["avatar_url"], "https://example.com/avatar.png");
     assert_eq!(me["has_password"], false);
     assert_eq!(me["identities"].as_array().unwrap().len(), 1);
     assert_eq!(me["identities"][0]["provider"], "google");
+
+    // Update profile display_name & avatar_url via PATCH /api/v1/auth/profile.
+    let updated_profile: Value = no_redirect
+        .patch(format!("{relay_url}/api/v1/auth/profile"))
+        .bearer_auth(&session_token)
+        .json(&json!({
+            "display_name": "Octo Prime",
+            "avatar_url": "https://example.com/prime.png"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(updated_profile["display_name"], "Octo Prime");
+    assert_eq!(updated_profile["avatar_url"], "https://example.com/prime.png");
 
     // Cannot unlink Google when it is the sole sign-in method.
     let blocked_unlink = no_redirect

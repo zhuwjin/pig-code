@@ -1,4 +1,4 @@
-import { Storage, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
+import { Storage, openUrl, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { Haptics } from "nsh/mobile";
 import {
   AgentStore,
@@ -10,14 +10,28 @@ import {
   type DaemonTarget,
   type LanguagePreference,
   type ParsedPairingTarget,
+  type RelayAuthProviders,
   type RelayAuthSession,
   type RelayDeviceInfo,
   type ThemeDefinition,
+  appendOAuthProviderHint,
   parsePairingUri,
   relayFetchDevicesDirect,
+  relayFetchProvidersDirect,
   relayLoginDirect,
+  relayPollDeviceCodeDirect,
   relayRegisterDirect,
+  relayStartDeviceCodeDirect,
 } from "../../../packages/client-core";
+
+export interface BrowserRelayPairing {
+  relayUrl: string;
+  deviceName: string;
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  intervalSecs: number;
+}
 
 export interface SavedLanHost {
   id: string;
@@ -55,6 +69,8 @@ export class MobileAppController {
   readonly busy = signal(false);
   readonly error = signal("");
   readonly pendingPairing = signal<ParsedPairingTarget | null>(null);
+  readonly relayProviders = signal<RelayAuthProviders | null>(null);
+  readonly browserPairing = signal<BrowserRelayPairing | null>(null);
 
   constructor(initialStore?: AgentStore) {
     setDefaultCriticalAttention(() => {
@@ -163,6 +179,83 @@ export class MobileAppController {
     this.hapticsEnabled.set(enabled);
     if (enabled) Haptics.selection();
     void this.persist();
+  }
+
+  async fetchRelayProviders(relayUrl: string): Promise<RelayAuthProviders | null> {
+    try {
+      const info = await relayFetchProvidersDirect(relayUrl);
+      this.relayProviders.set(info);
+      return info;
+    } catch {
+      this.relayProviders.set(null);
+      return null;
+    }
+  }
+
+  async startRelayBrowserSignIn(
+    relayUrl: string,
+    deviceName: string,
+    provider?: "google" | "github",
+  ): Promise<BrowserRelayPairing | null> {
+    this.busy.set(true);
+    this.error.set("");
+    try {
+      const osName = platform.os === "ios" ? "ios" : platform.os === "android" ? "android" : "mobile";
+      const challenge = await relayStartDeviceCodeDirect(relayUrl, deviceName, osName);
+      const verificationUri = appendOAuthProviderHint(challenge.verification_uri, provider);
+      const active: BrowserRelayPairing = {
+        relayUrl,
+        deviceName,
+        deviceCode: challenge.device_code,
+        userCode: challenge.user_code,
+        verificationUri,
+        intervalSecs: Math.max(2, challenge.interval_secs || 2),
+      };
+      this.browserPairing.set(active);
+      void openUrl(verificationUri).catch(() => {});
+      return active;
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+      this.hapticNotify("error");
+      return null;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  cancelRelayBrowserSignIn(): void {
+    this.browserPairing.set(null);
+  }
+
+  async pollRelayBrowserSignInOnce(): Promise<"pending" | "expired" | "approved" | "idle"> {
+    const active = this.browserPairing();
+    if (!active) return "idle";
+    try {
+      const res = await relayPollDeviceCodeDirect(
+        active.relayUrl,
+        active.deviceCode,
+        active.deviceName,
+      );
+      if (res.status === "approved") {
+        this.browserPairing.set(null);
+        this.relaySession.set(res.session);
+        await this.persist();
+        await this.refreshRelayDevices();
+        const online = this.relayDevices().find((d) => d.online && d.device_id !== res.session.deviceId);
+        if (online) {
+          await this.connectRelayDevice(online);
+        }
+        this.hapticNotify("success");
+        return "approved";
+      }
+      if (res.status === "expired") {
+        this.browserPairing.set(null);
+        return "expired";
+      }
+      return "pending";
+    } catch {
+      return "pending";
+    }
   }
 
   async signInRelay(

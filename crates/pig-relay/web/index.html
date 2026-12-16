@@ -546,6 +546,45 @@
 
     .search-input { width: 260px; max-width: 100%; }
 
+    /* Avatar */
+    .avatar {
+      width: 1.75rem;
+      height: 1.75rem;
+      border-radius: 9999px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      color: var(--foreground);
+      font-size: 0.75rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      text-transform: uppercase;
+    }
+    .avatar-lg {
+      width: 3rem;
+      height: 3rem;
+      font-size: 1rem;
+    }
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.1875rem 0.625rem 0.1875rem 0.25rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      max-width: 220px;
+    }
+
     @media (max-width: 760px) {
       .stats-grid { grid-template-columns: 1fr; }
       .account-grid { grid-template-columns: 1fr; }
@@ -623,7 +662,10 @@
         <div class="row">
           <button id="open-approve-btn" class="btn btn-primary btn-sm" type="button">Approve Device</button>
           <button id="theme-toggle" class="btn btn-outline btn-icon btn-sm" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
-          <span id="header-username" class="badge badge-outline hide-sm"></span>
+          <div id="header-user-chip" class="user-chip hide-sm">
+            <span id="header-avatar" class="avatar"></span>
+            <span id="header-username" class="truncate" style="font-size: 0.8125rem; font-weight: 500;"></span>
+          </div>
           <button id="sign-out-btn" class="btn btn-ghost btn-sm" type="button">Sign out</button>
         </div>
       </div>
@@ -724,14 +766,30 @@
           <div class="card">
             <div class="card-header">
               <h2 class="card-title">Profile</h2>
-              <p class="card-description">Your Pig Relay account identifiers.</p>
+              <p class="card-description">Your display name, avatar, and account identifiers.</p>
             </div>
-            <div class="card-content">
-              <div class="kv-list">
-                <div class="kv-row">
-                  <span class="muted">Username</span>
-                  <span id="profile-username" style="font-weight: 500;">—</span>
+            <div class="card-content stack">
+              <div class="row" style="gap: 0.875rem;">
+                <span id="profile-avatar" class="avatar avatar-lg"></span>
+                <div style="min-width: 0;">
+                  <div id="profile-display-name" class="truncate" style="font-weight: 600; font-size: 0.9375rem;">—</div>
+                  <div id="profile-username-sub" class="mono muted truncate" style="font-size: 0.75rem;">@—</div>
                 </div>
+              </div>
+              <form id="profile-form" class="stack">
+                <div class="field">
+                  <label class="label" for="input-display-name">Display name</label>
+                  <input id="input-display-name" class="input" type="text" maxlength="80" placeholder="Your name" />
+                </div>
+                <div class="field">
+                  <label class="label" for="input-avatar-url">Avatar URL</label>
+                  <input id="input-avatar-url" class="input" type="url" maxlength="512" placeholder="https://..." />
+                </div>
+                <div>
+                  <button id="profile-submit" class="btn btn-primary btn-sm" type="submit">Save profile</button>
+                </div>
+              </form>
+              <div class="kv-list" style="border-top: 1px solid var(--border); padding-top: 0.75rem;">
                 <div class="kv-row">
                   <span class="muted">User ID</span>
                   <div class="row">
@@ -848,16 +906,23 @@
     const TOKEN_KEY = "pig_relay_session_token";
     const THEME_KEY = "pig_relay_theme";
 
+    const initialParams = new URLSearchParams(window.location.search);
     const state = {
       token: localStorage.getItem(TOKEN_KEY) || "",
       authMode: "login",
-      providers: { allow_registration: true, oauth: { google: false, github: false } },
+      providers: {
+        allow_registration: true,
+        allow_password_registration: true,
+        allow_oauth_registration: true,
+        oauth: { google: false, github: false },
+      },
       me: null,
       devices: [],
       sessions: [],
       activeTab: "devices",
       searchQuery: "",
-      pendingDeviceCode: new URLSearchParams(window.location.search).get("code") || "",
+      pendingDeviceCode: initialParams.get("code") || "",
+      pendingProviderHint: initialParams.get("provider") || "",
       renamingDeviceId: null,
       confirmAction: null,
     };
@@ -969,10 +1034,29 @@
       showAuthError("");
     }
 
+    function renderAvatar(el, displayName, username, avatarUrl) {
+      const label = (displayName || username || "?").trim();
+      const initials = label.slice(0, 2).toUpperCase();
+      el.innerHTML = "";
+      if (avatarUrl) {
+        const img = document.createElement("img");
+        img.src = avatarUrl;
+        img.alt = label;
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => {
+          el.textContent = initials;
+        };
+        el.appendChild(img);
+      } else {
+        el.textContent = initials;
+      }
+    }
+
     function renderProviders() {
-      const { allow_registration, oauth } = state.providers;
-      $("tab-register").classList.toggle("hidden", !allow_registration);
-      if (!allow_registration) {
+      const allowPassword = state.providers.allow_password_registration ?? state.providers.allow_registration;
+      const oauth = state.providers.oauth || {};
+      $("tab-register").classList.toggle("hidden", !allowPassword);
+      if (!allowPassword) {
         $("auth-tabs").classList.add("hidden");
         setAuthMode("login");
       } else {
@@ -1099,8 +1183,14 @@
     function renderAccount() {
       const me = state.me;
       if (!me) return;
-      $("header-username").textContent = me.username;
-      $("profile-username").textContent = me.username;
+      const displayLabel = me.display_name || me.username;
+      $("header-username").textContent = displayLabel;
+      renderAvatar($("header-avatar"), me.display_name, me.username, me.avatar_url);
+      renderAvatar($("profile-avatar"), me.display_name, me.username, me.avatar_url);
+      $("profile-display-name").textContent = displayLabel;
+      $("profile-username-sub").textContent = `@${me.username}`;
+      $("input-display-name").value = me.display_name || "";
+      $("input-avatar-url").value = me.avatar_url || "";
       $("profile-user-id").textContent = me.user_id;
       $("profile-created").textContent = formatDate(me.created_at_ms);
 
@@ -1456,6 +1546,26 @@
       }
     });
 
+    $("profile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("profile-submit").disabled = true;
+      try {
+        await api("/api/v1/auth/profile", {
+          method: "PATCH",
+          body: {
+            display_name: $("input-display-name").value.trim(),
+            avatar_url: $("input-avatar-url").value.trim(),
+          },
+        });
+        toast("Profile updated.", "success");
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message || "Failed to update profile", "error");
+      } finally {
+        $("profile-submit").disabled = false;
+      }
+    });
+
     $("copy-user-id-btn").addEventListener("click", async () => {
       if (!state.me?.user_id) return;
       try {
@@ -1514,6 +1624,12 @@
       if (state.token) {
         await loadDashboard();
       } else {
+        const hint = state.pendingProviderHint;
+        if ((hint === "google" || hint === "github") && state.providers.oauth?.[hint]) {
+          state.pendingProviderHint = "";
+          startOAuthLogin(hint);
+          return;
+        }
         switchView(false);
       }
     })();

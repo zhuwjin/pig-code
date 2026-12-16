@@ -98,10 +98,22 @@ export interface RelayConnectionStatus {
   relay_url?: string | null;
   user_id?: string | null;
   username?: string | null;
+  display_name?: string | null;
+  avatar_url?: string | null;
   device_id?: string | null;
   device_name?: string | null;
   session_token?: string | null;
   last_error?: string | null;
+}
+
+export interface RelayAuthProviders {
+  allow_registration: boolean;
+  allow_password_registration?: boolean;
+  allow_oauth_registration?: boolean;
+  oauth: {
+    google: boolean;
+    github: boolean;
+  };
 }
 
 export interface RelayDeviceInfo {
@@ -1091,6 +1103,12 @@ export class DaemonAgent {
 
   relayStatus(): Promise<RelayConnectionStatus> {
     return this.localRpc<RelayConnectionStatus>("relay.status");
+  }
+
+  relayProviders(relayUrl: string): Promise<RelayAuthProviders> {
+    return this.localRpc<RelayAuthProviders>("relay.providers", {
+      relay_url: relayUrl,
+    });
   }
 
   relayRegister(

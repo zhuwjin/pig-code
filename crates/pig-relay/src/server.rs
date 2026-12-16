@@ -49,7 +49,8 @@ pub struct RelayServerConfig {
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
     pub public_url: Option<String>,
-    pub allow_registration: bool,
+    pub allow_password_registration: bool,
+    pub allow_oauth_registration: bool,
     pub oauth: OAuthConfig,
 }
 
@@ -235,6 +236,7 @@ async fn handle_http(state: Arc<RelayState>, req: Request<Incoming>) -> Response
         (Method::POST, "/api/v1/auth/login") => handle_login(state, req).await,
         (Method::POST, "/api/v1/auth/logout") => handle_logout(state, req).await,
         (Method::GET, "/api/v1/auth/me") => handle_me(state, req).await,
+        (Method::PATCH, "/api/v1/auth/profile") => handle_update_profile(state, req).await,
         (Method::POST, "/api/v1/auth/password") => handle_update_password(state, req).await,
         (Method::POST, "/api/v1/auth/oauth/exchange") => handle_oauth_exchange(state, req).await,
         (Method::GET, "/api/v1/auth/oauth/google/start") => {
@@ -302,10 +304,10 @@ struct AuthCredentialsPayload {
 }
 
 async fn handle_register(state: Arc<RelayState>, req: Request<Incoming>) -> Response<Full<Bytes>> {
-    if !state.config.allow_registration {
+    if !state.config.allow_password_registration {
         return error_response(
             StatusCode::FORBIDDEN,
-            "account registration is disabled on this relay",
+            "password account registration is disabled on this relay",
         );
     }
     let payload: AuthCredentialsPayload = match read_json(req).await {
@@ -391,6 +393,10 @@ async fn handle_logout(state: Arc<RelayState>, req: Request<Incoming>) -> Respon
 struct AuthMeResponse {
     user_id: String,
     username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
     created_at_ms: u64,
     has_password: bool,
     identities: Vec<OAuthIdentityInfo>,
@@ -398,10 +404,14 @@ struct AuthMeResponse {
 }
 
 async fn handle_auth_providers(state: Arc<RelayState>) -> Response<Full<Bytes>> {
+    let allow_password = state.config.allow_password_registration;
+    let allow_oauth = state.config.allow_oauth_registration;
     json_response(
         StatusCode::OK,
         &serde_json::json!({
-            "allow_registration": state.config.allow_registration,
+            "allow_registration": allow_password || allow_oauth,
+            "allow_password_registration": allow_password,
+            "allow_oauth_registration": allow_oauth,
             "oauth": {
                 "google": state.config.oauth.google.is_some(),
                 "github": state.config.oauth.github.is_some(),
@@ -426,12 +436,45 @@ async fn handle_me(state: Arc<RelayState>, req: Request<Incoming>) -> Response<F
         &AuthMeResponse {
             user_id: user.user_id,
             username: user.username,
+            display_name: user.display_name,
+            avatar_url: user.avatar_url,
             created_at_ms: user.created_at_ms,
             has_password,
             identities,
             bots_count,
         },
     )
+}
+
+#[derive(Deserialize)]
+struct UpdateProfilePayload {
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
+}
+
+async fn handle_update_profile(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let payload: UpdateProfilePayload = match read_json(req).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.update_user_profile(
+        &user.user_id,
+        payload.display_name.as_deref(),
+        payload.avatar_url.as_deref(),
+    ) {
+        Ok(updated) => json_response(StatusCode::OK, &updated),
+        Err(detail) => error_response(StatusCode::BAD_REQUEST, &detail),
+    }
 }
 
 #[derive(Deserialize)]
@@ -613,7 +656,8 @@ async fn handle_oauth_callback(
         };
     }
 
-    let user = match store.resolve_or_create_oauth_user(&profile, state.config.allow_registration) {
+    let user =
+        match store.resolve_or_create_oauth_user(&profile, state.config.allow_oauth_registration) {
         Ok(user) => user,
         Err(detail) => {
             return redirect_with_fragment(&consumed.return_to, "oauth_error", &detail);

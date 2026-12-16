@@ -1,8 +1,13 @@
-import { Clipboard, Image, Scroll, Text, View, signal, token } from "nsh";
+import { Clipboard, Image, Scroll, Text, View, effect, openUrl, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
 import { qrSvgDataUrl } from "../../../../../packages/client-core/qr";
+import { appendOAuthProviderHint } from "../../../../../packages/client-core/relay-client";
 import { t } from "../../i18n";
-import type { DeviceCodeStartResponse, RelayDeviceInfo } from "../../daemon-client";
+import type {
+  DeviceCodeStartResponse,
+  RelayAuthProviders,
+  RelayDeviceInfo,
+} from "../../daemon-client";
 import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
 
@@ -15,7 +20,10 @@ export function RemoteSettings(props: UiContext) {
   const approveCode = signal("");
   const approveMessage = signal("");
   const pairing = signal<DeviceCodeStartResponse | null>(null);
+  const pairingUrl = signal("");
   const pairingNotice = signal("");
+  const autoPolling = signal(false);
+  const providers = signal<RelayAuthProviders | null>(null);
   const lanCopied = signal("");
   void store.refreshLanStatus();
 
@@ -23,6 +31,25 @@ export function RemoteSettings(props: UiContext) {
   const lan = () => store.lanStatus();
   const busy = () => store.relayBusy() || store.switchingDevice();
   const activeDevice = () => store.activeDevice();
+
+  effect(() => {
+    const configured = Boolean(status()?.configured);
+    const url = serverUrl().trim();
+    if (configured || !/^https?:\/\/[^\s/]+/i.test(url)) {
+      providers.set(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void store.relayProviders(url).then((res) => {
+        if (!cancelled) providers.set(res);
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  });
 
   const submitAuth = async (mode: "login" | "register") => {
     const url = serverUrl().trim();
@@ -35,19 +62,36 @@ export function RemoteSettings(props: UiContext) {
     if (ok) {
       password.set("");
       pairing.set(null);
+      pairingUrl.set("");
+      autoPolling.set(false);
       pairingNotice.set("");
     }
   };
 
-  const startDeviceCode = async () => {
+  const startDeviceCode = async (openBrowser = false, provider?: "google" | "github") => {
     const url = serverUrl().trim();
     if (!url) return;
     pairingNotice.set("");
     const challenge = await store.relayDeviceStart(url, deviceName().trim() || undefined);
     if (challenge) {
+      const targetUrl = appendOAuthProviderHint(challenge.verification_uri, provider);
       pairing.set(challenge);
-      pairingNotice.set(t("settings.remote.device_code_pending"));
+      pairingUrl.set(targetUrl);
+      autoPolling.set(openBrowser);
+      pairingNotice.set(
+        openBrowser ? t("settings.remote.browser_waiting") : t("settings.remote.device_code_pending"),
+      );
+      if (openBrowser) {
+        void openUrl(targetUrl).catch(() => {});
+      }
     }
+  };
+
+  const cancelPairing = () => {
+    pairing.set(null);
+    pairingUrl.set("");
+    autoPolling.set(false);
+    pairingNotice.set("");
   };
 
   const pollDeviceCode = async () => {
@@ -60,15 +104,34 @@ export function RemoteSettings(props: UiContext) {
     );
     if (!res) return;
     if (res.status === "approved") {
-      pairing.set(null);
-      pairingNotice.set("");
+      cancelPairing();
     } else if (res.status === "expired") {
       pairing.set(null);
+      pairingUrl.set("");
+      autoPolling.set(false);
       pairingNotice.set(t("settings.remote.device_code_expired"));
     } else {
-      pairingNotice.set(t("settings.remote.device_code_pending"));
+      pairingNotice.set(
+        autoPolling() ? t("settings.remote.browser_waiting") : t("settings.remote.device_code_pending"),
+      );
     }
   };
+
+  effect(() => {
+    const current = pairing();
+    if (!current || !autoPolling() || status()?.configured) return;
+    const intervalMs = Math.max(2000, (current.interval_secs || 2) * 1000);
+    const timer = setInterval(() => {
+      if (!store.relayBusy()) {
+        void pollDeviceCode();
+      }
+    }, intervalMs);
+    return () => clearInterval(timer);
+  });
+
+  const allowPasswordRegister = () => providers()?.allow_password_registration !== false;
+  const accountDisplayName = () => status()?.display_name?.trim() || status()?.username || "";
+  const accountInitials = () => accountDisplayName().slice(0, 2).toUpperCase() || "?";
 
   const submitApprove = async () => {
     const code = approveCode().trim();
@@ -133,6 +196,42 @@ export function RemoteSettings(props: UiContext) {
                   class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
                 />
               </View>
+              <View class="gap-2 pt-1">
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <If when={Boolean(providers()?.oauth.google)}>
+                    <Button
+                      testID="remote-oauth-google"
+                      disabled={busy() || !serverUrl().trim()}
+                      class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-3.5 py-2 hover:bg-accent disabled:opacity-40"
+                      onPress={() => void startDeviceCode(true, "google")}
+                    >
+                      <Icon name="globe" size={14} color={token("foreground")} />
+                      <Text class="text-sm font-medium text-foreground">{t("settings.remote.continue_google")}</Text>
+                    </Button>
+                  </If>
+                  <If when={Boolean(providers()?.oauth.github)}>
+                    <Button
+                      testID="remote-oauth-github"
+                      disabled={busy() || !serverUrl().trim()}
+                      class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-3.5 py-2 hover:bg-accent disabled:opacity-40"
+                      onPress={() => void startDeviceCode(true, "github")}
+                    >
+                      <Icon name="github" size={14} color={token("foreground")} />
+                      <Text class="text-sm font-medium text-foreground">{t("settings.remote.continue_github")}</Text>
+                    </Button>
+                  </If>
+                  <Button
+                    testID="remote-browser-sign-in"
+                    disabled={busy() || !serverUrl().trim()}
+                    class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-3.5 py-2 hover:bg-accent disabled:opacity-40"
+                    onPress={() => void startDeviceCode(true)}
+                  >
+                    <Icon name="external-link" size={14} color={token("foreground")} />
+                    <Text class="text-sm font-medium text-foreground">{t("settings.remote.sign_in_browser")}</Text>
+                  </Button>
+                </View>
+                <Text class="text-xs text-muted-foreground">{t("settings.remote.or_password")}</Text>
+              </View>
               <View class="flex-row gap-3">
                 <View class="min-w-0 flex-1 gap-1.5">
                   <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.username")}</Text>
@@ -164,14 +263,16 @@ export function RemoteSettings(props: UiContext) {
                 >
                   <Text class="text-sm font-medium text-primary-foreground">{t("settings.remote.sign_in")}</Text>
                 </Button>
-                <Button
-                  testID="remote-register"
-                  disabled={busy() || !serverUrl().trim() || !username().trim() || !password()}
-                  class="rounded-(--radius) border border-border px-4 py-2 hover:bg-accent disabled:opacity-40"
-                  onPress={() => void submitAuth("register")}
-                >
-                  <Text class="text-sm text-foreground">{t("settings.remote.register")}</Text>
-                </Button>
+                <If when={allowPasswordRegister()}>
+                  <Button
+                    testID="remote-register"
+                    disabled={busy() || !serverUrl().trim() || !username().trim() || !password()}
+                    class="rounded-(--radius) border border-border px-4 py-2 hover:bg-accent disabled:opacity-40"
+                    onPress={() => void submitAuth("register")}
+                  >
+                    <Text class="text-sm text-foreground">{t("settings.remote.register")}</Text>
+                  </Button>
+                </If>
               </View>
             </View>
 
@@ -195,6 +296,18 @@ export function RemoteSettings(props: UiContext) {
                     >
                       <Text class="text-xs text-foreground">{t("common.copy")}</Text>
                     </Button>
+                    <Button
+                      class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent"
+                      onPress={() => void openUrl(pairingUrl() || pairing()!.verification_uri).catch(() => {})}
+                    >
+                      <Text class="text-xs text-foreground">{t("settings.remote.open_browser_again")}</Text>
+                    </Button>
+                    <Button
+                      class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent"
+                      onPress={() => cancelPairing()}
+                    >
+                      <Text class="text-xs text-muted-foreground">{t("settings.remote.cancel_browser_sign_in")}</Text>
+                    </Button>
                   </View>
                   <If when={pairingNotice().length > 0}>
                     <Text class="text-xs text-muted-foreground">{pairingNotice()}</Text>
@@ -206,7 +319,7 @@ export function RemoteSettings(props: UiContext) {
                   testID="remote-start-device-code"
                   disabled={busy() || !serverUrl().trim()}
                   class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-40"
-                  onPress={() => void startDeviceCode()}
+                  onPress={() => void startDeviceCode(false)}
                 >
                   <Text class="text-sm text-foreground">{t("settings.remote.start_device_code")}</Text>
                 </Button>
@@ -227,24 +340,42 @@ export function RemoteSettings(props: UiContext) {
           <If when={Boolean(status()?.configured)}>
             <View testID="remote-account-card" class="gap-4 rounded-xl border border-border p-4">
               <View class="flex-row items-center justify-between gap-4">
-                <View class="min-w-0 flex-1 gap-1">
-                  <Text class="text-xs text-muted-foreground">{t("settings.remote.account_section")}</Text>
-                  <View class="flex-row items-center gap-2">
-                    <View
-                      class="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: status()?.connected ? token("primary") : token("warning") }}
-                    />
-                    <Text class="text-base font-semibold text-foreground">{status()?.username || ""}</Text>
-                    <Text class="text-xs text-muted-foreground">
-                      {status()?.connected ? t("settings.remote.status_connected") : t("settings.remote.status_connecting")}
-                    </Text>
-                  </View>
-                  <Text class="text-xs text-muted-foreground">
-                    {`${status()?.device_name || ""} · ${status()?.relay_url || ""}`}
-                  </Text>
-                  <If when={Boolean(status()?.last_error)}>
-                    <Text class="text-xs text-destructive">{status()?.last_error || ""}</Text>
+                <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                  <If when={Boolean(status()?.avatar_url)}>
+                    <View class="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-border bg-muted">
+                      <Image
+                        src={status()!.avatar_url!}
+                        style={{ objectFit: "cover", width: 40, height: 40 }}
+                      />
+                    </View>
                   </If>
+                  <If when={!status()?.avatar_url}>
+                    <View class="h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
+                      <Text class="text-xs font-semibold text-foreground">{accountInitials()}</Text>
+                    </View>
+                  </If>
+                  <View class="min-w-0 flex-1 gap-1">
+                    <Text class="text-xs text-muted-foreground">{t("settings.remote.account_section")}</Text>
+                    <View class="flex-row items-center gap-2">
+                      <View
+                        class="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: status()?.connected ? token("primary") : token("warning") }}
+                      />
+                      <Text class="text-base font-semibold text-foreground">{accountDisplayName()}</Text>
+                      <If when={Boolean(status()?.display_name && status()?.username && status()?.display_name !== status()?.username)}>
+                        <Text class="font-mono text-xs text-muted-foreground">{`@${status()?.username || ""}`}</Text>
+                      </If>
+                      <Text class="text-xs text-muted-foreground">
+                        {status()?.connected ? t("settings.remote.status_connected") : t("settings.remote.status_connecting")}
+                      </Text>
+                    </View>
+                    <Text class="text-xs text-muted-foreground">
+                      {`${status()?.device_name || ""} · ${status()?.relay_url || ""}`}
+                    </Text>
+                    <If when={Boolean(status()?.last_error)}>
+                      <Text class="text-xs text-destructive">{status()?.last_error || ""}</Text>
+                    </If>
+                  </View>
                 </View>
                 <View class="flex-row items-center gap-2">
                   <Button

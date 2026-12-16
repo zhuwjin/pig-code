@@ -1,6 +1,6 @@
 import type {
-  DeviceCodePollResult,
   DeviceCodeStartResponse,
+  RelayAuthProviders,
   RelayDeviceInfo,
 } from "./daemon-client";
 
@@ -9,9 +9,16 @@ export interface RelayAuthSession {
   sessionToken: string;
   userId: string;
   username: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
   deviceId: string;
   deviceName: string;
 }
+
+export type DirectDeviceCodePollResult =
+  | { status: "pending" }
+  | { status: "expired" }
+  | { status: "approved"; session: RelayAuthSession };
 
 export type ParsedPairingTarget =
   | {
@@ -80,7 +87,12 @@ async function relayFetchJson<T>(
 
 interface RawAuthResponse {
   session_token?: string;
-  user?: { user_id?: string; username?: string };
+  user?: {
+    user_id?: string;
+    username?: string;
+    display_name?: string | null;
+    avatar_url?: string | null;
+  };
   device?: { device_id?: string; name?: string };
   device_id?: string;
   device_name?: string;
@@ -96,8 +108,24 @@ function parseAuthResponse(relayUrl: string, raw: RawAuthResponse, fallbackName:
     sessionToken,
     userId: raw.user?.user_id ?? "",
     username: raw.user?.username ?? "",
+    displayName: raw.user?.display_name ?? null,
+    avatarUrl: raw.user?.avatar_url ?? null,
     deviceId: raw.device?.device_id ?? raw.device_id ?? "",
     deviceName: raw.device?.name ?? raw.device_name ?? fallbackName,
+  };
+}
+
+export async function relayFetchProvidersDirect(relayUrl: string): Promise<RelayAuthProviders> {
+  const raw = await relayFetchJson<Partial<RelayAuthProviders>>(relayUrl, "/api/v1/auth/providers");
+  const allowReg = raw.allow_registration !== false;
+  return {
+    allow_registration: allowReg,
+    allow_password_registration: raw.allow_password_registration ?? allowReg,
+    allow_oauth_registration: raw.allow_oauth_registration ?? allowReg,
+    oauth: {
+      google: Boolean(raw.oauth?.google),
+      github: Boolean(raw.oauth?.github),
+    },
   };
 }
 
@@ -170,11 +198,35 @@ export async function relayStartDeviceCodeDirect(
 export async function relayPollDeviceCodeDirect(
   relayUrl: string,
   deviceCode: string,
-): Promise<DeviceCodePollResult> {
-  return relayFetchJson<DeviceCodePollResult>(relayUrl, "/api/v1/auth/device/poll", {
-    method: "POST",
-    body: { device_code: deviceCode },
-  });
+  fallbackDeviceName = "Mobile",
+): Promise<DirectDeviceCodePollResult> {
+  const raw = await relayFetchJson<RawAuthResponse & { status?: string }>(
+    relayUrl,
+    "/api/v1/auth/device/poll",
+    {
+      method: "POST",
+      body: { device_code: deviceCode },
+    },
+  );
+  if (raw.status === "approved") {
+    return {
+      status: "approved",
+      session: parseAuthResponse(relayUrl, raw, fallbackDeviceName),
+    };
+  }
+  if (raw.status === "expired") {
+    return { status: "expired" };
+  }
+  return { status: "pending" };
+}
+
+export function appendOAuthProviderHint(
+  verificationUri: string,
+  provider?: "google" | "github",
+): string {
+  if (!provider) return verificationUri;
+  const separator = verificationUri.includes("?") ? "&" : "?";
+  return `${verificationUri}${separator}provider=${provider}`;
 }
 
 function parseQueryString(query: string): Record<string, string> {

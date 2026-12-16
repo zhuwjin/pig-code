@@ -32,6 +32,10 @@ pub struct RelayCredentials {
     pub relay_url: String,
     pub user_id: String,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
     pub session_token: String,
     pub device_id: String,
     pub device_token: String,
@@ -215,6 +219,8 @@ impl RelayManager {
                 relay_url: Some(creds.relay_url.clone()),
                 user_id: Some(creds.user_id.clone()),
                 username: Some(creds.username.clone()),
+                display_name: creds.display_name.clone(),
+                avatar_url: creds.avatar_url.clone(),
                 device_id: Some(creds.device_id.clone()),
                 device_name: Some(creds.device_name.clone()),
                 session_token: Some(creds.session_token.clone()),
@@ -248,6 +254,17 @@ impl RelayManager {
         }
         self.notify.notify_waiters();
         Ok(())
+    }
+
+    pub async fn fetch_providers(&self, relay_url: &str) -> Result<Value, String> {
+        let base = normalize_relay_http_base(relay_url)?;
+        let resp = self
+            .http
+            .get(format!("{base}/api/v1/auth/providers"))
+            .send()
+            .await
+            .map_err(|error| format!("failed to reach relay: {error}"))?;
+        decode_http_json(resp).await
     }
 
     pub async fn register(
@@ -332,6 +349,8 @@ impl RelayManager {
             relay_url: base,
             user_id: auth.user.user_id,
             username: auth.user.username,
+            display_name: auth.user.display_name,
+            avatar_url: auth.user.avatar_url,
             session_token: auth.session_token,
             device_id,
             device_token,
@@ -398,6 +417,8 @@ impl RelayManager {
                     relay_url: base,
                     user_id: user.user_id,
                     username: user.username,
+                    display_name: user.display_name,
+                    avatar_url: user.avatar_url,
                     session_token,
                     device_id,
                     device_token,
@@ -1045,6 +1066,8 @@ pub async fn pair_headless(
                     relay_url: base,
                     user_id: user.user_id,
                     username: user.username,
+                    display_name: user.display_name,
+                    avatar_url: user.avatar_url,
                     session_token,
                     device_id,
                     device_token,
@@ -1108,6 +1131,8 @@ pub async fn login_headless(
         relay_url: base,
         user_id: auth.user.user_id,
         username: auth.user.username,
+        display_name: auth.user.display_name,
+        avatar_url: auth.user.avatar_url,
         session_token: auth.session_token,
         device_id,
         device_token,

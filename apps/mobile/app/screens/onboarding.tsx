@@ -1,4 +1,4 @@
-import { Clipboard, Scroll, Text, View, safeArea, signal, token } from "nsh";
+import { Clipboard, Scroll, Text, View, effect, openUrl, safeArea, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
 import { t } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
@@ -23,6 +23,56 @@ export function OnboardingScreen(props: {
   const manualLan = signal(false);
   const scannerOpen = signal(false);
   const localError = signal("");
+
+  effect(() => {
+    const isRelayTab = tab() === "relay";
+    const signedIn = Boolean(controller.relaySession());
+    const url = relayUrl().trim();
+    if (!isRelayTab || signedIn || !/^https?:\/\/[^\s/]+/i.test(url)) {
+      controller.relayProviders.set(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (!cancelled) void controller.fetchRelayProviders(url);
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  });
+
+  effect(() => {
+    const pairing = controller.browserPairing();
+    if (!pairing || controller.relaySession()) return;
+    let polling = false;
+    const timer = setInterval(() => {
+      if (polling) return;
+      polling = true;
+      void controller.pollRelayBrowserSignInOnce().then((status) => {
+        if (status === "approved") {
+          if (controller.activeTarget()) props.onConnected?.();
+        } else if (status === "expired") {
+          localError.set(t("mobile.connect.browser_expired"));
+        }
+      }).finally(() => {
+        polling = false;
+      });
+    }, pairing.intervalSecs * 1000);
+    return () => clearInterval(timer);
+  });
+
+  const startBrowserSignIn = async (provider?: "google" | "github") => {
+    localError.set("");
+    if (!relayUrl().trim()) return;
+    await controller.startRelayBrowserSignIn(
+      relayUrl().trim(),
+      phoneName().trim() || t("mobile.connect.device_name_placeholder"),
+      provider,
+    );
+  };
+
+  const allowPasswordRegister = () => controller.relayProviders()?.allow_password_registration !== false;
 
   const submitRelay = async (mode: "login" | "register") => {
     localError.set("");
@@ -147,6 +197,82 @@ export function OnboardingScreen(props: {
                     />
                   </View>
                   <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.device_name")}</Text>
+                    <Input
+                      testID="mobile-relay-device-name"
+                      value={phoneName()}
+                      placeholder={t("mobile.connect.device_name_placeholder")}
+                      onChange={({ value }) => phoneName.set(value)}
+                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
+                    />
+                  </View>
+
+                  <View class="gap-2 pt-1">
+                    <If when={Boolean(controller.relayProviders()?.oauth.google)}>
+                      <Button
+                        testID="mobile-relay-oauth-google"
+                        disabled={controller.busy() || !relayUrl().trim()}
+                        class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 disabled:opacity-40"
+                        onPress={() => void startBrowserSignIn("google")}
+                      >
+                        <Icon name="globe" size={15} color={token("foreground")} />
+                        <Text class="text-sm font-medium text-foreground">{t("mobile.connect.continue_google")}</Text>
+                      </Button>
+                    </If>
+                    <If when={Boolean(controller.relayProviders()?.oauth.github)}>
+                      <Button
+                        testID="mobile-relay-oauth-github"
+                        disabled={controller.busy() || !relayUrl().trim()}
+                        class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 disabled:opacity-40"
+                        onPress={() => void startBrowserSignIn("github")}
+                      >
+                        <Icon name="github" size={15} color={token("foreground")} />
+                        <Text class="text-sm font-medium text-foreground">{t("mobile.connect.continue_github")}</Text>
+                      </Button>
+                    </If>
+                    <Button
+                      testID="mobile-relay-browser-signin"
+                      disabled={controller.busy() || !relayUrl().trim()}
+                      class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 disabled:opacity-40"
+                      onPress={() => void startBrowserSignIn()}
+                    >
+                      <Icon name="external-link" size={15} color={token("foreground")} />
+                      <Text class="text-sm font-medium text-foreground">{t("mobile.connect.sign_in_browser")}</Text>
+                    </Button>
+                  </View>
+
+                  <If when={controller.browserPairing() !== null}>
+                    <View testID="mobile-relay-browser-waiting" class="gap-2.5 rounded-xl border border-border bg-muted/40 p-3">
+                      <Text class="text-xs text-muted-foreground">
+                        {t("mobile.connect.browser_waiting", { code: controller.browserPairing()!.userCode })}
+                      </Text>
+                      <Text class="font-mono text-base font-semibold text-foreground">
+                        {controller.browserPairing()!.userCode}
+                      </Text>
+                      <View class="flex-row gap-2">
+                        <Button
+                          class="flex-1 items-center rounded-lg border border-border bg-background py-2"
+                          onPress={() => void openUrl(controller.browserPairing()!.verificationUri).catch(() => {})}
+                        >
+                          <Text class="text-xs font-medium text-foreground">{t("mobile.connect.browser_open_again")}</Text>
+                        </Button>
+                        <Button
+                          class="items-center rounded-lg border border-border px-3 py-2"
+                          onPress={() => controller.cancelRelayBrowserSignIn()}
+                        >
+                          <Text class="text-xs text-muted-foreground">{t("mobile.connect.cancel")}</Text>
+                        </Button>
+                      </View>
+                    </View>
+                  </If>
+
+                  <View class="flex-row items-center gap-2 py-0.5">
+                    <View class="h-px flex-1 bg-border" />
+                    <Text class="text-[11px] text-muted-foreground">{t("mobile.connect.or_password")}</Text>
+                    <View class="h-px flex-1 bg-border" />
+                  </View>
+
+                  <View class="gap-1.5">
                     <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.username")}</Text>
                     <Input
                       testID="mobile-relay-username"
@@ -167,16 +293,6 @@ export function OnboardingScreen(props: {
                       class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
                     />
                   </View>
-                  <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.device_name")}</Text>
-                    <Input
-                      testID="mobile-relay-device-name"
-                      value={phoneName()}
-                      placeholder={t("mobile.connect.device_name_placeholder")}
-                      onChange={({ value }) => phoneName.set(value)}
-                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
-                    />
-                  </View>
                   <View class="flex-row gap-2.5 pt-1">
                     <Button
                       testID="mobile-relay-signin"
@@ -186,14 +302,16 @@ export function OnboardingScreen(props: {
                     >
                       <Text class="text-sm font-medium text-primary-foreground">{t("mobile.connect.sign_in")}</Text>
                     </Button>
-                    <Button
-                      testID="mobile-relay-register"
-                      disabled={controller.busy()}
-                      class="flex-1 items-center rounded-xl border border-border py-3 disabled:opacity-40"
-                      onPress={() => void submitRelay("register")}
-                    >
-                      <Text class="text-sm font-medium text-foreground">{t("mobile.connect.register")}</Text>
-                    </Button>
+                    <If when={allowPasswordRegister()}>
+                      <Button
+                        testID="mobile-relay-register"
+                        disabled={controller.busy()}
+                        class="flex-1 items-center rounded-xl border border-border py-3 disabled:opacity-40"
+                        onPress={() => void submitRelay("register")}
+                      >
+                        <Text class="text-sm font-medium text-foreground">{t("mobile.connect.register")}</Text>
+                      </Button>
+                    </If>
                   </View>
                 </View>
               </If>

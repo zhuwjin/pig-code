@@ -8,6 +8,7 @@ import {
   type DeviceCodeStartResponse,
   type DirectoryListing,
   type LanConnectionStatus,
+  type RelayAuthProviders,
   type RelayConnectionStatus,
   type RelayDeviceInfo,
   type RemoteDeviceInput,
@@ -6038,6 +6039,14 @@ export class AgentStore {
       return false;
     } finally {
       this.relayBusy.set(false);
+    }
+  }
+
+  async relayProviders(relayUrl: string): Promise<RelayAuthProviders | null> {
+    try {
+      return await this.agent.relayProviders(relayUrl);
+    } catch {
+      return null;
     }
   }
 

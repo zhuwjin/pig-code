@@ -29,9 +29,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| pig_utils::data_dir().join("relay"));
     let mut public_url: Option<String> = env_non_empty("PIG_RELAY_PUBLIC_URL");
-    let mut allow_registration = env_non_empty("PIG_RELAY_ALLOW_REGISTRATION")
+    let allow_registration_default = env_non_empty("PIG_RELAY_ALLOW_REGISTRATION")
         .and_then(|value| parse_env_bool(&value))
         .unwrap_or(true);
+    let mut allow_password_registration = env_non_empty("PIG_RELAY_ALLOW_PASSWORD_REGISTRATION")
+        .and_then(|value| parse_env_bool(&value))
+        .unwrap_or(allow_registration_default);
+    let mut allow_oauth_registration = env_non_empty("PIG_RELAY_ALLOW_OAUTH_REGISTRATION")
+        .and_then(|value| parse_env_bool(&value))
+        .unwrap_or(allow_registration_default);
     let google_oauth = match (
         env_non_empty("PIG_RELAY_GOOGLE_CLIENT_ID"),
         env_non_empty("PIG_RELAY_GOOGLE_CLIENT_SECRET"),
@@ -64,7 +70,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 public_url = args.next().filter(|value| !value.trim().is_empty());
             }
             "--no-register" => {
-                allow_registration = false;
+                allow_password_registration = false;
+                allow_oauth_registration = false;
+            }
+            "--no-password-register" => {
+                allow_password_registration = false;
             }
             "--version" | "-V" => {
                 println!("pig-relay {}", env!("CARGO_PKG_VERSION"));
@@ -78,7 +88,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                        --bind <ADDR>         Listen address (env: PIG_RELAY_BIND, default: 0.0.0.0:8787)\n  \
                        --data-dir <DIR>      SQLite metadata directory (env: PIG_RELAY_DATA_DIR, default: ~/.pigcode/relay)\n  \
                        --public-url <URL>    Public base URL for device-code verification links (env: PIG_RELAY_PUBLIC_URL)\n  \
-                       --no-register         Disable new account registration (env: PIG_RELAY_ALLOW_REGISTRATION=false)\n  \
+                       --no-register           Disable all new account registration (env: PIG_RELAY_ALLOW_REGISTRATION=false)\n  \
+                       --no-password-register  Disable password registration while still allowing OAuth sign-up\n  \
+                                               (env: PIG_RELAY_ALLOW_PASSWORD_REGISTRATION=false, PIG_RELAY_ALLOW_OAUTH_REGISTRATION=true)\n  \
                        -V, --version         Print version information\n  \
                        -h, --help            Print this help message\n\n\
                      OAUTH ENVIRONMENT VARIABLES (OPTIONAL):\n  \
@@ -108,7 +120,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bind,
         data_dir,
         public_url,
-        allow_registration,
+        allow_password_registration,
+        allow_oauth_registration,
         oauth: OAuthConfig {
             google: google_oauth,
             github: github_oauth,
