@@ -1,0 +1,263 @@
+name: Release pig-relay
+
+on:
+  push:
+    tags:
+      - "relay-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. relay-v0.1.0)"
+        required: true
+        default: "relay-v0.1.0"
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-relay-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS ARM64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            asset_base: pig-relay-macos-arm64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: false
+          - label: macOS Intel
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            asset_base: pig-relay-macos-x64
+            archive: tar.gz
+            cross: true
+            is_windows: false
+            is_musl: false
+          - label: Windows x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_base: pig-relay-windows-x64
+            archive: zip
+            cross: false
+            is_windows: true
+            is_musl: false
+          - label: Windows ARM64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset_base: pig-relay-windows-arm64
+            archive: zip
+            cross: false
+            is_windows: true
+            is_musl: false
+          - label: Linux x86_64 (glibc)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_base: pig-relay-linux-x64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: false
+          - label: Linux ARM64 (glibc)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_base: pig-relay-linux-arm64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: false
+          - label: Linux x86_64 (musl static)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset_base: pig-relay-linux-x64-musl
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: true
+          - label: Linux ARM64 (musl static)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset_base: pig-relay-linux-arm64-musl
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_musl: true
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: pig-relay-${{ matrix.target }}
+
+      - name: Install Linux musl toolchain
+        if: runner.os == 'Linux' && matrix.is_musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools file
+
+      - name: Build pig-relay (Unix glibc / macOS)
+        if: "!matrix.is_windows && !matrix.is_musl"
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-relay --bin pig-relay
+
+      - name: Build pig-relay (Linux musl static)
+        if: matrix.is_musl
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-relay --bin pig-relay
+          file "target/${{ matrix.target }}/release/pig-relay"
+
+      - name: Build pig-relay (Windows)
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-relay --bin pig-relay
+
+      - name: Smoke test binary (native Unix)
+        if: "!matrix.is_windows && !matrix.cross"
+        run: |
+          BIN="target/${{ matrix.target }}/release/pig-relay"
+          "$BIN" --version
+          "$BIN" --help
+
+      - name: Smoke test binary (native Windows)
+        if: matrix.is_windows && !matrix.cross
+        shell: pwsh
+        run: |
+          $bin = "target\${{ matrix.target }}\release\pig-relay.exe"
+          & $bin --version
+          & $bin --help
+
+      - name: Package release archive (Unix)
+        if: "!matrix.is_windows"
+        run: |
+          mkdir -p dist/stage
+          cp "target/${{ matrix.target }}/release/pig-relay" dist/stage/pig-relay
+          chmod +x dist/stage/pig-relay
+          tar -C dist/stage -czf "dist/${{ matrix.asset_base }}.tar.gz" pig-relay
+
+      - name: Package release archive (Windows)
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\pig-relay.exe" "dist\stage\pig-relay.exe"
+          Compress-Archive -Path "dist\stage\*" -DestinationPath "dist\${{ matrix.asset_base }}.zip" -Force
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_base }}
+          path: dist/${{ matrix.asset_base }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Package Docker Compose + Caddy deploy bundle
+        run: |
+          mkdir -p dist/deploy-stage
+          cp crates/pig-relay/Dockerfile \
+             crates/pig-relay/docker-compose.yml \
+             crates/pig-relay/Caddyfile \
+             crates/pig-relay/.env.example \
+             crates/pig-relay/README.md \
+             dist/deploy-stage/
+          tar -C dist/deploy-stage -czf dist/pig-relay-deploy.tar.gz \
+            Dockerfile docker-compose.yml Caddyfile .env.example README.md
+          rm -rf dist/deploy-stage
+
+      - name: Generate SHA256SUMS-pig-relay.txt
+        working-directory: dist
+        run: |
+          sha256sum pig-relay-* | sort -k2 > SHA256SUMS-pig-relay.txt
+          cat SHA256SUMS-pig-relay.txt
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          cat > release-notes.md << 'EOF'
+          ## Pig Relay (`pig-relay`)
+
+          Zero-retention account, device discovery, and gzip-compressed WebSocket remote-control relay for Pig Code Desktop and Mobile clients.
+
+          ### Quick Self-Hosting (Docker Compose + Caddy)
+          Download `pig-relay-deploy.tar.gz`, extract it on your server, copy `.env.example` to `.env`, set `RELAY_DOMAIN`, and run:
+          ```sh
+          docker compose up -d --build
+          ```
+
+          ### Platforms
+          | Platform | Architecture | Asset |
+          | :--- | :--- | :--- |
+          | macOS | Apple Silicon (`aarch64-apple-darwin`) | `pig-relay-macos-arm64.tar.gz` |
+          | macOS | Intel (`x86_64-apple-darwin`) | `pig-relay-macos-x64.tar.gz` |
+          | Windows | x86_64 (`x86_64-pc-windows-msvc`) | `pig-relay-windows-x64.zip` |
+          | Windows | ARM64 (`aarch64-pc-windows-msvc`) | `pig-relay-windows-arm64.zip` |
+          | Linux (glibc) | x86_64 (`x86_64-unknown-linux-gnu`) | `pig-relay-linux-x64.tar.gz` |
+          | Linux (glibc) | ARM64 (`aarch64-unknown-linux-gnu`) | `pig-relay-linux-arm64.tar.gz` |
+          | Linux (musl static) | x86_64 (`x86_64-unknown-linux-musl`) | `pig-relay-linux-x64-musl.tar.gz` |
+          | Linux (musl static) | ARM64 (`aarch64-unknown-linux-musl`) | `pig-relay-linux-arm64-musl.tar.gz` |
+          | Deploy Bundle | Docker Compose + Caddy | `pig-relay-deploy.tar.gz` |
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/* \
+              --title "Pig Relay $TAG" \
+              --notes-file release-notes.md \
+              "${EXTRA_ARGS[@]}"
+          fi

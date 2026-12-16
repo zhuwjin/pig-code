@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+#
+# Multi-stage Dockerfile that compiles `pig-relay` directly from the local
+# repository checkout. Invoke via:
+#   docker compose -f docker-compose.yml -f docker-compose.source.yml up -d --build
+
+FROM rust:1-bookworm AS builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+RUN cargo build --release --locked -p pig-relay --bin pig-relay \
+    && /src/target/release/pig-relay --version
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --create-home --home-dir /data pigrelay \
+    && mkdir -p /data \
+    && chown pigrelay:pigrelay /data
+
+COPY --from=builder /src/target/release/pig-relay /usr/local/bin/pig-relay
+
+USER pigrelay
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 8787
+
+ENV PIG_RELAY_BIND=0.0.0.0:8787 \
+    PIG_RELAY_DATA_DIR=/data
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8787/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/pig-relay"]

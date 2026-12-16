@@ -4,12 +4,34 @@ use std::path::PathBuf;
 use pig_relay::{RelayServerConfig, serve_with_ready};
 use tokio::sync::oneshot;
 
+fn env_non_empty(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_env_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut bind: SocketAddr = "0.0.0.0:8787".parse()?;
-    let mut data_dir = pig_utils::data_dir().join("relay");
-    let mut public_url: Option<String> = None;
-    let mut allow_registration = true;
+    let mut bind: SocketAddr = env_non_empty("PIG_RELAY_BIND")
+        .as_deref()
+        .unwrap_or("0.0.0.0:8787")
+        .parse()?;
+    let mut data_dir = env_non_empty("PIG_RELAY_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| pig_utils::data_dir().join("relay"));
+    let mut public_url: Option<String> = env_non_empty("PIG_RELAY_PUBLIC_URL");
+    let mut allow_registration = env_non_empty("PIG_RELAY_ALLOW_REGISTRATION")
+        .and_then(|value| parse_env_bool(&value))
+        .unwrap_or(true);
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -25,21 +47,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "--public-url" => {
-                public_url = args.next();
+                public_url = args.next().filter(|value| !value.trim().is_empty());
             }
             "--no-register" => {
                 allow_registration = false;
             }
+            "--version" | "-V" => {
+                println!("pig-relay {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
             "--help" | "-h" => {
                 println!(
-                    "pig-relay — zero-retention account & remote-control relay for Pig Code\n\n\
+                    "pig-relay {} — zero-retention account & remote-control relay for Pig Code\n\n\
                      USAGE:\n  pig-relay [OPTIONS]\n\n\
                      OPTIONS:\n  \
-                       --bind <ADDR>         Listen address (default: 0.0.0.0:8787)\n  \
-                       --data-dir <DIR>      SQLite metadata directory (default: ~/.pigcode/relay)\n  \
-                       --public-url <URL>    Public base URL for device-code verification links\n  \
-                       --no-register         Disable new account registration\n  \
-                       -h, --help            Print this help message"
+                       --bind <ADDR>         Listen address (env: PIG_RELAY_BIND, default: 0.0.0.0:8787)\n  \
+                       --data-dir <DIR>      SQLite metadata directory (env: PIG_RELAY_DATA_DIR, default: ~/.pigcode/relay)\n  \
+                       --public-url <URL>    Public base URL for device-code verification links (env: PIG_RELAY_PUBLIC_URL)\n  \
+                       --no-register         Disable new account registration (env: PIG_RELAY_ALLOW_REGISTRATION=false)\n  \
+                       -V, --version         Print version information\n  \
+                       -h, --help            Print this help message",
+                    env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());
             }
@@ -49,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else if let Some(value) = other.strip_prefix("--data-dir=") {
                     data_dir = PathBuf::from(value);
                 } else if let Some(value) = other.strip_prefix("--public-url=") {
-                    public_url = Some(value.to_string());
+                    public_url = (!value.trim().is_empty()).then(|| value.to_string());
                 } else {
                     eprintln!("unknown argument: {other}");
                     std::process::exit(2);

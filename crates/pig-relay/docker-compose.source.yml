@@ -1,0 +1,8 @@
+# Compose override to build `pig-relay` from local repository source instead
+# of downloading a prebuilt GitHub Release binary:
+#   docker compose -f docker-compose.yml -f docker-compose.source.yml up -d --build
+services:
+  pig-relay:
+    build:
+      context: ../..
+      dockerfile: crates/pig-relay/Dockerfile.source

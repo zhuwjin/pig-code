@@ -1,0 +1,19 @@
+{$RELAY_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy pig-relay:8787 {
+		# Disable response buffering so streaming token deltas flush immediately.
+		flush_interval -1
+
+		# Keep long-lived WebSocket daemon and mobile tunnels open indefinitely.
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
