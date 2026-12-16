@@ -1,5 +1,6 @@
 import { Clipboard, Image, Scroll, Text, View, effect, openUrl, reduceMotion, signal, token } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
+import { DEFAULT_RELAY_URL } from "../../../../packages/client-core/relay-client";
 import { t } from "../i18n";
 import type { DesktopConnectionController } from "../desktop-connection";
 import { Icon } from "./icon";
@@ -12,15 +13,16 @@ export function StartupConnectDialog(props: {
     controller.clientRelaySession() ? "relay" : controller.lanHosts().length > 0 ? "lan" : "local",
   );
   const rememberLocal = signal(controller.startupMode() === "local");
-  const relayUrl = signal(controller.clientRelaySession()?.relayUrl || "https://");
+  const relayUrl = signal(controller.clientRelaySession()?.relayUrl || DEFAULT_RELAY_URL);
+  const showCustomServer = signal(false);
   const username = signal(controller.clientRelaySession()?.username || "");
   const password = signal("");
   const lanUrl = signal("");
   const lanToken = signal("");
   const lanName = signal("");
+  const showManualLan = signal(false);
   const localError = signal("");
 
-  const canClose = () => controller.phase() === "connected";
   const busy = () => controller.busy();
   const displayError = () => localError() || controller.error();
 
@@ -91,6 +93,7 @@ export function StartupConnectDialog(props: {
       lanUrl.set(parsed.url);
       lanToken.set(parsed.token);
       lanName.set(parsed.name);
+      showManualLan.set(true);
     } catch {
       localError.set(t("settings.remote.startup_lan_paste_invalid"));
     }
@@ -113,13 +116,13 @@ export function StartupConnectDialog(props: {
 
   return (
     <Dialog
-      open={controller.pickerOpen()}
+      open
       animation={reduceMotion() ? "none" : "fade"}
       accessibilityLabel={t("settings.remote.startup_title")}
       accessibilityDescription={t("settings.remote.startup_subtitle")}
       backdropClass="bg-black/55"
       onOpenChange={({ open }) => {
-        if (!open && canClose()) controller.closePicker();
+        if (!open) controller.closePicker();
       }}
       testID="startup-connect-dialog"
       class="m-auto w-[520px] max-w-[94%] max-h-[86%] gap-4 rounded-xl border border-border bg-popover p-5 shadow-2xl"
@@ -132,16 +135,14 @@ export function StartupConnectDialog(props: {
             <Text class="text-xs text-muted-foreground">{t("settings.remote.startup_subtitle")}</Text>
           </View>
         </View>
-        <If when={canClose()}>
-          <Button
-            testID="startup-connect-close"
-            accessibilityLabel={t("common.close")}
-            class="h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-accent"
-            onPress={() => controller.closePicker()}
-          >
-            <Icon name="x" size={14} color={token("muted-foreground")} />
-          </Button>
-        </If>
+        <Button
+          testID="startup-connect-close"
+          accessibilityLabel={t("common.close")}
+          class="h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-accent"
+          onPress={() => controller.closePicker()}
+        >
+          <Icon name="x" size={14} color={token("muted-foreground")} />
+        </Button>
       </View>
 
       {/* Mode selector tabs */}
@@ -207,6 +208,8 @@ export function StartupConnectDialog(props: {
                   accessibilityLabel={t("settings.remote.startup_local_remember")}
                   checked={rememberLocal()}
                   onChange={({ checked }) => rememberLocal.set(checked)}
+                  trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
                 />
               </View>
               <Button
@@ -228,16 +231,6 @@ export function StartupConnectDialog(props: {
               <If when={!controller.clientRelaySession()}>
                 <View class="gap-3 rounded-xl border border-border bg-card p-4">
                   <Text class="text-xs text-muted-foreground">{t("settings.remote.startup_relay_desc")}</Text>
-                  <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.server_url")}</Text>
-                    <Input
-                      testID="startup-relay-url"
-                      value={relayUrl()}
-                      placeholder={t("settings.remote.server_url_placeholder")}
-                      onChange={({ value }) => relayUrl.set(value)}
-                      class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                    />
-                  </View>
 
                   <View class="flex-row flex-wrap gap-2 pt-0.5">
                     <If when={Boolean(controller.clientRelayProviders()?.oauth.google)}>
@@ -339,6 +332,38 @@ export function StartupConnectDialog(props: {
                       </Button>
                     </If>
                   </View>
+
+                  <View class="gap-2 border-t border-border/70 pt-2.5">
+                    <Button
+                      testID="startup-relay-custom-server-toggle"
+                      class="flex-row items-center justify-between gap-2 rounded-md py-1 hover:bg-accent/50"
+                      onPress={() => showCustomServer.update((v) => !v)}
+                    >
+                      <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                        <Text class="text-xs text-muted-foreground">{t("settings.remote.custom_server")}</Text>
+                        <Text class="font-mono text-[11px] text-muted-foreground/80">
+                          {relayUrl().replace(/^https?:\/\//i, "")}
+                        </Text>
+                      </View>
+                      <Icon
+                        name={showCustomServer() ? "chevron-up" : "chevron-down"}
+                        size={13}
+                        color={token("muted-foreground")}
+                      />
+                    </Button>
+                    <If when={showCustomServer()}>
+                      <View class="gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.server_url")}</Text>
+                        <Input
+                          testID="startup-relay-url"
+                          value={relayUrl()}
+                          placeholder={t("settings.remote.server_url_placeholder")}
+                          onChange={({ value }) => relayUrl.set(value)}
+                          class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                        />
+                      </View>
+                    </If>
+                  </View>
                 </View>
               </If>
 
@@ -425,51 +450,70 @@ export function StartupConnectDialog(props: {
               <Text class="text-xs text-muted-foreground">{t("settings.remote.startup_lan_desc")}</Text>
               <Button
                 testID="startup-lan-paste"
-                class="flex-row items-center justify-center gap-2 rounded-(--radius) border border-border bg-background py-2 hover:bg-accent"
+                class="flex-row items-center justify-center gap-2 rounded-(--radius) bg-primary py-2.5 hover:opacity-90"
                 onPress={() => void pasteLanLink()}
               >
-                <Icon name="clipboard" size={14} color={token("foreground")} />
-                <Text class="text-xs font-medium text-foreground">{t("settings.remote.startup_lan_paste")}</Text>
+                <Icon name="clipboard" size={14} color={token("primary-foreground")} />
+                <Text class="text-sm font-medium text-primary-foreground">{t("settings.remote.startup_lan_paste")}</Text>
               </Button>
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.lan_ws_url")}</Text>
-                <Input
-                  testID="startup-lan-url"
-                  value={lanUrl()}
-                  placeholder="ws://192.168.1.10:54321/"
-                  onChange={({ value }) => lanUrl.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                />
-              </View>
-              <View class="flex-row gap-2.5">
-                <View class="min-w-0 flex-1 gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.lan_token")}</Text>
-                  <Input
-                    testID="startup-lan-token"
-                    value={lanToken()}
-                    onChange={({ value }) => lanToken.set(value)}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+
+              <View class="gap-2.5 border-t border-border/70 pt-2.5">
+                <Button
+                  testID="startup-lan-manual-toggle"
+                  class="flex-row items-center justify-between gap-2 rounded-md py-1 hover:bg-accent/50"
+                  onPress={() => showManualLan.update((v) => !v)}
+                >
+                  <Text class="text-xs text-muted-foreground">{t("settings.remote.startup_lan_manual")}</Text>
+                  <Icon
+                    name={showManualLan() ? "chevron-up" : "chevron-down"}
+                    size={13}
+                    color={token("muted-foreground")}
                   />
-                </View>
-                <View class="min-w-0 flex-1 gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.device_name")}</Text>
-                  <Input
-                    testID="startup-lan-name"
-                    value={lanName()}
-                    placeholder={t("settings.remote.device_name_placeholder")}
-                    onChange={({ value }) => lanName.set(value)}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  />
-                </View>
+                </Button>
+                <If when={showManualLan()}>
+                  <View class="gap-3">
+                    <View class="gap-1.5">
+                      <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.lan_ws_url")}</Text>
+                      <Input
+                        testID="startup-lan-url"
+                        value={lanUrl()}
+                        placeholder="ws://192.168.1.10:54321/"
+                        onChange={({ value }) => lanUrl.set(value)}
+                        class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                      />
+                    </View>
+                    <View class="flex-row gap-2.5">
+                      <View class="min-w-0 flex-1 gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.lan_token")}</Text>
+                        <Input
+                          testID="startup-lan-token"
+                          value={lanToken()}
+                          onChange={({ value }) => lanToken.set(value)}
+                          class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                        />
+                      </View>
+                      <View class="min-w-0 flex-1 gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.device_name")}</Text>
+                        <Input
+                          testID="startup-lan-name"
+                          value={lanName()}
+                          placeholder={t("settings.remote.device_name_placeholder")}
+                          onChange={({ value }) => lanName.set(value)}
+                          class="rounded-(--radius) border border-border bg-background px-3 py-2 text-sm text-foreground"
+                        />
+                      </View>
+                    </View>
+                    <Button
+                      testID="startup-lan-connect"
+                      disabled={busy() || !lanUrl().trim() || !lanToken().trim()}
+                      class="items-center rounded-(--radius) bg-primary py-2 hover:opacity-90 disabled:opacity-40"
+                      onPress={() => void submitLan()}
+                    >
+                      <Text class="text-sm font-medium text-primary-foreground">{t("settings.remote.startup_lan_connect")}</Text>
+                    </Button>
+                  </View>
+                </If>
               </View>
-              <Button
-                testID="startup-lan-connect"
-                disabled={busy() || !lanUrl().trim() || !lanToken().trim()}
-                class="items-center rounded-(--radius) bg-primary py-2 hover:opacity-90 disabled:opacity-40"
-                onPress={() => void submitLan()}
-              >
-                <Text class="text-sm font-medium text-primary-foreground">{t("settings.remote.startup_lan_connect")}</Text>
-              </Button>
 
               <If when={controller.lanHosts().length > 0}>
                 <View class="gap-2 border-t border-border pt-3">

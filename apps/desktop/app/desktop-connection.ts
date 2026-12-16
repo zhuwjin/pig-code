@@ -213,9 +213,7 @@ export class DesktopConnectionController {
   }
 
   closePicker(): void {
-    if (this.phase() === "connected") {
-      this.pickerOpen.set(false);
-    }
+    this.pickerOpen.set(false);
   }
 
   async startLocalDaemon(rememberAutoStart?: boolean): Promise<boolean> {

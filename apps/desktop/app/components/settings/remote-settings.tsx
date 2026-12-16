@@ -1,7 +1,7 @@
 import { Clipboard, Image, Scroll, Text, View, effect, openUrl, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
 import { qrSvgDataUrl } from "../../../../../packages/client-core/qr";
-import { appendOAuthProviderHint } from "../../../../../packages/client-core/relay-client";
+import { DEFAULT_RELAY_URL, appendOAuthProviderHint } from "../../../../../packages/client-core/relay-client";
 import { t } from "../../i18n";
 import type {
   DeviceCodeStartResponse,
@@ -13,7 +13,8 @@ import { Icon } from "../icon";
 
 export function RemoteSettings(props: UiContext) {
   const { store, desktopConn } = props;
-  const serverUrl = signal(store.relayStatus()?.relay_url || "http://127.0.0.1:8787");
+  const serverUrl = signal(store.relayStatus()?.relay_url || DEFAULT_RELAY_URL);
+  const showCustomServer = signal(false);
   const deviceName = signal("");
   const username = signal("");
   const password = signal("");
@@ -294,16 +295,6 @@ export function RemoteSettings(props: UiContext) {
           <If when={!isClientOnly() && !status()?.configured}>
             <View testID="remote-auth-card" class="gap-4 rounded-xl border border-border p-4">
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.server_url")}</Text>
-                <Input
-                  testID="remote-server-url"
-                  value={serverUrl()}
-                  placeholder={t("settings.remote.server_url_placeholder")}
-                  onChange={({ value }) => serverUrl.set(value)}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                />
-              </View>
-              <View class="gap-1.5">
                 <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.device_name")}</Text>
                 <Input
                   testID="remote-device-name"
@@ -389,6 +380,37 @@ export function RemoteSettings(props: UiContext) {
                   >
                     <Text class="text-sm text-foreground">{t("settings.remote.register")}</Text>
                   </Button>
+                </If>
+              </View>
+              <View class="gap-2 border-t border-border/70 pt-3">
+                <Button
+                  testID="remote-server-url-toggle"
+                  class="flex-row items-center justify-between gap-2 rounded-md py-1 hover:bg-accent/50"
+                  onPress={() => showCustomServer.update((v) => !v)}
+                >
+                  <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                    <Text class="text-xs text-muted-foreground">{t("settings.remote.custom_server")}</Text>
+                    <Text class="font-mono text-[11px] text-muted-foreground/80">
+                      {serverUrl().replace(/^https?:\/\//i, "")}
+                    </Text>
+                  </View>
+                  <Icon
+                    name={showCustomServer() ? "chevron-up" : "chevron-down"}
+                    size={13}
+                    color={token("muted-foreground")}
+                  />
+                </Button>
+                <If when={showCustomServer()}>
+                  <View class="gap-1.5">
+                    <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.server_url")}</Text>
+                    <Input
+                      testID="remote-server-url"
+                      value={serverUrl()}
+                      placeholder={t("settings.remote.server_url_placeholder")}
+                      onChange={({ value }) => serverUrl.set(value)}
+                      class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
+                    />
+                  </View>
                 </If>
               </View>
             </View>

@@ -306,14 +306,15 @@ test("opens remote control settings with account login and device-code pairing",
   expect(app.texts()).toContain("设备码配对登录");
   expect(app.count("id:remote-auth-card")).toBe(1);
   expect(app.count("id:remote-device-code-card")).toBe(1);
-  expect(app.value("id:remote-server-url")).toBe("http://127.0.0.1:8787");
+  await app.press("id:remote-server-url-toggle");
+  await app.waitFor("id:remote-server-url");
+  expect(app.value("id:remote-server-url")).toBe("https://relay.pigcode.dev");
   expect(app.enabled("id:remote-sign-in")).toBe(false);
   expect(app.enabled("id:remote-start-device-code")).toBe(true);
 
   await app.type("id:remote-username", "alice");
   await app.type("id:remote-password", "super-secret-pass");
   expect(app.enabled("id:remote-sign-in")).toBe(true);
-  expect(app.enabled("id:remote-register")).toBe(true);
 });
 
 test("opens bots settings and creates a custom bot with capability boundaries", async () => {

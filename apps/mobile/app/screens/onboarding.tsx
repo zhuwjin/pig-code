@@ -1,6 +1,6 @@
 import { Clipboard, Scroll, Text, View, effect, openUrl, safeArea, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
-import { t } from "../../../../packages/client-core";
+import { DEFAULT_RELAY_URL, t } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
 import { NativeQrScannerOverlay, type ScannerUnavailableReason } from "../components/native-qr-scanner";
 import { SegmentedControl } from "../components/ui";
@@ -13,7 +13,8 @@ export function OnboardingScreen(props: {
 }) {
   const { controller } = props;
   const tab = signal<"relay" | "lan">("relay");
-  const relayUrl = signal(controller.relaySession()?.relayUrl || "https://");
+  const relayUrl = signal(controller.relaySession()?.relayUrl || DEFAULT_RELAY_URL);
+  const showCustomServer = signal(false);
   const username = signal(controller.relaySession()?.username || "");
   const password = signal("");
   const phoneName = signal("");
@@ -187,16 +188,6 @@ export function OnboardingScreen(props: {
               <If when={!controller.relaySession()}>
                 <View class="gap-3 rounded-2xl border border-border bg-card p-4">
                   <View class="gap-1.5">
-                    <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.relay_url")}</Text>
-                    <Input
-                      testID="mobile-relay-url"
-                      value={relayUrl()}
-                      placeholder={t("mobile.connect.relay_url_placeholder")}
-                      onChange={({ value }) => relayUrl.set(value)}
-                      class="rounded-xl border border-border bg-background px-3 py-2.5 text-sm text-foreground"
-                    />
-                  </View>
-                  <View class="gap-1.5">
                     <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.device_name")}</Text>
                     <Input
                       testID="mobile-relay-device-name"
@@ -311,6 +302,38 @@ export function OnboardingScreen(props: {
                       >
                         <Text class="text-sm font-medium text-foreground">{t("mobile.connect.register")}</Text>
                       </Button>
+                    </If>
+                  </View>
+
+                  <View class="gap-2 border-t border-border/70 pt-2.5">
+                    <Button
+                      testID="mobile-relay-server-toggle"
+                      class="flex-row items-center justify-between gap-2 py-1"
+                      onPress={() => showCustomServer.update((v) => !v)}
+                    >
+                      <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                        <Text class="text-xs text-muted-foreground">{t("mobile.connect.custom_server")}</Text>
+                        <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground/80">
+                          {relayUrl().replace(/^https?:\/\//i, "")}
+                        </Text>
+                      </View>
+                      <Icon
+                        name={showCustomServer() ? "chevron-up" : "chevron-down"}
+                        size={14}
+                        color={token("muted-foreground")}
+                      />
+                    </Button>
+                    <If when={showCustomServer()}>
+                      <View class="gap-1.5">
+                        <Text class="text-xs font-medium text-muted-foreground">{t("mobile.connect.relay_url")}</Text>
+                        <Input
+                          testID="mobile-relay-url"
+                          value={relayUrl()}
+                          placeholder={t("mobile.connect.relay_url_placeholder")}
+                          onChange={({ value }) => relayUrl.set(value)}
+                          class="rounded-xl border border-border bg-background px-3 py-2.5 font-mono text-sm text-foreground"
+                        />
+                      </View>
                     </If>
                   </View>
                 </View>

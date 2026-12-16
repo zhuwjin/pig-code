@@ -406,7 +406,7 @@ function App(props: UiContext) {
           />
         )}
       </If>
-      <If when={Boolean(props.desktopConn)}>
+      <If when={Boolean(props.desktopConn && props.desktopConn.pickerOpen())}>
         <StartupConnectDialog controller={props.desktopConn!} />
       </If>
       <If when={store.config()?.developer?.show_fps}>

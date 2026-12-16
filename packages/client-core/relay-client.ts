@@ -4,6 +4,8 @@ import type {
   RelayDeviceInfo,
 } from "./daemon-client";
 
+export const DEFAULT_RELAY_URL = "https://relay.pigcode.dev";
+
 export interface RelayAuthSession {
   relayUrl: string;
   sessionToken: string;
