@@ -6,11 +6,17 @@ use pig_protocol::{
     BotDeletionTombstone, BotMemoryFile, BotProfile, BotSyncPayload, RelayDeviceInfo, RelayUser,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
+use serde::Serialize;
 use uuid::Uuid;
 
-use crate::auth::{generate_secret_token, generate_user_code, hash_password, hash_token, verify_password};
+use crate::auth::{
+    generate_secret_token, generate_user_code, hash_password, hash_token, verify_password,
+};
 
 const DEVICE_CODE_TTL_MS: u64 = 10 * 60 * 1000;
+const OAUTH_STATE_TTL_MS: u64 = 10 * 60 * 1000;
+const OAUTH_EXCHANGE_CODE_TTL_MS: u64 = 60 * 1000;
+const OAUTH_ONLY_PASSWORD_SENTINEL: &str = "oauth-only";
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -51,6 +57,41 @@ pub enum DeviceCodeStatus {
         device_id: String,
         device_token: String,
     },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RelaySessionInfo {
+    pub id: String,
+    pub label: String,
+    pub created_at_ms: u64,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OAuthIdentityInfo {
+    pub provider: String,
+    pub provider_user_id: String,
+    pub email: Option<String>,
+    pub login: Option<String>,
+    pub avatar_url: Option<String>,
+    pub created_at_ms: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct OAuthProfile {
+    pub provider: String,
+    pub provider_user_id: String,
+    pub email: Option<String>,
+    pub login: Option<String>,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConsumedOAuthState {
+    pub pkce_verifier: String,
+    pub link_user_id: Option<String>,
+    pub return_to: String,
 }
 
 /// SQLite-backed store for `pig-relay`.
@@ -152,6 +193,33 @@ impl RelayStore {
                 updated_at_ms INTEGER NOT NULL,
                 deleted INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (user_id, bot_id, path)
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_identities (
+                provider TEXT NOT NULL,
+                provider_user_id TEXT NOT NULL,
+                user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                email TEXT,
+                login TEXT,
+                avatar_url TEXT,
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (provider, provider_user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                pkce_verifier TEXT NOT NULL,
+                link_user_id TEXT REFERENCES users(user_id) ON DELETE CASCADE,
+                return_to TEXT NOT NULL,
+                expires_at_ms INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_exchange_codes (
+                code_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                expires_at_ms INTEGER NOT NULL
             );
             "#,
         )
@@ -468,6 +536,502 @@ impl RelayStore {
             )
             .map_err(|error| error.to_string())?;
         Ok(changed > 0)
+    }
+
+    pub fn rename_device(
+        &mut self,
+        user_id: &str,
+        device_id: &str,
+        new_name: &str,
+    ) -> Result<bool, String> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed.len() > 80 {
+            return Err("device name must be between 1 and 80 characters".to_string());
+        }
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE devices SET name = ?3 WHERE device_id = ?1 AND user_id = ?2 AND revoked = 0",
+                params![device_id, user_id, trimmed],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_user_sessions(
+        &self,
+        user_id: &str,
+        current_token: &str,
+    ) -> Result<Vec<RelaySessionInfo>, String> {
+        let current_hash = hash_token(current_token);
+        let mut stmt = self
+            .conn
+            .prepare(
+                r#"
+                SELECT token_hash, label, created_at_ms
+                FROM session_tokens
+                WHERE user_id = ?1 AND revoked = 0
+                ORDER BY created_at_ms DESC
+                "#,
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map(params![user_id], |row| {
+                let token_hash: String = row.get(0)?;
+                Ok(RelaySessionInfo {
+                    current: token_hash == current_hash,
+                    id: token_hash,
+                    label: row.get(1)?,
+                    created_at_ms: row.get::<_, i64>(2)?.max(0) as u64,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        let mut sessions = Vec::new();
+        for row in rows {
+            sessions.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(sessions)
+    }
+
+    pub fn revoke_session_by_id(
+        &mut self,
+        user_id: &str,
+        session_id: &str,
+    ) -> Result<bool, String> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE session_tokens SET revoked = 1 WHERE token_hash = ?1 AND user_id = ?2 AND revoked = 0",
+                params![session_id, user_id],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(changed > 0)
+    }
+
+    pub fn revoke_other_sessions(
+        &mut self,
+        user_id: &str,
+        current_token: &str,
+    ) -> Result<usize, String> {
+        let current_hash = hash_token(current_token);
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE session_tokens SET revoked = 1 WHERE user_id = ?1 AND token_hash != ?2 AND revoked = 0",
+                params![user_id, current_hash],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(changed)
+    }
+
+    pub fn user_has_password(&self, user_id: &str) -> Result<bool, String> {
+        let hash: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT password_hash FROM users WHERE user_id = ?1",
+                params![user_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(hash.is_some_and(|value| value.starts_with("pbkdf2-sha256$")))
+    }
+
+    pub fn update_password(
+        &mut self,
+        user_id: &str,
+        current_password: Option<&str>,
+        new_password: &str,
+    ) -> Result<(), String> {
+        validate_password(new_password)?;
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT password_hash FROM users WHERE user_id = ?1",
+                params![user_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let Some(stored_hash) = stored else {
+            return Err("user not found".to_string());
+        };
+        if stored_hash.starts_with("pbkdf2-sha256$") {
+            let Some(current) = current_password.filter(|value| !value.is_empty()) else {
+                return Err("current password is required".to_string());
+            };
+            if !verify_password(current, &stored_hash) {
+                return Err("current password is incorrect".to_string());
+            }
+        }
+        let next_hash = hash_password(new_password);
+        self.conn
+            .execute(
+                "UPDATE users SET password_hash = ?2 WHERE user_id = ?1",
+                params![user_id, next_hash],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn count_account_bots(&self, user_id: &str) -> Result<usize, String> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM account_bots WHERE user_id = ?1",
+                params![user_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn list_oauth_identities(&self, user_id: &str) -> Result<Vec<OAuthIdentityInfo>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                r#"
+                SELECT provider, provider_user_id, email, login, avatar_url, created_at_ms
+                FROM oauth_identities
+                WHERE user_id = ?1
+                ORDER BY provider ASC
+                "#,
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map(params![user_id], |row| {
+                Ok(OAuthIdentityInfo {
+                    provider: row.get(0)?,
+                    provider_user_id: row.get(1)?,
+                    email: row.get(2)?,
+                    login: row.get(3)?,
+                    avatar_url: row.get(4)?,
+                    created_at_ms: row.get::<_, i64>(5)?.max(0) as u64,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(list)
+    }
+
+    pub fn unlink_oauth_identity(
+        &mut self,
+        user_id: &str,
+        provider: &str,
+    ) -> Result<bool, String> {
+        let has_password = self.user_has_password(user_id)?;
+        let linked = self.list_oauth_identities(user_id)?;
+        let exists = linked.iter().any(|item| item.provider == provider);
+        if !exists {
+            return Ok(false);
+        }
+        if !has_password && linked.len() <= 1 {
+            return Err(
+                "cannot unlink your only sign-in method; set a password first".to_string(),
+            );
+        }
+        let changed = self
+            .conn
+            .execute(
+                "DELETE FROM oauth_identities WHERE user_id = ?1 AND provider = ?2",
+                params![user_id, provider],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(changed > 0)
+    }
+
+    pub fn create_oauth_state(
+        &mut self,
+        provider: &str,
+        link_user_id: Option<&str>,
+        return_to: &str,
+    ) -> Result<(String, String), String> {
+        let now = now_ms();
+        let _ = self.conn.execute(
+            "DELETE FROM oauth_states WHERE expires_at_ms < ?1",
+            params![now as i64],
+        );
+        let state = generate_secret_token("pig_st");
+        let state_hash = hash_token(&state);
+        let pkce_verifier = generate_secret_token("pig_pkce");
+        let expires_at_ms = now + OAUTH_STATE_TTL_MS;
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO oauth_states (state_hash, provider, pkce_verifier, link_user_id, return_to, expires_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "#,
+                params![
+                    state_hash,
+                    provider,
+                    pkce_verifier,
+                    link_user_id,
+                    return_to,
+                    expires_at_ms as i64
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok((state, pkce_verifier))
+    }
+
+    pub fn consume_oauth_state(
+        &mut self,
+        provider: &str,
+        state: &str,
+    ) -> Result<Option<ConsumedOAuthState>, String> {
+        let state_hash = hash_token(state);
+        let now = now_ms();
+        let row: Option<(String, Option<String>, String, i64)> = self
+            .conn
+            .query_row(
+                r#"
+                SELECT pkce_verifier, link_user_id, return_to, expires_at_ms
+                FROM oauth_states
+                WHERE state_hash = ?1 AND provider = ?2
+                "#,
+                params![state_hash, provider],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let _ = self.conn.execute(
+            "DELETE FROM oauth_states WHERE state_hash = ?1",
+            params![state_hash],
+        );
+        let Some((pkce_verifier, link_user_id, return_to, expires_at_ms)) = row else {
+            return Ok(None);
+        };
+        if (expires_at_ms.max(0) as u64) < now {
+            return Ok(None);
+        }
+        Ok(Some(ConsumedOAuthState {
+            pkce_verifier,
+            link_user_id,
+            return_to,
+        }))
+    }
+
+    pub fn link_oauth_identity(
+        &mut self,
+        user_id: &str,
+        profile: &OAuthProfile,
+    ) -> Result<(), String> {
+        let existing_owner: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT user_id FROM oauth_identities WHERE provider = ?1 AND provider_user_id = ?2",
+                params![&profile.provider, &profile.provider_user_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if let Some(owner) = existing_owner
+            && owner != user_id
+        {
+            return Err(format!(
+                "this {} account is already linked to another user",
+                profile.provider
+            ));
+        }
+        let now = now_ms();
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO oauth_identities (provider, provider_user_id, user_id, email, login, avatar_url, created_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                ON CONFLICT(provider, provider_user_id) DO UPDATE SET
+                    email = excluded.email,
+                    login = excluded.login,
+                    avatar_url = excluded.avatar_url
+                "#,
+                params![
+                    &profile.provider,
+                    &profile.provider_user_id,
+                    user_id,
+                    profile.email.as_deref(),
+                    profile.login.as_deref(),
+                    profile.avatar_url.as_deref(),
+                    now as i64
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn resolve_or_create_oauth_user(
+        &mut self,
+        profile: &OAuthProfile,
+        allow_registration: bool,
+    ) -> Result<RelayUser, String> {
+        let linked: Option<(String, String, i64)> = self
+            .conn
+            .query_row(
+                r#"
+                SELECT u.user_id, u.username, u.created_at_ms
+                FROM oauth_identities oi
+                JOIN users u ON u.user_id = oi.user_id
+                WHERE oi.provider = ?1 AND oi.provider_user_id = ?2
+                "#,
+                params![&profile.provider, &profile.provider_user_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if let Some((user_id, username, created_at_ms)) = linked {
+            let _ = self.conn.execute(
+                r#"
+                UPDATE oauth_identities
+                SET email = COALESCE(?3, email),
+                    login = COALESCE(?4, login),
+                    avatar_url = COALESCE(?5, avatar_url)
+                WHERE provider = ?1 AND provider_user_id = ?2
+                "#,
+                params![
+                    &profile.provider,
+                    &profile.provider_user_id,
+                    profile.email.as_deref(),
+                    profile.login.as_deref(),
+                    profile.avatar_url.as_deref(),
+                ],
+            );
+            return Ok(RelayUser {
+                user_id,
+                username,
+                created_at_ms: created_at_ms.max(0) as u64,
+            });
+        }
+        if !allow_registration {
+            return Err("account registration is disabled on this relay".to_string());
+        }
+        let base_name = derive_oauth_username(profile);
+        let user_id = Uuid::new_v4().to_string();
+        let created_at_ms = now_ms();
+        let mut chosen_username = None;
+        for attempt in 0..20u32 {
+            let candidate = if attempt == 0 {
+                base_name.clone()
+            } else if attempt < 10 {
+                format!("{base_name}-{attempt}")
+            } else {
+                let suffix = &Uuid::new_v4().simple().to_string()[..6];
+                let prefix: String = base_name.chars().take(54).collect();
+                format!("{prefix}-{suffix}")
+            };
+            match self.conn.execute(
+                "INSERT INTO users (user_id, username, password_hash, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    &user_id,
+                    &candidate,
+                    OAUTH_ONLY_PASSWORD_SENTINEL,
+                    created_at_ms as i64
+                ],
+            ) {
+                Ok(_) => {
+                    chosen_username = Some(candidate);
+                    break;
+                }
+                Err(error) if error.to_string().contains("UNIQUE") => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        let username = chosen_username
+            .ok_or_else(|| "could not allocate unique username for OAuth account".to_string())?;
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO oauth_identities (provider, provider_user_id, user_id, email, login, avatar_url, created_at_ms)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "#,
+                params![
+                    &profile.provider,
+                    &profile.provider_user_id,
+                    &user_id,
+                    profile.email.as_deref(),
+                    profile.login.as_deref(),
+                    profile.avatar_url.as_deref(),
+                    created_at_ms as i64
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(RelayUser {
+            user_id,
+            username,
+            created_at_ms,
+        })
+    }
+
+    pub fn create_oauth_exchange_code(
+        &mut self,
+        user_id: &str,
+        label: &str,
+    ) -> Result<String, String> {
+        let now = now_ms();
+        let _ = self.conn.execute(
+            "DELETE FROM oauth_exchange_codes WHERE expires_at_ms < ?1",
+            params![now as i64],
+        );
+        let code = generate_secret_token("pig_oc");
+        let code_hash = hash_token(&code);
+        let expires_at_ms = now + OAUTH_EXCHANGE_CODE_TTL_MS;
+        self.conn
+            .execute(
+                "INSERT INTO oauth_exchange_codes (code_hash, user_id, label, expires_at_ms) VALUES (?1, ?2, ?3, ?4)",
+                params![code_hash, user_id, label, expires_at_ms as i64],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(code)
+    }
+
+    pub fn consume_oauth_exchange_code(
+        &mut self,
+        code: &str,
+    ) -> Result<Option<(RelayUser, String)>, String> {
+        let code_hash = hash_token(code);
+        let now = now_ms();
+        let row: Option<(String, String, i64, String, i64)> = self
+            .conn
+            .query_row(
+                r#"
+                SELECT u.user_id, u.username, u.created_at_ms, c.label, c.expires_at_ms
+                FROM oauth_exchange_codes c
+                JOIN users u ON u.user_id = c.user_id
+                WHERE c.code_hash = ?1
+                "#,
+                params![code_hash],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let _ = self.conn.execute(
+            "DELETE FROM oauth_exchange_codes WHERE code_hash = ?1",
+            params![code_hash],
+        );
+        let Some((user_id, username, created_at_ms, label, expires_at_ms)) = row else {
+            return Ok(None);
+        };
+        if (expires_at_ms.max(0) as u64) < now {
+            return Ok(None);
+        }
+        let session_token = self.issue_session_token(&user_id, &label)?;
+        Ok(Some((
+            RelayUser {
+                user_id,
+                username,
+                created_at_ms: created_at_ms.max(0) as u64,
+            },
+            session_token,
+        )))
     }
 
     pub fn start_device_code(
@@ -869,6 +1433,39 @@ fn is_safe_memory_filename(name: &str) -> bool {
         && !name.contains('/')
         && !name.contains('\\')
         && !name.contains("..")
+}
+
+fn derive_oauth_username(profile: &OAuthProfile) -> String {
+    let raw = profile
+        .login
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            profile
+                .email
+                .as_deref()
+                .and_then(|email| email.split('@').next())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| profile.display_name.as_deref().filter(|s| !s.trim().is_empty()))
+        .unwrap_or("user");
+    let sanitized: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_matches('-');
+    if trimmed.len() >= 2 {
+        trimmed.chars().take(48).collect()
+    } else {
+        format!("{}-user", profile.provider)
+    }
 }
 
 fn normalize_username(raw: &str) -> Result<String, String> {

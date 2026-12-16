@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use pig_relay::{RelayServerConfig, serve_with_ready};
+use pig_relay::{OAuthConfig, OAuthProviderConfig, RelayServerConfig, serve_with_ready};
 use tokio::sync::oneshot;
 
 fn env_non_empty(name: &str) -> Option<String> {
@@ -32,6 +32,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut allow_registration = env_non_empty("PIG_RELAY_ALLOW_REGISTRATION")
         .and_then(|value| parse_env_bool(&value))
         .unwrap_or(true);
+    let google_oauth = match (
+        env_non_empty("PIG_RELAY_GOOGLE_CLIENT_ID"),
+        env_non_empty("PIG_RELAY_GOOGLE_CLIENT_SECRET"),
+    ) {
+        (Some(id), Some(secret)) => Some(OAuthProviderConfig::google(id, secret)),
+        _ => None,
+    };
+    let github_oauth = match (
+        env_non_empty("PIG_RELAY_GITHUB_CLIENT_ID"),
+        env_non_empty("PIG_RELAY_GITHUB_CLIENT_SECRET"),
+    ) {
+        (Some(id), Some(secret)) => Some(OAuthProviderConfig::github(id, secret)),
+        _ => None,
+    };
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -66,7 +80,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                        --public-url <URL>    Public base URL for device-code verification links (env: PIG_RELAY_PUBLIC_URL)\n  \
                        --no-register         Disable new account registration (env: PIG_RELAY_ALLOW_REGISTRATION=false)\n  \
                        -V, --version         Print version information\n  \
-                       -h, --help            Print this help message",
+                       -h, --help            Print this help message\n\n\
+                     OAUTH ENVIRONMENT VARIABLES (OPTIONAL):\n  \
+                       PIG_RELAY_GOOGLE_CLIENT_ID / PIG_RELAY_GOOGLE_CLIENT_SECRET\n  \
+                       PIG_RELAY_GITHUB_CLIENT_ID / PIG_RELAY_GITHUB_CLIENT_SECRET",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());
@@ -92,6 +109,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         data_dir,
         public_url,
         allow_registration,
+        oauth: OAuthConfig {
+            google: google_oauth,
+            github: github_oauth,
+        },
     };
     let server = tokio::spawn(serve_with_ready(config, Some(ready_tx)));
     if let Ok(addr) = ready_rx.await {

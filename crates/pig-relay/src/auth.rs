@@ -77,6 +77,10 @@ pub fn hash_token(token: &str) -> String {
     out
 }
 
+pub fn pkce_code_challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
 pub fn compute_websocket_accept(key: &str) -> String {
     tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.trim().as_bytes())
 }

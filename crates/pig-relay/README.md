@@ -33,3 +33,5 @@ docker compose -f docker-compose.yml -f docker-compose.source.yml up -d --build
 | `PIG_RELAY_DATA_DIR` | `--data-dir <DIR>` | `~/.pigcode/relay` | Directory for SQLite metadata (`relay.db`) |
 | `PIG_RELAY_PUBLIC_URL` | `--public-url <URL>` | _(none)_ | Public base URL used in device-code verification links |
 | `PIG_RELAY_ALLOW_REGISTRATION` | `--no-register` | `true` | Allow (`true`) or disable (`false`) new account registration |
+| `PIG_RELAY_GOOGLE_CLIENT_ID` / `PIG_RELAY_GOOGLE_CLIENT_SECRET` | _(env only)_ | _(disabled)_ | Enable Google OAuth sign-in (`https://<domain>/api/v1/auth/oauth/google/callback`) |
+| `PIG_RELAY_GITHUB_CLIENT_ID` / `PIG_RELAY_GITHUB_CLIENT_SECRET` | _(env only)_ | _(disabled)_ | Enable GitHub OAuth sign-in (`https://<domain>/api/v1/auth/oauth/github/callback`) |

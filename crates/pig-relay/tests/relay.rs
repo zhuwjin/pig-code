@@ -9,7 +9,7 @@ use pig_protocol::{
     ConversationItem, Event, ExecMode, MessageDelivery, Op, RelayConnectionStatus, RelayDeviceInfo,
 };
 use pig_provider::mock;
-use pig_relay::RelayServerConfig;
+use pig_relay::{OAuthConfig, OAuthProviderConfig, RelayServerConfig};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -151,6 +151,7 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
                 data_dir: relay_data_dir,
                 public_url: None,
                 allow_registration: true,
+                oauth: OAuthConfig::default(),
             },
             Some(relay_tx),
         )
@@ -181,8 +182,10 @@ async fn multi_device_discovery_remote_session_cursor_resync_revocation_and_priv
         .text()
         .await
         .expect("read index HTML");
-    assert!(html.contains("Pig Code Remote"));
-    assert!(html.contains("/ws/client/"));
+    assert!(html.contains("Pig Relay"));
+    assert!(html.contains("/api/v1/auth/providers"));
+    assert!(html.contains("/api/v1/devices"));
+    assert!(!html.contains("/ws/client/"));
 
     // 2. Start two isolated pig-daemon instances (Device A and Device B).
     let mock_port = mock::start_mock_server();
@@ -660,6 +663,7 @@ async fn relay_websocket_negotiates_gzip_and_preserves_legacy_text_clients() {
         data_dir: relay_dir.0.clone(),
         public_url: None,
         allow_registration: true,
+        oauth: OAuthConfig::default(),
     };
     tokio::spawn(async move {
         let _ = pig_relay::serve_with_ready(relay_cfg, Some(ready_tx)).await;
@@ -840,4 +844,318 @@ async fn relay_websocket_negotiates_gzip_and_preserves_legacy_text_clients() {
             _ => {}
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_google_github_and_admin_console_apis() {
+    use http_body_util::Full;
+    use hyper::body::Bytes;
+    use hyper::server::conn::http1;
+    use hyper::service::service_fn;
+    use hyper::{Request, Response, StatusCode};
+    use hyper_util::rt::TokioIo;
+    use std::convert::Infallible;
+    use tokio::net::TcpListener;
+
+    // 1. Start a local mock OAuth provider serving both Google & GitHub endpoints.
+    let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    let mock_base = format!("http://{mock_addr}");
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = mock_listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let svc = service_fn(|req: Request<hyper::body::Incoming>| async move {
+                    let path = req.uri().path().to_string();
+                    let body = match path.as_str() {
+                        "/google/token" => json!({ "access_token": "mock_google_token" }),
+                        "/google/userinfo" => json!({
+                            "sub": "google-sub-42",
+                            "email": "octo.dev@example.com",
+                            "name": "Octo Dev",
+                            "picture": "https://example.com/avatar.png"
+                        }),
+                        "/github/token" => json!({ "access_token": "mock_github_token" }),
+                        "/github/user" => json!({
+                            "id": 9001,
+                            "login": "octodev",
+                            "name": "Octo Dev",
+                            "email": null,
+                            "avatar_url": "https://example.com/gh.png"
+                        }),
+                        "/github/emails" => json!([
+                            { "email": "octodev@users.noreply.github.com", "primary": true, "verified": true }
+                        ]),
+                        _ => json!({ "error": "not found" }),
+                    };
+                    let bytes = serde_json::to_vec(&body).unwrap();
+                    Ok::<_, Infallible>(
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(bytes)))
+                            .unwrap(),
+                    )
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+
+    // 2. Start pig-relay with both Google & GitHub OAuth configured against the mock.
+    let relay_dir = new_temp_dir("relay-oauth");
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let cfg = RelayServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        data_dir: relay_dir.0.clone(),
+        public_url: None,
+        allow_registration: true,
+        oauth: OAuthConfig {
+            google: Some(OAuthProviderConfig {
+                client_id: "g-client".to_string(),
+                client_secret: "g-secret".to_string(),
+                auth_url: format!("{mock_base}/google/auth"),
+                token_url: format!("{mock_base}/google/token"),
+                userinfo_url: format!("{mock_base}/google/userinfo"),
+                emails_url: None,
+            }),
+            github: Some(OAuthProviderConfig {
+                client_id: "gh-client".to_string(),
+                client_secret: "gh-secret".to_string(),
+                auth_url: format!("{mock_base}/github/auth"),
+                token_url: format!("{mock_base}/github/token"),
+                userinfo_url: format!("{mock_base}/github/user"),
+                emails_url: Some(format!("{mock_base}/github/emails")),
+            }),
+        },
+    };
+    tokio::spawn(async move {
+        let _ = pig_relay::serve_with_ready(cfg, Some(ready_tx)).await;
+    });
+    let relay_addr = ready_rx.await.expect("relay ready");
+    let relay_url = format!("http://{relay_addr}");
+
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    // Verify /api/v1/auth/providers advertises Google & GitHub.
+    let providers: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/auth/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(providers["allow_registration"], true);
+    assert_eq!(providers["oauth"]["google"], true);
+    assert_eq!(providers["oauth"]["github"], true);
+
+    // 3. Google OAuth sign-in flow: start -> callback -> exchange code.
+    let start_resp = no_redirect
+        .get(format!("{relay_url}/api/v1/auth/oauth/google/start?next=%2F"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start_resp.status(), reqwest::StatusCode::FOUND);
+    let auth_loc = start_resp
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let parsed_auth = url::Url::parse(&auth_loc).unwrap();
+    let oauth_state = parsed_auth
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .expect("oauth state param");
+    assert!(
+        parsed_auth
+            .query_pairs()
+            .any(|(k, _)| k == "code_challenge"),
+        "Google OAuth must include PKCE code_challenge"
+    );
+
+    let cb_resp = no_redirect
+        .get(format!(
+            "{relay_url}/api/v1/auth/oauth/google/callback?code=mock-code&state={oauth_state}"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cb_resp.status(), reqwest::StatusCode::FOUND);
+    let cb_loc = cb_resp
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let fragment = cb_loc.split('#').nth(1).expect("oauth fragment");
+    let exchange_code = url::form_urlencoded::parse(fragment.as_bytes())
+        .find(|(k, _)| k == "oauth_code")
+        .map(|(_, v)| v.into_owned())
+        .expect("oauth_code in fragment");
+
+    let exchanged: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/oauth/exchange"))
+        .json(&json!({ "code": exchange_code }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session_token = exchanged["session_token"]
+        .as_str()
+        .expect("session_token")
+        .to_string();
+    assert_eq!(exchanged["user"]["username"], "octo.dev");
+
+    // /api/v1/auth/me reports has_password=false and linked google identity.
+    let me: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/auth/me"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["has_password"], false);
+    assert_eq!(me["identities"].as_array().unwrap().len(), 1);
+    assert_eq!(me["identities"][0]["provider"], "google");
+
+    // Cannot unlink Google when it is the sole sign-in method.
+    let blocked_unlink = no_redirect
+        .delete(format!("{relay_url}/api/v1/auth/oauth/google"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked_unlink.status(), reqwest::StatusCode::BAD_REQUEST);
+
+    // 4. Link GitHub account to the signed-in Google user.
+    let link_start: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/oauth/github/link/start"))
+        .bearer_auth(&session_token)
+        .json(&json!({ "next": "/" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let gh_auth_url = url::Url::parse(link_start["authorize_url"].as_str().unwrap()).unwrap();
+    let gh_state = gh_auth_url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .unwrap();
+    let gh_cb = no_redirect
+        .get(format!(
+            "{relay_url}/api/v1/auth/oauth/github/callback?code=gh-code&state={gh_state}"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gh_cb.status(), reqwest::StatusCode::FOUND);
+    assert!(
+        gh_cb
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("oauth_linked=github")
+    );
+
+    let me_after_link: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/auth/me"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me_after_link["identities"].as_array().unwrap().len(), 2);
+
+    // 5. Set password on the OAuth-created account, then sign in with password + device rename + session management.
+    let set_pw = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/password"))
+        .bearer_auth(&session_token)
+        .json(&json!({ "new_password": "new-secure-password-123" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(set_pw.status(), reqwest::StatusCode::OK);
+
+    let pw_login: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/login"))
+        .json(&json!({
+            "username": "octo.dev",
+            "password": "new-secure-password-123",
+            "device_name": "Desk-PC",
+            "os": "linux",
+            "arch": "x86_64"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let device_id = pw_login["device_id"].as_str().unwrap().to_string();
+
+    // Rename device via PATCH /api/v1/devices/{id}.
+    let rename_resp = no_redirect
+        .patch(format!("{relay_url}/api/v1/devices/{device_id}"))
+        .bearer_auth(&session_token)
+        .json(&json!({ "name": "Studio-PC" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rename_resp.status(), reqwest::StatusCode::OK);
+    let dev_list: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/devices"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(dev_list["devices"][0]["name"], "Studio-PC");
+
+    // Sessions list & revoke-others.
+    let sessions: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/sessions"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sessions["sessions"].as_array().unwrap().len(), 2);
+
+    let revoke_others: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/sessions/revoke-others"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(revoke_others["revoked"], 1);
 }

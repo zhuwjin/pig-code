@@ -8,8 +8,8 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    AUTHORIZATION, CONNECTION, CONTENT_TYPE, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
-    UPGRADE,
+    AUTHORIZATION, CONNECTION, CONTENT_TYPE, HeaderValue, LOCATION, SEC_WEBSOCKET_ACCEPT,
+    SEC_WEBSOCKET_KEY, UPGRADE,
 };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -31,7 +31,12 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 use uuid::Uuid;
 
 use crate::auth::compute_websocket_accept;
-use crate::store::{DeviceCodeStatus, RelayStore, now_ms};
+use crate::oauth::{
+    OAuthConfig, build_authorize_url, exchange_code_for_profile, sanitize_return_to,
+};
+use crate::store::{
+    DeviceCodeStatus, OAuthIdentityInfo, RelaySessionInfo, RelayStore, now_ms,
+};
 
 const WEB_INDEX_HTML: &str = include_str!("../web/index.html");
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -45,6 +50,7 @@ pub struct RelayServerConfig {
     pub data_dir: PathBuf,
     pub public_url: Option<String>,
     pub allow_registration: bool,
+    pub oauth: OAuthConfig,
 }
 
 #[derive(Clone)]
@@ -146,6 +152,7 @@ struct RelayState {
     config: RelayServerConfig,
     store: Mutex<RelayStore>,
     hub: RelayHub,
+    http: reqwest::Client,
 }
 
 pub async fn serve(config: RelayServerConfig) -> Result<(), String> {
@@ -161,10 +168,15 @@ pub async fn serve_with_ready(
         .await
         .map_err(|error| error.to_string())?;
     let local_addr = listener.local_addr().map_err(|error| error.to_string())?;
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
     let state = Arc::new(RelayState {
         config,
         store: Mutex::new(store),
         hub: RelayHub::default(),
+        http,
     });
     if let Some(tx) = ready {
         let _ = tx.send(local_addr);
@@ -218,16 +230,55 @@ async fn handle_http(state: Arc<RelayState>, req: Request<Incoming>) -> Response
             }),
         ),
         (Method::GET, "/") | (Method::GET, "/device") => html_response(WEB_INDEX_HTML),
+        (Method::GET, "/api/v1/auth/providers") => handle_auth_providers(state).await,
         (Method::POST, "/api/v1/auth/register") => handle_register(state, req).await,
         (Method::POST, "/api/v1/auth/login") => handle_login(state, req).await,
         (Method::POST, "/api/v1/auth/logout") => handle_logout(state, req).await,
         (Method::GET, "/api/v1/auth/me") => handle_me(state, req).await,
+        (Method::POST, "/api/v1/auth/password") => handle_update_password(state, req).await,
+        (Method::POST, "/api/v1/auth/oauth/exchange") => handle_oauth_exchange(state, req).await,
+        (Method::GET, "/api/v1/auth/oauth/google/start") => {
+            handle_oauth_start(state, req, "google").await
+        }
+        (Method::GET, "/api/v1/auth/oauth/github/start") => {
+            handle_oauth_start(state, req, "github").await
+        }
+        (Method::POST, "/api/v1/auth/oauth/google/link/start") => {
+            handle_oauth_link_start(state, req, "google").await
+        }
+        (Method::POST, "/api/v1/auth/oauth/github/link/start") => {
+            handle_oauth_link_start(state, req, "github").await
+        }
+        (Method::GET, "/api/v1/auth/oauth/google/callback") => {
+            handle_oauth_callback(state, req, "google").await
+        }
+        (Method::GET, "/api/v1/auth/oauth/github/callback") => {
+            handle_oauth_callback(state, req, "github").await
+        }
+        (Method::DELETE, "/api/v1/auth/oauth/google") => {
+            handle_oauth_unlink(state, req, "google").await
+        }
+        (Method::DELETE, "/api/v1/auth/oauth/github") => {
+            handle_oauth_unlink(state, req, "github").await
+        }
         (Method::POST, "/api/v1/auth/device/start") => handle_device_start(state, req).await,
         (Method::POST, "/api/v1/auth/device/approve") => handle_device_approve(state, req).await,
         (Method::POST, "/api/v1/auth/device/poll") => handle_device_poll(state, req).await,
         (Method::GET, "/api/v1/devices") => handle_list_devices(state, req).await,
+        (Method::GET, "/api/v1/sessions") => handle_list_sessions(state, req).await,
+        (Method::POST, "/api/v1/sessions/revoke-others") => {
+            handle_revoke_other_sessions(state, req).await
+        }
+        (Method::DELETE, p) if p.starts_with("/api/v1/sessions/") => {
+            let session_id = p.trim_start_matches("/api/v1/sessions/").to_string();
+            handle_revoke_session(state, req, session_id).await
+        }
         (Method::GET, "/api/v1/bots/sync") => handle_get_bots_sync(state, req).await,
         (Method::POST, "/api/v1/bots/sync") => handle_post_bots_sync(state, req).await,
+        (Method::PATCH, p) if p.starts_with("/api/v1/devices/") => {
+            let device_id = p.trim_start_matches("/api/v1/devices/").to_string();
+            handle_rename_device(state, req, device_id).await
+        }
         (Method::DELETE, p) if p.starts_with("/api/v1/devices/") => {
             let device_id = p.trim_start_matches("/api/v1/devices/").to_string();
             handle_revoke_device(state, req, device_id).await
@@ -336,12 +387,295 @@ async fn handle_logout(state: Arc<RelayState>, req: Request<Incoming>) -> Respon
     }
 }
 
+#[derive(Serialize)]
+struct AuthMeResponse {
+    user_id: String,
+    username: String,
+    created_at_ms: u64,
+    has_password: bool,
+    identities: Vec<OAuthIdentityInfo>,
+    bots_count: usize,
+}
+
+async fn handle_auth_providers(state: Arc<RelayState>) -> Response<Full<Bytes>> {
+    json_response(
+        StatusCode::OK,
+        &serde_json::json!({
+            "allow_registration": state.config.allow_registration,
+            "oauth": {
+                "google": state.config.oauth.google.is_some(),
+                "github": state.config.oauth.github.is_some(),
+            },
+        }),
+    )
+}
+
 async fn handle_me(state: Arc<RelayState>, req: Request<Incoming>) -> Response<Full<Bytes>> {
     let user = match authenticate_session(&state, &req) {
         Ok(user) => user,
         Err(response) => return response,
     };
-    json_response(StatusCode::OK, &user)
+    let store = state.store.lock().expect("relay store lock");
+    let has_password = store.user_has_password(&user.user_id).unwrap_or(false);
+    let identities = store
+        .list_oauth_identities(&user.user_id)
+        .unwrap_or_default();
+    let bots_count = store.count_account_bots(&user.user_id).unwrap_or(0);
+    json_response(
+        StatusCode::OK,
+        &AuthMeResponse {
+            user_id: user.user_id,
+            username: user.username,
+            created_at_ms: user.created_at_ms,
+            has_password,
+            identities,
+            bots_count,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+struct UpdatePasswordPayload {
+    #[serde(default)]
+    current_password: Option<String>,
+    new_password: String,
+}
+
+async fn handle_update_password(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let payload: UpdatePasswordPayload = match read_json(req).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.update_password(
+        &user.user_id,
+        payload.current_password.as_deref(),
+        &payload.new_password,
+    ) {
+        Ok(()) => json_response(StatusCode::OK, &serde_json::json!({ "ok": true })),
+        Err(detail) => error_response(StatusCode::BAD_REQUEST, &detail),
+    }
+}
+
+#[derive(Deserialize)]
+struct OAuthLinkStartPayload {
+    #[serde(default)]
+    next: Option<String>,
+}
+
+async fn handle_oauth_start(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    provider: &str,
+) -> Response<Full<Bytes>> {
+    let Some(provider_cfg) = state.config.oauth.provider(provider).cloned() else {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            &format!("{provider} OAuth is not configured on this relay"),
+        );
+    };
+    let return_to = sanitize_return_to(query_param(&req, "next").as_deref());
+    let base_url = infer_public_url(&state.config, &req);
+    let redirect_uri = format!(
+        "{}/api/v1/auth/oauth/{provider}/callback",
+        base_url.trim_end_matches('/')
+    );
+    let (oauth_state, pkce_verifier) = {
+        let mut store = state.store.lock().expect("relay store lock");
+        match store.create_oauth_state(provider, None, &return_to) {
+            Ok(pair) => pair,
+            Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+        }
+    };
+    match build_authorize_url(
+        provider,
+        &provider_cfg,
+        &redirect_uri,
+        &oauth_state,
+        &pkce_verifier,
+    ) {
+        Ok(url) => redirect_response(&url),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
+}
+
+async fn handle_oauth_link_start(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    provider: &str,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let Some(provider_cfg) = state.config.oauth.provider(provider).cloned() else {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            &format!("{provider} OAuth is not configured on this relay"),
+        );
+    };
+    let base_url = infer_public_url(&state.config, &req);
+    let payload: OAuthLinkStartPayload = match read_json(req).await {
+        Ok(value) => value,
+        Err(_) => OAuthLinkStartPayload { next: None },
+    };
+    let return_to = sanitize_return_to(payload.next.as_deref());
+    let redirect_uri = format!(
+        "{}/api/v1/auth/oauth/{provider}/callback",
+        base_url.trim_end_matches('/')
+    );
+    let (oauth_state, pkce_verifier) = {
+        let mut store = state.store.lock().expect("relay store lock");
+        match store.create_oauth_state(provider, Some(&user.user_id), &return_to) {
+            Ok(pair) => pair,
+            Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+        }
+    };
+    match build_authorize_url(
+        provider,
+        &provider_cfg,
+        &redirect_uri,
+        &oauth_state,
+        &pkce_verifier,
+    ) {
+        Ok(authorize_url) => json_response(
+            StatusCode::OK,
+            &serde_json::json!({ "authorize_url": authorize_url }),
+        ),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
+}
+
+async fn handle_oauth_callback(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    provider: &str,
+) -> Response<Full<Bytes>> {
+    let Some(provider_cfg) = state.config.oauth.provider(provider).cloned() else {
+        return redirect_with_fragment("/", "oauth_error", "OAuth provider is not configured");
+    };
+    if let Some(oauth_err) = query_param(&req, "error_description")
+        .or_else(|| query_param(&req, "error"))
+    {
+        return redirect_with_fragment("/", "oauth_error", &oauth_err);
+    }
+    let Some(code) = query_param(&req, "code") else {
+        return redirect_with_fragment("/", "oauth_error", "Missing OAuth authorization code");
+    };
+    let Some(state_param) = query_param(&req, "state") else {
+        return redirect_with_fragment("/", "oauth_error", "Missing OAuth state parameter");
+    };
+
+    let consumed = {
+        let mut store = state.store.lock().expect("relay store lock");
+        match store.consume_oauth_state(provider, &state_param) {
+            Ok(value) => value,
+            Err(detail) => return redirect_with_fragment("/", "oauth_error", &detail),
+        }
+    };
+    let Some(consumed) = consumed else {
+        return redirect_with_fragment("/", "oauth_error", "OAuth session expired; please try again");
+    };
+
+    let base_url = infer_public_url(&state.config, &req);
+    let redirect_uri = format!(
+        "{}/api/v1/auth/oauth/{provider}/callback",
+        base_url.trim_end_matches('/')
+    );
+    let profile = match exchange_code_for_profile(
+        &state.http,
+        provider,
+        &provider_cfg,
+        &code,
+        &redirect_uri,
+        &consumed.pkce_verifier,
+    )
+    .await
+    {
+        Ok(profile) => profile,
+        Err(detail) => {
+            return redirect_with_fragment(&consumed.return_to, "oauth_error", &detail);
+        }
+    };
+
+    let mut store = state.store.lock().expect("relay store lock");
+    if let Some(link_user_id) = consumed.link_user_id {
+        return match store.link_oauth_identity(&link_user_id, &profile) {
+            Ok(()) => redirect_with_fragment(&consumed.return_to, "oauth_linked", provider),
+            Err(detail) => redirect_with_fragment(&consumed.return_to, "oauth_error", &detail),
+        };
+    }
+
+    let user = match store.resolve_or_create_oauth_user(&profile, state.config.allow_registration) {
+        Ok(user) => user,
+        Err(detail) => {
+            return redirect_with_fragment(&consumed.return_to, "oauth_error", &detail);
+        }
+    };
+    let label = match provider {
+        "google" => "Web Console (Google)",
+        "github" => "Web Console (GitHub)",
+        _ => "Web Console (OAuth)",
+    };
+    match store.create_oauth_exchange_code(&user.user_id, label) {
+        Ok(exchange_code) => {
+            redirect_with_fragment(&consumed.return_to, "oauth_code", &exchange_code)
+        }
+        Err(detail) => redirect_with_fragment(&consumed.return_to, "oauth_error", &detail),
+    }
+}
+
+#[derive(Deserialize)]
+struct OAuthExchangePayload {
+    code: String,
+}
+
+async fn handle_oauth_exchange(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+) -> Response<Full<Bytes>> {
+    let payload: OAuthExchangePayload = match read_json(req).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.consume_oauth_exchange_code(&payload.code) {
+        Ok(Some((user, session_token))) => json_response(
+            StatusCode::OK,
+            &RelayAuthResponse {
+                user,
+                session_token,
+                device_id: None,
+                device_token: None,
+            },
+        ),
+        Ok(None) => error_response(StatusCode::UNAUTHORIZED, "invalid or expired OAuth code"),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
+}
+
+async fn handle_oauth_unlink(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    provider: &str,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.unlink_oauth_identity(&user.user_id, provider) {
+        Ok(true) => json_response(StatusCode::OK, &serde_json::json!({ "ok": true })),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "linked account not found"),
+        Err(detail) => error_response(StatusCode::BAD_REQUEST, &detail),
+    }
 }
 
 #[derive(Deserialize)]
@@ -484,6 +818,92 @@ async fn handle_list_devices(
         }
     };
     json_response(StatusCode::OK, &DeviceListResponse { devices })
+}
+
+#[derive(Deserialize)]
+struct RenameDevicePayload {
+    name: String,
+}
+
+async fn handle_rename_device(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    device_id: String,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let payload: RenameDevicePayload = match read_json(req).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.rename_device(&user.user_id, &device_id, &payload.name) {
+        Ok(true) => json_response(StatusCode::OK, &serde_json::json!({ "ok": true })),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "device not found"),
+        Err(detail) => error_response(StatusCode::BAD_REQUEST, &detail),
+    }
+}
+
+#[derive(Serialize)]
+struct SessionListResponse {
+    sessions: Vec<RelaySessionInfo>,
+}
+
+async fn handle_list_sessions(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+) -> Response<Full<Bytes>> {
+    let Some(token) = bearer_token(&req).or_else(|| query_param(&req, "token")) else {
+        return error_response(StatusCode::UNAUTHORIZED, "missing session token");
+    };
+    let store = state.store.lock().expect("relay store lock");
+    let user = match store.verify_session_token(&token) {
+        Ok(Some(user)) => user,
+        Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "invalid or revoked session token"),
+        Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    };
+    match store.list_user_sessions(&user.user_id, &token) {
+        Ok(sessions) => json_response(StatusCode::OK, &SessionListResponse { sessions }),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
+}
+
+async fn handle_revoke_session(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+    session_id: String,
+) -> Response<Full<Bytes>> {
+    let user = match authenticate_session(&state, &req) {
+        Ok(user) => user,
+        Err(response) => return response,
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    match store.revoke_session_by_id(&user.user_id, &session_id) {
+        Ok(true) => json_response(StatusCode::OK, &serde_json::json!({ "ok": true })),
+        Ok(false) => error_response(StatusCode::NOT_FOUND, "session not found"),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
+}
+
+async fn handle_revoke_other_sessions(
+    state: Arc<RelayState>,
+    req: Request<Incoming>,
+) -> Response<Full<Bytes>> {
+    let Some(token) = bearer_token(&req).or_else(|| query_param(&req, "token")) else {
+        return error_response(StatusCode::UNAUTHORIZED, "missing session token");
+    };
+    let mut store = state.store.lock().expect("relay store lock");
+    let user = match store.verify_session_token(&token) {
+        Ok(Some(user)) => user,
+        Ok(None) => return error_response(StatusCode::UNAUTHORIZED, "invalid or revoked session token"),
+        Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    };
+    match store.revoke_other_sessions(&user.user_id, &token) {
+        Ok(revoked) => json_response(StatusCode::OK, &serde_json::json!({ "revoked": revoked })),
+        Err(detail) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
+    }
 }
 
 async fn handle_revoke_device(
@@ -941,14 +1361,38 @@ fn infer_public_url(config: &RelayServerConfig, req: &Request<Incoming>) -> Stri
     if let Some(url) = &config.public_url {
         return url.clone();
     }
+    let proto = req
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .filter(|value| matches!(*value, "http" | "https"))
+        .unwrap_or("http");
     if let Some(host) = req
         .headers()
         .get(hyper::header::HOST)
         .and_then(|value| value.to_str().ok())
     {
-        return format!("http://{host}");
+        return format!("{proto}://{host}");
     }
     format!("http://{}", config.bind)
+}
+
+fn redirect_response(location: &str) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(LOCATION, location)
+        .body(Full::new(Bytes::new()))
+        .expect("build redirect response")
+}
+
+fn redirect_with_fragment(return_to: &str, key: &str, value: &str) -> Response<Full<Bytes>> {
+    let encoded: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair(key, value)
+        .finish();
+    let target = format!("{}#{}", sanitize_return_to(Some(return_to)), encoded);
+    redirect_response(&target)
 }
 
 async fn read_json<T: for<'de> Deserialize<'de>>(

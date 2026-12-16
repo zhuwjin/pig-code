@@ -2,1363 +2,1520 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <title>Pig Code Remote</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Pig Relay — Admin Console</title>
   <style>
     :root {
-      color-scheme: dark light;
-      --bg: #0f1115;
-      --panel: #171a21;
-      --panel-2: #1e232d;
-      --border: #2a3140;
-      --text: #eef1f7;
-      --muted: #9aa4b5;
-      --accent: #e87946;
-      --accent-hover: #f28c5c;
-      --green: #34d399;
-      --red: #f87171;
-      --amber: #fbbf24;
-      --radius: 12px;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color-scheme: light;
+      --background: #ffffff;
+      --foreground: #09090b;
+      --card: #ffffff;
+      --card-foreground: #09090b;
+      --muted: #f4f4f5;
+      --muted-foreground: #71717a;
+      --accent: #f4f4f5;
+      --accent-foreground: #18181b;
+      --primary: #18181b;
+      --primary-foreground: #fafafa;
+      --secondary: #f4f4f5;
+      --secondary-foreground: #18181b;
+      --destructive: #dc2626;
+      --destructive-foreground: #fafafa;
+      --destructive-soft: #fef2f2;
+      --destructive-border: #fecaca;
+      --success: #16a34a;
+      --success-soft: #f0fdf4;
+      --success-border: #bbf7d0;
+      --border: #e4e4e7;
+      --input: #e4e4e7;
+      --ring: #18181b;
+      --radius: 0.5rem;
+      --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+      --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.04);
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f6f7f9;
-        --panel: #ffffff;
-        --panel-2: #f0f2f5;
-        --border: #dfe3eb;
-        --text: #141820;
-        --muted: #5c6575;
-      }
+
+    html.dark {
+      color-scheme: dark;
+      --background: #09090b;
+      --foreground: #fafafa;
+      --card: #09090b;
+      --card-foreground: #fafafa;
+      --muted: #27272a;
+      --muted-foreground: #a1a1aa;
+      --accent: #27272a;
+      --accent-foreground: #fafafa;
+      --primary: #fafafa;
+      --primary-foreground: #18181b;
+      --secondary: #27272a;
+      --secondary-foreground: #fafafa;
+      --destructive: #ef4444;
+      --destructive-foreground: #fafafa;
+      --destructive-soft: rgb(239 68 68 / 0.12);
+      --destructive-border: rgb(239 68 68 / 0.35);
+      --success: #22c55e;
+      --success-soft: rgb(34 197 94 / 0.12);
+      --success-border: rgb(34 197 94 / 0.3);
+      --border: #27272a;
+      --input: #27272a;
+      --ring: #d4d4d8;
+      --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+      --shadow-md: 0 10px 30px -6px rgb(0 0 0 / 0.6);
     }
-    * { box-sizing: border-box; }
+
+    *, *::before, *::after { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
-      height: 100%;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--sans);
+      min-height: 100%;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
       font-size: 14px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    button, input, textarea, select {
-      font: inherit;
-      color: inherit;
-    }
-    button {
-      cursor: pointer;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      border-radius: 8px;
-      padding: 7px 12px;
-      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
-    }
-    button:hover:not(:disabled) { border-color: var(--accent); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-      font-weight: 600;
-    }
-    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
-    button.danger { border-color: var(--red); color: var(--red); }
-    button.ghost { background: transparent; border-color: transparent; }
-    button.ghost:hover { background: var(--panel-2); }
-    input, textarea, select {
-      width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 11px;
-      outline: none;
-    }
-    input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+
+    button, input { font: inherit; color: inherit; }
     .hidden { display: none !important; }
-    .dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 999px;
-      background: var(--muted);
+    .mono { font-family: var(--font-mono); }
+    .muted { color: var(--muted-foreground); }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* shadcn Button */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      height: 2.25rem;
+      padding: 0 0.875rem;
+      border-radius: var(--radius);
+      font-size: 0.875rem;
+      font-weight: 500;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    }
+    .btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ring);
+    }
+    .btn:disabled { opacity: 0.5; pointer-events: none; }
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-secondary {
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+    }
+    .btn-secondary:hover { opacity: 0.85; }
+    .btn-outline {
+      background: var(--background);
+      border-color: var(--input);
+      color: var(--foreground);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-outline:hover { background: var(--accent); color: var(--accent-foreground); }
+    .btn-ghost {
+      background: transparent;
+      color: var(--foreground);
+    }
+    .btn-ghost:hover { background: var(--accent); color: var(--accent-foreground); }
+    .btn-destructive {
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+      box-shadow: var(--shadow-sm);
+    }
+    .btn-destructive:hover { opacity: 0.9; }
+    .btn-destructive-outline {
+      background: transparent;
+      border-color: var(--destructive-border);
+      color: var(--destructive);
+    }
+    .btn-destructive-outline:hover { background: var(--destructive-soft); }
+    .btn-sm { height: 2rem; padding: 0 0.625rem; font-size: 0.8125rem; }
+    .btn-icon { width: 2.25rem; padding: 0; }
+    .btn-icon.btn-sm { width: 2rem; height: 2rem; }
+    .btn-full { width: 100%; }
+
+    /* shadcn Input & Label */
+    .field { display: flex; flex-direction: column; gap: 0.375rem; }
+    .label {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--foreground);
+    }
+    .input {
+      height: 2.25rem;
+      width: 100%;
+      border-radius: var(--radius);
+      border: 1px solid var(--input);
+      background: var(--background);
+      padding: 0 0.75rem;
+      font-size: 0.875rem;
+      color: var(--foreground);
+      box-shadow: var(--shadow-sm);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+    .input::placeholder { color: var(--muted-foreground); }
+    .input:focus {
+      outline: none;
+      border-color: var(--ring);
+      box-shadow: 0 0 0 1px var(--ring);
+    }
+
+    /* shadcn Card */
+    .card {
+      background: var(--card);
+      color: var(--card-foreground);
+      border: 1px solid var(--border);
+      border-radius: calc(var(--radius) + 2px);
+      box-shadow: var(--shadow-sm);
+    }
+    .card-header { padding: 1.25rem 1.25rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; }
+    .card-header-row {
+      padding: 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .card-title { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.015em; }
+    .card-description { margin: 0; font-size: 0.8125rem; color: var(--muted-foreground); }
+    .card-content { padding: 0 1.25rem 1.25rem; }
+
+    /* shadcn Badge */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      border-radius: 9999px;
+      padding: 0.125rem 0.625rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      border: 1px solid transparent;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+    .badge-secondary {
+      background: var(--secondary);
+      color: var(--secondary-foreground);
+    }
+    .badge-outline {
+      border-color: var(--border);
+      color: var(--foreground);
+      background: transparent;
+    }
+    .badge-success {
+      background: var(--success-soft);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+    .badge-destructive {
+      background: var(--destructive-soft);
+      border-color: var(--destructive-border);
+      color: var(--destructive);
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: var(--muted-foreground);
       flex-shrink: 0;
     }
-    .dot.online { background: var(--green); }
-    .dot.busy { background: var(--amber); }
-    .dot.error { background: var(--red); }
+    .status-dot.online { background: var(--success); }
 
-    /* Auth screen */
-    .auth-wrap {
-      min-height: 100%;
+    /* Alert */
+    .alert {
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      padding: 0.75rem 0.875rem;
+      font-size: 0.8125rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+    .alert-error {
+      background: var(--destructive-soft);
+      border-color: var(--destructive-border);
+      color: var(--destructive);
+    }
+    .alert-success {
+      background: var(--success-soft);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+    .alert-info {
+      background: var(--muted);
+      border-color: var(--border);
+      color: var(--foreground);
+    }
+
+    /* Tabs */
+    .tabs-list {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.25rem;
+      border-radius: var(--radius);
+      background: var(--muted);
+      color: var(--muted-foreground);
+    }
+    .tabs-list.full { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+    .tabs-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.375rem;
+      height: 1.875rem;
+      padding: 0 0.75rem;
+      border-radius: calc(var(--radius) - 2px);
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 0.8125rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+    }
+    .tabs-trigger:hover { color: var(--foreground); }
+    .tabs-trigger.active {
+      background: var(--background);
+      color: var(--foreground);
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* Divider */
+    .divider {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      margin: 0.25rem 0;
+    }
+    .divider::before {
+      content: "";
+      position: absolute;
+      inset: 50% 0 auto 0;
+      border-top: 1px solid var(--border);
+    }
+    .divider span {
+      position: relative;
+      background: var(--card);
+      padding: 0 0.625rem;
+      font-size: 0.6875rem;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted-foreground);
+    }
+
+    /* Auth layout */
+    .auth-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      position: relative;
+    }
+    .auth-theme-btn {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
     }
     .auth-card {
       width: 100%;
-      max-width: 400px;
-      background: var(--panel);
-      border: 1px solid var(--border);
+      max-width: 390px;
+    }
+    .brand-mark {
+      width: 2rem;
+      height: 2rem;
       border-radius: var(--radius);
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 18px;
-      font-weight: 700;
-    }
-    .brand-badge {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: var(--accent);
-      color: #fff;
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 14px;
-    }
-    .tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      background: var(--panel-2);
-      padding: 4px;
-      border-radius: 10px;
-    }
-    .tabs button { border: none; background: transparent; padding: 6px; }
-    .tabs button.active { background: var(--panel); font-weight: 600; }
-    .field { display: flex; flex-direction: column; gap: 5px; }
-    .field label { font-size: 12px; color: var(--muted); }
-    .banner {
-      padding: 10px 12px;
-      border-radius: 8px;
-      font-size: 13px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-    }
-    .banner.error { border-color: var(--red); color: var(--red); }
-    .banner.ok { border-color: var(--green); color: var(--green); }
-
-    /* Main app shell */
-    .app-shell {
-      height: 100%;
-      display: flex;
-      flex-direction: column;
-    }
-    .topbar {
-      height: 52px;
-      padding: 0 12px;
-      border-bottom: 1px solid var(--border);
-      background: var(--panel);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-    .topbar-left, .topbar-right {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
-    .pill {
+      background: var(--primary);
+      color: var(--primary-foreground);
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      font-size: 12px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 220px;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 0.875rem;
+      flex-shrink: 0;
     }
-    .main-grid {
-      flex: 1;
-      min-height: 0;
-      display: grid;
-      grid-template-columns: 280px 1fr;
-    }
-    .sidebar {
-      border-right: 1px solid var(--border);
-      background: var(--panel);
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 12px;
-      gap: 14px;
-    }
-    .section-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
-    .list { display: flex; flex-direction: column; gap: 4px; }
-    .list-item {
-      width: 100%;
-      text-align: left;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 9px 10px;
-      background: transparent;
-      border: 1px solid transparent;
-      border-radius: 9px;
-    }
-    .list-item:hover { background: var(--panel-2); border-color: var(--border); }
-    .list-item.active { background: var(--panel-2); border-color: var(--accent); }
-    .list-item-main {
-      min-width: 0;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .list-title {
-      font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .list-sub {
-      font-size: 11px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    .stack { display: flex; flex-direction: column; gap: 0.875rem; }
+    .stack-sm { display: flex; flex-direction: column; gap: 0.5rem; }
+    .stack-lg { display: flex; flex-direction: column; gap: 1.25rem; }
+    .row { display: flex; align-items: center; gap: 0.5rem; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
 
-    /* Chat panel */
-    .chat-pane {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      min-width: 0;
-      background: var(--bg);
-    }
-    .chat-header {
-      padding: 10px 16px;
+    /* Admin shell */
+    .admin-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
       border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      background: var(--panel);
-      flex-shrink: 0;
+      background: color-mix(in srgb, var(--background) 88%, transparent);
+      backdrop-filter: blur(8px);
     }
-    .messages {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .empty-state {
-      margin: auto;
-      text-align: center;
-      color: var(--muted);
-      max-width: 360px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .msg {
-      max-width: 820px;
+    .container {
       width: 100%;
+      max-width: 1040px;
       margin: 0 auto;
-      border-radius: var(--radius);
-      padding: 12px 14px;
-      border: 1px solid var(--border);
-      background: var(--panel);
-      white-space: pre-wrap;
-      word-break: break-word;
+      padding: 0 1.25rem;
     }
-    .msg.user {
-      background: var(--panel-2);
-      border-color: transparent;
-    }
-    .msg.reasoning {
-      border-style: dashed;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .msg.tool {
-      font-family: var(--mono);
-      font-size: 12px;
-    }
-    .msg.note.error { border-color: var(--red); color: var(--red); }
-    .msg-head {
+    .header-inner {
+      height: 3.5rem;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      color: var(--muted);
-      margin-bottom: 6px;
-      font-family: var(--sans);
+      gap: 0.75rem;
     }
-    .msg pre {
-      margin: 6px 0 0;
-      padding: 8px;
-      border-radius: 8px;
-      background: var(--bg);
+    .main-content {
+      padding: 1.75rem 0 3rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    /* Metric cards */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+    .stat-card {
+      padding: 1.125rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+    }
+    .stat-label {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .stat-value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+    .stat-sub { font-size: 0.75rem; color: var(--muted-foreground); }
+
+    /* Table */
+    .table-wrap {
+      width: 100%;
       overflow-x: auto;
-      font-family: var(--mono);
-      font-size: 12px;
-      max-height: 260px;
+      border-top: 1px solid var(--border);
     }
-
-    /* Interactive approval / question cards */
-    .prompt-stack {
-      padding: 0 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-    .prompt-card {
-      max-width: 820px;
+    table {
       width: 100%;
-      margin: 0 auto;
-      border-radius: var(--radius);
-      border: 1px solid var(--amber);
-      background: var(--panel);
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      border-collapse: collapse;
+      text-align: left;
     }
-    .prompt-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
+    th {
+      padding: 0.625rem 1.25rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
     }
-    .question-block {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 8px 0;
-      border-top: 1px solid var(--border);
+    td {
+      padding: 0.875rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
     }
-    .option-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .option-btn.selected {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: color-mix(in srgb, var(--muted) 45%, transparent); }
+
+    .chip-row { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; }
+    .chip {
+      display: inline-block;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 0.0625rem 0.4375rem;
+      border-radius: 0.25rem;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--muted-foreground);
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
     }
 
-    /* Composer */
-    .composer-wrap {
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-      border-top: 1px solid var(--border);
-      background: var(--panel);
-      flex-shrink: 0;
-    }
-    .composer {
-      max-width: 820px;
-      margin: 0 auto;
+    .empty-box {
+      padding: 3rem 1.5rem;
+      text-align: center;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      align-items: center;
+      gap: 0.5rem;
+      color: var(--muted-foreground);
     }
-    .composer-row {
-      display: flex;
-      gap: 8px;
-      align-items: flex-end;
+    .empty-box h3 { margin: 0; font-size: 0.9375rem; color: var(--foreground); font-weight: 600; }
+    .empty-box p { margin: 0; font-size: 0.8125rem; max-width: 380px; }
+
+    /* Account rows */
+    .account-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      align-items: start;
     }
-    .composer textarea {
-      min-height: 44px;
-      max-height: 160px;
-      resize: vertical;
-    }
-    .composer-meta {
+    .kv-list { display: flex; flex-direction: column; }
+    .kv-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--muted);
-      flex-wrap: wrap;
+      gap: 0.75rem;
+      padding: 0.75rem 0;
+      border-bottom: 1px solid var(--border);
     }
+    .kv-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .kv-row:first-child { padding-top: 0; }
 
-    /* Modal */
-    .modal-backdrop {
+    /* Modal Dialog */
+    .dialog-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.55);
+      z-index: 50;
+      background: rgb(0 0 0 / 0.55);
+      backdrop-filter: blur(2px);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
-      z-index: 40;
+      padding: 1rem;
     }
-    .modal-card {
+    .dialog-panel {
       width: 100%;
       max-width: 420px;
-      background: var(--panel);
+      background: var(--card);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px;
+      border-radius: calc(var(--radius) + 2px);
+      box-shadow: var(--shadow-md);
+      padding: 1.5rem;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 1rem;
+    }
+    .dialog-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
     }
 
-    .mobile-only { display: none; }
-    @media (max-width: 820px) {
-      .mobile-only { display: inline-flex; }
-      .main-grid { grid-template-columns: 1fr; position: relative; }
-      .sidebar {
-        position: fixed;
-        top: 52px;
-        bottom: 0;
-        left: 0;
-        width: min(86vw, 320px);
-        z-index: 30;
-        transform: translateX(-105%);
-        transition: transform 0.2s ease;
-        box-shadow: 4px 0 24px rgba(0, 0, 0, 0.4);
-      }
-      .sidebar.open { transform: translateX(0); }
+    /* Toast */
+    .toast-region {
+      position: fixed;
+      right: 1rem;
+      bottom: 1rem;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      max-width: 360px;
+    }
+    .toast {
+      background: var(--card);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-md);
+      padding: 0.75rem 1rem;
+      font-size: 0.8125rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .toast.error { border-color: var(--destructive-border); color: var(--destructive); }
+    .toast.success { border-color: var(--success-border); }
+
+    .search-input { width: 260px; max-width: 100%; }
+
+    @media (max-width: 760px) {
+      .stats-grid { grid-template-columns: 1fr; }
+      .account-grid { grid-template-columns: 1fr; }
+      .search-input { width: 100%; }
+      .hide-sm { display: none; }
     }
   </style>
 </head>
 <body>
-  <div id="authView" class="auth-wrap">
-    <form id="authForm" class="auth-card">
-      <div class="brand">
-        <span class="brand-badge">P</span>
-        <span>Pig Code Remote</span>
-      </div>
-      <div class="tabs">
-        <button type="button" id="tabLogin" class="active">Sign in</button>
-        <button type="button" id="tabRegister">Create account</button>
-      </div>
-      <div id="authError" class="banner error hidden"></div>
-      <div class="field">
-        <label for="authUsername">Username</label>
-        <input id="authUsername" autocomplete="username" required minlength="2" maxlength="64" placeholder="alice" />
-      </div>
-      <div class="field">
-        <label for="authPassword">Password</label>
-        <input id="authPassword" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters" />
-      </div>
-      <button type="submit" id="authSubmit" class="primary">Sign in</button>
-      <div class="list-sub">
-        Zero-retention relay: source code, tool output, and model keys stay on your devices.
-      </div>
-    </form>
-  </div>
-
-  <div id="appView" class="app-shell hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <button type="button" id="drawerBtn" class="mobile-only">Menu</button>
-        <div class="brand" style="font-size: 15px;">
-          <span class="brand-badge" style="width:24px;height:24px;font-size:12px;">P</span>
-          <span>Pig Remote</span>
-        </div>
-        <span id="connPill" class="pill"><span id="connDot" class="dot"></span><span id="connLabel">Disconnected</span></span>
-      </div>
-      <div class="topbar-right">
-        <button type="button" id="approveCodeBtn">Approve Device</button>
-        <span id="userLabel" class="list-sub"></span>
-        <button type="button" id="logoutBtn" class="ghost">Sign out</button>
-      </div>
-    </header>
-
-    <div class="main-grid">
-      <aside id="sidebar" class="sidebar">
-        <div>
-          <div class="section-head">
-            <span>Devices</span>
-            <button type="button" id="refreshDevicesBtn" class="ghost" style="padding:2px 6px;font-size:11px;">Refresh</button>
-          </div>
-          <div id="deviceList" class="list"></div>
-        </div>
-        <div>
-          <div class="section-head">
-            <span>Sessions</span>
-            <button type="button" id="newSessionBtn" class="ghost" style="padding:2px 6px;font-size:11px;">+ New</button>
-          </div>
-          <div id="sessionList" class="list"></div>
-        </div>
-      </aside>
-
-      <main class="chat-pane">
-        <div class="chat-header">
-          <div class="list-item-main">
-            <div id="chatTitle" class="list-title">Select a device</div>
-            <div id="chatSubtitle" class="list-sub">Connect to an online Pig Code daemon to inspect or control sessions.</div>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" id="stopBtn" class="danger hidden">Stop</button>
+  <!-- Auth Screen -->
+  <div id="auth-view" class="auth-shell hidden">
+    <button id="auth-theme-toggle" class="btn btn-outline btn-icon auth-theme-btn" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
+    <div class="card auth-card">
+      <div class="card-header">
+        <div class="row" style="margin-bottom: 0.375rem;">
+          <div class="brand-mark">P</div>
+          <div>
+            <h1 class="card-title">Pig Relay</h1>
+            <p class="card-description">Device &amp; account management console</p>
           </div>
         </div>
+      </div>
+      <div class="card-content stack">
+        <div id="auth-device-notice" class="alert alert-info hidden"></div>
+        <div id="auth-error" class="alert alert-error hidden"></div>
 
-        <div id="messages" class="messages">
-          <div class="empty-state">
-            <div>Select an online device on the left to start or resume a coding session.</div>
+        <div id="oauth-section" class="stack-sm hidden">
+          <button id="oauth-google-btn" class="btn btn-outline btn-full hidden" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"/>
+              <path fill="#FBBC05" d="M5.28 14.29a7.2 7.2 0 0 1 0-4.58v-3.1H1.28a12 12 0 0 0 0 10.78l4-3.1Z"/>
+              <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.94 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.88 8.88 4.77 12 4.77Z"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+          <button id="oauth-github-btn" class="btn btn-outline btn-full hidden" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z"/>
+            </svg>
+            <span>Continue with GitHub</span>
+          </button>
+          <div class="divider"><span>Or continue with password</span></div>
+        </div>
+
+        <div id="auth-tabs" class="tabs-list full">
+          <button id="tab-login" class="tabs-trigger active" type="button">Sign in</button>
+          <button id="tab-register" class="tabs-trigger" type="button">Create account</button>
+        </div>
+
+        <form id="auth-form" class="stack">
+          <div class="field">
+            <label class="label" for="auth-username">Username</label>
+            <input id="auth-username" class="input" type="text" autocomplete="username" placeholder="alice" required />
           </div>
-        </div>
-
-        <div id="promptStack" class="prompt-stack"></div>
-
-        <div class="composer-wrap">
-          <form id="composerForm" class="composer">
-            <div class="composer-row">
-              <textarea id="composerInput" rows="2" placeholder="Send a message or steer the active turn..."></textarea>
-              <button type="submit" id="sendBtn" class="primary">Send</button>
-            </div>
-            <div class="composer-meta">
-              <label style="display:inline-flex;align-items:center;gap:6px;">
-                <input id="steerToggle" type="checkbox" style="width:auto;" />
-                <span>Steer when turn is running</span>
-              </label>
-              <span id="cursorHint"></span>
-            </div>
-          </form>
-        </div>
-      </main>
+          <div class="field">
+            <label class="label" for="auth-password">Password</label>
+            <input id="auth-password" class="input" type="password" autocomplete="current-password" placeholder="At least 8 characters" required />
+          </div>
+          <button id="auth-submit" class="btn btn-primary btn-full" type="submit">Sign in</button>
+        </form>
+      </div>
     </div>
   </div>
 
-  <!-- Approve device-code modal -->
-  <div id="deviceCodeModal" class="modal-backdrop hidden">
-    <form id="deviceCodeForm" class="modal-card">
-      <div class="list-title" style="font-size:16px;">Approve Device Login</div>
-      <div class="list-sub">Enter the 8-character code displayed on your desktop, TUI, or headless server.</div>
-      <div id="deviceCodeMsg" class="banner hidden"></div>
-      <div class="field">
-        <label for="userCodeInput">Device code</label>
-        <input id="userCodeInput" placeholder="ABCD-EFGH" required style="text-transform:uppercase;font-family:var(--mono);letter-spacing:0.12em;" />
+  <!-- Admin Shell -->
+  <div id="admin-view" class="hidden">
+    <header class="admin-header">
+      <div class="container header-inner">
+        <div class="row">
+          <div class="brand-mark">P</div>
+          <span style="font-weight: 600; letter-spacing: -0.015em;">Pig Relay</span>
+          <span class="badge badge-secondary">Admin</span>
+        </div>
+        <div class="row">
+          <button id="open-approve-btn" class="btn btn-primary btn-sm" type="button">Approve Device</button>
+          <button id="theme-toggle" class="btn btn-outline btn-icon btn-sm" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
+          <span id="header-username" class="badge badge-outline hide-sm"></span>
+          <button id="sign-out-btn" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+        </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" id="closeDeviceCodeModal">Close</button>
-        <button type="submit" class="primary">Approve</button>
+    </header>
+
+    <main class="container main-content">
+      <!-- Overview stats -->
+      <section class="stats-grid" aria-label="Overview">
+        <div class="card stat-card">
+          <div class="stat-label">
+            <span>Online Devices</span>
+            <span id="stat-online-dot" class="status-dot"></span>
+          </div>
+          <div id="stat-devices" class="stat-value">0 / 0</div>
+          <div class="stat-sub">Active relay tunnels</div>
+        </div>
+        <div class="card stat-card">
+          <div class="stat-label">
+            <span>Active Sessions</span>
+          </div>
+          <div id="stat-sessions" class="stat-value">0</div>
+          <div class="stat-sub">Signed-in clients &amp; web consoles</div>
+        </div>
+        <div class="card stat-card">
+          <div class="stat-label">
+            <span>Synced Bots</span>
+          </div>
+          <div id="stat-bots" class="stat-value">0</div>
+          <div class="stat-sub">Zero-retention metadata relay</div>
+        </div>
+      </section>
+
+      <!-- Navigation tabs -->
+      <div class="row-between">
+        <div class="tabs-list" role="tablist">
+          <button class="tabs-trigger active" data-tab="devices" role="tab" type="button">Devices</button>
+          <button class="tabs-trigger" data-tab="sessions" role="tab" type="button">Sessions</button>
+          <button class="tabs-trigger" data-tab="account" role="tab" type="button">Account</button>
+        </div>
+        <button id="refresh-all-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
       </div>
-    </form>
+
+      <!-- Devices Tab -->
+      <section id="panel-devices" class="card">
+        <div class="card-header-row">
+          <div>
+            <h2 class="card-title">Paired Devices</h2>
+            <p class="card-description">Manage computers running <span class="mono">pig-daemon</span> connected to this relay.</p>
+          </div>
+          <input id="device-search" class="input search-input" type="search" placeholder="Filter devices…" />
+        </div>
+        <div id="devices-table-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>Status</th>
+                <th class="hide-sm">Platform</th>
+                <th class="hide-sm">Last Seen</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="devices-tbody"></tbody>
+          </table>
+        </div>
+        <div id="devices-empty" class="empty-box hidden">
+          <h3>No paired devices</h3>
+          <p>Sign in from Pig Code desktop or run <span class="mono">pig-daemon relay pair</span> and approve the device code here.</p>
+        </div>
+      </section>
+
+      <!-- Sessions Tab -->
+      <section id="panel-sessions" class="card hidden">
+        <div class="card-header-row">
+          <div>
+            <h2 class="card-title">Active Sessions</h2>
+            <p class="card-description">Issued bearer tokens across browsers, mobile apps, and desktops.</p>
+          </div>
+          <button id="revoke-others-btn" class="btn btn-destructive-outline btn-sm hidden" type="button">Revoke other sessions</button>
+        </div>
+        <div id="sessions-table-wrap" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Created</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Account Tab -->
+      <section id="panel-account" class="account-grid hidden">
+        <div class="stack-lg">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Profile</h2>
+              <p class="card-description">Your Pig Relay account identifiers.</p>
+            </div>
+            <div class="card-content">
+              <div class="kv-list">
+                <div class="kv-row">
+                  <span class="muted">Username</span>
+                  <span id="profile-username" style="font-weight: 500;">—</span>
+                </div>
+                <div class="kv-row">
+                  <span class="muted">User ID</span>
+                  <div class="row">
+                    <span id="profile-user-id" class="mono muted" style="font-size: 0.75rem;">—</span>
+                    <button id="copy-user-id-btn" class="btn btn-ghost btn-sm" type="button">Copy</button>
+                  </div>
+                </div>
+                <div class="kv-row">
+                  <span class="muted">Created</span>
+                  <span id="profile-created" class="muted">—</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Connected Accounts</h2>
+              <p class="card-description">Sign in with Google or GitHub without entering a password.</p>
+            </div>
+            <div class="card-content">
+              <div id="connected-accounts-list" class="kv-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 id="password-card-title" class="card-title">Password</h2>
+            <p id="password-card-desc" class="card-description">Update your account password.</p>
+          </div>
+          <div class="card-content">
+            <form id="password-form" class="stack">
+              <div id="current-password-field" class="field">
+                <label class="label" for="current-password">Current password</label>
+                <input id="current-password" class="input" type="password" autocomplete="current-password" />
+              </div>
+              <div class="field">
+                <label class="label" for="new-password">New password</label>
+                <input id="new-password" class="input" type="password" autocomplete="new-password" placeholder="At least 8 characters" required />
+              </div>
+              <div class="field">
+                <label class="label" for="confirm-password">Confirm new password</label>
+                <input id="confirm-password" class="input" type="password" autocomplete="new-password" required />
+              </div>
+              <div>
+                <button id="password-submit" class="btn btn-primary" type="submit">Save password</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
-  <!-- New session modal -->
-  <div id="newSessionModal" class="modal-backdrop hidden">
-    <form id="newSessionForm" class="modal-card">
-      <div class="list-title" style="font-size:16px;">New Remote Session</div>
-      <div class="field">
-        <label for="workspaceSelect">Workspace directory</label>
-        <select id="workspaceSelect"></select>
+  <!-- Approve Device Dialog -->
+  <div id="approve-dialog" class="dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="approve-title">
+    <div class="dialog-panel">
+      <div>
+        <h2 id="approve-title" class="card-title">Approve Device</h2>
+        <p class="card-description" style="margin-top: 0.25rem;">Enter the 8-character pairing code shown on your computer or CLI.</p>
       </div>
-      <div class="field">
-        <label for="workspaceCustom">Or custom path on remote device</label>
-        <input id="workspaceCustom" placeholder="/path/to/repo or C:\path\to\repo" />
-      </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" id="closeNewSessionModal">Cancel</button>
-        <button type="submit" class="primary">Create</button>
-      </div>
-    </form>
+      <div id="approve-error" class="alert alert-error hidden"></div>
+      <form id="approve-form" class="stack">
+        <div class="field">
+          <label class="label" for="approve-code-input">Device code</label>
+          <input id="approve-code-input" class="input mono" type="text" placeholder="ABCD-EFGH" style="text-transform: uppercase; letter-spacing: 0.08em;" required />
+        </div>
+        <div class="dialog-footer">
+          <button id="approve-cancel" class="btn btn-outline" type="button">Cancel</button>
+          <button id="approve-submit" class="btn btn-primary" type="submit">Approve</button>
+        </div>
+      </form>
+    </div>
   </div>
+
+  <!-- Rename Device Dialog -->
+  <div id="rename-dialog" class="dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+    <div class="dialog-panel">
+      <div>
+        <h2 id="rename-title" class="card-title">Rename Device</h2>
+        <p class="card-description" style="margin-top: 0.25rem;">Update the display name for this paired machine.</p>
+      </div>
+      <form id="rename-form" class="stack">
+        <div class="field">
+          <label class="label" for="rename-input">Device name</label>
+          <input id="rename-input" class="input" type="text" maxlength="80" required />
+        </div>
+        <div class="dialog-footer">
+          <button id="rename-cancel" class="btn btn-outline" type="button">Cancel</button>
+          <button id="rename-submit" class="btn btn-primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Revoke Dialog -->
+  <div id="confirm-dialog" class="dialog-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="dialog-panel">
+      <div>
+        <h2 id="confirm-title" class="card-title">Confirm Action</h2>
+        <p id="confirm-desc" class="card-description" style="margin-top: 0.25rem;"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="confirm-cancel" class="btn btn-outline" type="button">Cancel</button>
+        <button id="confirm-ok" class="btn btn-destructive" type="button">Revoke</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
 
   <script>
-    (() => {
-      const STORAGE_TOKEN = "pig_relay_session_token";
-      const STORAGE_DEVICE = "pig_relay_selected_device";
+    const TOKEN_KEY = "pig_relay_session_token";
+    const THEME_KEY = "pig_relay_theme";
 
-      const state = {
-        authMode: "login",
-        token: localStorage.getItem(STORAGE_TOKEN) || "",
-        user: null,
-        devices: [],
-        activeDeviceId: localStorage.getItem(STORAGE_DEVICE) || "",
-        ws: null,
-        reconnectTimer: null,
-        reconnectDelay: 800,
-        cursor: null,
-        connected: false,
-        sessions: [],
-        workspaces: [],
-        activeSessionId: "",
-        sessionRunning: false,
-        sessionConfig: null,
-        items: [],
-        approvals: [],
-        questions: [],
-        questionDrafts: {},
-      };
+    const state = {
+      token: localStorage.getItem(TOKEN_KEY) || "",
+      authMode: "login",
+      providers: { allow_registration: true, oauth: { google: false, github: false } },
+      me: null,
+      devices: [],
+      sessions: [],
+      activeTab: "devices",
+      searchQuery: "",
+      pendingDeviceCode: new URLSearchParams(window.location.search).get("code") || "",
+      renamingDeviceId: null,
+      confirmAction: null,
+    };
 
-      const $ = (id) => document.getElementById(id);
+    const $ = (id) => document.getElementById(id);
 
-      function esc(str) {
-        return String(str ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
+    const SUN_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+    const MOON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+
+    function applyTheme(mode) {
+      const dark = mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.classList.toggle("dark", dark);
+      const icon = dark ? SUN_SVG : MOON_SVG;
+      $("theme-toggle").innerHTML = icon;
+      $("auth-theme-toggle").innerHTML = icon;
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.contains("dark");
+      const next = isDark ? "light" : "dark";
+      localStorage.setItem(THEME_KEY, next);
+      applyTheme(next);
+    }
+
+    applyTheme(localStorage.getItem(THEME_KEY) || "system");
+
+    function toast(message, kind = "default") {
+      const el = document.createElement("div");
+      el.className = `toast ${kind}`;
+      el.textContent = message;
+      $("toast-region").appendChild(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatDate(ms) {
+      if (!ms) return "—";
+      try {
+        return new Date(ms).toLocaleString();
+      } catch {
+        return "—";
       }
+    }
 
-      async function api(path, options = {}) {
-        const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
-        if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
-        const res = await fetch(path, Object.assign({}, options, { headers }));
-        const text = await res.text();
-        let data = {};
-        try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
-        if (!res.ok) {
-          throw new Error(data.error || `HTTP ${res.status}`);
-        }
-        return data;
+    function formatRelative(ms) {
+      if (!ms) return "Never";
+      const diff = Math.max(0, Date.now() - ms);
+      const sec = Math.floor(diff / 1000);
+      if (sec < 30) return "Just now";
+      if (sec < 60) return `${sec}s ago`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return `${min}m ago`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return `${hr}h ago`;
+      const days = Math.floor(hr / 24);
+      return `${days}d ago`;
+    }
+
+    async function api(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+      if (options.body !== undefined) headers["Content-Type"] = "application/json";
+      const resp = await fetch(path, {
+        method: options.method || "GET",
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+      const text = await resp.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch {}
+      if (!resp.ok) {
+        const err = new Error(data.error || `Request failed (HTTP ${resp.status})`);
+        err.status = resp.status;
+        throw err;
       }
+      return data;
+    }
 
-      function setConnectionBadge(status, label) {
-        $("connDot").className = "dot " + (status || "");
-        $("connLabel").textContent = label;
+    function setToken(token) {
+      state.token = token || "";
+      if (state.token) localStorage.setItem(TOKEN_KEY, state.token);
+      else localStorage.removeItem(TOKEN_KEY);
+    }
+
+    function showAuthError(msg) {
+      const el = $("auth-error");
+      if (!msg) {
+        el.classList.add("hidden");
+        el.textContent = "";
+      } else {
+        el.textContent = msg;
+        el.classList.remove("hidden");
       }
+    }
 
-      function showAuth(message = "") {
-        $("authView").classList.remove("hidden");
-        $("appView").classList.add("hidden");
-        const err = $("authError");
-        if (message) {
-          err.textContent = message;
-          err.classList.remove("hidden");
+    function setAuthMode(mode) {
+      state.authMode = mode;
+      $("tab-login").classList.toggle("active", mode === "login");
+      $("tab-register").classList.toggle("active", mode === "register");
+      $("auth-submit").textContent = mode === "register" ? "Create account" : "Sign in";
+      $("auth-password").autocomplete = mode === "register" ? "new-password" : "current-password";
+      showAuthError("");
+    }
+
+    function renderProviders() {
+      const { allow_registration, oauth } = state.providers;
+      $("tab-register").classList.toggle("hidden", !allow_registration);
+      if (!allow_registration) {
+        $("auth-tabs").classList.add("hidden");
+        setAuthMode("login");
+      } else {
+        $("auth-tabs").classList.remove("hidden");
+      }
+      const hasAnyOAuth = Boolean(oauth.google || oauth.github);
+      $("oauth-section").classList.toggle("hidden", !hasAnyOAuth);
+      $("oauth-google-btn").classList.toggle("hidden", !oauth.google);
+      $("oauth-github-btn").classList.toggle("hidden", !oauth.github);
+    }
+
+    function switchView(authenticated) {
+      $("auth-view").classList.toggle("hidden", authenticated);
+      $("admin-view").classList.toggle("hidden", !authenticated);
+      if (!authenticated) {
+        const notice = $("auth-device-notice");
+        if (state.pendingDeviceCode) {
+          notice.innerHTML = `Sign in to approve device code <strong class="mono">${escapeHtml(state.pendingDeviceCode)}</strong>.`;
+          notice.classList.remove("hidden");
         } else {
-          err.classList.add("hidden");
+          notice.classList.add("hidden");
         }
       }
+    }
 
-      function showApp() {
-        $("authView").classList.add("hidden");
-        $("appView").classList.remove("hidden");
-        $("userLabel").textContent = state.user ? state.user.username : "";
-        const params = new URLSearchParams(location.search);
-        const prefill = params.get("code");
-        if (location.pathname === "/device" || prefill) {
-          if (prefill) $("userCodeInput").value = prefill;
-          openDeviceCodeModal();
-        }
-      }
+    function setActiveTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll("[data-tab]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === tab);
+      });
+      $("panel-devices").classList.toggle("hidden", tab !== "devices");
+      $("panel-sessions").classList.toggle("hidden", tab !== "sessions");
+      $("panel-account").classList.toggle("hidden", tab !== "account");
+    }
 
-      function closeSocket() {
-        if (state.reconnectTimer) {
-          clearTimeout(state.reconnectTimer);
-          state.reconnectTimer = null;
-        }
-        if (state.ws) {
-          try { state.ws.onclose = null; state.ws.close(); } catch {}
-          state.ws = null;
-        }
-        state.connected = false;
-      }
+    function renderStats() {
+      const online = state.devices.filter((d) => d.online).length;
+      const total = state.devices.length;
+      $("stat-devices").textContent = `${online} / ${total}`;
+      $("stat-online-dot").classList.toggle("online", online > 0);
+      $("stat-sessions").textContent = String(state.sessions.length);
+      $("stat-bots").textContent = String(state.me?.bots_count ?? 0);
+    }
 
-      function sendRequest(req) {
-        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
-        state.ws.send(JSON.stringify(req));
-        return true;
-      }
+    function renderDevices() {
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = state.devices.filter((d) => {
+        if (!q) return true;
+        return (
+          (d.name || "").toLowerCase().includes(q) ||
+          (d.os || "").toLowerCase().includes(q) ||
+          (d.arch || "").toLowerCase().includes(q) ||
+          (d.device_id || "").toLowerCase().includes(q) ||
+          (d.workspaces || []).some((w) => w.toLowerCase().includes(q))
+        );
+      });
 
-      function sendOp(op) {
-        return sendRequest({ kind: "op", op });
-      }
+      const tbody = $("devices-tbody");
+      tbody.innerHTML = "";
+      const isEmpty = filtered.length === 0;
+      $("devices-table-wrap").classList.toggle("hidden", isEmpty);
+      $("devices-empty").classList.toggle("hidden", !isEmpty);
 
-      function connectDevice(deviceId, preserveCursor = false) {
-        closeSocket();
-        state.activeDeviceId = deviceId;
-        localStorage.setItem(STORAGE_DEVICE, deviceId);
-        if (!preserveCursor) {
-          state.cursor = null;
-          state.sessions = [];
-          state.workspaces = [];
-          state.activeSessionId = "";
-          state.items = [];
-          state.approvals = [];
-          state.questions = [];
-          state.sessionRunning = false;
-          state.sessionConfig = null;
-        }
-        renderDevices();
-        renderSessions();
-        renderChat();
-
-        const dev = state.devices.find((d) => d.device_id === deviceId);
-        if (!dev) {
-          setConnectionBadge("", "No device");
-          return;
-        }
-        if (!dev.online) {
-          setConnectionBadge("error", `${dev.name} (Offline)`);
-          return;
-        }
-
-        const proto = location.protocol === "https:" ? "wss:" : "ws:";
-        const supportsGzip = typeof DecompressionStream === "function";
-        const compressQuery = supportsGzip ? "&compress=gzip" : "";
-        const wsUrl = `${proto}//${location.host}/ws/client/${encodeURIComponent(deviceId)}?token=${encodeURIComponent(state.token)}${compressQuery}`;
-        setConnectionBadge("busy", `Connecting ${dev.name}...`);
-        const ws = new WebSocket(wsUrl);
-        ws.binaryType = "arraybuffer";
-        state.ws = ws;
-        let decodeChain = Promise.resolve();
-
-        ws.onopen = () => {
-          state.connected = true;
-          state.reconnectDelay = 800;
-          setConnectionBadge("online", dev.name);
-          sendRequest({ kind: "subscribe", after: state.cursor, session_ids: null });
-          sendOp("ListWorkspaces");
-          sendOp("ListSessions");
-          if (state.activeSessionId) {
-            sendOp({ OpenSession: { session_id: state.activeSessionId } });
-          }
-        };
-
-        ws.onmessage = (event) => {
-          const data = event.data;
-          decodeChain = decodeChain
-            .then(async () => {
-              let text;
-              if (typeof data === "string") {
-                text = data;
-              } else if (data instanceof ArrayBuffer) {
-                const bytes = new Uint8Array(data);
-                if (supportsGzip && bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-                  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-                  text = await new Response(stream).text();
-                } else {
-                  text = new TextDecoder().decode(bytes);
-                }
-              } else {
-                return;
-              }
-              handleDaemonMessage(JSON.parse(text));
-            })
-            .catch((e) => {
-              console.error("Bad daemon message", e);
-            });
-        };
-
-        ws.onerror = () => {
-          setConnectionBadge("error", "Connection error");
-        };
-
-        ws.onclose = () => {
-          state.connected = false;
-          setConnectionBadge("error", `${dev.name} (Reconnecting...)`);
-          if (state.token && state.activeDeviceId === deviceId) {
-            const delay = state.reconnectDelay;
-            state.reconnectDelay = Math.min(state.reconnectDelay * 1.8, 12000);
-            state.reconnectTimer = setTimeout(() => {
-              refreshDevices(false).then(() => connectDevice(deviceId, true));
-            }, delay);
-          }
-        };
-      }
-
-      function handleDaemonMessage(msg) {
-        if (msg.kind === "subscription") {
-          state.cursor = msg.cursor;
-          updateCursorHint();
-          if (msg.resync_required && state.activeSessionId) {
-            sendOp({ OpenSession: { session_id: state.activeSessionId } });
-          }
-          return;
-        }
-        if (msg.kind === "snapshot") {
-          state.cursor = msg.cursor;
-          updateCursorHint();
-          if (!state.activeSessionId || msg.session_id === state.activeSessionId) {
-            state.activeSessionId = msg.session_id;
-            state.sessionConfig = msg.configuration || null;
-            state.items = Array.isArray(msg.items) ? msg.items : [];
-            state.approvals = Array.isArray(msg.pending_approvals) ? msg.pending_approvals : [];
-            state.questions = Array.isArray(msg.pending_questions) ? msg.pending_questions : [];
-            state.sessionRunning = !!msg.running;
-            renderSessions();
-            renderChat();
-          }
-          return;
-        }
-        if (msg.kind === "batch") {
-          state.cursor = { epoch: msg.epoch, sequence: msg.sequence };
-          updateCursorHint();
-          if (Array.isArray(msg.events)) {
-            for (const ev of msg.events) applyEvent(ev);
-          }
-          return;
-        }
-        if (msg.kind === "error") {
-          state.items.push({ kind: "note", id: `err-${Date.now()}`, text: msg.detail, error: true });
-          renderChat();
-        }
-      }
-
-      function upsertItem(item) {
-        const idx = state.items.findIndex((x) => x.id === item.id);
-        if (idx >= 0) state.items[idx] = item;
-        else state.items.push(item);
-      }
-
-      function applyEvent(ev) {
-        if (!ev || typeof ev !== "object") return;
-        if (ev.SessionList) {
-          state.sessions = ev.SessionList.sessions || [];
-          renderSessions();
-          if (!state.activeSessionId && state.sessions.length > 0) {
-            openSession(state.sessions[0].id);
-          }
-          return;
-        }
-        if (ev.WorkspaceList) {
-          state.workspaces = (ev.WorkspaceList.workspaces || []).filter((w) => !w.hidden);
-          return;
-        }
-        if (ev.SessionTitleChanged) {
-          const s = state.sessions.find((x) => x.id === ev.SessionTitleChanged.session_id);
-          if (s) s.title = ev.SessionTitleChanged.title;
-          renderSessions();
-          renderHeader();
-          return;
-        }
-        if (ev.SessionConfigured) {
-          const cfg = ev.SessionConfigured;
-          if (!state.activeSessionId || state.activeSessionId === cfg.session_id) {
-            state.activeSessionId = cfg.session_id;
-            state.sessionConfig = cfg;
-            renderHeader();
-          }
-          sendOp("ListSessions");
-          return;
-        }
-        if (ev.ConversationSnapshot) {
-          const snap = ev.ConversationSnapshot;
-          if (!snap.agent_id && snap.session_id === state.activeSessionId) {
-            state.items = snap.items || [];
-            state.sessionRunning = !!snap.running;
-            renderChat();
-          }
-          return;
-        }
-        if (ev.ConversationUpdate) {
-          const upd = ev.ConversationUpdate;
-          if (!upd.agent_id && upd.session_id === state.activeSessionId && upd.item) {
-            upsertItem(upd.item);
-            renderChat();
-          }
-          return;
-        }
-        if (ev.ConversationTextDelta) {
-          const d = ev.ConversationTextDelta;
-          if (!d.agent_id && d.session_id === state.activeSessionId && d.item_id && d.delta) {
-            const existing = state.items.find((x) => x.id === d.item_id);
-            const field = d.field || "text";
-            if (existing) {
-              if (field === "text" && (existing.kind === "reasoning" || existing.kind === "markdown")) {
-                existing.text = (existing.text || "") + d.delta;
-                existing.streaming = true;
-                renderChat();
-              } else if (field === "detail" && existing.kind === "tool") {
-                existing.detail = (existing.detail || "") + d.delta;
-                renderChat();
-              } else if (field === "output" && existing.kind === "tool") {
-                existing.output = (existing.output || "") + d.delta;
-                renderChat();
-              }
-            }
-          }
-          return;
-        }
-        if (ev.ConversationRemove) {
-          const rem = ev.ConversationRemove;
-          if (!rem.agent_id && rem.session_id === state.activeSessionId) {
-            const drop = new Set(rem.item_ids || []);
-            state.items = state.items.filter((x) => !drop.has(x.id));
-            renderChat();
-          }
-          return;
-        }
-        if (ev.TurnStarted) {
-          if (ev.TurnStarted.session_id === state.activeSessionId) {
-            state.sessionRunning = true;
-            renderHeader();
-          }
-          return;
-        }
-        if (ev.TurnComplete || ev.TurnAborted) {
-          const sid = (ev.TurnComplete || ev.TurnAborted).session_id;
-          if (sid === state.activeSessionId) {
-            state.sessionRunning = false;
-            renderHeader();
-          }
-          return;
-        }
-        if (ev.ApprovalRequested) {
-          const req = ev.ApprovalRequested;
-          if (req.session_id === state.activeSessionId) {
-            state.approvals = state.approvals.filter((a) => a.request_id !== req.request_id);
-            state.approvals.push(req);
-            renderPrompts();
-          }
-          return;
-        }
-        if (ev.ApprovalResolved) {
-          state.approvals = state.approvals.filter((a) => a.request_id !== ev.ApprovalResolved.request_id);
-          renderPrompts();
-          return;
-        }
-        if (ev.QuestionRequested) {
-          const req = ev.QuestionRequested;
-          if (req.session_id === state.activeSessionId) {
-            state.questions = state.questions.filter((q) => q.request_id !== req.request_id);
-            state.questions.push(req);
-            state.questionDrafts[req.request_id] = (req.questions || []).map(() => []);
-            renderPrompts();
-          }
-          return;
-        }
-        if (ev.QuestionResolved) {
-          const id = ev.QuestionResolved.request_id;
-          state.questions = state.questions.filter((q) => q.request_id !== id);
-          delete state.questionDrafts[id];
-          renderPrompts();
-          return;
-        }
-      }
-
-      function openSession(sessionId) {
-        state.activeSessionId = sessionId;
-        state.items = [];
-        state.approvals = [];
-        state.questions = [];
-        state.sessionRunning = false;
-        sendOp({ OpenSession: { session_id: sessionId } });
-        renderSessions();
-        renderChat();
-        $("sidebar").classList.remove("open");
-      }
-
-      function updateCursorHint() {
-        $("cursorHint").textContent = state.cursor
-          ? `cursor #${state.cursor.sequence}`
+      for (const dev of filtered) {
+        const tr = document.createElement("tr");
+        const workspaces = Array.isArray(dev.workspaces) ? dev.workspaces : [];
+        const visibleWs = workspaces.slice(0, 3);
+        const extraWs = workspaces.length - visibleWs.length;
+        const wsHtml = workspaces.length
+          ? `<div class="chip-row">${visibleWs.map((w) => `<span class="chip" title="${escapeHtml(w)}">${escapeHtml(w)}</span>`).join("")}${extraWs > 0 ? `<span class="chip">+${extraWs} more</span>` : ""}</div>`
           : "";
-      }
 
-      function renderDevices() {
-        const el = $("deviceList");
-        if (!state.devices.length) {
-          el.innerHTML = `<div class="list-sub" style="padding:6px;">No devices registered yet. Sign in from Desktop or TUI to appear here.</div>`;
-          return;
-        }
-        el.innerHTML = state.devices.map((d) => `
-          <button type="button" class="list-item ${d.device_id === state.activeDeviceId ? "active" : ""}" data-device-id="${esc(d.device_id)}">
-            <span class="dot ${d.online ? "online" : ""}"></span>
-            <span class="list-item-main">
-              <span class="list-title">${esc(d.name)}</span>
-              <span class="list-sub">${esc(d.os)}/${esc(d.arch)} · ${d.online ? "Online" : "Offline"}</span>
+        tr.innerHTML = `
+          <td>
+            <div style="font-weight: 500;">${escapeHtml(dev.name)}</div>
+            <div class="mono muted" style="font-size: 0.75rem;" title="${escapeHtml(dev.device_id)}">${escapeHtml(dev.device_id.slice(0, 12))}…</div>
+            ${wsHtml}
+          </td>
+          <td>
+            <span class="badge ${dev.online ? "badge-success" : "badge-secondary"}">
+              <span class="status-dot ${dev.online ? "online" : ""}"></span>
+              ${dev.online ? "Online" : "Offline"}
             </span>
-          </button>
-        `).join("");
-        el.querySelectorAll("[data-device-id]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            connectDevice(btn.getAttribute("data-device-id"), false);
-          });
-        });
+          </td>
+          <td class="hide-sm muted">${escapeHtml(dev.os)} / ${escapeHtml(dev.arch)}</td>
+          <td class="hide-sm muted" title="${escapeHtml(formatDate(dev.last_seen_ms))}">${escapeHtml(formatRelative(dev.last_seen_ms))}</td>
+          <td style="text-align: right; white-space: nowrap;">
+            <button class="btn btn-ghost btn-sm" data-rename="${escapeHtml(dev.device_id)}" type="button">Rename</button>
+            <button class="btn btn-destructive-outline btn-sm" data-revoke-device="${escapeHtml(dev.device_id)}" type="button">Revoke</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
       }
+    }
 
-      function renderSessions() {
-        const el = $("sessionList");
-        if (!state.activeDeviceId) {
-          el.innerHTML = `<div class="list-sub" style="padding:6px;">Select a device first.</div>`;
-          return;
-        }
-        if (!state.sessions.length) {
-          el.innerHTML = `<div class="list-sub" style="padding:6px;">No sessions yet. Click + New.</div>`;
-          return;
-        }
-        el.innerHTML = state.sessions.map((s) => `
-          <button type="button" class="list-item ${s.id === state.activeSessionId ? "active" : ""}" data-session-id="${esc(s.id)}">
-            <span class="list-item-main">
-              <span class="list-title">${esc(s.title || "Untitled session")}</span>
-              <span class="list-sub">${esc(s.cwd || "")}</span>
-            </span>
-          </button>
-        `).join("");
-        el.querySelectorAll("[data-session-id]").forEach((btn) => {
-          btn.addEventListener("click", () => openSession(btn.getAttribute("data-session-id")));
-        });
-      }
+    function renderSessions() {
+      const tbody = $("sessions-tbody");
+      tbody.innerHTML = "";
+      const hasOthers = state.sessions.some((s) => !s.current);
+      $("revoke-others-btn").classList.toggle("hidden", !hasOthers);
 
-      function renderHeader() {
-        const dev = state.devices.find((d) => d.device_id === state.activeDeviceId);
-        const sess = state.sessions.find((s) => s.id === state.activeSessionId);
-        if (!dev) {
-          $("chatTitle").textContent = "Select a device";
-          $("chatSubtitle").textContent = "Connect to an online Pig Code daemon to inspect or control sessions.";
-          $("stopBtn").classList.add("hidden");
-          return;
-        }
-        $("chatTitle").textContent = sess ? (sess.title || "Untitled session") : dev.name;
-        const cfg = state.sessionConfig;
-        const parts = [dev.name];
-        if (cfg && cfg.model) parts.push(cfg.model);
-        if (cfg && cfg.cwd) parts.push(cfg.cwd);
-        if (state.sessionRunning) parts.push("Running...");
-        $("chatSubtitle").textContent = parts.join(" · ");
-        $("stopBtn").classList.toggle("hidden", !state.sessionRunning);
-      }
-
-      function renderChat() {
-        renderHeader();
-        renderPrompts();
-        const box = $("messages");
-        if (!state.activeSessionId) {
-          box.innerHTML = `<div class="empty-state"><div>${
-            state.activeDeviceId
-              ? "Pick a session or click + New to start coding remotely."
-              : "Select an online device on the left to begin."
-          }</div></div>`;
-          return;
-        }
-        if (!state.items.length) {
-          box.innerHTML = `<div class="empty-state"><div>Empty session. Send a prompt below.</div></div>`;
-          return;
-        }
-        box.innerHTML = state.items.map((item) => {
-          if (item.kind === "user") {
-            return `<div class="msg user"><div class="msg-head"><span>You</span></div><div>${esc(item.text)}</div></div>`;
-          }
-          if (item.kind === "reasoning") {
-            return `<div class="msg reasoning"><div class="msg-head"><span>Thinking${item.streaming ? " ..." : ""}</span></div><div>${esc(item.text)}</div></div>`;
-          }
-          if (item.kind === "markdown") {
-            return `<div class="msg"><div class="msg-head"><span>Assistant${item.streaming ? " ..." : ""}</span></div><div>${esc(item.text)}</div></div>`;
-          }
-          if (item.kind === "tool") {
-            const output = item.output ? `<pre>${esc(item.output.slice(0, 4000))}</pre>` : "";
-            return `<div class="msg tool"><div class="msg-head"><span>Tool: ${esc(item.tool)}</span><span>${esc(item.status)}</span></div><div>${esc(item.summary || item.detail)}</div>${output}</div>`;
-          }
-          if (item.kind === "note") {
-            return `<div class="msg note ${item.error ? "error" : ""}">${esc(item.text)}</div>`;
-          }
-          return "";
-        }).join("");
-        box.scrollTop = box.scrollHeight;
-      }
-
-      function decisionLabel(d) {
-        if (d === "Allow") return "Allow once";
-        if (d === "ApprovedForSession") return "Allow for session";
-        if (d === "approved_for_project") return "Allow for project";
-        if (d === "Reject") return "Deny";
-        if (d === "Abort") return "Abort turn";
-        return String(d);
-      }
-
-      function renderPrompts() {
-        const stack = $("promptStack");
-        const parts = [];
-
-        for (const req of state.approvals) {
-          const decisions = (req.available_decisions && req.available_decisions.length)
-            ? req.available_decisions
-            : ["Allow", "Reject", "Abort"];
-          const buttons = decisions.map((d) => {
-            const cls = d === "Allow" ? "primary" : (d === "Abort" || d === "Reject" ? "danger" : "");
-            return `<button type="button" class="${cls}" data-approval-id="${esc(req.request_id)}" data-decision="${esc(d)}">${esc(decisionLabel(d))}</button>`;
-          }).join("");
-          parts.push(`
-            <div class="prompt-card">
-              <div class="list-title">Approval required: ${esc(req.tool)}</div>
-              <pre style="margin:0;white-space:pre-wrap;font-family:var(--mono);font-size:12px;">${esc(req.detail)}</pre>
-              <div class="prompt-actions">${buttons}</div>
+      for (const sess of state.sessions) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>
+            <div class="row">
+              <span style="font-weight: 500;">${escapeHtml(sess.label || "Client session")}</span>
+              ${sess.current ? '<span class="badge badge-success">Current</span>' : ""}
             </div>
-          `);
-        }
-
-        for (const req of state.questions) {
-          const draft = state.questionDrafts[req.request_id] || [];
-          const qHtml = (req.questions || []).map((q, qi) => {
-            const selected = new Set(draft[qi] || []);
-            const opts = (q.options || []).map((opt) => `
-              <button type="button" class="option-btn ${selected.has(opt.label) ? "selected" : ""}"
-                data-q-req="${esc(req.request_id)}" data-q-idx="${qi}" data-q-multi="${q.multi_select ? "1" : "0"}" data-q-label="${esc(opt.label)}">
-                ${esc(opt.label)}
-              </button>
-            `).join("");
-            return `
-              <div class="question-block">
-                <div class="list-title">${esc(q.question)}</div>
-                <div class="option-row">${opts}</div>
-              </div>
-            `;
-          }).join("");
-          parts.push(`
-            <div class="prompt-card">
-              <div class="list-title">Agent question</div>
-              ${qHtml}
-              <div class="prompt-actions">
-                <button type="button" class="primary" data-q-submit="${esc(req.request_id)}">Submit answers</button>
-                <button type="button" data-q-skip="${esc(req.request_id)}">Skip</button>
-              </div>
-            </div>
-          `);
-        }
-
-        stack.innerHTML = parts.join("");
-
-        stack.querySelectorAll("[data-approval-id]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const request_id = btn.getAttribute("data-approval-id");
-            const decision = btn.getAttribute("data-decision");
-            sendOp({ ApprovalReply: { request_id, decision, feedback: null } });
-          });
-        });
-
-        stack.querySelectorAll("[data-q-req]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const reqId = btn.getAttribute("data-q-req");
-            const qi = Number(btn.getAttribute("data-q-idx"));
-            const multi = btn.getAttribute("data-q-multi") === "1";
-            const label = btn.getAttribute("data-q-label");
-            const draft = state.questionDrafts[reqId] || [];
-            const cur = new Set(draft[qi] || []);
-            if (multi) {
-              if (cur.has(label)) cur.delete(label); else cur.add(label);
-              draft[qi] = Array.from(cur);
-            } else {
-              draft[qi] = [label];
+            <div class="mono muted" style="font-size: 0.75rem;">${escapeHtml(sess.id.slice(0, 16))}…</div>
+          </td>
+          <td class="muted">${escapeHtml(formatDate(sess.created_at_ms))}</td>
+          <td style="text-align: right;">
+            ${sess.current
+              ? '<span class="muted" style="font-size: 0.75rem;">Active</span>'
+              : `<button class="btn btn-destructive-outline btn-sm" data-revoke-session="${escapeHtml(sess.id)}" type="button">Revoke</button>`
             }
-            state.questionDrafts[reqId] = draft;
-            renderPrompts();
-          });
-        });
-
-        stack.querySelectorAll("[data-q-submit]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const request_id = btn.getAttribute("data-q-submit");
-            const answers = state.questionDrafts[request_id] || [];
-            sendOp({ QuestionReply: { request_id, answers } });
-          });
-        });
-
-        stack.querySelectorAll("[data-q-skip]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const request_id = btn.getAttribute("data-q-skip");
-            sendOp({ QuestionReply: { request_id, answers: null } });
-          });
-        });
+          </td>
+        `;
+        tbody.appendChild(tr);
       }
+    }
 
-      async function refreshDevices(autoConnect = true) {
-        const res = await api("/api/v1/devices");
-        state.devices = res.devices || [];
+    function renderAccount() {
+      const me = state.me;
+      if (!me) return;
+      $("header-username").textContent = me.username;
+      $("profile-username").textContent = me.username;
+      $("profile-user-id").textContent = me.user_id;
+      $("profile-created").textContent = formatDate(me.created_at_ms);
+
+      const hasPassword = Boolean(me.has_password);
+      $("password-card-title").textContent = hasPassword ? "Change Password" : "Set Password";
+      $("password-card-desc").textContent = hasPassword
+        ? "Update the password used for direct CLI or desktop sign-in."
+        : "Your account was created via OAuth. Optionally set a password for direct sign-in.";
+      $("current-password-field").classList.toggle("hidden", !hasPassword);
+      $("current-password").required = hasPassword;
+
+      const list = $("connected-accounts-list");
+      list.innerHTML = "";
+      const identities = Array.isArray(me.identities) ? me.identities : [];
+      for (const def of [
+        { id: "google", label: "Google" },
+        { id: "github", label: "GitHub" },
+      ]) {
+        const linked = identities.find((i) => i.provider === def.id);
+        const configured = Boolean(state.providers.oauth[def.id]);
+        const detail = linked
+          ? (linked.email || linked.login || linked.provider_user_id)
+          : (configured ? "Not connected" : "Not configured on server");
+        const row = document.createElement("div");
+        row.className = "kv-row";
+        let actionHtml = "";
+        if (linked) {
+          actionHtml = `<button class="btn btn-destructive-outline btn-sm" data-unlink-provider="${def.id}" type="button">Disconnect</button>`;
+        } else if (configured) {
+          actionHtml = `<button class="btn btn-outline btn-sm" data-link-provider="${def.id}" type="button">Connect</button>`;
+        } else {
+          actionHtml = '<span class="badge badge-secondary">Disabled</span>';
+        }
+        row.innerHTML = `
+          <div style="min-width: 0;">
+            <div style="font-weight: 500;">${def.label}</div>
+            <div class="muted truncate" style="font-size: 0.75rem;">${escapeHtml(detail)}</div>
+          </div>
+          ${actionHtml}
+        `;
+        list.appendChild(row);
+      }
+    }
+
+    async function loadDashboard() {
+      try {
+        const [me, devRes, sessRes] = await Promise.all([
+          api("/api/v1/auth/me"),
+          api("/api/v1/devices"),
+          api("/api/v1/sessions"),
+        ]);
+        state.me = me;
+        state.devices = devRes.devices || [];
+        state.sessions = sessRes.sessions || [];
+        switchView(true);
+        renderStats();
         renderDevices();
-        if (autoConnect) {
-          const preferred = state.devices.find((d) => d.device_id === state.activeDeviceId && d.online)
-            || state.devices.find((d) => d.online);
-          if (preferred && (!state.ws || state.activeDeviceId !== preferred.device_id)) {
-            connectDevice(preferred.device_id, false);
-          } else if (!preferred) {
-            renderHeader();
+        renderSessions();
+        renderAccount();
+        if (state.pendingDeviceCode) {
+          openApproveDialog(state.pendingDeviceCode);
+          state.pendingDeviceCode = "";
+          if (window.location.pathname === "/device" || window.location.search) {
+            history.replaceState(null, "", "/");
           }
         }
-      }
-
-      async function bootSession() {
-        if (!state.token) {
-          showAuth();
-          return;
-        }
-        try {
-          state.user = await api("/api/v1/auth/me");
-          showApp();
-          await refreshDevices(true);
-        } catch (err) {
-          state.token = "";
-          localStorage.removeItem(STORAGE_TOKEN);
-          showAuth(err.message);
+      } catch (err) {
+        if (err.status === 401) {
+          setToken("");
+          switchView(false);
+        } else {
+          toast(err.message || "Failed to load dashboard", "error");
         }
       }
+    }
 
-      function openDeviceCodeModal() {
-        $("deviceCodeMsg").classList.add("hidden");
-        $("deviceCodeModal").classList.remove("hidden");
-        $("userCodeInput").focus();
+    function openApproveDialog(prefill = "") {
+      $("approve-error").classList.add("hidden");
+      $("approve-code-input").value = prefill;
+      $("approve-dialog").classList.remove("hidden");
+      setTimeout(() => $("approve-code-input").focus(), 20);
+    }
+
+    function closeApproveDialog() {
+      $("approve-dialog").classList.add("hidden");
+    }
+
+    function openRenameDialog(deviceId) {
+      const dev = state.devices.find((d) => d.device_id === deviceId);
+      if (!dev) return;
+      state.renamingDeviceId = deviceId;
+      $("rename-input").value = dev.name || "";
+      $("rename-dialog").classList.remove("hidden");
+      setTimeout(() => $("rename-input").focus(), 20);
+    }
+
+    function closeRenameDialog() {
+      state.renamingDeviceId = null;
+      $("rename-dialog").classList.add("hidden");
+    }
+
+    function openConfirmDialog(title, description, okLabel, onConfirm) {
+      $("confirm-title").textContent = title;
+      $("confirm-desc").textContent = description;
+      $("confirm-ok").textContent = okLabel;
+      state.confirmAction = onConfirm;
+      $("confirm-dialog").classList.remove("hidden");
+    }
+
+    function closeConfirmDialog() {
+      state.confirmAction = null;
+      $("confirm-dialog").classList.add("hidden");
+    }
+
+    function startOAuthLogin(provider) {
+      const next = state.pendingDeviceCode
+        ? `/device?code=${encodeURIComponent(state.pendingDeviceCode)}`
+        : "/";
+      window.location.href = `/api/v1/auth/oauth/${provider}/start?next=${encodeURIComponent(next)}`;
+    }
+
+    async function handleHashParams() {
+      if (!window.location.hash || window.location.hash.length < 2) return;
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      const oauthCode = params.get("oauth_code");
+      const oauthError = params.get("oauth_error");
+      const oauthLinked = params.get("oauth_linked");
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+
+      if (oauthError) {
+        if (state.token) toast(oauthError, "error");
+        else showAuthError(oauthError);
       }
-
-      // Wire UI handlers
-      $("tabLogin").addEventListener("click", () => {
-        state.authMode = "login";
-        $("tabLogin").classList.add("active");
-        $("tabRegister").classList.remove("active");
-        $("authSubmit").textContent = "Sign in";
-      });
-      $("tabRegister").addEventListener("click", () => {
-        state.authMode = "register";
-        $("tabRegister").classList.add("active");
-        $("tabLogin").classList.remove("active");
-        $("authSubmit").textContent = "Create account";
-      });
-
-      $("authForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        $("authError").classList.add("hidden");
-        const username = $("authUsername").value.trim();
-        const password = $("authPassword").value;
+      if (oauthLinked) {
+        setActiveTab("account");
+        toast(`Connected ${oauthLinked} account.`, "success");
+      }
+      if (oauthCode) {
         try {
-          const endpoint = state.authMode === "register" ? "/api/v1/auth/register" : "/api/v1/auth/login";
-          const res = await api(endpoint, {
+          const data = await api("/api/v1/auth/oauth/exchange", {
             method: "POST",
-            body: JSON.stringify({ username, password }),
+            body: { code: oauthCode },
           });
-          state.token = res.session_token;
-          state.user = res.user;
-          localStorage.setItem(STORAGE_TOKEN, state.token);
-          showApp();
-          await refreshDevices(true);
+          setToken(data.session_token);
         } catch (err) {
-          showAuth(err.message);
+          showAuthError(err.message || "OAuth sign-in failed");
         }
-      });
+      }
+    }
 
-      $("logoutBtn").addEventListener("click", async () => {
-        try { await api("/api/v1/auth/logout", { method: "POST" }); } catch {}
-        closeSocket();
-        state.token = "";
-        state.user = null;
-        localStorage.removeItem(STORAGE_TOKEN);
-        showAuth();
-      });
+    // Event bindings
+    $("theme-toggle").addEventListener("click", toggleTheme);
+    $("auth-theme-toggle").addEventListener("click", toggleTheme);
+    $("tab-login").addEventListener("click", () => setAuthMode("login"));
+    $("tab-register").addEventListener("click", () => setAuthMode("register"));
+    $("oauth-google-btn").addEventListener("click", () => startOAuthLogin("google"));
+    $("oauth-github-btn").addEventListener("click", () => startOAuthLogin("github"));
 
-      $("drawerBtn").addEventListener("click", () => {
-        $("sidebar").classList.toggle("open");
-      });
+    $("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showAuthError("");
+      const username = $("auth-username").value.trim();
+      const password = $("auth-password").value;
+      const submit = $("auth-submit");
+      submit.disabled = true;
+      try {
+        const endpoint = state.authMode === "register" ? "/api/v1/auth/register" : "/api/v1/auth/login";
+        const data = await api(endpoint, {
+          method: "POST",
+          body: { username, password },
+        });
+        setToken(data.session_token);
+        $("auth-password").value = "";
+        await loadDashboard();
+      } catch (err) {
+        showAuthError(err.message || "Authentication failed");
+      } finally {
+        submit.disabled = false;
+      }
+    });
 
-      $("refreshDevicesBtn").addEventListener("click", () => refreshDevices(false));
+    $("sign-out-btn").addEventListener("click", async () => {
+      try { await api("/api/v1/auth/logout", { method: "POST" }); } catch {}
+      setToken("");
+      state.me = null;
+      state.devices = [];
+      state.sessions = [];
+      switchView(false);
+    });
 
-      $("approveCodeBtn").addEventListener("click", openDeviceCodeModal);
-      $("closeDeviceCodeModal").addEventListener("click", () => {
-        $("deviceCodeModal").classList.add("hidden");
-      });
-      $("deviceCodeForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const msg = $("deviceCodeMsg");
-        msg.classList.add("hidden");
-        try {
-          await api("/api/v1/auth/device/approve", {
-            method: "POST",
-            body: JSON.stringify({ user_code: $("userCodeInput").value.trim() }),
-          });
-          msg.className = "banner ok";
-          msg.textContent = "Device approved! It will appear online shortly.";
-          msg.classList.remove("hidden");
-          $("userCodeInput").value = "";
-          setTimeout(() => refreshDevices(false), 1200);
-        } catch (err) {
-          msg.className = "banner error";
-          msg.textContent = err.message;
-          msg.classList.remove("hidden");
-        }
-      });
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+    });
 
-      $("newSessionBtn").addEventListener("click", () => {
-        if (!state.connected) return;
-        const dev = state.devices.find((d) => d.device_id === state.activeDeviceId);
-        const candidates = [];
-        for (const w of state.workspaces) {
-          if (w.path && !candidates.includes(w.path)) candidates.push(w.path);
-        }
-        if (dev && Array.isArray(dev.workspaces)) {
-          for (const w of dev.workspaces) {
-            if (w && !candidates.includes(w)) candidates.push(w);
+    $("refresh-all-btn").addEventListener("click", () => loadDashboard());
+    $("device-search").addEventListener("input", (e) => {
+      state.searchQuery = e.target.value;
+      renderDevices();
+    });
+
+    $("open-approve-btn").addEventListener("click", () => openApproveDialog(""));
+    $("approve-cancel").addEventListener("click", closeApproveDialog);
+    $("approve-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = $("approve-code-input").value.trim().toUpperCase();
+      if (!code) return;
+      const errEl = $("approve-error");
+      errEl.classList.add("hidden");
+      $("approve-submit").disabled = true;
+      try {
+        await api("/api/v1/auth/device/approve", {
+          method: "POST",
+          body: { user_code: code },
+        });
+        closeApproveDialog();
+        toast(`Approved device code ${code}.`, "success");
+        setTimeout(() => loadDashboard(), 1200);
+      } catch (err) {
+        errEl.textContent = err.message || "Failed to approve code";
+        errEl.classList.remove("hidden");
+      } finally {
+        $("approve-submit").disabled = false;
+      }
+    });
+
+    $("rename-cancel").addEventListener("click", closeRenameDialog);
+    $("rename-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = state.renamingDeviceId;
+      const name = $("rename-input").value.trim();
+      if (!id || !name) return;
+      $("rename-submit").disabled = true;
+      try {
+        await api(`/api/v1/devices/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: { name },
+        });
+        closeRenameDialog();
+        toast("Device renamed.", "success");
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message || "Failed to rename device", "error");
+      } finally {
+        $("rename-submit").disabled = false;
+      }
+    });
+
+    $("confirm-cancel").addEventListener("click", closeConfirmDialog);
+    $("confirm-ok").addEventListener("click", async () => {
+      const fn = state.confirmAction;
+      closeConfirmDialog();
+      if (fn) await fn();
+    });
+
+    $("devices-tbody").addEventListener("click", (e) => {
+      const renameBtn = e.target.closest("[data-rename]");
+      if (renameBtn) {
+        openRenameDialog(renameBtn.dataset.rename);
+        return;
+      }
+      const revokeBtn = e.target.closest("[data-revoke-device]");
+      if (revokeBtn) {
+        const id = revokeBtn.dataset.revokeDevice;
+        const dev = state.devices.find((d) => d.device_id === id);
+        openConfirmDialog(
+          "Revoke device access?",
+          `This will immediately disconnect "${dev?.name || id}" and invalidate its device token.`,
+          "Revoke device",
+          async () => {
+            try {
+              await api(`/api/v1/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+              toast("Device revoked.", "success");
+              await loadDashboard();
+            } catch (err) {
+              toast(err.message || "Failed to revoke device", "error");
+            }
+          }
+        );
+      }
+    });
+
+    $("sessions-tbody").addEventListener("click", (e) => {
+      const revokeBtn = e.target.closest("[data-revoke-session]");
+      if (!revokeBtn) return;
+      const id = revokeBtn.dataset.revokeSession;
+      openConfirmDialog(
+        "Revoke session?",
+        "The client using this session token will be signed out.",
+        "Revoke session",
+        async () => {
+          try {
+            await api(`/api/v1/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+            toast("Session revoked.", "success");
+            await loadDashboard();
+          } catch (err) {
+            toast(err.message || "Failed to revoke session", "error");
           }
         }
-        const select = $("workspaceSelect");
-        select.innerHTML = candidates.length
-          ? candidates.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("")
-          : `<option value=".">Default workspace (.)</option>`;
-        $("workspaceCustom").value = "";
-        $("newSessionModal").classList.remove("hidden");
-      });
-      $("closeNewSessionModal").addEventListener("click", () => {
-        $("newSessionModal").classList.add("hidden");
-      });
-      $("newSessionForm").addEventListener("submit", (e) => {
-        e.preventDefault();
-        const cwd = $("workspaceCustom").value.trim() || $("workspaceSelect").value || ".";
-        state.activeSessionId = "";
-        sendOp({
-          NewSession: {
-            cwd,
-            provider_id: null,
-            model_id: null,
-            reasoning_level: null,
-            permissions: null,
-            plan_enabled: null,
+      );
+    });
+
+    $("revoke-others-btn").addEventListener("click", () => {
+      openConfirmDialog(
+        "Revoke all other sessions?",
+        "Every other browser, mobile, and desktop session will be signed out immediately.",
+        "Revoke others",
+        async () => {
+          try {
+            const res = await api("/api/v1/sessions/revoke-others", { method: "POST" });
+            toast(`Revoked ${res.revoked ?? 0} session(s).`, "success");
+            await loadDashboard();
+          } catch (err) {
+            toast(err.message || "Failed to revoke sessions", "error");
+          }
+        }
+      );
+    });
+
+    $("connected-accounts-list").addEventListener("click", async (e) => {
+      const linkBtn = e.target.closest("[data-link-provider]");
+      if (linkBtn) {
+        const provider = linkBtn.dataset.linkProvider;
+        linkBtn.disabled = true;
+        try {
+          const data = await api(`/api/v1/auth/oauth/${provider}/link/start`, {
+            method: "POST",
+            body: { next: "/" },
+          });
+          window.location.href = data.authorize_url;
+        } catch (err) {
+          toast(err.message || "Failed to start OAuth linking", "error");
+          linkBtn.disabled = false;
+        }
+        return;
+      }
+      const unlinkBtn = e.target.closest("[data-unlink-provider]");
+      if (unlinkBtn) {
+        const provider = unlinkBtn.dataset.unlinkProvider;
+        openConfirmDialog(
+          `Disconnect ${provider}?`,
+          `You will no longer be able to sign in with this ${provider} account unless you reconnect it.`,
+          "Disconnect",
+          async () => {
+            try {
+              await api(`/api/v1/auth/oauth/${provider}`, { method: "DELETE" });
+              toast(`Disconnected ${provider}.`, "success");
+              await loadDashboard();
+            } catch (err) {
+              toast(err.message || "Failed to disconnect account", "error");
+            }
+          }
+        );
+      }
+    });
+
+    $("copy-user-id-btn").addEventListener("click", async () => {
+      if (!state.me?.user_id) return;
+      try {
+        await navigator.clipboard.writeText(state.me.user_id);
+        toast("User ID copied.", "success");
+      } catch {
+        toast("Could not copy to clipboard.", "error");
+      }
+    });
+
+    $("password-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const current_password = $("current-password").value;
+      const new_password = $("new-password").value;
+      const confirm_password = $("confirm-password").value;
+      if (new_password !== confirm_password) {
+        toast("Passwords do not match.", "error");
+        return;
+      }
+      $("password-submit").disabled = true;
+      try {
+        await api("/api/v1/auth/password", {
+          method: "POST",
+          body: {
+            current_password: state.me?.has_password ? current_password : null,
+            new_password,
           },
         });
-        $("newSessionModal").classList.add("hidden");
-      });
+        $("current-password").value = "";
+        $("new-password").value = "";
+        $("confirm-password").value = "";
+        toast("Password updated.", "success");
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message || "Failed to update password", "error");
+      } finally {
+        $("password-submit").disabled = false;
+      }
+    });
 
-      $("stopBtn").addEventListener("click", () => {
-        if (state.activeSessionId) {
-          sendOp({ Interrupt: { session_id: state.activeSessionId } });
-        }
-      });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeApproveDialog();
+        closeRenameDialog();
+        closeConfirmDialog();
+      }
+    });
 
-      $("composerForm").addEventListener("submit", (e) => {
-        e.preventDefault();
-        const text = $("composerInput").value.trim();
-        if (!text || !state.activeSessionId || !state.connected) return;
-        const permissions = (state.sessionConfig && state.sessionConfig.permissions) || {
-          sandbox: { mode: "read_only" },
-          approval: "on_request",
-          reviewer: "user",
-        };
-        const delivery = ($("steerToggle").checked && state.sessionRunning) ? "steer" : "queue";
-        sendOp({
-          SendMessage: {
-            session_id: state.activeSessionId,
-            content: text,
-            files: [],
-            images: [],
-            permissions,
-            delivery,
-          },
-        });
-        $("composerInput").value = "";
-      });
-
-      $("composerInput").addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          $("composerForm").requestSubmit();
-        }
-      });
-
-      bootSession();
+    // Bootstrap
+    (async function init() {
+      try {
+        state.providers = await api("/api/v1/auth/providers");
+      } catch {}
+      renderProviders();
+      await handleHashParams();
+      if (state.token) {
+        await loadDashboard();
+      } else {
+        switchView(false);
+      }
     })();
   </script>
 </body>
