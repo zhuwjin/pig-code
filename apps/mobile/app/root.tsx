@@ -15,7 +15,8 @@ import {
 import { Button, Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
-import { Icon, iconSvgMarkup } from "./components/icon";
+import { Icon, iconSvgMarkup, type IconName } from "./components/icon";
+import { connectionStatusColor } from "./components/ui";
 import { MobileAppController } from "./connection";
 import { BotsScreen } from "./screens/bots";
 import { ChannelChatScreen } from "./screens/channel-chat";
@@ -119,51 +120,59 @@ export function MobileApp(props: { controller?: MobileAppController }) {
     return ch ? `#${ch.name}` : `#${channelId}`;
   };
 
-  const tabItems = () => {
-    const count = controller.inboxCount();
-    return [
-      {
-        title: t("mobile.tabs.chats"),
-        icon: MobileTabIcon({ svg: iconSvgMarkup("message-square") }),
+  const tabMeta: { title: () => string; icon: Exclude<IconName, "pig">; badge?: () => string | null }[] = [
+    { title: () => t("mobile.tabs.chats"), icon: "message-square" },
+    {
+      title: () => t("mobile.tabs.inbox"),
+      icon: "inbox",
+      badge: () => {
+        const count = controller.inboxCount();
+        return count > 0 ? String(count) : null;
       },
-      {
-        title: t("mobile.tabs.inbox"),
-        icon: MobileTabIcon({ svg: iconSvgMarkup("inbox") }),
-        badge: count > 0 ? String(count) : null,
-      },
-      {
-        title: t("mobile.tabs.bots"),
-        icon: MobileTabIcon({ svg: iconSvgMarkup("bot") }),
-      },
-      {
-        title: t("mobile.tabs.settings"),
-        icon: MobileTabIcon({ svg: iconSvgMarkup("settings") }),
-      },
-    ];
-  };
+    },
+    { title: () => t("mobile.tabs.bots"), icon: "bot" },
+    { title: () => t("mobile.tabs.settings"), icon: "settings" },
+  ];
+
+  const tabItems = () =>
+    tabMeta.map((item) => ({
+      title: item.title(),
+      icon: MobileTabIcon({ svg: iconSvgMarkup(item.icon) }),
+      ...(item.badge ? { badge: item.badge() } : {}),
+    }));
+
+  const renderHostStatusPill = (testID?: string) => (
+    <If when={Boolean(controller.activeDeviceLabel())}>
+      <Button
+        testID={testID}
+        class="min-w-0 shrink flex-row items-center gap-1.5 rounded-full border border-border/60 bg-muted/70 px-2 py-0.5"
+        onPress={() => {
+          if (controller.store.connectionState() === "disconnected") {
+            controller.hapticSelect();
+            void controller.store.reconnectNow();
+          }
+        }}
+      >
+        <View
+          class="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: connectionStatusColor(controller.store.connectionState()) }}
+        />
+        <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-[10px] font-medium leading-3 text-foreground/85">
+          {controller.activeDeviceLabel()}
+        </Text>
+      </Button>
+    </If>
+  );
 
   const renderTabTopBar = (title: string) => (
     <View
-      class="flex-row items-center justify-between border-b border-border/60 bg-background px-4 pb-2.5"
+      class="flex-row items-center justify-between gap-3 border-b border-border/60 bg-background px-4 pb-2.5"
       style={{ paddingTop: Math.max(12, safeArea().top + 8) }}
     >
       <Text class="text-lg font-semibold tracking-tight text-foreground">{title}</Text>
+      {renderHostStatusPill()}
     </View>
   );
-
-  const connectionStatusColor = (): string => {
-    switch (controller.store.connectionState()) {
-      case "connected":
-        return token("success");
-      case "connecting":
-      case "reconnecting":
-        return token("warning");
-      case "disconnected":
-        return token("destructive");
-      default:
-        return token("muted-foreground");
-    }
-  };
 
   const renderCompactHeaderTitle = (title: () => string, subtitle?: () => string) => (
     <View class="min-w-0 flex-1 justify-center gap-0.5">
@@ -177,26 +186,7 @@ export function MobileApp(props: { controller?: MobileAppController }) {
               {subtitle?.() ?? ""}
             </Text>
           </If>
-          <If when={Boolean(controller.activeDeviceLabel())}>
-            <Button
-              testID="mobile-header-host-status"
-              class="min-w-0 shrink flex-row items-center gap-1 rounded-full bg-muted/70 px-1.5 py-0.5"
-              onPress={() => {
-                if (controller.store.connectionState() === "disconnected") {
-                  controller.hapticSelect();
-                  void controller.store.reconnectNow();
-                }
-              }}
-            >
-              <View
-                class="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: connectionStatusColor() }}
-              />
-              <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-[10px] font-medium leading-3 text-foreground/85">
-                {controller.activeDeviceLabel()}
-              </Text>
-            </Button>
-          </If>
+          {renderHostStatusPill("mobile-header-host-status")}
         </View>
       </If>
     </View>
@@ -316,21 +306,39 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                     <If when={!hasMobileTabBar}>
                       <View
                         testID="mobile-tab-bar-fallback"
-                        class="flex-row border-t border-border bg-background px-2 pt-2"
+                        class="flex-row border-t border-border/70 bg-background px-2 pt-2"
                         style={{ paddingBottom: Math.max(8, safeArea().bottom) }}
                       >
-                        <Each of={tabItems()} key={(item) => item.title}>
-                          {(item, index) => (
-                            <Button
-                              testID={`mobile-tab-${index()}`}
-                              class="flex-1 items-center gap-1 py-1"
-                              onPress={() => activeTab.set(index())}
-                            >
-                              <Text class={activeTab() === index() ? "text-xs font-semibold text-primary" : "text-xs text-muted-foreground"}>
-                                {item().badge ? `${item().title} (${item().badge})` : item().title}
-                              </Text>
-                            </Button>
-                          )}
+                        <Each of={tabMeta} key={(item) => item.icon}>
+                          {(item, index) => {
+                            const selected = () => activeTab() === index();
+                            const badge = () => item().badge?.() ?? null;
+                            return (
+                              <Button
+                                testID={`mobile-tab-${index()}`}
+                                class="flex-1 items-center gap-0.5 py-1"
+                                onPress={() => activeTab.set(index())}
+                              >
+                                <View class="relative items-center justify-center">
+                                  <Icon
+                                    name={item().icon}
+                                    size={18}
+                                    color={selected() ? token("primary") : token("muted-foreground")}
+                                  />
+                                  <If when={Boolean(badge())}>
+                                    <View class="absolute -right-2.5 -top-1 min-w-4 items-center justify-center rounded-full bg-destructive px-1">
+                                      <Text class="text-[9px] font-semibold text-primary-foreground">
+                                        {badge() ?? ""}
+                                      </Text>
+                                    </View>
+                                  </If>
+                                </View>
+                                <Text class={selected() ? "text-[11px] font-semibold text-primary" : "text-[11px] text-muted-foreground"}>
+                                  {item().title()}
+                                </Text>
+                              </Button>
+                            );
+                          }}
                         </Each>
                       </View>
                     </If>

@@ -262,3 +262,45 @@ test("wire codec compresses large JSON frames with gzip and decodes text, raw bi
   expect(isGzipPayload(rawBinary)).toBe(false);
   expect(decodeWireFrame(rawBinary)).toBe(small);
 });
+
+test("settings displays localized connection status and switches builtin color theme presets", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "windows",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "light",
+  });
+  await app.waitFor("id:mobile-chats-screen");
+  await app.press("id:mobile-tab-3");
+  await app.waitFor("id:mobile-settings-screen");
+
+  // Connection status should be localized, never raw "connected".
+  expect(app.texts()).toContain("已连接");
+  expect(app.texts()).not.toContain("connected");
+
+  // Default theme is Pig.
+  await app.waitFor("id:mobile-settings-theme-trigger");
+  expect(app.texts()).toContain("Pig");
+
+  // Open Theme Picker Sheet, filter & search, and select Ocean + Catppuccin Latte.
+  await app.press("id:mobile-settings-theme-trigger");
+  await app.waitFor("id:mobile-theme-picker-sheet");
+  await app.type("id:mobile-theme-search", "Ocean");
+  await app.waitFor("id:mobile-theme-option-ocean");
+  await app.press("id:mobile-theme-option-ocean");
+  await app.press("id:mobile-theme-picker-close");
+  await app.waitFor("id:mobile-theme-picker-sheet", { state: "gone" });
+  expect(app.texts()).toContain("Ocean");
+
+  // Filter to Light presets and pick Catppuccin Latte.
+  await app.press("id:mobile-settings-theme-trigger");
+  await app.waitFor("id:mobile-theme-picker-sheet");
+  await app.press("id:mobile-theme-filter-light");
+  await app.type("id:mobile-theme-search", "Catppuccin");
+  await app.waitFor("id:mobile-theme-option-catppuccin-latte");
+  await app.press("id:mobile-theme-option-catppuccin-latte");
+  await app.press("id:mobile-theme-picker-close");
+  await app.waitFor("id:mobile-theme-picker-sheet", { state: "gone" });
+  expect(app.texts()).toContain("Catppuccin Latte");
+});

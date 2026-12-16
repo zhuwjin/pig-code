@@ -1,7 +1,10 @@
-import { Storage, platform, setColorScheme, signal } from "nsh";
+import { Storage, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { Haptics } from "nsh/mobile";
 import {
   AgentStore,
+  BUILTIN_THEMES,
+  DEFAULT_THEME_ID,
+  serializedTheme,
   setDefaultCriticalAttention,
   setLanguagePreference,
   type DaemonTarget,
@@ -9,6 +12,7 @@ import {
   type ParsedPairingTarget,
   type RelayAuthSession,
   type RelayDeviceInfo,
+  type ThemeDefinition,
   parsePairingUri,
   relayFetchDevicesDirect,
   relayLoginDirect,
@@ -29,6 +33,7 @@ interface PersistedMobileState {
   relay?: RelayAuthSession | null;
   lanHosts?: SavedLanHost[];
   activeTarget?: DaemonTarget | null;
+  themeId?: string;
   appearance?: AppearancePreference;
   language?: LanguagePreference;
   haptics?: boolean;
@@ -43,6 +48,7 @@ export class MobileAppController {
   readonly relayDevices = signal<RelayDeviceInfo[]>([]);
   readonly lanHosts = signal<SavedLanHost[]>([]);
   readonly activeTarget = signal<DaemonTarget | null>(null);
+  readonly themeId = signal<string>(DEFAULT_THEME_ID);
   readonly appearance = signal<AppearancePreference>("system");
   readonly language = signal<LanguagePreference>("system");
   readonly hapticsEnabled = signal(true);
@@ -78,7 +84,11 @@ export class MobileAppController {
         const parsed = JSON.parse(raw) as PersistedMobileState;
         if (parsed.relay) this.relaySession.set(parsed.relay);
         if (Array.isArray(parsed.lanHosts)) this.lanHosts.set(parsed.lanHosts);
-        if (parsed.appearance) this.applyAppearance(parsed.appearance, false);
+        if (parsed.themeId) this.applyTheme(parsed.themeId, false);
+        if (parsed.appearance) {
+          const activeMode = this.activeTheme().mode;
+          this.applyAppearance(activeMode ?? parsed.appearance, false);
+        }
         if (parsed.language) this.applyLanguage(parsed.language, false);
         if (typeof parsed.haptics === "boolean") this.hapticsEnabled.set(parsed.haptics);
         if (parsed.activeTarget && parsed.activeTarget.kind !== "local") {
@@ -103,6 +113,7 @@ export class MobileAppController {
       relay: this.relaySession(),
       lanHosts: this.lanHosts(),
       activeTarget: this.activeTarget(),
+      themeId: this.themeId(),
       appearance: this.appearance(),
       language: this.language(),
       haptics: this.hapticsEnabled(),
@@ -112,6 +123,28 @@ export class MobileAppController {
     } catch {
       // Ignore quota / unavailable storage errors in tests.
     }
+  }
+
+  activeTheme(): ThemeDefinition {
+    return (
+      BUILTIN_THEMES.find((item) => item.id === this.themeId()) ??
+      BUILTIN_THEMES[0]
+    );
+  }
+
+  applyTheme(themeId: string, save = true): void {
+    const theme = BUILTIN_THEMES.find((item) => item.id === themeId) ?? BUILTIN_THEMES[0];
+    this.themeId.set(theme.id);
+    if (theme.mode) {
+      this.appearance.set(theme.mode);
+      setColorScheme(theme.mode);
+    }
+    try {
+      setTheme(JSON.parse(serializedTheme(theme)) as Theme);
+    } catch {
+      // Ignore theme application errors in restricted test hosts.
+    }
+    if (save) void this.persist();
   }
 
   applyAppearance(mode: AppearancePreference, save = true): void {

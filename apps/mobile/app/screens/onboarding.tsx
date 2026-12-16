@@ -2,6 +2,7 @@ import { Clipboard, Scroll, Text, View, safeArea, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
 import { t } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
+import { SegmentedControl } from "../components/ui";
 import type { MobileAppController } from "../connection";
 
 export function OnboardingScreen(props: {
@@ -89,36 +90,17 @@ export function OnboardingScreen(props: {
 
           <Text class="text-sm text-muted-foreground">{t("mobile.connect.subtitle")}</Text>
 
-          <View class="flex-row gap-1.5 rounded-xl bg-muted p-1">
-            <Button
-              testID="connect-tab-relay"
-              class={tab() === "relay"
-                ? "flex-1 items-center rounded-lg bg-background py-2"
-                : "flex-1 items-center rounded-lg py-2"}
-              onPress={() => {
-                controller.hapticSelect();
-                tab.set("relay");
-              }}
-            >
-              <Text class={tab() === "relay" ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
-                {t("mobile.connect.mode_relay")}
-              </Text>
-            </Button>
-            <Button
-              testID="connect-tab-lan"
-              class={tab() === "lan"
-                ? "flex-1 items-center rounded-lg bg-background py-2"
-                : "flex-1 items-center rounded-lg py-2"}
-              onPress={() => {
-                controller.hapticSelect();
-                tab.set("lan");
-              }}
-            >
-              <Text class={tab() === "lan" ? "text-sm font-medium text-foreground" : "text-sm text-muted-foreground"}>
-                {t("mobile.connect.mode_lan")}
-              </Text>
-            </Button>
-          </View>
+          <SegmentedControl<"relay" | "lan">
+            options={[
+              { id: "relay", label: t("mobile.connect.mode_relay"), icon: "globe", testID: "connect-tab-relay" },
+              { id: "lan", label: t("mobile.connect.mode_lan"), icon: "wifi", testID: "connect-tab-lan" },
+            ]}
+            value={tab}
+            onChange={(next) => {
+              controller.hapticSelect();
+              tab.set(next);
+            }}
+          />
 
           <If when={(localError() || controller.error()).length > 0}>
             <View testID="onboarding-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5">

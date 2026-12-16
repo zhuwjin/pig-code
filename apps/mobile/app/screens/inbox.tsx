@@ -8,6 +8,7 @@ import {
 } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
 import { MobileQuestionCard } from "../components/question-card";
+import { EmptyState, SectionHeader } from "../components/ui";
 import type { MobileAppController } from "../connection";
 
 export function InboxScreen(props: {
@@ -47,44 +48,53 @@ export function InboxScreen(props: {
       <Scroll class="flex-1">
         <View class="gap-5 px-4 py-4">
           <If when={isEmpty()}>
-            <View class="items-center justify-center gap-2 px-6 py-20">
-              <Icon name="inbox" size={34} color={token("muted-foreground")} />
-              <Text class="text-base font-medium text-foreground">{t("mobile.inbox.empty_title")}</Text>
-              <Text class="text-center text-xs text-muted-foreground">{t("mobile.inbox.empty_subtitle")}</Text>
-            </View>
+            <EmptyState
+              icon="inbox"
+              title={t("mobile.inbox.empty_title")}
+              subtitle={t("mobile.inbox.empty_subtitle")}
+            />
           </If>
 
           {/* Pending Approvals */}
           <If when={approvalEntries().length > 0}>
             <View class="gap-2.5">
-              <Text class="text-xs font-semibold uppercase text-muted-foreground">
-                {`${t("mobile.inbox.approvals_section")} (${approvalEntries().length})`}
-              </Text>
+              <SectionHeader
+                icon="shield-alert"
+                title={t("mobile.inbox.approvals_section")}
+                count={approvalEntries().length}
+              />
               <Each of={approvalEntries()} key={(e) => e.approval.requestId}>
                 {(entry) => (
                   <View
                     testID={`mobile-inbox-approval-${entry().approval.requestId}`}
-                    class="gap-2.5 rounded-2xl border border-warning/40 bg-card p-4"
+                    class="gap-3 rounded-2xl border border-warning/40 bg-card p-4"
                   >
                     <View class="flex-row items-center justify-between gap-2">
-                      <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                        {sessionTitle(entry().sessionId)}
-                      </Text>
+                      <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                        <View class="rounded-md bg-warning/15 px-2 py-0.5">
+                          <Text class="text-[11px] font-semibold text-warning">{entry().approval.tool}</Text>
+                        </View>
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
+                          {sessionTitle(entry().sessionId)}
+                        </Text>
+                      </View>
                       <Button
-                        class="rounded-lg bg-muted px-2.5 py-1"
+                        class="rounded-full bg-muted px-2.5 py-1"
                         onPress={() => {
+                          controller.hapticSelect();
                           store.openSession(entry().sessionId);
                           props.onOpenSession(entry().sessionId);
                         }}
                       >
-                        <Text class="text-[11px] text-foreground">{t("mobile.inbox.open_session")}</Text>
+                        <Text class="text-[11px] font-medium text-foreground">{t("mobile.inbox.open_session")}</Text>
                       </Button>
                     </View>
-                    <Text class="text-xs font-semibold text-warning">{entry().approval.tool}</Text>
-                    <Text class="line-clamp-4 rounded-lg bg-muted/40 p-2.5 font-mono text-xs text-foreground">
-                      {entry().approval.detail}
-                    </Text>
-                    <View class="flex-row gap-2 pt-1">
+                    <View class="rounded-xl border border-border/60 bg-tool-surface px-3 py-2.5">
+                      <Text class="line-clamp-4 font-mono text-xs leading-5 text-foreground">
+                        {entry().approval.detail}
+                      </Text>
+                    </View>
+                    <View class="flex-row gap-2">
                       <Button
                         testID={`inbox-allow-${entry().approval.requestId}`}
                         class="flex-1 items-center rounded-xl bg-primary py-2.5"
@@ -93,11 +103,11 @@ export function InboxScreen(props: {
                           store.answerApprovalForSession(entry().sessionId, "Allow");
                         }}
                       >
-                        <Text class="text-xs font-medium text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
+                        <Text class="text-xs font-semibold text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
                       </Button>
                       <Button
                         testID={`inbox-allow-session-${entry().approval.requestId}`}
-                        class="flex-1 items-center rounded-xl border border-border py-2.5"
+                        class="flex-1 items-center rounded-xl border border-border bg-background py-2.5"
                         onPress={() => {
                           controller.hapticNotify("success");
                           store.answerApprovalForSession(entry().sessionId, "ApprovedForSession");
@@ -107,7 +117,7 @@ export function InboxScreen(props: {
                       </Button>
                       <Button
                         testID={`inbox-deny-${entry().approval.requestId}`}
-                        class="items-center rounded-xl border border-destructive/40 px-3.5 py-2.5"
+                        class="items-center rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2.5"
                         onPress={() => {
                           controller.hapticNotify("warning");
                           store.answerApprovalForSession(entry().sessionId, "Reject");
@@ -125,9 +135,11 @@ export function InboxScreen(props: {
           {/* Pending Questions */}
           <If when={questionEntries().length > 0}>
             <View class="gap-2.5">
-              <Text class="text-xs font-semibold uppercase text-muted-foreground">
-                {`${t("mobile.inbox.questions_section")} (${questionEntries().length})`}
-              </Text>
+              <SectionHeader
+                icon="sparkles"
+                title={t("mobile.inbox.questions_section")}
+                count={questionEntries().length}
+              />
               <Each of={questionEntries()} key={(e) => e.question.requestId}>
                 {(entry) => {
                   const reqId = () => entry().question.requestId;
@@ -137,17 +149,18 @@ export function InboxScreen(props: {
                       class="gap-3 rounded-2xl border border-info/40 bg-card p-4"
                     >
                       <View class="flex-row items-center justify-between gap-2">
-                        <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
                           {sessionTitle(entry().sessionId)}
                         </Text>
                         <Button
-                          class="rounded-lg bg-muted px-2.5 py-1"
+                          class="rounded-full bg-muted px-2.5 py-1"
                           onPress={() => {
+                            controller.hapticSelect();
                             store.openSession(entry().sessionId);
                             props.onOpenSession(entry().sessionId);
                           }}
                         >
-                          <Text class="text-[11px] text-foreground">{t("mobile.inbox.open_session")}</Text>
+                          <Text class="text-[11px] font-medium text-foreground">{t("mobile.inbox.open_session")}</Text>
                         </Button>
                       </View>
                       <MobileQuestionCard
@@ -166,13 +179,15 @@ export function InboxScreen(props: {
           {/* Running Sessions */}
           <If when={runningSessions().length > 0}>
             <View class="gap-2.5">
-              <Text class="text-xs font-semibold uppercase text-muted-foreground">
-                {`${t("mobile.inbox.running_section")} (${runningSessions().length})`}
-              </Text>
+              <SectionHeader
+                icon="loader-circle"
+                title={t("mobile.inbox.running_section")}
+                count={runningSessions().length}
+              />
               <Each of={runningSessions()} key={(s) => s.id}>
                 {(session) => (
                   <Button
-                    class="flex-row items-center justify-between rounded-2xl border border-border bg-card px-4 py-3"
+                    class="flex-row items-center justify-between gap-2.5 rounded-2xl border border-border/80 bg-card px-4 py-3.5"
                     onPress={() => {
                       controller.hapticSelect();
                       store.openSession(session().id);
@@ -180,8 +195,8 @@ export function InboxScreen(props: {
                     }}
                   >
                     <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
-                      <View class="h-2 w-2 rounded-full bg-primary" />
-                      <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                      <Icon name="loader-circle" size={15} class="animate-spin" color={token("primary")} />
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-medium text-foreground">
                         {session().title || t("store.new_task")}
                       </Text>
                     </View>
