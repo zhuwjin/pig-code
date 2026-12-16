@@ -620,7 +620,9 @@ export class AgentStore {
     );
     this.refreshSandboxStatus();
     this.refreshPluginMarketplaces();
-    void this.refreshRelayStatus();
+    if (this.agent.getTarget().kind === "local") {
+      void this.refreshRelayStatus();
+    }
     void this.refreshRemoteDevices();
     void this.loadTeamChannels();
     void this.agent.listen((raw) => {

@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import process, { type ChildProcess } from "process";
-import type { WebSocketConnection } from "websocket";
+import websocket, { type WebSocketConnection } from "websocket";
 import {
   DAEMON_PROTOCOL_VERSION,
   parseEndpointLine,
@@ -24,33 +24,7 @@ function processCwdOption(): { cwd?: string } {
 export function createDesktopLocalDaemonHost(): LocalDaemonHost {
   let child: ChildProcess | null = null;
 
-  const readEndpoint = async (): Promise<DaemonEndpoint | null> => {
-    const candidates: string[] = [];
-    const dataDir = process.env.PIG_DATA_DIR;
-    if (dataDir) {
-      candidates.push(`${dataDir.replace(/[\\/]+$/, "")}/daemon/endpoint.json`);
-    }
-    try {
-      const home = os.homedir();
-      if (home) {
-        candidates.push(`${home.replace(/[\\/]+$/, "")}/.pigcode/daemon/endpoint.json`);
-      }
-    } catch {
-      // Ignore if homedir is unavailable.
-    }
-    for (const filePath of candidates) {
-      try {
-        const raw = await fs.readFile(filePath, "utf8");
-        const endpoint = parseEndpointLine(raw);
-        if (endpoint && endpoint.protocol === DAEMON_PROTOCOL_VERSION) {
-          return endpoint;
-        }
-      } catch {
-        // Missing, unreadable, or outside fs.read grant: try next candidate.
-      }
-    }
-    return null;
-  };
+  const readEndpoint = async (): Promise<DaemonEndpoint | null> => readLocalEndpointFile();
 
   const spawnAndReadEndpoint = (args: string[]): Promise<DaemonEndpoint> =>
     new Promise<DaemonEndpoint>((resolve, reject) => {
@@ -182,5 +156,92 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
 }
 
 setDefaultLocalDaemonHost(createDesktopLocalDaemonHost);
+
+async function readLocalEndpointFile(): Promise<DaemonEndpoint | null> {
+  const candidates: string[] = [];
+  const dataDir = process.env.PIG_DATA_DIR;
+  if (dataDir) {
+    candidates.push(`${dataDir.replace(/[\\/]+$/, "")}/daemon/endpoint.json`);
+  }
+  try {
+    const home = os.homedir();
+    if (home) {
+      candidates.push(`${home.replace(/[\\/]+$/, "")}/.pigcode/daemon/endpoint.json`);
+    }
+  } catch {
+    // Ignore if homedir is unavailable.
+  }
+  for (const filePath of candidates) {
+    try {
+      const raw = await fs.readFile(filePath, "utf8");
+      const endpoint = parseEndpointLine(raw);
+      if (endpoint && endpoint.protocol === DAEMON_PROTOCOL_VERSION) {
+        return endpoint;
+      }
+    } catch {
+      // Missing, unreadable, or outside fs.read grant: try next candidate.
+    }
+  }
+  return null;
+}
+
+async function canReachEndpoint(endpoint: DaemonEndpoint, timeoutMs = 600): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const conn = await Promise.race<WebSocketConnection | null>([
+      websocket.connect(`ws://${endpoint.address}/`, {
+        headers: { Authorization: `Bearer ${endpoint.token}` },
+      }),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    if (!conn) return false;
+    try {
+      await conn.close();
+    } catch {
+      // Ignore close errors.
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Probe whether a local `pig-daemon` is already running without ever spawning one.
+ */
+export async function probeRunningLocalDaemon(): Promise<DaemonEndpoint | null> {
+  const env = process.env;
+  if (env.PIG_DAEMON_URL && env.PIG_DAEMON_TOKEN) {
+    return {
+      protocol: DAEMON_PROTOCOL_VERSION,
+      address: env.PIG_DAEMON_URL.replace(/^ws:\/\//, "").replace(/\/.*$/, ""),
+      token: env.PIG_DAEMON_TOKEN,
+      pid: 0,
+    };
+  }
+  const fileEndpoint = await readLocalEndpointFile();
+  if (fileEndpoint && (await canReachEndpoint(fileEndpoint))) {
+    return fileEndpoint;
+  }
+  try {
+    const discovered = await process.run("pig-daemon", ["--discover"], {
+      ...processCwdOption(),
+      timeoutMs: 1200,
+    });
+    if (discovered.code === 0) {
+      const endpoint = parseEndpointLine(discovered.stdout);
+      if (endpoint && endpoint.protocol === DAEMON_PROTOCOL_VERSION) {
+        return endpoint;
+      }
+    }
+  } catch {
+    // pig-daemon binary may not be installed on client-only desktops.
+  }
+  return null;
+}
 
 export * from "../../../packages/client-core/daemon-client";

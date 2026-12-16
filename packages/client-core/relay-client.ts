@@ -136,6 +136,7 @@ export async function relayLoginDirect(params: {
   deviceName: string;
   os: string;
   arch?: string;
+  clientOnly?: boolean;
 }): Promise<RelayAuthSession> {
   const raw = await relayFetchJson<RawAuthResponse>(params.relayUrl, "/api/v1/auth/login", {
     method: "POST",
@@ -145,6 +146,7 @@ export async function relayLoginDirect(params: {
       device_name: params.deviceName,
       os: params.os,
       arch: params.arch ?? "mobile",
+      client_only: params.clientOnly ?? true,
     },
   });
   return parseAuthResponse(params.relayUrl, raw, params.deviceName);
@@ -157,6 +159,7 @@ export async function relayRegisterDirect(params: {
   deviceName: string;
   os: string;
   arch?: string;
+  clientOnly?: boolean;
 }): Promise<RelayAuthSession> {
   const raw = await relayFetchJson<RawAuthResponse>(params.relayUrl, "/api/v1/auth/register", {
     method: "POST",
@@ -166,9 +169,16 @@ export async function relayRegisterDirect(params: {
       device_name: params.deviceName,
       os: params.os,
       arch: params.arch ?? "mobile",
+      client_only: params.clientOnly ?? true,
     },
   });
   return parseAuthResponse(params.relayUrl, raw, params.deviceName);
+}
+
+export function isDaemonDevice(device: RelayDeviceInfo): boolean {
+  const os = (device.os || "").toLowerCase();
+  const arch = (device.arch || "").toLowerCase();
+  return arch !== "mobile" && os !== "android" && os !== "ios";
 }
 
 export async function relayFetchDevicesDirect(
@@ -188,10 +198,11 @@ export async function relayStartDeviceCodeDirect(
   relayUrl: string,
   deviceName: string,
   os: string,
+  clientOnly = true,
 ): Promise<DeviceCodeStartResponse> {
   return relayFetchJson<DeviceCodeStartResponse>(relayUrl, "/api/v1/auth/device/start", {
     method: "POST",
-    body: { device_name: deviceName, os, arch: "mobile" },
+    body: { device_name: deviceName, os, arch: "mobile", client_only: clientOnly },
   });
 }
 

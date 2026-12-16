@@ -12,7 +12,7 @@ import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
 
 export function RemoteSettings(props: UiContext) {
-  const { store } = props;
+  const { store, desktopConn } = props;
   const serverUrl = signal(store.relayStatus()?.relay_url || "http://127.0.0.1:8787");
   const deviceName = signal("");
   const username = signal("");
@@ -25,7 +25,10 @@ export function RemoteSettings(props: UiContext) {
   const autoPolling = signal(false);
   const providers = signal<RelayAuthProviders | null>(null);
   const lanCopied = signal("");
-  void store.refreshLanStatus();
+  const isClientOnly = () => Boolean(desktopConn && !desktopConn.localDaemonRunning());
+  if (!isClientOnly()) {
+    void store.refreshLanStatus();
+  }
 
   const status = () => store.relayStatus();
   const lan = () => store.lanStatus();
@@ -174,7 +177,121 @@ export function RemoteSettings(props: UiContext) {
             </View>
           </If>
 
-          <If when={!status()?.configured}>
+          <If when={isClientOnly()}>
+            <View testID="remote-client-only-card" class="gap-4 rounded-xl border border-border p-4">
+              <View class="flex-row items-center justify-between gap-4">
+                <View class="min-w-0 flex-1 gap-1">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
+                      {t("settings.remote.client_only_badge")}
+                    </Text>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">{t("settings.remote.client_only_notice")}</Text>
+                </View>
+                <View class="flex-row items-center gap-2">
+                  <Button
+                    testID="remote-client-open-picker"
+                    class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent"
+                    onPress={() => desktopConn?.openPicker()}
+                  >
+                    <Text class="text-xs text-foreground">{t("settings.remote.open_connection_picker")}</Text>
+                  </Button>
+                  <Button
+                    testID="remote-client-start-local"
+                    disabled={desktopConn?.busy()}
+                    class="rounded-(--radius) bg-primary px-3 py-1.5 hover:opacity-90 disabled:opacity-40"
+                    onPress={() => void desktopConn?.startLocalDaemon()}
+                  >
+                    <Text class="text-xs font-medium text-primary-foreground">{t("settings.remote.start_local_daemon")}</Text>
+                  </Button>
+                </View>
+              </View>
+
+              <If when={Boolean(desktopConn?.clientRelaySession())}>
+                <View class="gap-3 border-t border-border pt-3">
+                  <View class="flex-row items-center justify-between gap-3">
+                    <View class="min-w-0 flex-1 flex-row items-center gap-3">
+                      <If when={Boolean(desktopConn?.clientRelaySession()?.avatarUrl)}>
+                        <View class="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-border bg-muted">
+                          <Image
+                            src={desktopConn!.clientRelaySession()!.avatarUrl!}
+                            style={{ objectFit: "cover", width: 36, height: 36 }}
+                          />
+                        </View>
+                      </If>
+                      <If when={!desktopConn?.clientRelaySession()?.avatarUrl}>
+                        <View class="h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
+                          <Text class="text-xs font-semibold text-foreground">
+                            {(desktopConn?.clientRelaySession()?.displayName || desktopConn?.clientRelaySession()?.username || "?").slice(0, 2).toUpperCase()}
+                          </Text>
+                        </View>
+                      </If>
+                      <View class="min-w-0 flex-1">
+                        <Text class="text-sm font-semibold text-foreground">
+                          {desktopConn?.clientRelaySession()?.displayName || desktopConn?.clientRelaySession()?.username || ""}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground">
+                          {desktopConn?.clientRelaySession()?.relayUrl || ""}
+                        </Text>
+                      </View>
+                    </View>
+                    <View class="flex-row items-center gap-2">
+                      <Button
+                        class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent"
+                        onPress={() => void desktopConn?.refreshClientRelayDevices()}
+                      >
+                        <Text class="text-xs text-foreground">{t("settings.remote.refresh")}</Text>
+                      </Button>
+                      <Button
+                        class="rounded-(--radius) border border-destructive/40 px-2.5 py-1 hover:bg-destructive/10"
+                        onPress={() => void desktopConn?.signOutClientRelay()}
+                      >
+                        <Text class="text-xs text-destructive">{t("settings.remote.sign_out")}</Text>
+                      </Button>
+                    </View>
+                  </View>
+
+                  <View class="gap-2">
+                    <Each of={desktopConn!.clientRelayDevices()} key={(d) => d.device_id}>
+                      {(device) => (
+                        <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
+                          <View class="min-w-0 flex-1 flex-row items-center gap-2.5">
+                            <Icon
+                              name={device().online ? "wifi" : "wifi-off"}
+                              size={14}
+                              color={device().online ? token("primary") : token("muted-foreground")}
+                            />
+                            <View class="min-w-0 flex-1">
+                              <Text class="text-sm font-medium text-foreground">{device().name}</Text>
+                              <Text class="text-xs text-muted-foreground">
+                                {`${device().os}/${device().arch} · ${device().online ? t("settings.remote.online") : t("settings.remote.offline")}`}
+                              </Text>
+                            </View>
+                          </View>
+                          <If when={store.activeDevice()?.device_id === device().device_id}>
+                            <Text class="rounded bg-primary/15 px-2 py-0.5 text-xs font-medium text-primary">
+                              {t("settings.remote.active")}
+                            </Text>
+                          </If>
+                          <If when={store.activeDevice()?.device_id !== device().device_id}>
+                            <Button
+                              disabled={!device().online || desktopConn?.busy()}
+                              class="rounded-(--radius) border border-border px-3 py-1 hover:bg-accent disabled:opacity-40"
+                              onPress={() => void desktopConn?.connectClientRelayDevice(device())}
+                            >
+                              <Text class="text-xs text-foreground">{t("settings.remote.connect")}</Text>
+                            </Button>
+                          </If>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              </If>
+            </View>
+          </If>
+
+          <If when={!isClientOnly() && !status()?.configured}>
             <View testID="remote-auth-card" class="gap-4 rounded-xl border border-border p-4">
               <View class="gap-1.5">
                 <Text class="text-xs font-medium text-muted-foreground">{t("settings.remote.server_url")}</Text>
@@ -337,7 +454,7 @@ export function RemoteSettings(props: UiContext) {
             </View>
           </If>
 
-          <If when={Boolean(status()?.configured)}>
+          <If when={!isClientOnly() && Boolean(status()?.configured)}>
             <View testID="remote-account-card" class="gap-4 rounded-xl border border-border p-4">
               <View class="flex-row items-center justify-between gap-4">
                 <View class="min-w-0 flex-1 flex-row items-center gap-3">
@@ -499,6 +616,7 @@ export function RemoteSettings(props: UiContext) {
             </View>
           </If>
 
+          <If when={!isClientOnly()}>
           <View testID="lan-pairing-card" class="gap-4 rounded-xl border border-border p-4">
             <View class="flex-row items-center justify-between gap-3">
               <View class="min-w-0 flex-1 gap-1">
@@ -602,6 +720,7 @@ export function RemoteSettings(props: UiContext) {
               </View>
             </If>
           </View>
+          </If>
         </View>
       </Scroll>
     </View>

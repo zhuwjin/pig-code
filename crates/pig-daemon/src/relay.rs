@@ -413,6 +413,10 @@ impl RelayManager {
                 device_id,
                 device_token,
             } => {
+                let device_id =
+                    device_id.ok_or_else(|| "relay did not return a device_id".to_string())?;
+                let device_token =
+                    device_token.ok_or_else(|| "relay did not return a device_token".to_string())?;
                 self.apply_credentials(Some(RelayCredentials {
                     relay_url: base,
                     user_id: user.user_id,
@@ -1062,6 +1066,10 @@ pub async fn pair_headless(
                 device_id,
                 device_token,
             } => {
+                let device_id =
+                    device_id.ok_or_else(|| "relay did not return a device_id".to_string())?;
+                let device_token =
+                    device_token.ok_or_else(|| "relay did not return a device_token".to_string())?;
                 let creds = RelayCredentials {
                     relay_url: base,
                     user_id: user.user_id,

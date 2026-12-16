@@ -5,6 +5,7 @@ import {
   workspaceIdentityKey,
   workspaceName,
 } from "../../../packages/client-core/paths";
+import type { DesktopConnectionController } from "./desktop-connection";
 import type { AgentStore } from "./store";
 import type { ThemeStore } from "./theme";
 
@@ -18,6 +19,7 @@ export {
 export interface UiContext {
   store: AgentStore;
   themeStore: ThemeStore;
+  desktopConn?: DesktopConnectionController;
 }
 
 export function toggleExpanded(context: UiContext, id: string): void {

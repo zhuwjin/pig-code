@@ -54,8 +54,8 @@ pub enum DeviceCodeStatus {
     Approved {
         user: RelayUser,
         session_token: String,
-        device_id: String,
-        device_token: String,
+        device_id: Option<String>,
+        device_token: Option<String>,
     },
 }
 
@@ -167,6 +167,7 @@ impl RelayStore {
                 device_name TEXT NOT NULL,
                 os TEXT NOT NULL,
                 arch TEXT NOT NULL,
+                client_only INTEGER NOT NULL DEFAULT 0,
                 expires_at_ms INTEGER NOT NULL,
                 approved_user_id TEXT REFERENCES users(user_id) ON DELETE CASCADE,
                 consumed INTEGER NOT NULL DEFAULT 0
@@ -1133,6 +1134,7 @@ impl RelayStore {
         device_name: &str,
         os: &str,
         arch: &str,
+        client_only: bool,
     ) -> Result<DeviceCodeChallenge, String> {
         let now = now_ms();
         let _ = self.conn.execute(
@@ -1144,15 +1146,19 @@ impl RelayStore {
         let user_code = generate_user_code();
         let expires_at_ms = now + DEVICE_CODE_TTL_MS;
         let device_name = if device_name.trim().is_empty() {
-            "Pig Device"
+            if client_only {
+                "Pig Client"
+            } else {
+                "Pig Device"
+            }
         } else {
             device_name.trim()
         };
         self.conn
             .execute(
                 r#"
-                INSERT INTO device_codes (device_code_hash, user_code, device_name, os, arch, expires_at_ms, approved_user_id, consumed)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 0)
+                INSERT INTO device_codes (device_code_hash, user_code, device_name, os, arch, client_only, expires_at_ms, approved_user_id, consumed)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, 0)
                 "#,
                 params![
                     device_code_hash,
@@ -1160,6 +1166,7 @@ impl RelayStore {
                     device_name,
                     os,
                     arch,
+                    i64::from(client_only),
                     expires_at_ms as i64
                 ],
             )
@@ -1197,11 +1204,11 @@ impl RelayStore {
     pub fn poll_device_code(&mut self, device_code: &str) -> Result<DeviceCodeStatus, String> {
         let device_code_hash = hash_token(device_code);
         let now = now_ms();
-        let row: Option<(String, String, String, i64, Option<String>, i64)> = self
+        let row: Option<(String, String, String, i64, i64, Option<String>, i64)> = self
             .conn
             .query_row(
                 r#"
-                SELECT device_name, os, arch, expires_at_ms, approved_user_id, consumed
+                SELECT device_name, os, arch, client_only, expires_at_ms, approved_user_id, consumed
                 FROM device_codes
                 WHERE device_code_hash = ?1
                 "#,
@@ -1214,12 +1221,15 @@ impl RelayStore {
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(6)?,
                     ))
                 },
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        let Some((device_name, os, arch, expires_at_ms, approved_user_id, consumed)) = row else {
+        let Some((device_name, os, arch, client_only, expires_at_ms, approved_user_id, consumed)) =
+            row
+        else {
             return Ok(DeviceCodeStatus::Expired);
         };
         if consumed != 0 || (expires_at_ms.max(0) as u64) < now {
@@ -1255,8 +1265,13 @@ impl RelayStore {
             return Ok(DeviceCodeStatus::Expired);
         }
         let session_token = self.issue_session_token(&user.user_id, &device_name)?;
-        let (device_id, device_token) =
-            self.register_device(&user.user_id, None, &device_name, &os, &arch)?;
+        let (device_id, device_token) = if client_only != 0 {
+            (None, None)
+        } else {
+            let (id, tok) =
+                self.register_device(&user.user_id, None, &device_name, &os, &arch)?;
+            (Some(id), Some(tok))
+        };
         Ok(DeviceCodeStatus::Approved {
             user,
             session_token,
@@ -1650,7 +1665,7 @@ mod tests {
         );
 
         let challenge = store
-            .start_device_code("Workstation", "linux", "x86_64")
+            .start_device_code("Workstation", "linux", "x86_64", false)
             .expect("start device code");
         assert!(matches!(
             store.poll_device_code(&challenge.device_code).unwrap(),
@@ -1664,11 +1679,11 @@ mod tests {
             .expect("poll approved");
         let (device_id, device_token) = match approved {
             DeviceCodeStatus::Approved {
-                device_id,
-                device_token,
+                device_id: Some(device_id),
+                device_token: Some(device_token),
                 ..
             } => (device_id, device_token),
-            other => panic!("expected approved, got {other:?}"),
+            other => panic!("expected approved daemon device, got {other:?}"),
         };
         assert!(
             store

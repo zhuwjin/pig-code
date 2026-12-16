@@ -1196,4 +1196,59 @@ async fn oauth_google_github_and_admin_console_apis() {
         .await
         .unwrap();
     assert_eq!(revoke_others["revoked"], 1);
+
+    // 6. Pure client (`client_only: true`) device-code & password sign-in must issue a session
+    //    without polluting the controllable daemon `devices` list.
+    let mobile_dc: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/device/start"))
+        .json(&json!({
+            "device_name": "My Phone",
+            "os": "android",
+            "arch": "mobile",
+            "client_only": true
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mobile_user_code = mobile_dc["user_code"].as_str().unwrap();
+    let mobile_device_code = mobile_dc["device_code"].as_str().unwrap();
+    let approve_mobile = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/device/approve"))
+        .bearer_auth(&session_token)
+        .json(&json!({ "user_code": mobile_user_code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approve_mobile.status(), reqwest::StatusCode::OK);
+    let mobile_poll: Value = no_redirect
+        .post(format!("{relay_url}/api/v1/auth/device/poll"))
+        .json(&json!({ "device_code": mobile_device_code }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mobile_poll["status"], "approved");
+    assert!(mobile_poll["session_token"].as_str().is_some());
+    assert!(mobile_poll.get("device_id").is_none());
+    assert!(mobile_poll.get("device_token").is_none());
+
+    let dev_list_after_mobile: Value = no_redirect
+        .get(format!("{relay_url}/api/v1/devices"))
+        .bearer_auth(&session_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        dev_list_after_mobile["devices"].as_array().unwrap().len(),
+        1,
+        "client-only mobile login must not add an offline device entry"
+    );
 }

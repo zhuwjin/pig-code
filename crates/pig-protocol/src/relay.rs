@@ -56,8 +56,10 @@ pub enum DeviceCodePollResponse {
     Approved {
         user: RelayUser,
         session_token: String,
-        device_id: String,
-        device_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_token: Option<String>,
     },
 }
 

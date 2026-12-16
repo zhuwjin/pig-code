@@ -1529,16 +1529,27 @@ export function Sidebar(props: UiContext & {
         </View>
       </If>
       <View class="gap-1 border-t border-sidebar-border p-2">
-        <If when={props.mode === "workspace" && (Boolean(store.relayStatus()?.configured) || store.activeDevice() !== null)}>
+        <If
+          when={
+            props.mode === "workspace"
+            && (Boolean(store.relayStatus()?.configured) || store.activeDevice() !== null || Boolean(props.desktopConn))
+          }
+        >
           <Menu
             open={deviceMenuOpen()}
             onOpenChange={({ open: value }) => {
               deviceMenuOpen.set(value);
-              if (value) void store.refreshRelayDevices();
+              if (value) {
+                if (props.desktopConn && !props.desktopConn.localDaemonRunning()) {
+                  void props.desktopConn.refreshClientRelayDevices();
+                } else {
+                  void store.refreshRelayDevices();
+                }
+              }
             }}
             placement="top"
             align="start"
-            popupClass="w-56 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            popupClass="w-60 rounded-xl border border-border bg-popover p-1 shadow-xl"
             trigger={
               <View
                 role="button"
@@ -1547,16 +1558,31 @@ export function Sidebar(props: UiContext & {
                 class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
               >
                 <Icon
-                  name={store.activeDevice() ? "wifi" : "terminal"}
+                  name={
+                    props.desktopConn?.mode() === "lan" || store.activeDevice()
+                      ? "wifi"
+                      : "terminal"
+                  }
                   size={14}
-                  color={store.activeDevice() ? token("primary") : token("muted-foreground")}
+                  color={
+                    props.desktopConn?.mode() === "lan" || store.activeDevice()
+                      ? token("primary")
+                      : token("muted-foreground")
+                  }
                 />
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-sidebar-foreground">
-                  {store.switchingDevice()
+                  {store.switchingDevice() || props.desktopConn?.busy()
                     ? t("sidebar.device.switching")
-                    : (store.activeDevice()?.name ?? t("sidebar.device.local_short"))}
+                    : (props.desktopConn?.mode() === "lan"
+                      ? (props.desktopConn.activeLanHost()?.name ?? t("sidebar.device.lan_badge"))
+                      : (store.activeDevice()?.name ?? t("sidebar.device.local_short")))}
                 </Text>
-                <If when={store.activeDevice() !== null}>
+                <If when={props.desktopConn?.mode() === "lan"}>
+                  <Text class="rounded bg-primary/15 px-1 text-[10px] text-primary">
+                    {t("sidebar.device.lan_badge")}
+                  </Text>
+                </If>
+                <If when={props.desktopConn?.mode() !== "lan" && store.activeDevice() !== null}>
                   <Text class="rounded bg-primary/15 px-1 text-[10px] text-primary">
                     {t("sidebar.device.remote_badge")}
                   </Text>
@@ -1565,22 +1591,53 @@ export function Sidebar(props: UiContext & {
             }
           >
             <View class="gap-0.5">
-              <MenuItem
-                testID="device-switch-local"
-                class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
-                onSelect={() => {
-                  deviceMenuOpen.set(false);
-                  void store.selectDevice(null);
-                }}
-              >
-                <Icon name="terminal" size={14} color={token("muted-foreground")} />
-                <Text class="flex-1 text-sm text-foreground">{t("sidebar.device.local")}</Text>
-                <If when={store.activeDevice() === null}>
-                  <Icon name="check" size={14} color={token("foreground")} />
-                </If>
-              </MenuItem>
+              <If when={!props.desktopConn || props.desktopConn.localDaemonRunning()}>
+                <MenuItem
+                  testID="device-switch-local"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    deviceMenuOpen.set(false);
+                    if (props.desktopConn && props.desktopConn.mode() !== "local") {
+                      void props.desktopConn.startLocalDaemon();
+                    } else {
+                      void store.selectDevice(null);
+                    }
+                  }}
+                >
+                  <Icon name="terminal" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("sidebar.device.local")}</Text>
+                  <If when={store.activeDevice() === null && props.desktopConn?.mode() !== "lan"}>
+                    <Icon name="check" size={14} color={token("foreground")} />
+                  </If>
+                </MenuItem>
+              </If>
+              <If when={Boolean(props.desktopConn && !props.desktopConn.localDaemonRunning())}>
+                <MenuItem
+                  testID="device-start-local"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    deviceMenuOpen.set(false);
+                    void props.desktopConn?.startLocalDaemon();
+                  }}
+                >
+                  <Icon name="terminal" size={14} color={token("primary")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("sidebar.device.start_local")}</Text>
+                </MenuItem>
+              </If>
               <Each
-                of={store.relayDevices().filter((d) => d.device_id !== store.relayStatus()?.device_id)}
+                of={
+                  props.desktopConn && !props.desktopConn.localDaemonRunning()
+                    ? props.desktopConn.clientRelayDevices()
+                    : store
+                        .relayDevices()
+                        .filter(
+                          (d) =>
+                            d.device_id !== store.relayStatus()?.device_id
+                            && d.arch !== "mobile"
+                            && d.os !== "android"
+                            && d.os !== "ios",
+                        )
+                }
                 key={(device) => device.device_id}
               >
                 {(device) => (
@@ -1591,7 +1648,11 @@ export function Sidebar(props: UiContext & {
                     onSelect={() => {
                       if (!device().online) return;
                       deviceMenuOpen.set(false);
-                      void store.selectDevice(device());
+                      if (props.desktopConn && !props.desktopConn.localDaemonRunning()) {
+                        void props.desktopConn.connectClientRelayDevice(device());
+                      } else {
+                        void store.selectDevice(device());
+                      }
                     }}
                   >
                     <Icon
@@ -1611,7 +1672,43 @@ export function Sidebar(props: UiContext & {
                   </MenuItem>
                 )}
               </Each>
+              <If when={Boolean(props.desktopConn && props.desktopConn.lanHosts().length > 0)}>
+                <Each of={props.desktopConn!.lanHosts()} key={(h) => h.url}>
+                  {(host) => (
+                    <MenuItem
+                      testID={`device-switch-lan-${host().id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => {
+                        deviceMenuOpen.set(false);
+                        void props.desktopConn?.connectLanHost(host());
+                      }}
+                    >
+                      <Icon name="wifi" size={14} color={token("primary")} />
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {host().name}
+                      </Text>
+                      <Text class="text-[10px] text-muted-foreground">{t("sidebar.device.lan_badge")}</Text>
+                      <If when={props.desktopConn?.mode() === "lan" && props.desktopConn?.activeLanHost()?.url === host().url}>
+                        <Icon name="check" size={14} color={token("foreground")} />
+                      </If>
+                    </MenuItem>
+                  )}
+                </Each>
+              </If>
               <MenuSeparator class="my-0.5 h-px bg-border" />
+              <If when={Boolean(props.desktopConn)}>
+                <MenuItem
+                  testID="device-switch-connection"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    deviceMenuOpen.set(false);
+                    props.desktopConn?.openPicker();
+                  }}
+                >
+                  <Icon name="globe" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("sidebar.device.switch_connection")}</Text>
+                </MenuItem>
+              </If>
               <MenuItem
                 testID="device-manage-remote"
                 class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"

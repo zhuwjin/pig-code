@@ -428,6 +428,10 @@ export class DaemonAgent {
   private cwdValue = ".";
   private target: DaemonTarget = { kind: "local" };
   private targetGeneration = 0;
+
+  getTarget(): DaemonTarget {
+    return this.target;
+  }
   private localEndpoint: DaemonEndpoint | null = null;
   private socket: WebSocketConnection | null = null;
   private outboundGzip = false;

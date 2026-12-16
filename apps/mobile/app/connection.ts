@@ -15,6 +15,7 @@ import {
   type RelayDeviceInfo,
   type ThemeDefinition,
   appendOAuthProviderHint,
+  isDaemonDevice,
   parsePairingUri,
   relayFetchDevicesDirect,
   relayFetchProvidersDirect,
@@ -295,8 +296,10 @@ export class MobileAppController {
     if (!session) return;
     try {
       const devices = await relayFetchDevicesDirect(session.relayUrl, session.sessionToken);
-      // Exclude our own phone record when listing controllable desktop daemons.
-      this.relayDevices.set(devices.filter((d) => d.device_id !== session.deviceId));
+      // Only list controllable daemon hosts (exclude pure client entries).
+      this.relayDevices.set(
+        devices.filter((d) => d.device_id !== session.deviceId && isDaemonDevice(d)),
+      );
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : String(err));
     }

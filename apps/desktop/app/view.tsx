@@ -3,6 +3,7 @@ import type { JSX, Signal, Theme } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
+import { DesktopConnectionController } from "./desktop-connection";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
 import type { UiContext } from "./ui-context";
@@ -22,6 +23,7 @@ import {
   type SettingsPageId,
 } from "./components/settings/settings-page";
 import { ConfirmDialog } from "./ui/dialog";
+import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
 function ThemeBackground(props: UiContext) {
   const background = () => props.themeStore.background();
@@ -190,7 +192,11 @@ function App(props: UiContext) {
     if (!rightVisible() || settingsVisible()) rightMaximized.set(false);
   });
   effect(() => {
-    store.start();
+    if (props.desktopConn) {
+      void props.desktopConn.bootstrap();
+    } else {
+      store.start();
+    }
   });
   effect(() => {
     store.setAppForeground(lifecycle() === "active" && !settingsVisible());
@@ -400,6 +406,9 @@ function App(props: UiContext) {
           />
         )}
       </If>
+      <If when={Boolean(props.desktopConn)}>
+        <StartupConnectDialog controller={props.desktopConn!} />
+      </If>
       <If when={store.config()?.developer?.show_fps}>
         <FpsMeter sample={() => store.processSample()} />
       </If>
@@ -412,12 +421,13 @@ function App(props: UiContext) {
 export function mountApp(selftest = false, selftestUntrusted = false): void {
   const themeStore = new ThemeStore();
   const store = new AgentStore(selftest, selftestUntrusted);
+  const desktopConn = selftest ? undefined : new DesktopConnectionController(store);
   mount(() => {
     currentWindow().set({
       title: "Pig Code",
       ...(platform.os === "windows" ? { frame: "none" as const } : {}),
       titleBar: { style: "hidden" as const, height: TITLE_BAR_HEIGHT },
     });
-    return <App store={store} themeStore={themeStore} />;
+    return <App store={store} themeStore={themeStore} desktopConn={desktopConn} />;
   });
 }

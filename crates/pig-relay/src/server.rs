@@ -301,6 +301,8 @@ struct AuthCredentialsPayload {
     arch: Option<String>,
     #[serde(default)]
     device_id: Option<String>,
+    #[serde(default)]
+    client_only: bool,
 }
 
 async fn handle_register(state: Arc<RelayState>, req: Request<Incoming>) -> Response<Full<Bytes>> {
@@ -349,10 +351,11 @@ fn finish_auth_response(
         Ok(token) => token,
         Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
     };
-    let (device_id, device_token) = if let Some(device_name) = payload
-        .device_name
-        .as_deref()
-        .filter(|name| !name.trim().is_empty())
+    let (device_id, device_token) = if !payload.client_only
+        && let Some(device_name) = payload
+            .device_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
     {
         match store.register_device(
             &user.user_id,
@@ -729,6 +732,8 @@ struct DeviceCodeStartPayload {
     os: String,
     #[serde(default)]
     arch: String,
+    #[serde(default)]
+    client_only: bool,
 }
 
 async fn handle_device_start(
@@ -752,7 +757,7 @@ async fn handle_device_start(
     };
     let challenge = {
         let mut store = state.store.lock().expect("relay store lock");
-        match store.start_device_code(&payload.device_name, os, arch) {
+        match store.start_device_code(&payload.device_name, os, arch, payload.client_only) {
             Ok(challenge) => challenge,
             Err(detail) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &detail),
         }
