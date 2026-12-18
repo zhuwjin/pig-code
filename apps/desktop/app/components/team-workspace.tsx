@@ -13,6 +13,7 @@ import {
   token,
 } from "nsh";
 import { Button, Dialog, focus as focusEditor, Input, RichEditor, TextView } from "nsh/base";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
 import {
   buildComposerDocument,
   createComposerEditor,
@@ -1222,7 +1223,8 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
             <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
               <Button
                 testID="team-latest-messages"
-                class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover px-4 shadow-lg hover:bg-accent"
+                class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover/85 px-4 shadow-lg hover:bg-accent"
+                style={FLOATING_INTERACTIVE_GLASS_STYLE}
                 onPress={() => {
                   if (distanceFromEnd > lastViewportHeight) {
                     messagesList?.scrollToOffset({
@@ -2744,10 +2746,12 @@ export function TeamSettingsDialog(props: UiContext & {
       <Dialog
         open
         animation="fade"
-        backdropClass="bg-popover/85"
+        backdropClass="bg-popover/80"
+        backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
         onOpenChange={({ open }) => { if (!open) props.onClose(); }}
         testID="team-settings-dialog"
-        class="mx-auto mt-[64px] w-[520px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+        class="mx-auto mt-[64px] w-[520px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+        style={FLOATING_GLASS_STYLE}
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">
@@ -3058,10 +3062,12 @@ export function TeamCreateDialog(props: UiContext & {
       <Dialog
         open
         animation="fade"
-        backdropClass="bg-popover/85"
+        backdropClass="bg-popover/80"
+        backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="team-create-dialog"
-        class="mx-auto mt-[64px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+        class="mx-auto mt-[64px] w-[480px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+        style={FLOATING_GLASS_STYLE}
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">

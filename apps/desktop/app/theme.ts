@@ -1,4 +1,4 @@
-import { setColorScheme, signal } from "nsh";
+import { Storage, setColorScheme, setFontScale, signal } from "nsh";
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
@@ -10,13 +10,25 @@ import {
   serializedTheme,
 } from "./themes";
 
+const DISPLAY_PREFS_KEY = "pigcode.desktop.display.v1";
+
+export const FONT_SCALE_PRESETS = [0.9, 1, 1.1, 1.2] as const;
+
+interface DisplayPrefs {
+  windowGlass?: boolean;
+  fontScale?: number;
+}
+
 export class ThemeStore {
   readonly catalog = signal<ThemeDefinition[]>([...BUILTIN_THEMES]);
   readonly activeId = signal(DEFAULT_THEME_ID);
   readonly mode = signal<ThemeMode>("system");
   readonly fonts = signal<{ ui?: string | null; mono?: string | null }>({});
+  readonly windowGlass = signal<boolean>(true);
+  readonly fontScalePref = signal<number>(1);
   private hydrated = false;
   private userModified = false;
+  private displayPrefsHydrated = false;
 
   active(): ThemeDefinition {
     return (
@@ -98,6 +110,66 @@ export class ThemeStore {
     this.userModified = true;
     this.mode.set(mode);
     setColorScheme(mode);
+  }
+
+  async hydrateDisplayPrefs(): Promise<void> {
+    if (this.displayPrefsHydrated) return;
+    this.displayPrefsHydrated = true;
+    try {
+      const raw = await Storage.getItem(DISPLAY_PREFS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as DisplayPrefs;
+      if (typeof parsed.windowGlass === "boolean") {
+        this.windowGlass.set(parsed.windowGlass);
+      }
+      if (typeof parsed.fontScale === "number" && Number.isFinite(parsed.fontScale) && parsed.fontScale >= 0.8 && parsed.fontScale <= 1.4) {
+        const rounded = Math.round(parsed.fontScale * 100) / 100;
+        this.fontScalePref.set(rounded);
+        try {
+          setFontScale(rounded === 1 ? "system" : rounded);
+        } catch {
+          // Ignore on hosts without custom font scale support.
+        }
+      }
+    } catch {
+      // Ignore storage read errors in restricted/headless hosts.
+    }
+  }
+
+  setWindowGlass(enabled: boolean): void {
+    this.windowGlass.set(enabled);
+    this.persistDisplayPrefs();
+  }
+
+  setFontScalePref(scale: number): void {
+    const clamped = Math.max(0.85, Math.min(1.3, Math.round(scale * 100) / 100));
+    this.fontScalePref.set(clamped);
+    try {
+      setFontScale(clamped === 1 ? "system" : clamped);
+    } catch {
+      // Ignore on hosts without custom font scale support.
+    }
+    this.persistDisplayPrefs();
+  }
+
+  stepFontScale(delta: -1 | 1): void {
+    const current = this.fontScalePref();
+    if (delta > 0) {
+      const next = FONT_SCALE_PRESETS.find((v) => v > current + 0.001) ?? FONT_SCALE_PRESETS[FONT_SCALE_PRESETS.length - 1];
+      this.setFontScalePref(next);
+    } else {
+      const reversed = [...FONT_SCALE_PRESETS].reverse();
+      const next = reversed.find((v) => v < current - 0.001) ?? FONT_SCALE_PRESETS[0];
+      this.setFontScalePref(next);
+    }
+  }
+
+  private persistDisplayPrefs(): void {
+    const payload: DisplayPrefs = {
+      windowGlass: this.windowGlass(),
+      fontScale: this.fontScalePref(),
+    };
+    void Storage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(payload)).catch(() => {});
   }
 
   register(definitions: PluginThemeDefinition[]): void {

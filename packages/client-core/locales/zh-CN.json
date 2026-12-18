@@ -604,6 +604,12 @@
         "search": "搜索…",
         "no_matches": "没有匹配的字体"
       },
+      "display": {
+        "font_scale": "界面文字缩放",
+        "font_scale_description": "独立调整应用内文字大小，适配高分屏或小屏设备。",
+        "window_glass": "原生窗口毛玻璃材质",
+        "window_glass_description": "未启用自定义壁纸时，开启 Windows 亚克力毛玻璃与 macOS 侧边栏原生半透明材质。"
+      },
       "shortcuts": {
         "title": "全局快捷键",
         "search": "打开全局搜索",
@@ -611,7 +617,9 @@
         "toggle_sidebar": "展开 / 折叠侧边栏",
         "toggle_right_panel": "展开 / 折叠右侧面板",
         "toggle_terminal": "展开 / 折叠集成终端",
-        "toggle_settings": "打开 / 关闭设置"
+        "toggle_settings": "打开 / 关闭设置",
+        "font_scale": "放大 / 缩小界面文字",
+        "font_scale_reset": "重置文字大小为 100%"
       },
       "diagnostics": {
         "title": "诊断工具",

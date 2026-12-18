@@ -1,5 +1,6 @@
 import { Clipboard, Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t, type MessageKey } from "../i18n";
 import type { Routine, RoutineChannel, RoutineRun, RoutineRunStatus, RoutineSchedule } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -465,12 +466,14 @@ export function RoutineEditorDialog(props: UiContext & {
       <Dialog
         open
         animation="fade"
-        backdropClass="bg-popover/85"
+        backdropClass="bg-popover/80"
+        backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
         onOpenChange={({ open }) => {
           if (!open) props.onClose();
         }}
         testID="routine-editor"
-        class="mx-auto mt-[48px] w-[540px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+        class="mx-auto mt-[48px] w-[540px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+        style={FLOATING_GLASS_STYLE}
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">

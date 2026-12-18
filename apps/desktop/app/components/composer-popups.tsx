@@ -2,6 +2,7 @@ import { Scroll, signal, Text, token, View } from "nsh";
 import { AlertDialog, Button, Checkbox, Input, Popover } from "nsh/base";
 import { modeForPermissions, permissionsForMode } from "../commands";
 import type { SlashCommand } from "../commands";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { MessageKey } from "../i18n";
 import type { ExecMode } from "../protocol";
@@ -47,7 +48,8 @@ export function PermissionPicker(props: UiContext) {
         onOpenChange={({ open: value }) => open.set(value)}
         placement="top"
         align="start"
-        popupClass="w-80 rounded-xl border border-border bg-popover p-2 shadow-xl"
+        {...popupGlassProps("popover")}
+        popupClass={`w-80 rounded-xl border border-border bg-popover/85 p-2 shadow-xl ${POPUP_MOTION_CLASS}`}
         trigger={
           <View role="button" testID="exec-mode" class="flex-row items-center gap-1 rounded-full px-3 py-1 hover:bg-accent">
             <Icon
@@ -157,7 +159,8 @@ export function ModelPicker(props: UiContext) {
       }}
       placement="top"
       align="end"
-      popupClass="w-96 rounded-xl border border-border bg-popover p-2 shadow-xl"
+      {...popupGlassProps("popover")}
+      popupClass={`w-96 rounded-xl border border-border bg-popover/85 p-2 shadow-xl ${POPUP_MOTION_CLASS}`}
       trigger={
         <View
           role="button"

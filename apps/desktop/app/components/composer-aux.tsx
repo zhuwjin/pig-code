@@ -1,5 +1,6 @@
 import { signal, Text, token, View, type JSX } from "nsh";
 import { Button, Popover } from "nsh/base";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { JobStatus, JobSummary } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -102,7 +103,8 @@ function AuxPopover(props: UiContext & {
       }}
       placement="top"
       align="start"
-      popupClass="max-h-96 w-96 overflow-hidden rounded-xl border border-border bg-popover p-3 shadow-xl"
+      {...popupGlassProps("popover")}
+      popupClass={`max-h-96 w-96 overflow-hidden rounded-xl border border-border bg-popover/85 p-3 shadow-xl ${POPUP_MOTION_CLASS}`}
       trigger={
         <View role="button" testID={`aux-${props.id}`} class="flex-row items-center gap-1 rounded-full px-3 py-1 hover:bg-accent">
           <Icon name={props.icon} size={15} color={token("muted-foreground")} />

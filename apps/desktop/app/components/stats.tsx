@@ -2,6 +2,7 @@ import { signal, Text, token, View, type JSX } from "nsh";
 import { Button, Popover } from "nsh/base";
 import { Arc, Plot } from "nsh/base/plot";
 import { formatCompactDuration, formatTokens } from "../conversation";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t, type MessageKey } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { Icon, type IconName } from "./icon";
@@ -40,7 +41,8 @@ export function StatsPopover(props: {
       align={props.align ?? "end"}
       offset={6}
       margin={8}
-      popupClass="w-auto min-w-72 overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+      {...popupGlassProps("popover")}
+      popupClass={`w-auto min-w-72 overflow-hidden rounded-xl border border-border bg-popover/85 shadow-xl ${POPUP_MOTION_CLASS}`}
       trigger={
         <Button
           testID={props.id}

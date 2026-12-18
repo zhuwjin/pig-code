@@ -9,6 +9,7 @@ import {
   View,
 } from "nsh";
 import { Button, Dialog } from "nsh/base";
+import { FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t } from "../i18n";
 import { Icon } from "./icon";
 
@@ -130,7 +131,7 @@ export function ImageViewer(props: {
     <Dialog
       open={Boolean(current())}
       animation="fade"
-      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.75)" }}
+      backdropStyle={{ backgroundColor: "rgba(0,0,0,0.72)", backdropFilter: "blur(10px)" }}
       style={{ flex: 1 }}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
     >
@@ -170,7 +171,8 @@ export function ImageViewer(props: {
           />
         </View>
         <View
-          class="absolute right-3 top-12 z-10 flex-row items-center gap-1 rounded-md border border-white/20 bg-black/70 px-2 py-1"
+          class="absolute right-3 top-12 z-10 flex-row items-center gap-1 rounded-full border border-white/20 bg-black/65 px-2.5 py-1"
+          style={FLOATING_GLASS_STYLE}
           onPress={() => {}}
         >
           <Text class="px-2 text-sm text-white/90">{shown()?.label ?? ""}</Text>

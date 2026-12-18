@@ -1,4 +1,5 @@
 import { Buffer } from "buffer";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import {
   Clipboard,
   effect,
@@ -682,12 +683,14 @@ export function TaskDialog(props: UiContext & {
       <Dialog
         open
         animation="fade"
-        backdropClass="bg-popover/85"
+        backdropClass="bg-popover/80"
+        backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
         onOpenChange={({ open }) => {
           if (!open) props.onClose();
         }}
         testID="task-dialog"
-        class="mx-auto mt-[40px] w-[700px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+        class="mx-auto mt-[40px] w-[700px] max-w-[94%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+        style={FLOATING_GLASS_STYLE}
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">

@@ -1,6 +1,7 @@
 import { List, Scroll, Text, View, computed, effect, openUrl, platform, signal, token, type ListRef } from "nsh";
 import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import { FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
 import { formatDiskBytes } from "../store";
@@ -1043,7 +1044,8 @@ function SubagentContent(props: UiContext & { request: Extract<RightPanelRequest
         <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
           <Button
             testID="subagent-latest"
-            class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover px-4 shadow-lg hover:bg-accent"
+            class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover/85 px-4 shadow-lg hover:bg-accent"
+            style={FLOATING_INTERACTIVE_GLASS_STYLE}
             onPress={() => {
               latestVisible.set(false);
               list?.scrollToEnd({ animated: true });
@@ -1418,7 +1420,8 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
           align="start"
           offset={4}
           margin={8}
-          popupClass="w-60 overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+          {...popupGlassProps("popover")}
+          popupClass={`w-60 overflow-hidden rounded-xl border border-border bg-popover/85 shadow-xl ${POPUP_MOTION_CLASS}`}
           trigger={
             <View
               role="button"
@@ -1443,7 +1446,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                 class="min-w-0 flex-1 text-sm text-foreground placeholder:text-muted-foreground"
               />
             </View>
-            <Scroll class="max-h-72">
+            <Scroll class="max-h-72" fadingEdgeLength={{ start: 6, end: 14 }}>
               <View class="py-1">
                 <Text class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{t("right_panel.open_tabs")}</Text>
                 <View class="gap-0.5 px-1.5">
@@ -1530,7 +1533,8 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
               onOpenChange={({ open }) => addOpen.set(open)}
               placement="bottom"
               align="end"
-              popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+              {...popupGlassProps("menu")}
+              popupClass={`w-48 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
               trigger={
                 <View
                   role="button"

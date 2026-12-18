@@ -1,5 +1,6 @@
 import { Text, View, reduceMotion } from "nsh";
 import { Button, Dialog } from "nsh/base";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "./glass";
 
 const SECONDARY_BUTTON = "rounded-(--radius) border border-border px-4 py-2 transition-colors hover:bg-accent active:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
 const PRIMARY_BUTTON = "rounded-(--radius) bg-primary px-4 py-2 transition-opacity hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
@@ -20,9 +21,11 @@ export function ConfirmDialog(props: {
       accessibilityLabel={props.title}
       accessibilityDescription={props.description}
       backdropClass="bg-black/50"
+      backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
       onOpenChange={({ open }) => { if (!open) props.onCancel(); }}
       testID={props.testID}
-      class="m-auto w-[440px] max-w-[92%] gap-4 rounded-xl border border-border bg-popover p-5 shadow-xl"
+      class="m-auto w-[440px] max-w-[92%] gap-4 rounded-xl border border-border bg-popover/95 p-5 shadow-xl"
+      style={FLOATING_GLASS_STYLE}
     >
       <View class="gap-2">
         <Text class="text-base font-semibold text-foreground">{props.title}</Text>

@@ -1,6 +1,7 @@
 import { Accessor, Clipboard, Image, List, Text, token, View } from "nsh";
 import { Button, ContextMenu, DiffView, MenuItem, TextView, Tooltip } from "nsh/base";
 import { openLocalPath, revealLocalPath } from "../desktop-paths";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { AgentCard, ToolItem } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
@@ -1072,7 +1073,8 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
                   <If when={item().tool === "Read"}>
                     <ContextMenu
                       class="min-w-0 shrink"
-                      popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      {...popupGlassProps("menu")}
+                      popupClass={`w-48 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                       trigger={
                         <Button
                           testID="read-path"

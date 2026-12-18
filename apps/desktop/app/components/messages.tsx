@@ -44,6 +44,7 @@ import {
 import { BotAvatar } from "./bot-avatar";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
+import { FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
 import { ImageViewer } from "./image-viewer";
 import { ReasoningView } from "./reasoning-view";
 import {
@@ -1211,7 +1212,8 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
         <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
           <Button
             testID="latest-messages"
-            class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover px-4 shadow-lg hover:bg-accent"
+            class="h-[38px] flex-row items-center gap-2 rounded-full border border-border bg-popover/85 px-4 shadow-lg hover:bg-accent"
+            style={FLOATING_INTERACTIVE_GLASS_STYLE}
             onPress={() => {
               if (distanceFromEnd > lastViewportHeight) {
                 list?.scrollToOffset({

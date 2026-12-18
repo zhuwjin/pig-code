@@ -9,6 +9,7 @@ import {
   measureComposerEditorLineHeight,
   readComposerDocument,
 } from "../composer-editor";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import { composerImage } from "../media";
 import { errorMessage, type PluginScope } from "../protocol";
@@ -114,7 +115,8 @@ function WorkspaceSelector(props: UiContext) {
           align="start"
           offset={8}
           margin={8}
-          popupClass="w-72 overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+          {...popupGlassProps("popover")}
+          popupClass={`w-72 overflow-hidden rounded-xl border border-border bg-popover/85 shadow-xl ${POPUP_MOTION_CLASS}`}
           trigger={
             <View role="button" testID="hero-cwd" class="flex-row items-center gap-1.5 rounded-full border border-transparent bg-accent/50 px-3 py-1 hover:bg-accent">
               <Icon
@@ -318,7 +320,7 @@ function MentionCandidates(props: {
       testID="mention-candidates"
       class="absolute bottom-full left-0 right-0 z-40 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
     >
-      <Scroll class="max-h-64">
+      <Scroll class="max-h-64" fadingEdgeLength={{ start: 6, end: 14 }}>
         <View>
           <Each of={props.candidates} key={(item) => `${item.kind}:${item.id}`}>
             {(item, index) => (

@@ -2,6 +2,7 @@ import { Canvas, Clipboard, Easing, List, Scroll, Text, View, createAnimatedValu
 import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { revealLocalPath } from "../desktop-paths";
+import { POPUP_MOTION_CLASS, SIDEBAR_MACOS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -170,7 +171,9 @@ function SessionTitle(props: { session: () => SessionMeta; selected: () => boole
   });
   return (
     <View
+      testID={fade() ? "session-title-fade" : undefined}
       class="relative min-w-0 flex-1 overflow-hidden"
+      style={fade() ? { maskImage: "linear-gradient(to right, black 78%, transparent)" } : undefined}
       onLayout={({ bounds }) => {
         viewportWidth = bounds.size.width;
         start();
@@ -194,23 +197,6 @@ function SessionTitle(props: { session: () => SessionMeta; selected: () => boole
       >
         {text()}
       </Text>
-      <If when={fade()}>
-        <Canvas
-          testID="session-title-fade"
-          class="absolute right-0 top-0 h-5 w-5"
-          style={{ pointerEvents: "none", width: 20, height: 20 }}
-          draw={(cx, { width, height }) => {
-            const gradient = cx.createLinearGradient(0, 0, width, 0);
-            const background = hovering() || props.rowHovered?.() || props.selected()
-              ? token("sidebar-accent")
-              : blendColors(token("sidebar"), token("foreground"), 0.05);
-            gradient.addColorStop(0, background.length === 7 ? `${background}00` : `${background.slice(0, 7)}00`);
-            gradient.addColorStop(1, background);
-            cx.fillStyle = gradient;
-            cx.fillRect(0, 0, width, height);
-          }}
-        />
-      </If>
     </View>
   );
 }
@@ -435,7 +421,8 @@ export function Sidebar(props: UiContext & {
         </If>
         <If when={!isRenamingThis()}>
           <ContextMenu
-            popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            {...popupGlassProps("menu")}
+            popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
             trigger={
               <View class="group relative mb-0">
                 <Button
@@ -487,7 +474,8 @@ export function Sidebar(props: UiContext & {
                     onOpenChange={({ open: value }) => openWorkspaceMenuKey.set(value ? group().key : null)}
                     placement="bottom"
                     align="end"
-                    popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    {...popupGlassProps("menu")}
+                    popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                     trigger={
                       <View role="button" testID={`workspace-menu${suffix()}`} accessibilityLabel={t("sidebar.workspace_menu")} class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10">
                         <Icon name="ellipsis" size={14} color={token("muted-foreground")} />
@@ -531,7 +519,8 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={renaming()?.kind !== "session" || renaming()?.id !== session().id}>
         <ContextMenu
-          popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+          {...popupGlassProps("menu")}
+          popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
           trigger={
             <View
               class="group relative"
@@ -641,12 +630,23 @@ export function Sidebar(props: UiContext & {
       </If>
     </>
   );
+  const nativeSidebarGlass = () =>
+    themeStore.windowGlass() &&
+    !themeStore.background() &&
+    (platform.os === "windows" || platform.os === "macos");
+
   return (
     <View
+      macos={nativeSidebarGlass() ? SIDEBAR_MACOS : undefined}
       style={themeStore.styles("sidebar.root")}
-      class={themeStore.classes("sidebar.root", "relative h-full w-full shrink-0 bg-sidebar")}
+      class={themeStore.classes(
+        "sidebar.root",
+        `relative h-full w-full shrink-0 ${nativeSidebarGlass() ? "bg-sidebar/42" : "bg-sidebar"}`,
+      )}
     >
-      <View class="absolute inset-0 bg-foreground/5 pointer-events-none" />
+      <If when={!nativeSidebarGlass()}>
+        <View class="absolute inset-0 bg-foreground/5 pointer-events-none" />
+      </If>
       <View
         desktop={{ windowDrag: true }}
         style={{ height: titleBar().height || TITLE_BAR_HEIGHT }}
@@ -837,7 +837,8 @@ export function Sidebar(props: UiContext & {
             onOpenChange={({ open: value }) => manageOpen.set(value)}
             placement="bottom"
             align="end"
-            popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            {...popupGlassProps("menu")}
+            popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
             trigger={
               <View role="button" testID="list-manage" class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent">
                 <Icon name="sliders-horizontal" size={12} color={token("secondary-foreground")} />
@@ -890,7 +891,7 @@ export function Sidebar(props: UiContext & {
         </List>
       </If>
       <If when={props.mode === "workspace" && sidebarView() === "workspace"}>
-        <Scroll class="flex-1" contentClass="gap-2 px-2 pb-2">
+        <Scroll class="flex-1" fadingEdgeLength={{ start: 10, end: 18 }} contentClass="gap-2 px-2 pb-2">
           <If when={workspacesSectionExpanded()}>
             <View testID="session-list" class="gap-1">
             <Each of={workspaceGroups()} key={(group) => group.key}>
@@ -1084,7 +1085,8 @@ export function Sidebar(props: UiContext & {
                 return (
                   <View class="gap-0.5">
                     <ContextMenu
-                      popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      {...popupGlassProps("menu")}
+                      popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                       trigger={
                         <View class="group relative">
                           <Button
@@ -1285,7 +1287,8 @@ export function Sidebar(props: UiContext & {
               return (
                 <View class="gap-0.5">
                   <ContextMenu
-                    popupClass="w-48 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    {...popupGlassProps("menu")}
+                    popupClass={`w-48 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                     trigger={
                       <View class="group relative">
                         <Button
@@ -1484,7 +1487,7 @@ export function Sidebar(props: UiContext & {
             </Text>
           </Button>
           <If when={archivedExpanded()}>
-            <Scroll class="max-h-40 pt-1" contentClass="gap-0.5">
+            <Scroll class="max-h-40 pt-1" fadingEdgeLength={{ start: 6, end: 12 }} contentClass="gap-0.5">
               <Each of={archivedProjectSessions()} key={(session) => session.id}>
                 {(session) => (
                   <View
@@ -1556,7 +1559,8 @@ export function Sidebar(props: UiContext & {
             }}
             placement="top"
             align="start"
-            popupClass="w-60 rounded-xl border border-border bg-popover p-1 shadow-xl"
+            {...popupGlassProps("menu")}
+            popupClass={`w-60 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
             trigger={
               <View
                 role="button"

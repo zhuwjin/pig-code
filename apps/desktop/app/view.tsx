@@ -251,6 +251,39 @@ function App(props: UiContext) {
     themeStore.syncPlugins(store.pluginThemes());
   });
   effect(() => {
+    void themeStore.hydrateDisplayPrefs();
+  });
+  const nativeWindowGlass = () =>
+    themeStore.windowGlass() &&
+    !themeStore.background() &&
+    (platform.os === "windows" || platform.os === "macos");
+  effect(() => {
+    const backdrop = nativeWindowGlass()
+      ? (platform.os === "windows" ? "popover" : "sidebar")
+      : "none";
+    try {
+      currentWindow()?.set({ backdrop });
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  });
+  effect(() => {
+    const hasPendingAttention =
+      Object.values(store.approvals()).some((list) => list.length > 0) ||
+      Object.values(store.questions()).some((q) => Boolean(q));
+    const hasRunning = Object.values(store.running()).some(Boolean);
+    const progress = hasPendingAttention
+      ? { state: "paused" as const, value: 1 }
+      : hasRunning
+        ? { state: "indeterminate" as const }
+        : null;
+    try {
+      currentWindow()?.set({ progress });
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  });
+  effect(() => {
     try {
       setTheme(JSON.parse(themeStore.serialized()) as Theme);
     } catch (cause) {
@@ -277,12 +310,15 @@ function App(props: UiContext) {
       searchVisible.set(false);
       settingsVisible.update((visible) => !visible);
     },
+    "mod+=": () => themeStore.stepFontScale(1),
+    "mod+-": () => themeStore.stepFontScale(-1),
+    "mod+0": () => themeStore.setFontScalePref(1),
   }, { when: "always" }));
   return (
     <View
       class={themeStore.classes(
         "app.root",
-        "relative flex-1 bg-background text-foreground selection:bg-selection pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
+        `relative flex-1 ${nativeWindowGlass() ? "bg-transparent" : "bg-background"} text-foreground selection:bg-selection pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]`,
       )}
     >
       <ThemeBackground {...props} />
@@ -317,7 +353,7 @@ function App(props: UiContext) {
             />
           </AnimatedResizablePanel>
           <ResizablePanel minSize={480} visible={!rightExpanded()}>
-            <View class={themeStore.classes("app.content", "min-w-0 flex-1")}>
+            <View class={themeStore.classes("app.content", `min-w-0 flex-1 ${nativeWindowGlass() ? "bg-background/94" : ""}`)}>
               <TitleBar
                 {...props}
                 sidebarVisible={sidebarVisible()}

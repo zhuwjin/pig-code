@@ -1,5 +1,6 @@
 import { Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Input, Menu, MenuItem, Switch } from "nsh/base";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t, type MessageKey } from "../i18n";
 import type {
   BotCapabilities,
@@ -569,7 +570,8 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 onOpenChange={({ open }) => modelMenuOpen.set(open)}
                 placement="bottom"
                 align="start"
-                popupClass="max-h-60 w-64 overflow-hidden rounded-xl border border-border bg-popover p-1 shadow-xl"
+                {...popupGlassProps("menu")}
+                popupClass={`max-h-60 w-64 overflow-hidden rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                 trigger={
                   <View
                     role="button"
@@ -583,7 +585,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                   </View>
                 }
               >
-                <Scroll class="max-h-56">
+                <Scroll class="max-h-56" fadingEdgeLength={{ start: 6, end: 12 }}>
                   <MenuItem
                     testID="inspector-bot-model-default"
                     class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
@@ -630,7 +632,8 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 onOpenChange={({ open }) => reasoningMenuOpen.set(open)}
                 placement="bottom"
                 align="start"
-                popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                {...popupGlassProps("menu")}
+                popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                 trigger={
                   <View
                     role="button"

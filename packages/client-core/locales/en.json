@@ -604,6 +604,12 @@
         "search": "Search...",
         "no_matches": "No matching fonts"
       },
+      "display": {
+        "font_scale": "Interface text size",
+        "font_scale_description": "Scale UI text independently of the OS setting.",
+        "window_glass": "Native window glass material",
+        "window_glass_description": "Use Windows Acrylic frosted glass and macOS sidebar translucency when no custom background image is active."
+      },
       "shortcuts": {
         "title": "Keyboard shortcuts",
         "search": "Open quick search",
@@ -611,7 +617,9 @@
         "toggle_sidebar": "Toggle sidebar",
         "toggle_right_panel": "Toggle right panel",
         "toggle_terminal": "Toggle integrated terminal",
-        "toggle_settings": "Open or close settings"
+        "toggle_settings": "Open or close settings",
+        "font_scale": "Increase or decrease text size",
+        "font_scale_reset": "Reset text size to 100%"
       },
       "diagnostics": {
         "title": "Diagnostics",

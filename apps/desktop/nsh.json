@@ -5,6 +5,9 @@
   "build": 1,
   "theme": "theme.json",
   "appearance": "system",
+  "window": {
+    "backdrop": "popover"
+  },
   "capabilities": {
     "fs": {
       "read": ["${homeDir}", "${dataDir}"],

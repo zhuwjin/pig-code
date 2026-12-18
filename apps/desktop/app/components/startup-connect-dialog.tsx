@@ -1,6 +1,7 @@
 import { Clipboard, Image, Scroll, Text, View, effect, openUrl, reduceMotion, signal, token } from "nsh";
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import { DEFAULT_RELAY_URL } from "../../../../packages/client-core/relay-client";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t } from "../i18n";
 import type { DesktopConnectionController } from "../desktop-connection";
 import { Icon } from "./icon";
@@ -121,11 +122,13 @@ export function StartupConnectDialog(props: {
       accessibilityLabel={t("settings.remote.startup_title")}
       accessibilityDescription={t("settings.remote.startup_subtitle")}
       backdropClass="bg-black/55"
+      backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
       onOpenChange={({ open }) => {
         if (!open) controller.closePicker();
       }}
       testID="startup-connect-dialog"
-      class="m-auto w-[520px] max-w-[94%] max-h-[86%] gap-4 rounded-xl border border-border bg-popover p-5 shadow-2xl"
+      class="m-auto w-[520px] max-w-[94%] max-h-[86%] gap-4 rounded-xl border border-border bg-popover/95 p-5 shadow-2xl"
+      style={FLOATING_GLASS_STYLE}
     >
       <View class="flex-row items-start justify-between gap-3">
         <View class="min-w-0 flex-1 flex-row items-center gap-3">

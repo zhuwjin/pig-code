@@ -6,8 +6,9 @@ import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
 import { languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
-import { ThemeStore } from "./theme";
+import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
 
 const MODE_OPTIONS: { value: ThemeMode; label: MessageKey }[] = [
@@ -79,7 +80,8 @@ function FontSelect(props: {
       accessibilityLabel={t("settings.appearance.fonts.ui")}
       placement="bottom"
       align="end"
-      popupClass="max-h-72 w-72 rounded-xl border border-border bg-popover p-2 shadow-xl"
+      {...popupGlassProps("popover")}
+      popupClass={`max-h-72 w-72 rounded-xl border border-border bg-popover/85 p-2 shadow-xl ${POPUP_MOTION_CLASS}`}
       searchable
       searchPlaceholder={t("settings.appearance.fonts.search")}
       searchAccessibilityLabel={t("settings.appearance.fonts.search")}
@@ -314,6 +316,8 @@ export function ThemePicker(props: ThemePickerProps) {
     { keys: `${modKey}J`, labelKey: "settings.appearance.shortcuts.toggle_right_panel" },
     { keys: "Ctrl+`", labelKey: "settings.appearance.shortcuts.toggle_terminal" },
     { keys: `${modKey},`, labelKey: "settings.appearance.shortcuts.toggle_settings" },
+    { keys: `${modKey}+ / ${modKey}-`, labelKey: "settings.appearance.shortcuts.font_scale" },
+    { keys: `${modKey}0`, labelKey: "settings.appearance.shortcuts.font_scale_reset" },
   ];
   const chooseUiFont = (family: string | null) => {
     uiFont.set(family ?? "");
@@ -364,7 +368,7 @@ export function ThemePicker(props: ThemePickerProps) {
       testID={props.section === "appearance" ? "theme-picker" : "plugin-manager-page"}
       class="relative min-w-0 flex-1 bg-background"
     >
-      <Scroll class="flex-1">
+      <Scroll class="flex-1" fadingEdgeLength={{ start: 10, end: 18 }}>
         <View class="w-full max-w-[960px] gap-6 p-6">
           <View class="gap-2 border-b border-border pb-4">
             <Text class="text-xl font-semibold text-foreground">
@@ -504,7 +508,8 @@ export function ThemePicker(props: ThemePickerProps) {
                       accessibilityLabel={t("settings.appearance.language.label")}
                       placement="bottom"
                       align="end"
-                      popupClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                      {...popupGlassProps("menu")}
+                      popupClass={`w-64 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                       itemClass="rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent/60"
                       renderItem={(item) => (
                         <View testID={`language-option-${item.value}`}>
@@ -526,12 +531,49 @@ export function ThemePicker(props: ThemePickerProps) {
                     </View>
                     <FontSelect testID="ui-font-select" value={() => uiFont()} fonts={() => props.fontFamilies()} onChange={chooseUiFont} />
                   </View>
-                  <View class="flex-row items-center gap-4 p-4">
+                  <View class="flex-row items-center gap-4 border-b border-border p-4">
                     <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="text-sm font-medium text-foreground">{t("settings.appearance.fonts.mono")}</Text>
                       <Text class="text-xs text-muted-foreground">{t("settings.appearance.fonts.mono_description")}</Text>
                     </View>
                     <FontSelect testID="mono-font-select" value={() => monoFont()} fonts={() => props.fontFamilies()} onChange={chooseMonoFont} />
+                  </View>
+                  <View class="flex-row items-center gap-4 border-b border-border p-4">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.font_scale")}</Text>
+                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.display.font_scale_description")}</Text>
+                    </View>
+                    <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                      <Each of={FONT_SCALE_PRESETS} key={(preset) => String(preset)}>
+                        {(preset) => {
+                          const selected = () => Math.abs(store.fontScalePref() - preset()) < 0.01;
+                          return (
+                            <Button
+                              testID={`appearance-font-scale-${Math.round(preset() * 100)}`}
+                              selected={selected()}
+                              class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
+                              onPress={() => store.setFontScalePref(preset())}
+                            >
+                              <Text class="text-xs font-medium">{`${Math.round(preset() * 100)}%`}</Text>
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </View>
+                  <View class="flex-row items-center gap-4 p-4">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.window_glass")}</Text>
+                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.display.window_glass_description")}</Text>
+                    </View>
+                    <Switch
+                      testID="appearance-window-glass"
+                      checked={store.windowGlass()}
+                      accessibilityLabel={t("settings.appearance.display.window_glass")}
+                      onChange={({ checked }) => store.setWindowGlass(checked)}
+                      trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                    />
                   </View>
                 </View>
               </View>

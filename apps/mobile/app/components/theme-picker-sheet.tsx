@@ -116,12 +116,17 @@ export function ThemePickerSheet(props: {
       onOpenChange={({ open }) => {
         if (!open) close();
       }}
+      side="bottom"
+      closeOnSwipe
+      detents={["medium", "large"]}
+      grabber
+      grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
       backdropClass="bg-black/50"
-      class="max-h-[85%] rounded-t-3xl border-t border-border bg-popover pt-3"
-      style={{ paddingBottom: Math.max(18, safeArea().bottom + 10) }}
+      popupClass="rounded-t-3xl border-t border-border bg-popover pt-2"
+      popupStyle={{ paddingBottom: Math.max(18, safeArea().bottom + 10) }}
       accessibilityLabel={t("mobile.settings.theme_preset")}
     >
-      <View testID="mobile-theme-picker-sheet" class="gap-3">
+      <View testID="mobile-theme-picker-sheet" class="flex-1 gap-3">
         <View class="gap-3 px-4">
           <SheetHeader
             title={t("mobile.settings.theme_preset")}
@@ -167,7 +172,7 @@ export function ThemePickerSheet(props: {
         </View>
 
         {/* Theme list */}
-        <Scroll class="max-h-[420px]" fadingEdgeLength={{ start: 8, end: 16 }}>
+        <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
           <View class="gap-2 px-4 pb-2">
             <If when={filteredThemes().length === 0}>
               <View class="items-center py-10">

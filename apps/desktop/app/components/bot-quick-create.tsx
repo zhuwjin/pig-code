@@ -1,5 +1,6 @@
 import { Scroll, Text, View, signal, token } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t, type MessageKey } from "../i18n";
 import type { BotCapabilities } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -126,10 +127,12 @@ export function BotQuickCreateDialog(props: UiContext & {
       <Dialog
         open
         animation="fade"
-        backdropClass="bg-popover/85"
+        backdropClass="bg-popover/80"
+        backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
         onOpenChange={({ open }) => { if (!open) close(); }}
         testID="bot-quick-create-dialog"
-        class="mx-auto mt-[56px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+        class="mx-auto mt-[56px] w-[460px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+        style={FLOATING_GLASS_STYLE}
       >
         <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
           <View class="flex-row items-center gap-2">

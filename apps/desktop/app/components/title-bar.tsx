@@ -202,7 +202,11 @@ export function TitleBar(props: UiContext & {
       })}
       class={themeStore.classes(
         "title-bar.root",
-        "flex-row items-center border-border bg-background",
+        `flex-row items-center border-border ${
+          themeStore.windowGlass() && !themeStore.background() && (platform.os === "windows" || platform.os === "macos")
+            ? "bg-transparent"
+            : "bg-background"
+        }`,
       )}
     >
       <View class={`h-full min-w-0 flex-1 flex-row items-center ${isBotTabStrip() ? "" : "gap-1.5"}`}>

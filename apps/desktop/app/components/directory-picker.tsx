@@ -1,6 +1,7 @@
 import { effect, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type { DirectoryEntry, DirectoryListing, RemoteDeviceRecord } from "../daemon-client";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t } from "../i18n";
 import { errorMessage } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -69,10 +70,12 @@ export function DirectoryPicker(props: UiContext & {
     <Dialog
       open
       animation="fade"
-      backdropClass="bg-popover/90"
+      backdropClass="bg-popover/80"
+      backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
       testID="directory-picker-dialog"
-      class="mx-auto mt-[100px] w-[580px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+      class="mx-auto mt-[100px] w-[580px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+      style={FLOATING_GLASS_STYLE}
     >
       <View class="flex-row items-center justify-between border-b border-border px-4 py-3">
         <View class="flex-row items-center gap-2">

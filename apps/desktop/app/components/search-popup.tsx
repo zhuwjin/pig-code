@@ -1,5 +1,6 @@
 import { effect, keymap, List, signal, Text, token, View, type InputRef, type ListRef } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t, tCount } from "../i18n";
 import type {
   BotProfile,
@@ -682,10 +683,12 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
     <Dialog
       open
       animation="fade"
-      backdropClass="bg-popover/90"
+      backdropClass="bg-popover/80"
+      backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
       onOpenChange={({ open }) => { if (!open) props.onClose(); }}
       testID="global-search-dialog"
-      class="mx-auto mt-[120px] w-[600px] max-w-[90%] overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
+      class="mx-auto mt-[120px] w-[600px] max-w-[90%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+      style={FLOATING_GLASS_STYLE}
     >
       <View class="h-12 flex-row items-center gap-2 border-b border-border px-4">
         <Icon name="search" size={16} color={token("muted-foreground")} />

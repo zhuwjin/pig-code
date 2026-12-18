@@ -1,4 +1,4 @@
-import { signal, Text, token, View } from "nsh";
+import { platform, signal, Text, token, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
@@ -36,8 +36,12 @@ export function Workspace(props: UiContext) {
     const id = store.current();
     return items().length === 0 && !(id && store.running()[id]);
   };
+  const nativeGlass = () =>
+    props.themeStore.windowGlass() &&
+    !props.themeStore.background() &&
+    (platform.os === "windows" || platform.os === "macos");
   return (
-    <View class="relative min-h-0 min-w-0 flex-1 bg-background">
+    <View class={`relative min-h-0 min-w-0 flex-1 ${nativeGlass() ? "bg-transparent" : "bg-background"}`}>
       <If when={needsYouOpen()}>
         <NeedsYouWorkspace {...props} />
       </If>
