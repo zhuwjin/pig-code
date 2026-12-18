@@ -70,7 +70,9 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   const reasoningMenuOpen = signal(false);
   const avatarPickerOpen = signal(false);
   const profileNotice = signal("");
+  let hydratedBotId = "";
   let hydratedBotKey = "";
+  let profileDirty = false;
 
   // Memory editor state
   const selectedFile = signal("MEMORY.md");
@@ -95,9 +97,12 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   effect(() => {
     const current = bot();
     if (!current) return;
+    const switchedBot = current.bot_id !== hydratedBotId;
     const key = `${current.bot_id}:${current.updated_at_ms}`;
-    if (key === hydratedBotKey) return;
+    if (!switchedBot && (profileDirty || key === hydratedBotKey)) return;
+    hydratedBotId = current.bot_id;
     hydratedBotKey = key;
+    profileDirty = false;
     name.set(current.name);
     description.set(current.description);
     systemPrompt.set(current.system_prompt);
@@ -213,6 +218,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
       allowed_folders: allowedFolders(),
       updated_at_ms: Date.now(),
     };
+    profileDirty = false;
     store.upsertBot(updated);
     profileNotice.set(t("bot.inspector.saved"));
   };
@@ -221,6 +227,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     const trimmed = newFolder().trim();
     if (!trimmed) return;
     if (!allowedFolders().includes(trimmed)) {
+      profileDirty = true;
       allowedFolders.update((list) => [...list, trimmed]);
     }
     newFolder.set("");
@@ -228,6 +235,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   };
 
   const removeAllowedFolder = (folder: string) => {
+    profileDirty = true;
     allowedFolders.update((list) => list.filter((item) => item !== folder));
     if (profileNotice()) profileNotice.set("");
   };
@@ -506,6 +514,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 testID="inspector-bot-name"
                 value={name()}
                 onChange={({ value }) => {
+                  profileDirty = true;
                   name.set(value);
                   if (profileNotice()) profileNotice.set("");
                 }}
@@ -519,6 +528,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 value={description()}
                 placeholder={t("settings.bots.field_description_placeholder")}
                 onChange={({ value }) => {
+                  profileDirty = true;
                   description.set(value);
                   if (profileNotice()) profileNotice.set("");
                 }}
@@ -545,6 +555,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                 value={systemPrompt()}
                 placeholder={t("settings.bots.field_prompt_placeholder")}
                 onChange={({ value }) => {
+                  profileDirty = true;
                   systemPrompt.set(value);
                   if (profileNotice()) profileNotice.set("");
                 }}
@@ -577,6 +588,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                     testID="inspector-bot-model-default"
                     class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                     onSelect={() => {
+                      profileDirty = true;
                       providerId.set(null);
                       modelId.set(null);
                       modelMenuOpen.set(false);
@@ -593,6 +605,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                         testID={`inspector-bot-model-${item().providerId}-${item().modelId}`}
                         class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                         onSelect={() => {
+                          profileDirty = true;
                           providerId.set(item().providerId);
                           modelId.set(item().modelId);
                           modelMenuOpen.set(false);
@@ -635,6 +648,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                       testID={`inspector-bot-reasoning-${item().value ?? "default"}`}
                       class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                       onSelect={() => {
+                        profileDirty = true;
                         reasoningLevel.set(item().value);
                         reasoningMenuOpen.set(false);
                       }}
