@@ -8,6 +8,12 @@
       "module": "pig-media"
     },
     {
+      "name": "pig-nsh-updater-fix",
+      "version": "0.1.0",
+      "path": "../../packages/pig-nsh-updater-fix",
+      "module": "pig-nsh-updater-fix"
+    },
+    {
       "name": "pig-qr-scanner",
       "version": "0.1.0",
       "path": "../../packages/pig-qr-scanner",

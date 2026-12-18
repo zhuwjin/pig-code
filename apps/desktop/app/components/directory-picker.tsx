@@ -1,4 +1,4 @@
-import { effect, List, Scroll, signal, Text, token, View } from "nsh";
+import { effect, linkedSignal, List, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type { DirectoryEntry, DirectoryListing, RemoteDeviceRecord } from "../daemon-client";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
@@ -22,7 +22,7 @@ export function DirectoryPicker(props: UiContext & {
   onClose: () => void;
 }) {
   const listing = signal<DirectoryListing | null>(null);
-  const targetRemoteDeviceId = signal<string | null>(props.initialRemoteDeviceId ?? null);
+  const targetRemoteDeviceId = linkedSignal<string | null>(() => props.initialRemoteDeviceId ?? null);
   const pathInput = signal(props.initialPath || (props.initialRemoteDeviceId ? "" : props.store.activeWorkspacePath()));
   const loading = signal(false);
   const error = signal("");
@@ -45,10 +45,12 @@ export function DirectoryPicker(props: UiContext & {
   };
 
   effect(() => {
-    void props.store.refreshRemoteDevices();
     const initialRemote = props.initialRemoteDeviceId ?? null;
-    targetRemoteDeviceId.set(initialRemote);
-    navigate(props.initialPath || (initialRemote ? null : (props.store.activeWorkspacePath() || null)), initialRemote);
+    const initialPath = props.initialPath;
+    queueMicrotask(() => {
+      void props.store.refreshRemoteDevices();
+      navigate(initialPath || (initialRemote ? null : (props.store.activeWorkspacePath() || null)), initialRemote);
+    });
   });
 
   const switchTarget = (nextRemoteId: string | null) => {

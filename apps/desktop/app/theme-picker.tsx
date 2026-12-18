@@ -1,7 +1,8 @@
-import { colorScheme, platform, Scroll, Text, token, View, signal } from "nsh";
-import { Button, Input, Select, Switch } from "nsh/base";
+import { Buffer } from "buffer";
+import { colorScheme, Picker, platform, Scroll, Text, token, View, signal } from "nsh";
+import { Button, Dialog, Input, Select, Switch } from "nsh/base";
 import { Application } from "nsh/desktop";
-import { HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
+import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
 import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
@@ -10,7 +11,7 @@ import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n"
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
-import { POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
 import type { UiExtensionRegistry } from "../../../packages/client-core/plugins/ui-extensions";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
@@ -362,7 +363,14 @@ interface ThemePickerProps {
   onFontsChange: (ui: string, mono: string) => void;
   onTogglePackage: (plugin: PluginPackageInfo) => void;
   onRefreshPackages: () => void;
-  onInstallPlugin: (packagePath: string, rootPath: string) => Promise<void>;
+  onInstallPlugin: (
+    packagePath: string,
+    rootPath: string,
+    options?: {
+      readonly packageFile?: { readonly name?: string; readonly base64: string } | null;
+      readonly rootFile?: { readonly name?: string; readonly base64: string } | null;
+    },
+  ) => Promise<void>;
   onUninstallPlugin: (plugin: PluginPackageInfo) => void;
   conflicts?: () => PluginContributionConflict[];
   readPluginConfig?: (
@@ -394,9 +402,72 @@ interface ThemePickerProps {
 export function ThemePicker(props: ThemePickerProps) {
   const store = props.store;
   const pendingUninstall = signal<PluginPackageInfo | null>(null);
+  const manualInstallOpen = signal(false);
   const packagePath = signal("");
   const rootPath = signal("");
+  const pickedPackage = signal<{ readonly name: string; readonly base64: string } | null>(null);
+  const pickedRoot = signal<{ readonly name: string; readonly base64: string } | null>(null);
+  const installError = signal("");
   const installing = signal(false);
+  const closeManualInstall = () => {
+    if (installing()) return;
+    manualInstallOpen.set(false);
+    installError.set("");
+  };
+  const pickInstallFile = async (target: "package" | "root") => {
+    installError.set("");
+    try {
+      const picked = await Picker.pickFiles({
+        multiple: false,
+        filters: target === "package"
+          ? [{ name: t("settings.plugins.signed.package_label"), extensions: ["pigpkg", "nshpkg"] }]
+          : [{ name: t("settings.plugins.signed.root_label"), extensions: ["pub"] }],
+        maxSize: target === "package" ? 32 * 1024 * 1024 : 1024 * 1024,
+      });
+      if (!picked || picked.length === 0) return;
+      const item = picked[0];
+      if (item.status !== "read" || !item.file) {
+        installError.set(t("settings.plugins.signed.file_too_large", { name: item.name }));
+        return;
+      }
+      const buffer = await item.file.arrayBuffer();
+      const base64 = Buffer.from(new Uint8Array(buffer)).toString("base64");
+      const name = item.name || item.file.name || (target === "package" ? "plugin.pigpkg" : "root.pub");
+      if (target === "package") {
+        pickedPackage.set({ name, base64 });
+        packagePath.set(name);
+      } else {
+        pickedRoot.set({ name, base64 });
+        rootPath.set(name);
+      }
+    } catch (error) {
+      installError.set(errorMessage(error));
+    }
+  };
+  const canSubmitManualInstall = () =>
+    !installing()
+    && Boolean(pickedPackage() || packagePath().trim())
+    && Boolean(pickedRoot() || rootPath().trim());
+  const submitManualInstall = async () => {
+    if (!canSubmitManualInstall()) return;
+    installing.set(true);
+    installError.set("");
+    try {
+      await props.onInstallPlugin(packagePath().trim(), rootPath().trim(), {
+        packageFile: pickedPackage(),
+        rootFile: pickedRoot(),
+      });
+      packagePath.set("");
+      rootPath.set("");
+      pickedPackage.set(null);
+      pickedRoot.set(null);
+      manualInstallOpen.set(false);
+    } catch (error) {
+      installError.set(errorMessage(error));
+    } finally {
+      installing.set(false);
+    }
+  };
   const uiFont = signal(store.fonts().ui ?? "");
   const monoFont = signal(store.fonts().mono ?? "");
   const themeFilter = signal<ThemeFilter>("all");
@@ -464,13 +535,30 @@ export function ThemePicker(props: ThemePickerProps) {
     >
       <Scroll class="flex-1" fadingEdgeLength={{ start: 10, end: 18 }}>
         <View class="w-full max-w-[960px] gap-6 p-6">
-          <View class="gap-2 border-b border-border pb-4">
-            <Text class="text-xl font-semibold text-foreground">
-              {t(props.section === "appearance" ? "settings.appearance.title" : "settings.plugins.title")}
-            </Text>
-            <Text class="text-sm text-muted-foreground">
-              {t(props.section === "appearance" ? "settings.appearance.description" : "settings.plugins.description")}
-            </Text>
+          <View class="flex-row items-center justify-between gap-4 border-b border-border pb-4">
+            <View class="min-w-0 flex-1 gap-2">
+              <Text class="text-xl font-semibold text-foreground">
+                {t(props.section === "appearance" ? "settings.appearance.title" : "settings.plugins.title")}
+              </Text>
+              <Text class="text-sm text-muted-foreground">
+                {t(props.section === "appearance" ? "settings.appearance.description" : "settings.plugins.description")}
+              </Text>
+            </View>
+            <If when={props.section === "plugins"}>
+              <Button
+                testID="plugin-manual-install-open"
+                class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent"
+                onPress={() => {
+                  installError.set("");
+                  manualInstallOpen.set(true);
+                }}
+              >
+                <Icon name="upload" size={14} color={token("foreground")} />
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.plugins.signed.manual_button")}
+                </Text>
+              </Button>
+            </If>
           </View>
           <If when={props.section === "appearance"}>
             <View class="gap-6">
@@ -858,38 +946,6 @@ export function ThemePicker(props: ThemePickerProps) {
                 </View>
               </If>
               <View class="gap-2">
-                <Text class="text-xs font-medium text-muted-foreground">{t("settings.plugins.signed.title")}</Text>
-                <Input
-                  testID="plugin-package-path"
-                  value={packagePath()}
-                  onChange={({ value: text }) => packagePath.set(text)}
-                  placeholder={t("settings.plugins.signed.package_path")}
-                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground font-mono text-sm text-foreground placeholder:text-muted-foreground"
-                />
-                <Input
-                  testID="plugin-root-path"
-                  value={rootPath()}
-                  onChange={({ value: text }) => rootPath.set(text)}
-                  placeholder={t("settings.plugins.signed.root_path")}
-                  class="rounded-(--radius) border border-input px-3 py-2 selection:bg-foreground font-mono text-sm text-foreground placeholder:text-muted-foreground"
-                />
-                <Button
-                  testID="plugin-install"
-                  disabled={installing() || !packagePath().trim() || !rootPath().trim()}
-                  class="rounded-(--radius) bg-primary px-3 py-2 disabled:opacity-40"
-                  onPress={async () => {
-                    installing.set(true);
-                    try {
-                      await props.onInstallPlugin(packagePath().trim(), rootPath().trim());
-                    } finally {
-                      installing.set(false);
-                    }
-                  }}
-                >
-                  <Text class="text-xs text-primary-foreground">{installing() ? t("settings.plugins.signed.verifying") : t("settings.plugins.signed.verify")}</Text>
-                </Button>
-              </View>
-              <View class="gap-2">
                 <View class="flex-row items-center">
                   <Text class="flex-1 text-xs font-medium text-muted-foreground">{t("settings.plugins.installed.title")}</Text>
                   <Button
@@ -1061,6 +1117,138 @@ export function ThemePicker(props: ThemePickerProps) {
           </If>
         </View>
       </Scroll>
+      <If when={props.section === "plugins" && manualInstallOpen()}>
+        <Dialog
+          open
+          animation="fade"
+          backdropClass="bg-popover/80"
+          backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
+          onOpenChange={({ open }) => {
+            if (!open) closeManualInstall();
+          }}
+          testID="plugin-manual-install-dialog"
+          class="mx-auto mt-[72px] w-[520px] max-w-[92%] overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl"
+          style={FLOATING_GLASS_STYLE}
+        >
+          <View class="flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+            <View class="flex-row items-center gap-2">
+              <Icon name="package" size={16} color={token("primary")} />
+              <Text class="text-base font-semibold text-foreground">{t("settings.plugins.signed.title")}</Text>
+            </View>
+            <Button
+              testID="plugin-manual-install-close"
+              accessibilityLabel={t("common.close")}
+              disabled={installing()}
+              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-accent disabled:opacity-40"
+              onPress={closeManualInstall}
+            >
+              <Icon name="x" size={14} color={token("muted-foreground")} />
+            </Button>
+          </View>
+          <View class="gap-4 px-5 py-4">
+            <Text class="text-xs leading-5 text-muted-foreground">
+              {t("settings.plugins.signed.description")}
+            </Text>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">
+                {t("settings.plugins.signed.package_label")}
+              </Text>
+              <View class="flex-row items-center gap-2">
+                <Input
+                  testID="plugin-package-path"
+                  value={packagePath()}
+                  onChange={({ value: text }) => {
+                    packagePath.set(text);
+                    if (pickedPackage() && text !== pickedPackage()!.name) {
+                      pickedPackage.set(null);
+                    }
+                    if (installError()) installError.set("");
+                  }}
+                  placeholder={t("settings.plugins.signed.package_path")}
+                  class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 py-2 font-mono text-sm text-foreground selection:bg-foreground placeholder:text-muted-foreground"
+                />
+                <Button
+                  testID="plugin-package-browse"
+                  disabled={installing()}
+                  class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-border px-3 py-2 hover:bg-accent disabled:opacity-40"
+                  onPress={() => void pickInstallFile("package")}
+                >
+                  <Icon name="folder-open" size={14} color={token("foreground")} />
+                  <Text class="text-xs text-foreground">{t("settings.plugins.signed.choose_file")}</Text>
+                </Button>
+              </View>
+              <If when={pickedPackage()}>
+                {(picked) => (
+                  <Text testID="plugin-package-picked" class="text-[11px] text-muted-foreground">
+                    {t("settings.plugins.signed.selected_hint", { name: picked().name })}
+                  </Text>
+                )}
+              </If>
+            </View>
+            <View class="gap-1.5">
+              <Text class="text-xs font-medium text-muted-foreground">
+                {t("settings.plugins.signed.root_label")}
+              </Text>
+              <View class="flex-row items-center gap-2">
+                <Input
+                  testID="plugin-root-path"
+                  value={rootPath()}
+                  onChange={({ value: text }) => {
+                    rootPath.set(text);
+                    if (pickedRoot() && text !== pickedRoot()!.name) {
+                      pickedRoot.set(null);
+                    }
+                    if (installError()) installError.set("");
+                  }}
+                  placeholder={t("settings.plugins.signed.root_path")}
+                  class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-3 py-2 font-mono text-sm text-foreground selection:bg-foreground placeholder:text-muted-foreground"
+                />
+                <Button
+                  testID="plugin-root-browse"
+                  disabled={installing()}
+                  class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-border px-3 py-2 hover:bg-accent disabled:opacity-40"
+                  onPress={() => void pickInstallFile("root")}
+                >
+                  <Icon name="folder-open" size={14} color={token("foreground")} />
+                  <Text class="text-xs text-foreground">{t("settings.plugins.signed.choose_file")}</Text>
+                </Button>
+              </View>
+              <If when={pickedRoot()}>
+                {(picked) => (
+                  <Text testID="plugin-root-picked" class="text-[11px] text-muted-foreground">
+                    {t("settings.plugins.signed.selected_hint", { name: picked().name })}
+                  </Text>
+                )}
+              </If>
+            </View>
+            <If when={installError().length > 0}>
+              <Text testID="plugin-install-error" style={{ userSelect: "text" }} class="rounded-(--radius) bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
+                {installError()}
+              </Text>
+            </If>
+          </View>
+          <View class="flex-row items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+            <Button
+              testID="plugin-install-cancel"
+              disabled={installing()}
+              class="rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-40"
+              onPress={closeManualInstall}
+            >
+              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+            </Button>
+            <Button
+              testID="plugin-install"
+              disabled={!canSubmitManualInstall()}
+              class="rounded-(--radius) bg-primary px-4 py-1.5 hover:opacity-90 disabled:opacity-40"
+              onPress={() => void submitManualInstall()}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">
+                {installing() ? t("settings.plugins.signed.verifying") : t("settings.plugins.signed.verify")}
+              </Text>
+            </Button>
+          </View>
+        </Dialog>
+      </If>
     </View>
   );
 }

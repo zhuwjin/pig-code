@@ -33,7 +33,9 @@ export function StartupConnectDialog(props: {
     const signedIn = Boolean(controller.clientRelaySession());
     const url = relayUrl().trim();
     if (!open || !isRelay || signedIn || !/^https?:\/\/[^\s/]+/i.test(url)) {
-      controller.clientRelayProviders.set(null);
+      queueMicrotask(() => {
+        if (controller.clientRelayProviders() !== null) controller.clientRelayProviders.set(null);
+      });
       return;
     }
     let cancelled = false;

@@ -27,9 +27,12 @@ export function RemoteSettings(props: UiContext) {
   const providers = signal<RelayAuthProviders | null>(null);
   const lanCopied = signal("");
   const isClientOnly = () => Boolean(desktopConn && !desktopConn.localDaemonRunning());
-  if (!isClientOnly()) {
-    void store.refreshLanStatus();
-  }
+  effect(() => {
+    if (isClientOnly()) return;
+    queueMicrotask(() => {
+      void store.refreshLanStatus();
+    });
+  });
 
   const status = () => store.relayStatus();
   const lan = () => store.lanStatus();
@@ -40,7 +43,9 @@ export function RemoteSettings(props: UiContext) {
     const configured = Boolean(status()?.configured);
     const url = serverUrl().trim();
     if (configured || !/^https?:\/\/[^\s/]+/i.test(url)) {
-      providers.set(null);
+      queueMicrotask(() => {
+        if (providers() !== null) providers.set(null);
+      });
       return;
     }
     let cancelled = false;

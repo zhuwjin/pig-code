@@ -194,22 +194,25 @@ function TeamTaskDetailView(props: UiContext & {
   effect(() => {
     const task = props.task();
     const id = task.task_id;
-    editingDesc.set(false);
-    editingDeps.set(false);
-    handoffConflictLabel.set(null);
-    commentStatusMenuOpen.set(false);
-    pendingCommentStatus.set(null);
-    commentSentBanner.set(null);
     const hasTarget = Boolean(
       (task.active_session_id && store.sessions().some((s) => s.id === task.active_session_id))
       || task.channel_id,
     );
-    commentSendToSession.set(
-      hasTarget && (task.status === "in_progress" || task.status === "in_review" || task.status === "blocked"),
-    );
-    detailError.set("");
-    void store.loadTaskComments(id);
-    void store.loadTaskWorktreeStatus(id);
+    const defaultSendToSession =
+      hasTarget && (task.status === "in_progress" || task.status === "in_review" || task.status === "blocked");
+    queueMicrotask(() => {
+      if (props.task().task_id !== id) return;
+      editingDesc.set(false);
+      editingDeps.set(false);
+      handoffConflictLabel.set(null);
+      commentStatusMenuOpen.set(false);
+      pendingCommentStatus.set(null);
+      commentSentBanner.set(null);
+      commentSendToSession.set(defaultSendToSession);
+      detailError.set("");
+      void store.loadTaskComments(id);
+      void store.loadTaskWorktreeStatus(id);
+    });
   });
 
   const updateTask = async (patch: Partial<Task>, note?: string) => {

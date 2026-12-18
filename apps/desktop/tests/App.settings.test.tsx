@@ -57,8 +57,34 @@ test("uses dedicated pages for models, appearance and plugin management", async 
   await app.press("id:extensions-tab-plugins");
   await app.waitFor("id:plugin-manager-page");
   expect(app.count("id:theme-picker")).toBe(0);
-  expect(app.count("id:plugin-package-path")).toBe(1);
+  expect(app.count("id:plugin-package-path")).toBe(0);
+  expect(app.count("id:plugin-manual-install-open")).toBe(1);
+  expect(app.texts()).toContain("手动安装插件");
+
+  app.onPick((request) => {
+    const exts = request.filters.flatMap((filter) => filter.extensions);
+    if (exts.includes("pub")) {
+      return [{ name: "root.pub", data: new Uint8Array([1, 2, 3, 4]) }];
+    }
+    return [{ name: "demo.pigpkg", data: new Uint8Array([5, 6, 7, 8]) }];
+  });
+  await app.press("id:plugin-manual-install-open");
+  await app.waitFor("id:plugin-manual-install-dialog");
   expect(app.texts()).toContain("安装签名插件");
+  expect(app.enabled("id:plugin-install")).toBe(false);
+
+  await app.press("id:plugin-package-browse");
+  await app.waitFor("id:plugin-package-picked");
+  expect(app.value("id:plugin-package-path")).toBe("demo.pigpkg");
+  expect(app.enabled("id:plugin-install")).toBe(false);
+
+  await app.press("id:plugin-root-browse");
+  await app.waitFor("id:plugin-root-picked");
+  expect(app.value("id:plugin-root-path")).toBe("root.pub");
+  expect(app.enabled("id:plugin-install")).toBe(true);
+
+  await app.press("id:plugin-install-cancel");
+  await app.waitFor("id:plugin-manual-install-dialog", { state: "gone" });
 
   await app.press("id:settings-models");
   expect(app.count("id:plugin-manager-page")).toBe(0);

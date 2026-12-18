@@ -1,4 +1,4 @@
-import { effect, keymap, List, signal, Text, token, View, type InputRef, type ListRef } from "nsh";
+import { computed, effect, keymap, linkedSignal, List, signal, Text, token, View, type InputRef, type ListRef } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t, tCount } from "../i18n";
@@ -534,9 +534,20 @@ function KeyHint(props: { keys: string[]; label: string }) {
 export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate?: () => void }) {
   const query = signal("");
   const activeTab = signal<UnifiedSearchTab>("all");
-  const selected = signal(0);
-  const content = signal<{ query: string; hits: SessionContentHit[] }>({ query: "", hits: [] });
-  const teamContent = signal<{ query: string; hits: TeamMessageSearchHit[] }>({ query: "", hits: [] });
+  const selected = linkedSignal(() => {
+    void query();
+    void activeTab();
+    return 0;
+  });
+  const hasContentQuery = computed(() => Array.from(query().trim()).length >= 2);
+  const content = linkedSignal<{ query: string; hits: SessionContentHit[] }>(() => {
+    void hasContentQuery();
+    return { query: "", hits: [] };
+  });
+  const teamContent = linkedSignal<{ query: string; hits: TeamMessageSearchHit[] }>(() => {
+    void hasContentQuery();
+    return { query: "", hits: [] };
+  });
   let input: InputRef | undefined;
   let list: ListRef | undefined;
 
@@ -632,34 +643,28 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
   effect(() => {
     query();
     activeTab();
-    selected.set(0);
     list?.scrollToOffset({ offset: 0, animated: false });
   });
 
   effect(() => {
     const value = query();
+    if (Array.from(value.trim()).length < 2) return;
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (Array.from(value.trim()).length < 2) {
-      content.set({ query: "", hits: [] });
-      teamContent.set({ query: "", hits: [] });
-    } else {
-      timer = setTimeout(() => {
-        void props.store.searchSessionContent(value).then((hits) => {
-          if (!cancelled) content.set({ query: value, hits });
-        }, () => {
-          if (!cancelled) content.set({ query: value, hits: [] });
-        });
-        void props.store.searchTeamMessages(value, 25).then((hits) => {
-          if (!cancelled) teamContent.set({ query: value, hits });
-        }, () => {
-          if (!cancelled) teamContent.set({ query: value, hits: [] });
-        });
-      }, 250);
-    }
+    const timer = setTimeout(() => {
+      void props.store.searchSessionContent(value).then((hits) => {
+        if (!cancelled) content.set({ query: value, hits });
+      }, () => {
+        if (!cancelled) content.set({ query: value, hits: [] });
+      });
+      void props.store.searchTeamMessages(value, 25).then((hits) => {
+        if (!cancelled) teamContent.set({ query: value, hits });
+      }, () => {
+        if (!cancelled) teamContent.set({ query: value, hits: [] });
+      });
+    }, 250);
     return () => {
       cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
     };
   });
 

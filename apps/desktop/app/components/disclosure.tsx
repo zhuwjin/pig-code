@@ -1,4 +1,4 @@
-import { effect, type JSX, reduceMotion, signal, View } from "nsh";
+import { cleanup, effect, type JSX, linkedSignal, reduceMotion, signal, View } from "nsh";
 import { Collapsible } from "nsh/base";
 
 const DISCLOSURE_UNMOUNT_MS = 240;
@@ -59,7 +59,17 @@ export interface DisclosureProps {
  * native clipped spring reveal without overlapping sibling rows.
  */
 export function Disclosure(props: DisclosureProps) {
-  const mounted = signal(props.open());
+  let prevOpen = props.open();
+  const mounted = linkedSignal(() => {
+    const open = props.open();
+    if (open) {
+      prevOpen = true;
+      return true;
+    }
+    const stayMounted = prevOpen && !reduceMotion();
+    prevOpen = false;
+    return stayMounted;
+  });
   let unmountTimer: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
     if (props.open()) {
@@ -67,21 +77,16 @@ export function Disclosure(props: DisclosureProps) {
         clearTimeout(unmountTimer);
         unmountTimer = undefined;
       }
-      if (!mounted()) mounted.set(true);
       return;
     }
     if (!mounted()) return;
     if (unmountTimer !== undefined) clearTimeout(unmountTimer);
-    if (reduceMotion()) {
-      mounted.set(false);
-      return;
-    }
     unmountTimer = setTimeout(() => {
       unmountTimer = undefined;
       if (!props.open()) mounted.set(false);
     }, DISCLOSURE_UNMOUNT_MS);
   });
-  effect(() => () => {
+  cleanup(() => {
     if (unmountTimer !== undefined) clearTimeout(unmountTimer);
   });
   return (

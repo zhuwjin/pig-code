@@ -1,4 +1,4 @@
-import { List, Scroll, Text, View, effect, safeArea, signal, token, untracked } from "nsh";
+import { List, Scroll, Text, View, effect, safeArea, signal, token } from "nsh";
 import { Button, Input, Sheet } from "nsh/base";
 import {
   formatCompactDuration,
@@ -80,7 +80,8 @@ export function ChatsScreen(props: {
     const waitingPrev = awaitingNewSession();
     const cur = store.current();
     if (waitingPrev !== null && cur && cur !== waitingPrev) {
-      untracked(() => {
+      queueMicrotask(() => {
+        if (awaitingNewSession() !== waitingPrev) return;
         awaitingNewSession.set(null);
         props.onOpenSession(cur);
       });

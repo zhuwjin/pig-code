@@ -1,4 +1,4 @@
-import { View, Text, Scroll, type ScrollRef, effect, openUrl, platform, signal, token, type JSX } from "nsh";
+import { View, Text, Scroll, type ScrollRef, computed, effect, openUrl, platform, signal, token, type JSX } from "nsh";
 import { Button } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { t } from "../i18n";
@@ -21,7 +21,7 @@ function OrcaTabStrip(props: {
 }) {
   const stripWidth = signal(0);
   const contentWidth = signal(0);
-  const scrollX = signal(0);
+  const rawScrollX = signal(0);
   let scrollRef: ScrollRef | undefined;
   let prevTabCount = props.tabCount;
 
@@ -32,6 +32,7 @@ function OrcaTabStrip(props: {
   const useBoundedWidth = () => stripWidth() > ADD_BUTTON_RESERVE && contentWidth() > 0;
   const scrollWidth = () => Math.min(contentWidth(), maxScrollWidth());
   const maxScrollOffset = () => Math.max(0, contentWidth() - scrollWidth());
+  const scrollX = computed(() => Math.min(rawScrollX(), maxScrollOffset()));
   const canScrollLeft = () => scrollX() > 2;
   const canScrollRight = () => scrollX() < maxScrollOffset() - 2;
 
@@ -39,7 +40,7 @@ function OrcaTabStrip(props: {
     const maxOffset = maxScrollOffset();
     if (maxOffset <= 0) return;
     const next = Math.max(0, Math.min(maxOffset, scrollX() + dx));
-    scrollX.set(next);
+    rawScrollX.set(next);
     scrollRef?.scrollTo({ x: next, y: 0, animated });
   };
 
@@ -51,11 +52,6 @@ function OrcaTabStrip(props: {
       });
     }
     prevTabCount = count;
-  });
-
-  effect(() => {
-    const maxOffset = maxScrollOffset();
-    if (scrollX() > maxOffset) scrollX.set(maxOffset);
   });
 
   return (
@@ -89,7 +85,7 @@ function OrcaTabStrip(props: {
         desktop={{ windowDrag: true }}
         onScroll={(e) => {
           const x = Math.max(0, Math.round(e.offset.x));
-          if (x !== scrollX()) scrollX.set(x);
+          if (x !== rawScrollX()) rawScrollX.set(x);
         }}
         onWheel={(e) => {
           if (!isOverflowing()) return;

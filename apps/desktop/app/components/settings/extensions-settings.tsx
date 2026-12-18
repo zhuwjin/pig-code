@@ -135,7 +135,11 @@ export function ExtensionsSettings(props: UiContext & {
       props.store.setPluginEnabled(current, !current.enabled);
     },
     onRefreshPackages: () => props.store.syncPlugins(),
-    onInstallPlugin: (packagePath: string, rootPath: string) => props.store.installPlugin(packagePath, rootPath),
+    onInstallPlugin: (
+      packagePath: string,
+      rootPath: string,
+      options?: Parameters<UiContext["store"]["installPlugin"]>[2],
+    ) => props.store.installPlugin(packagePath, rootPath, options),
     onUninstallPlugin: (plugin: Parameters<UiContext["store"]["uninstallPlugin"]>[0]) => props.store.uninstallPlugin(plugin),
     conflicts: () => props.store.pluginConflicts(),
     readPluginConfig: (

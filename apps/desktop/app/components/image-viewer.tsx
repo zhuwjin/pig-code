@@ -1,8 +1,10 @@
 import {
+  computed,
   createAnimatedValue,
   effect,
   Image,
   keymap,
+  linkedSignal,
   reduceMotion,
   signal,
   Text,
@@ -33,10 +35,22 @@ export function ImageViewer(props: {
   onClose: () => void;
 }) {
   const current = () => props.index === null ? undefined : props.images[props.index];
-  const shown = signal<ImageViewerItem | null>(null);
-  const natural = signal<{ width: number; height: number } | null>(null);
+  let lastShown: ImageViewerItem | null = null;
+  const shown = computed<ImageViewerItem | null>(() => {
+    const image = current();
+    if (image) lastShown = image;
+    return lastShown;
+  });
+  const currentSrc = computed(() => current()?.src ?? "");
+  const natural = linkedSignal<{ width: number; height: number } | null>(() => {
+    void currentSrc();
+    return null;
+  });
   const viewport = signal({ width: 0, height: 0 });
-  const settledScale = signal(1);
+  const settledScale = linkedSignal(() => {
+    void currentSrc();
+    return 1;
+  });
   const scale = createAnimatedValue(1);
   const x = createAnimatedValue(0);
   const y = createAnimatedValue(0);
@@ -44,20 +58,17 @@ export function ImageViewer(props: {
   let at = { scale: 1, x: 0, y: 0 };
   let lastTap = 0;
   let tap = { x: 0, y: 0 };
-  let src = "";
 
   effect(() => {
-    if (props.index !== null && !current()) props.onClose();
+    if (props.index !== null && !current()) {
+      queueMicrotask(() => props.onClose());
+    }
   });
 
   effect(() => {
     const image = current();
     if (!image) return;
-    if (image.src !== src) natural.set(null);
-    src = image.src;
-    shown.set(image);
     at = { scale: 1, x: 0, y: 0 };
-    settledScale.set(1);
     scale.set(1);
     x.set(0);
     y.set(0);

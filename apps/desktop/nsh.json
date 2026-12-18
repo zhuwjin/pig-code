@@ -48,6 +48,11 @@
     "openUrl": true,
     "notifications": true
   },
+  "dependencies": {
+    "pig-nsh-updater-fix": {
+      "path": "../../packages/pig-nsh-updater-fix"
+    }
+  },
   "resolve": {
     "alias": {
       "pig/plugin": "../../sdk/pig-plugin/mod.ts",

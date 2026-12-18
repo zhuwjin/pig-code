@@ -3,6 +3,7 @@ import {
   colorScheme,
   computed,
   effect,
+  linkedSignal,
   List,
   Scroll,
   signal,
@@ -142,8 +143,11 @@ function textUnits(text: string): number {
 }
 
 export function CodeView(props: CodeViewProps) {
-  const spans = signal<TokenSpan[]>([]);
-  const measuredHeight = signal<number | null>(null);
+  const spans = linkedSignal<TokenSpan[]>(() => {
+    void props.code();
+    void props.language;
+    return [];
+  });
   const viewportWidth = signal(0);
   const viewportHeight = signal(0);
   const textViewportWidth = signal(0);
@@ -155,7 +159,6 @@ export function CodeView(props: CodeViewProps) {
     const code = props.code();
     const language = props.language;
     const revision = ++highlightRevision;
-    spans.set([]);
     const daemon = getActiveDaemonClient();
     if (!daemon) {
       return () => { highlightRevision += 1; };
@@ -176,11 +179,11 @@ export function CodeView(props: CodeViewProps) {
       return { ...line, id: `line-${index}`, start, end: start + line.text.length };
     });
   });
-  effect(() => {
-    rows();
-    props.wrap();
-    viewportWidth();
-    measuredHeight.set(null);
+  const measuredHeight = linkedSignal<number | null>(() => {
+    void rows();
+    void props.wrap();
+    void viewportWidth();
+    return null;
   });
   const maxHeight = () => props.maxHeight ?? 320;
   const contentHeight = () => Math.max(LINE_HEIGHT, rows().length * LINE_HEIGHT);

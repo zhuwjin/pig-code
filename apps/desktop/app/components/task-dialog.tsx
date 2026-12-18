@@ -534,54 +534,64 @@ export function TaskDialog(props: UiContext & {
   const depCandidates = () =>
     selectableChannelTasks().filter((item) => item.task_id !== parentTaskId());
 
+  let hydrateSeq = 0;
   effect(() => {
     if (!props.open) return;
+    const seq = ++hydrateSeq;
     const editing = props.editingTask ?? null;
+    const defaultTitle = props.defaultTitle;
+    const defaultDescription = props.defaultDescription;
+    const defaultChannelId = props.defaultChannelId;
+    const defaultWorkspaceCwd = props.defaultWorkspaceCwd;
+    const defaultAssigneeBotId = props.defaultAssigneeBotId;
     const filterVal = store.tasksWorkspaceChannelFilter();
-    const fallbackChannel = props.defaultChannelId !== undefined && props.defaultChannelId !== null
-      ? props.defaultChannelId
+    const fallbackChannel = defaultChannelId !== undefined && defaultChannelId !== null
+      ? defaultChannelId
       : store.activeTeamChannelId()
         || (filterVal !== "all" && filterVal !== "standalone" ? filterVal : "");
     const activeCwd = store.activeWorkspacePath();
-    const fallbackCwd = props.defaultWorkspaceCwd !== undefined && props.defaultWorkspaceCwd !== null
-      ? props.defaultWorkspaceCwd
+    const fallbackCwd = defaultWorkspaceCwd !== undefined && defaultWorkspaceCwd !== null
+      ? defaultWorkspaceCwd
       : store.tasksWorkspaceCwdFilter() !== "all"
         ? store.tasksWorkspaceCwdFilter()
         : (!fallbackChannel && store.workMode() === "project" && activeCwd
           ? activeCwd
           : "");
-    if (editing) {
-      title.set(editing.title);
-      description.set(editing.description ?? "");
-      channelId.set(editing.channel_id ?? "");
-      workspaceCwd.set(editing.workspace_cwd ?? "");
-      executionMode.set(editing.execution_mode ?? "local");
-      baseBranch.set(editing.base_branch ?? "");
-      assigneeBotId.set(editing.assignee_bot_id ?? null);
-      parentTaskId.set(editing.parent_task_id ?? null);
-      dependsOn.set([...(editing.depends_on ?? [])]);
-      attachments.set([...(editing.attachments ?? [])]);
-      startMode.set("backlog");
-    } else {
-      title.set(props.defaultTitle?.trim() ?? "");
-      description.set(props.defaultDescription?.trim() ?? "");
-      channelId.set(fallbackChannel);
-      workspaceCwd.set(fallbackCwd);
-      executionMode.set("local");
-      baseBranch.set("");
-      const ch = fallbackChannel ? store.teamChannels().find((c) => c.channel_id === fallbackChannel) : null;
-      const defaultAssignee = props.defaultAssigneeBotId !== undefined
-        ? props.defaultAssigneeBotId
-        : (ch ? (ch.lead_bot_id ?? ch.member_bot_ids[0] ?? null) : null);
-      assigneeBotId.set(defaultAssignee ?? null);
-      parentTaskId.set(null);
-      dependsOn.set([]);
-      attachments.set([]);
-      startMode.set("backlog");
-    }
-    workspacePickerOpen.set(false);
-    submitting.set(false);
-    error.set("");
+    const ch = fallbackChannel ? store.teamChannels().find((c) => c.channel_id === fallbackChannel) : null;
+    const defaultAssignee = defaultAssigneeBotId !== undefined
+      ? defaultAssigneeBotId
+      : (ch ? (ch.lead_bot_id ?? ch.member_bot_ids[0] ?? null) : null);
+    queueMicrotask(() => {
+      if (seq !== hydrateSeq) return;
+      if (editing) {
+        title.set(editing.title);
+        description.set(editing.description ?? "");
+        channelId.set(editing.channel_id ?? "");
+        workspaceCwd.set(editing.workspace_cwd ?? "");
+        executionMode.set(editing.execution_mode ?? "local");
+        baseBranch.set(editing.base_branch ?? "");
+        assigneeBotId.set(editing.assignee_bot_id ?? null);
+        parentTaskId.set(editing.parent_task_id ?? null);
+        dependsOn.set([...(editing.depends_on ?? [])]);
+        attachments.set([...(editing.attachments ?? [])]);
+        startMode.set("backlog");
+      } else {
+        title.set(defaultTitle?.trim() ?? "");
+        description.set(defaultDescription?.trim() ?? "");
+        channelId.set(fallbackChannel);
+        workspaceCwd.set(fallbackCwd);
+        executionMode.set("local");
+        baseBranch.set("");
+        assigneeBotId.set(defaultAssignee ?? null);
+        parentTaskId.set(null);
+        dependsOn.set([]);
+        attachments.set([]);
+        startMode.set("backlog");
+      }
+      workspacePickerOpen.set(false);
+      submitting.set(false);
+      error.set("");
+    });
   });
 
   const selectChannel = (nextCid: string) => {

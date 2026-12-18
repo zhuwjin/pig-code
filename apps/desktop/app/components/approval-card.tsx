@@ -1,4 +1,4 @@
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, linkedSignal, Scroll, Text, View } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { t } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -26,8 +26,15 @@ export function ApprovalCard(props: UiContext & {
   sessionId?: string;
   botName?: string;
 }) {
-  const revise = signal(false);
-  const feedback = signal("");
+  const requestId = computed(() => props.approval.requestId);
+  const revise = linkedSignal(() => {
+    void requestId();
+    return false;
+  });
+  const feedback = linkedSignal(() => {
+    void requestId();
+    return "";
+  });
   const answer = (decision: Parameters<UiContext["store"]["answerApproval"]>[0], text?: string) => {
     if (props.sessionId) {
       props.store.answerApprovalForSession(props.sessionId, decision, text);
@@ -44,11 +51,6 @@ export function ApprovalCard(props: UiContext & {
     const text = feedback().trim();
     if (text) answer("Reject", text);
   };
-  effect(() => {
-    props.approval.requestId;
-    revise.set(false);
-    feedback.set("");
-  });
   effect(() => {
     if (props.sessionId) return;
     return keymap.bind({

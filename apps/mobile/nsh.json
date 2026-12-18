@@ -43,6 +43,9 @@
     },
     "pig-media": {
       "path": "../../packages/pig-media"
+    },
+    "pig-nsh-updater-fix": {
+      "path": "../../packages/pig-nsh-updater-fix"
     }
   },
   "resolve": {

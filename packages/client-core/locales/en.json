@@ -792,9 +792,16 @@
         "confirm_action": "Confirm uninstall"
       },
       "signed": {
+        "manual_button": "Install manually",
         "title": "Install signed plugin",
-        "package_path": ".nshpkg path",
+        "description": "Select a local signed plugin package (.pigpkg / .nshpkg) and its trusted root public key (root.pub), or enter their paths directly.",
+        "package_label": "Signed package",
+        "package_path": ".pigpkg / .nshpkg path",
+        "root_label": "Root public key",
         "root_path": "Root public key root.pub path",
+        "choose_file": "Choose file",
+        "selected_hint": "Selected local file: {name}",
+        "file_too_large": "File \"{name}\" exceeds the maximum supported size.",
         "verify": "Verify and install",
         "verifying": "Verifying..."
       },

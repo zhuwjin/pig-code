@@ -1,4 +1,4 @@
-import { batch, Clipboard, effect, Image, Scroll, signal, Text, token, View } from "nsh";
+import { batch, Clipboard, effect, Image, linkedSignal, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Command, type CommandItem, focus as focusEditor, Popover, RichEditor } from "nsh/base";
 import { filterSlashCommands } from "../commands";
 import {
@@ -372,8 +372,14 @@ function MentionCandidates(props: {
 
 export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (height: number) => void }) {
   const { store, themeStore } = props;
-  const slashIndex = signal(0);
-  const mentionIndex = signal(0);
+  const slashIndex = linkedSignal(() => {
+    void store.draft();
+    return 0;
+  });
+  const mentionIndex = linkedSignal(() => {
+    void store.draft();
+    return 0;
+  });
   const inputFocused = signal(false);
   const editorRevision = signal(0);
   const dismissedRevision = signal<number | null>(null);
@@ -635,13 +641,11 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     if (current.current && current.text === text && sameFiles && sameSkills && sameBot) return;
     const expertBot = expertBotId ? store.botById(expertBotId) : null;
     const bots = expertBot ? [{ id: expertBot.bot_id, label: expertBot.name }] : [];
-    editor.setContent(buildComposerDocument(text, files, images, bots, skills));
-    editor.run(focusEditor("end"));
-  });
-  effect(() => {
-    store.draft();
-    slashIndex.set(0);
-    mentionIndex.set(0);
+    const nextDoc = buildComposerDocument(text, files, images, bots, skills);
+    queueMicrotask(() => {
+      editor.setContent(nextDoc);
+      editor.run(focusEditor("end"));
+    });
   });
   effect(() => {
     const current = mention();
@@ -657,7 +661,9 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     if (includeGlobal) {
       const scope = skillScope();
       if (!store.skillSnapshot(scope) && !store.skillIsLoading(scope)) {
-        void store.refreshSkills(scope);
+        queueMicrotask(() => {
+          void store.refreshSkills(scope);
+        });
       }
     }
     if (bot && store.botSkills()[bot.bot_id] === undefined) {

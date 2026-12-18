@@ -96,7 +96,16 @@ test("loads the built-in official marketplace without network in selftest", asyn
 
   await app.press("id:extensions-tab-plugins");
   await app.waitFor("id:plugin-manager-page");
+  expect(app.count("id:plugin-manual-install-open")).toBe(1);
+  expect(app.count("id:plugin-package-path")).toBe(0);
+  expect(app.count("id:market-refresh")).toBe(0);
+
+  await app.press("id:plugin-manual-install-open");
+  await app.waitFor("id:plugin-manual-install-dialog");
   expect(app.count("id:plugin-package-path")).toBe(1);
   expect(app.count("id:plugin-root-path")).toBe(1);
-  expect(app.count("id:market-refresh")).toBe(0);
+  expect(app.count("id:plugin-package-browse")).toBe(1);
+  expect(app.count("id:plugin-root-browse")).toBe(1);
+  await app.press("id:plugin-install-cancel");
+  await app.waitFor("id:plugin-manual-install-dialog", { state: "gone" });
 });

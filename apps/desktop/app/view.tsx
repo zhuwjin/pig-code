@@ -1,6 +1,7 @@
-import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, lifecycle, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
+import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
 import type { JSX, Signal, Theme } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { Arc, Plot } from "nsh/base/plot";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
@@ -93,7 +94,17 @@ function AnimatedResizablePanel(props: {
   children: JSX.Element;
 }) {
   const direction = props.side === "left" ? -1 : 1;
-  const presented = signal(props.open);
+  let prevOpen = props.open;
+  const presented = linkedSignal(() => {
+    const open = props.open;
+    if (open) {
+      prevOpen = true;
+      return true;
+    }
+    const stayPresented = prevOpen && !reduceMotion();
+    prevOpen = false;
+    return stayPresented;
+  });
   const animating = props.animating;
   const slide = createAnimatedValue(props.open ? 0 : direction * props.size);
   let shown = props.open;
@@ -107,8 +118,9 @@ function AnimatedResizablePanel(props: {
     const current = generation;
     if (reduceMotion()) {
       slide.set(open ? 0 : direction * size);
-      presented.set(open);
-      animating.set(false);
+      queueMicrotask(() => {
+        if (generation === current) animating.set(false);
+      });
       return;
     }
     const finish = () => {
@@ -116,14 +128,15 @@ function AnimatedResizablePanel(props: {
       animating.set(false);
       presented.set(open);
     };
-    animating.set(true);
+    queueMicrotask(() => {
+      if (generation === current) animating.set(true);
+    });
     LayoutAnimation.configureNext({ duration: 220, update: { type: "easeOut" } });
     Animated.timing(slide, {
       toValue: open ? 0 : direction * size,
       duration: 220,
       easing: Easing.bezier(0, 0, 0.58, 1),
     }).start();
-    if (open) presented.set(true);
     setTimeout(finish, 220);
   });
   return (
@@ -162,14 +175,18 @@ function App(props: UiContext) {
   const sidebarWidth = signal(220);
   const sidebarAnimating = signal(false);
   const rightVisible = signal(false);
-  const rightMaximized = signal(false);
+  const settingsVisible = signal(false);
+  const rightMaximized = linkedSignal(() => {
+    void rightVisible();
+    void settingsVisible();
+    return false;
+  });
   const rightWidth = signal(300);
   const rightAnimating = signal(false);
   const terminalVisible = signal(false);
   const terminalHeight = signal(300);
   const terminalAnimating = signal(false);
   const terminalStarted = signal(false);
-  const settingsVisible = signal(false);
   const settingsPage = signal<SettingsPageId>("models");
   const extensionsTab = signal<ExtensionsTabId>("mcp");
   const hostsTab = signal<HostsTabId>("devices");
@@ -220,17 +237,17 @@ function App(props: UiContext) {
     terminalVisible.update((visible) => !visible);
   };
   effect(() => {
-    if (!rightVisible() || settingsVisible()) rightMaximized.set(false);
+    queueMicrotask(() => {
+      if (props.desktopConn) {
+        void props.desktopConn.bootstrap();
+      } else {
+        store.start();
+      }
+    });
   });
   effect(() => {
-    if (props.desktopConn) {
-      void props.desktopConn.bootstrap();
-    } else {
-      store.start();
-    }
-  });
-  effect(() => {
-    store.setAppForeground(lifecycle() === "active" && !settingsVisible());
+    const foreground = lifecycle() === "active" && !settingsVisible();
+    queueMicrotask(() => store.setAppForeground(foreground));
   });
   effect(() => {
     store.notifications.syncBadge(store.totalBadgeCount());
@@ -251,38 +268,52 @@ function App(props: UiContext) {
   effect(() => {
     const target = store.pluginNavigation();
     if (!target) return;
-    if (target === "main") {
-      settingsVisible.set(false);
-    } else {
-      const resolved = resolveSettingsTarget(target);
-      if (resolved) {
-        settingsPage.set(resolved.page);
-        if (resolved.extensionsTab) extensionsTab.set(resolved.extensionsTab);
-        if (resolved.hostsTab) hostsTab.set(resolved.hostsTab);
-        settingsVisible.set(true);
+    queueMicrotask(() => {
+      if (store.pluginNavigation() !== target) return;
+      if (target === "main") {
+        settingsVisible.set(false);
+      } else {
+        const resolved = resolveSettingsTarget(target);
+        if (resolved) {
+          settingsPage.set(resolved.page);
+          if (resolved.extensionsTab) extensionsTab.set(resolved.extensionsTab);
+          if (resolved.hostsTab) hostsTab.set(resolved.hostsTab);
+          settingsVisible.set(true);
+        }
       }
-    }
-    store.pluginNavigation.set(null);
+      store.pluginNavigation.set(null);
+    });
   });
   effect(() => {
     const request = store.rightPanelRequest();
     if (!request) return;
-    settingsVisible.set(false);
-    rightVisible.set(true);
+    queueMicrotask(() => {
+      if (store.rightPanelRequest() !== request) return;
+      settingsVisible.set(false);
+      rightVisible.set(true);
+    });
   });
   effect(() => {
     const config = store.config();
-    if (config) {
+    if (!config) return;
+    queueMicrotask(() => {
+      if (store.config() !== config) return;
       themeStore.hydrate(config.theme, config.theme_mode);
       themeStore.hydrateFonts(config.ui_font, config.mono_font);
       setLanguagePreference(config.language === "zh-CN" || config.language === "en" ? config.language : "system");
-    }
+    });
   });
   effect(() => {
-    themeStore.syncPlugins(store.pluginThemes());
+    const pluginThemes = store.pluginThemes();
+    queueMicrotask(() => {
+      if (store.pluginThemes() !== pluginThemes) return;
+      themeStore.syncPlugins(pluginThemes);
+    });
   });
   effect(() => {
-    void themeStore.hydrateDisplayPrefs();
+    queueMicrotask(() => {
+      void themeStore.hydrateDisplayPrefs();
+    });
   });
   const nativeWindowGlass = () =>
     themeStore.windowGlass() &&
@@ -318,7 +349,8 @@ function App(props: UiContext) {
     try {
       setTheme(JSON.parse(themeStore.serialized()) as Theme);
     } catch (cause) {
-      store.themeError.set(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      queueMicrotask(() => store.themeError.set(message));
     }
   });
   effect(() => keymap.bind({
@@ -533,7 +565,12 @@ export function createDesktopExtensionBindings(
   };
 }
 
+// Retain `nsh/base/plot` in packaged desktop builds so signed UI extensions
+// (such as `com.pigcode.ext.token-stats`) can use `<Plot>` / `<Arc>`.
+export const RETAINED_EXTENSION_RUNTIME_PARTS = { Plot, Arc };
+
 export function mountApp(selftest = false, selftestUntrusted = false): void {
+  (globalThis as Record<string, unknown>).__pigUiRuntimeParts = RETAINED_EXTENSION_RUNTIME_PARTS;
   const themeStore = new ThemeStore();
   const store = new AgentStore(selftest, selftestUntrusted);
   const desktopConn = selftest ? undefined : new DesktopConnectionController(store);

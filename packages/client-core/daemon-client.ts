@@ -1680,8 +1680,28 @@ export class DaemonAgent {
     return this.rpc<boolean>("plugin.set_enabled", { package: pkg, digest, enabled });
   }
 
-  installPlugin(packagePath: string, rootPath: string): Promise<unknown> {
-    return this.rpc("plugin.install", { package: packagePath, root: rootPath });
+  installPlugin(
+    packagePath: string,
+    rootPath: string,
+    options?: {
+      readonly packageFile?: { readonly name?: string; readonly base64: string } | null;
+      readonly rootFile?: { readonly name?: string; readonly base64: string } | null;
+    },
+  ): Promise<unknown> {
+    const params: Record<string, unknown> = {};
+    if (options?.packageFile?.base64) {
+      params.package_base64 = options.packageFile.base64;
+      if (options.packageFile.name) params.package_name = options.packageFile.name;
+    } else {
+      params.package = packagePath;
+    }
+    if (options?.rootFile?.base64) {
+      params.root_base64 = options.rootFile.base64;
+      if (options.rootFile.name) params.root_name = options.rootFile.name;
+    } else {
+      params.root = rootPath;
+    }
+    return this.rpc("plugin.install", params);
   }
 
   uninstallPlugin(pkg: string, digest: string): Promise<boolean> {

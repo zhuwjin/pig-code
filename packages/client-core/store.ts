@@ -4685,9 +4685,16 @@ export class AgentStore {
     pending.resolve();
   }
 
-  async installPlugin(packagePath: string, rootPath: string): Promise<void> {
+  async installPlugin(
+    packagePath: string,
+    rootPath: string,
+    options?: {
+      readonly packageFile?: { readonly name?: string; readonly base64: string } | null;
+      readonly rootFile?: { readonly name?: string; readonly base64: string } | null;
+    },
+  ): Promise<void> {
     try {
-      await this.agent.installPlugin(packagePath, rootPath);
+      await this.agent.installPlugin(packagePath, rootPath, options);
     } catch (error) {
       this.globalError.set(errorMessage(error));
       throw error;

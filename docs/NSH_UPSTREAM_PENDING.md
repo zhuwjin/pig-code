@@ -1,6 +1,6 @@
 # NSH 新版本待办
 
-当前桌面端与 CI 使用的 NSH CLI 版本为 `v0.9.0`（见 `.github/workflows/check.yml`；Rust 后端已解耦，不再直接依赖 `nsh-*` crate）。
+当前桌面端、移动端与 CI 使用的 NSH CLI 版本为 `v0.10.0`（Rust 后端 `crates/*` 已解耦，不再直接依赖 `nsh-*` crate）。
 
 本文只记录尚未完成的、依赖 NSH 新版本的事项，不记录 Pig Code 自己的功能 TODO，也不记录已经接入的历史。已完成的历史记录见 [NSH_UPSTREAM_HISTORY.md](./NSH_UPSTREAM_HISTORY.md)。NSH main 中存在某项实现，不代表它已经发布，也不代表可以直接替换当前版本；升级时必须重新检查公开 API 和兼容性。
 
@@ -108,6 +108,39 @@ NSH 0.6.0 的 `crates/nsh-base/src/term/vt.rs` 仍在 `csi_dispatch` 中通过 `
 **当前规避**
 
 `crates/pig-daemon/src/terminal.rs` 的 `filter_kitty_keyboard` 在 PTY 输出进入官方 Terminal 前丢弃带 `<`、`>` 或 `=` 中间字节、以 `u` 结尾的 CSI 序列，并用 `filter_carry` 处理跨读取块的拆分。`0.9.0` 的 `crates/nsh-base/src/term/vt.rs` 仍未为 `'s'` / `'u'` 增加 `intermediates.is_empty()` 条件，因此继续保留此过滤；上游修复后应删除。
+
+### 4. `nsh-platform-*` 的 `updater` feature 未透传 `nsh-engine/updater`，导致运行时 OTA 扩展校验丢弃 `HostProfile.parts`
+
+**现状**
+
+NSH `0.10.0` 引入了 `.nshpkg` 扩展与 `HostProfile` 兼容性校验：
+- `nsh-engine/src/lib.rs` 中 `UpdaterOverNetwork::host_profile(&self)` 使用了 `#[cfg(all(feature = "js-core", feature = "updater", not(target_arch = "wasm32")))]` 门控。
+- 但 `nsh-platform-windows`、`nsh-platform-ios`、`nsh-platform-android` 的 `Cargo.toml` 仅声明了 `updater = ["nsh-core/updater"]`，漏掉了 `"nsh-engine/updater"`（2026-12-18 核对上游 `longbridge/nsh` `main` 分支仍未修复）。
+- 结果导致 `nsh package` 构建出的应用在运行时调用 `checkForExtension` / `downloadExtension` 时，`UpdaterOverNetwork::host_profile` 未被编译，静默退回到 `nsh-core::runtime::UpdaterHost::host_profile()` 默认实现，返回一个 `parts` 与 `nshm` 均为空的 `HostProfile`。
+- 任何在线下载且依赖可选运行部件（`nsh_engine::host_profile::HOST_PARTS` 中的 `plot`、`editor`、`diff`、`rich-editor`、`term`、`emoji-picker`、`zlib`、`crypto`、`extra-*`）或自定义 `nshm` 的 `.nshpkg` 扩展都会被拒绝，日志输出类似：
+  `updates: not offering <id> build <n>: this host cannot run the package: it needs the runtime part 'plot', which the host was built without`。
+
+**上游修复**
+
+在 `nsh-platform-windows`、`nsh-platform-macos`、`nsh-platform-linux`、`nsh-platform-ios`、`nsh-platform-android` 的 `Cargo.toml` 中将 `updater` feature 改为：
+
+```toml
+updater = ["nsh-core/updater", "nsh-engine/updater"]
+```
+
+或者在 `nsh-engine/src/lib.rs` 中将 `UpdaterOverNetwork::host_profile` 的 `#[cfg]` 与同文件的 `verify_extension` / `host` 字段对齐，移除多余的 `feature = "updater"` 条件。
+
+**当前规避**
+
+- 新增极简桥接 crate `packages/pig-nsh-updater-fix`（位于根 Rust workspace 之外，仅包含 `nsh-core` 与 `nsh-engine = { default-features = false, features = ["updater"] }`，并导出一个空的 `#[native_module("pig-nsh-updater-fix")]`）。
+- 在 `apps/desktop/nsh.json` 和 `apps/mobile/nsh.json` 的 `dependencies` 中引用 `pig-nsh-updater-fix`，借由 Cargo feature unification 自动为生成的各平台 runner 开启 `nsh-engine/updater`。
+- 同时，宿主应用仍需显式保留希望开放给扩展的可选运行部件（如 `apps/desktop/app/view.tsx` 中通过 `RETAINED_EXTENSION_RUNTIME_PARTS` 引用 `nsh/base/plot`），防止 `nsh package` 裁剪掉宿主自身未直接渲染的部件。
+
+**升级后的处理与验收**
+
+- 升级 NSH 后检查 `nsh-platform-*/Cargo.toml` 或 `nsh-engine/src/lib.rs` 是否已修复。
+- 修复后删除 `packages/pig-nsh-updater-fix` 及 `apps/desktop/nsh.json`、`apps/mobile/nsh.json` 中对应的依赖项。
+- 重新执行 `nsh package --target windows`，确认依赖 `nsh/base/plot` 的 `com.pigcode.ext.token-stats` 仍可通过插件市场在线下载、安装并重启生效。
 
 ## 升级检查
 

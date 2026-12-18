@@ -792,9 +792,16 @@
         "confirm_action": "确认卸载"
       },
       "signed": {
+        "manual_button": "手动安装插件",
         "title": "安装签名插件",
-        "package_path": ".nshpkg 路径",
+        "description": "选择本地签名插件包（.pigpkg / .nshpkg）和对应的根公钥（root.pub），或直接输入文件路径。",
+        "package_label": "签名插件包",
+        "package_path": ".pigpkg / .nshpkg 路径",
+        "root_label": "根公钥",
         "root_path": "根公钥 root.pub 路径",
+        "choose_file": "选择文件",
+        "selected_hint": "已选择本地文件：{name}",
+        "file_too_large": "文件“{name}”超出允许的最大大小。",
         "verify": "验证并安装",
         "verifying": "正在验证…"
       },

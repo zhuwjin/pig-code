@@ -1,4 +1,4 @@
-import { effect, Scroll, signal, Text, token, View } from "nsh";
+import { computed, linkedSignal, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Button, Input, Link, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { ApiFormat, ConnectionTestResult, ModelConfig, ProviderConfig } from "../../protocol";
@@ -90,24 +90,30 @@ function ModelRow(props: UiContext & {
 
 function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
   const { provider, store } = props;
-  const name = signal(provider().name);
-  const baseUrl = signal(provider().base_url);
-  const format = signal<ApiFormat>(provider().api_format);
-  const apiKey = signal("");
-  const masked = signal(true);
-  const collapsed = signal(false);
-  const credential = () => store.providerCredentials()[provider().id];
-  const result = () => store.testResults()[provider().id];
+  const providerId = computed(() => provider().id);
+  const credential = () => store.providerCredentials()[providerId()];
+  const result = () => store.testResults()[providerId()];
   const hasKey = () => credential() === "configured" || credential() === "not_required" || provider().requires_api_key === false;
-  let initialized = "";
-  effect(() => {
-    if (initialized === provider().id) return;
-    initialized = provider().id;
-    name.set(provider().name);
-    baseUrl.set(provider().base_url);
-    format.set(provider().api_format);
-    apiKey.set("");
-    collapsed.set(hasKey());
+  const name = linkedSignal(() => {
+    void providerId();
+    return untracked(() => provider().name);
+  });
+  const baseUrl = linkedSignal(() => {
+    void providerId();
+    return untracked(() => provider().base_url);
+  });
+  const format = linkedSignal<ApiFormat>(() => {
+    void providerId();
+    return untracked(() => provider().api_format);
+  });
+  const apiKey = linkedSignal(() => {
+    void providerId();
+    return "";
+  });
+  const masked = signal(true);
+  const collapsed = linkedSignal(() => {
+    void providerId();
+    return untracked(() => hasKey());
   });
   const save = (changes: Partial<ProviderConfig>) => store.upsertProvider({ ...provider(), ...changes });
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -296,13 +302,10 @@ export function ProviderDetail(props: UiContext & {
   onPickModelIcon: (modelId: string) => void;
 }) {
   const { provider, store } = props;
-  const deleteArmed = signal(false);
-  let deleteProviderId = provider().id;
-  effect(() => {
-    const id = provider().id;
-    if (id === deleteProviderId) return;
-    deleteProviderId = id;
-    deleteArmed.set(false);
+  const providerId = computed(() => provider().id);
+  const deleteArmed = linkedSignal(() => {
+    void providerId();
+    return false;
   });
   return (
     <View class="min-w-0 gap-4">

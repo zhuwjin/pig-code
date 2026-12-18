@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, View } from "nsh";
+import { computed, effect, keymap, linkedSignal, Text, View } from "nsh";
 import { Button, Checkbox, Input, Radio, RadioGroup } from "nsh/base";
 import { t } from "../i18n";
 import type { PendingQuestion, QuestionOption } from "../protocol";
@@ -30,10 +30,23 @@ export function QuestionCard(props: UiContext & {
   sessionId?: string;
   botName?: string;
 }) {
-  const page = signal(0);
-  const selections = signal<string[][]>([]);
-  const others = signal<string[]>([]);
-  const otherHeights = signal<number[]>([]);
+  const requestId = computed(() => props.question.requestId);
+  const page = linkedSignal(() => {
+    void requestId();
+    return 0;
+  });
+  const selections = linkedSignal<string[][]>(() => {
+    void requestId();
+    return [];
+  });
+  const others = linkedSignal<string[]>(() => {
+    void requestId();
+    return [];
+  });
+  const otherHeights = linkedSignal<number[]>(() => {
+    void requestId();
+    return [];
+  });
   const answer = (answers: string[][] | null) => {
     if (props.sessionId) {
       props.store.answerQuestionForSession(props.sessionId, answers);
@@ -41,13 +54,6 @@ export function QuestionCard(props: UiContext & {
       props.store.answerQuestion(answers);
     }
   };
-  effect(() => {
-    props.question.requestId;
-    page.set(0);
-    selections.set([]);
-    others.set([]);
-    otherHeights.set([]);
-  });
   const current = () => props.question.questions[
     Math.min(page(), Math.max(0, props.question.questions.length - 1))
   ];

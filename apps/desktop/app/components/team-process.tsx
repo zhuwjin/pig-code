@@ -339,7 +339,6 @@ export function TeamProcessFold(props: TeamProcessFoldProps) {
 
   if (props.live) {
     effect(() => {
-      now.set(Date.now());
       const timer = setInterval(() => now.set(Date.now()), 1000);
       return () => clearInterval(timer);
     });

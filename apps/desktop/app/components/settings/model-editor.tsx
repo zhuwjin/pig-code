@@ -1,4 +1,4 @@
-import { Animated, createAnimatedValue, Easing, effect, PanResponder, reduceMotion, Scroll, signal, Text, token, View } from "nsh";
+import { Animated, createAnimatedValue, Easing, effect, linkedSignal, PanResponder, reduceMotion, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Checkbox, Collapsible, Dialog, Input, NumberInput, Radio, RadioGroup, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
@@ -203,26 +203,43 @@ export function ModelEditor(props: UiContext & {
   model?: ModelConfig;
   onClose: () => void;
 }) {
-  const id = signal("");
-  const name = signal("");
-  const contextWindow = signal(128000);
-  const maxOutput = signal(8192);
-  const enabled = signal(true);
-  const advanced = signal(false);
-  const inputImage = signal(false);
-  const inputPdf = signal(false);
-  const capStructured = signal(false);
-  const capStrictTools = signal(false);
-  const capWebSearch = signal(false);
-  const webSearchJson = signal("");
-  const levels = signal<string[]>([]);
-  const labels = signal<Record<string, string>>({});
-  const defaultLevel = signal("");
-  const paramsJson = signal("{}");
-  const newLevel = signal("");
-  const newLabel = signal("");
-  const error = signal("");
-  const lookupState = signal<"idle" | "pending" | "notfound">("idle");
+  const id = linkedSignal(() => props.model?.id ?? "");
+  const name = linkedSignal(() => props.model?.name ?? "");
+  const contextWindow = linkedSignal(() => props.model?.context_window ?? 128000);
+  const maxOutput = linkedSignal(() => props.model?.max_output_tokens ?? 8192);
+  const enabled = linkedSignal(() => props.model?.enabled ?? true);
+  const advanced = linkedSignal(() => {
+    void props.model;
+    return false;
+  });
+  const inputImage = linkedSignal(() => props.model?.input_image ?? false);
+  const inputPdf = linkedSignal(() => props.model?.input_pdf ?? false);
+  const capStructured = linkedSignal(() => Boolean(props.model?.cap_structured));
+  const capStrictTools = linkedSignal(() => Boolean(props.model?.cap_strict_tools));
+  const capWebSearch = linkedSignal(() => Boolean(props.model?.cap_web_search));
+  const webSearchJson = linkedSignal(() =>
+    props.model?.web_search_tool ? JSON.stringify(props.model.web_search_tool, null, 2) : ""
+  );
+  const levels = linkedSignal<string[]>(() => [...(props.model?.reasoning_levels ?? [])]);
+  const labels = linkedSignal<Record<string, string>>(() => ({ ...(props.model?.reasoning_labels ?? {}) }));
+  const defaultLevel = linkedSignal(() => props.model?.default_reasoning_level ?? "");
+  const paramsJson = linkedSignal(() => JSON.stringify(props.model?.reasoning_params ?? {}, null, 2));
+  const newLevel = linkedSignal(() => {
+    void props.model;
+    return "";
+  });
+  const newLabel = linkedSignal(() => {
+    void props.model;
+    return "";
+  });
+  const error = linkedSignal(() => {
+    void props.model;
+    return "";
+  });
+  const lookupState = linkedSignal<"idle" | "pending" | "notfound">(() => {
+    void props.model;
+    return "idle";
+  });
   let lookedUpId = "";
   let lookupOverwrite = false;
   const initialize = () => {
@@ -250,7 +267,11 @@ export function ModelEditor(props: UiContext & {
     lookedUpId = "";
     lookupOverwrite = false;
   };
-  effect(initialize);
+  effect(() => {
+    void props.model;
+    lookedUpId = "";
+    lookupOverwrite = false;
+  });
   const lookup = (overwrite = false) => {
     const modelId = id().trim();
     if (!modelId || (!overwrite && lookedUpId === modelId)) return;
@@ -261,15 +282,20 @@ export function ModelEditor(props: UiContext & {
   };
   effect(() => {
     if (lookupState() !== "pending" || !lookedUpId || id().trim() !== lookedUpId) return;
-    const info = props.store.modelInfo()[lookedUpId];
+    const targetId = lookedUpId;
+    const overwrite = lookupOverwrite;
+    const info = props.store.modelInfo()[targetId];
     if (info === undefined) return;
-    if (info === null) {
-      lookedUpId = "";
-      lookupState.set("notfound");
-      return;
-    }
-    applyInfo(info, lookupOverwrite);
-    lookupState.set("idle");
+    queueMicrotask(() => {
+      if (lookupState() !== "pending" || lookedUpId !== targetId || id().trim() !== targetId) return;
+      if (info === null) {
+        lookedUpId = "";
+        lookupState.set("notfound");
+        return;
+      }
+      applyInfo(info, overwrite);
+      lookupState.set("idle");
+    });
   });
   const applyInfo = (info: ModelRegistryInfo, overwrite: boolean) => {
     const context = info.context ?? info.input;

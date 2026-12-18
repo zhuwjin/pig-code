@@ -1,4 +1,4 @@
-import { Canvas, Clipboard, Easing, List, Scroll, Text, View, createAnimatedValue, effect, platform, signal, token } from "nsh";
+import { Canvas, Clipboard, computed, Easing, List, Scroll, Text, View, createAnimatedValue, effect, linkedSignal, platform, signal, token } from "nsh";
 import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { revealLocalPath } from "../desktop-paths";
@@ -124,12 +124,19 @@ export function blendColors(background: string, foreground: string, amount: numb
 function SessionTitle(props: { session: () => SessionMeta; selected: () => boolean; rowHovered?: () => boolean; fontFamily?: string | null }) {
   const offset = createAnimatedValue(0);
   const hovering = signal(false);
-  const fade = signal(false);
   const text = () => props.session().title || t("sidebar.untitled_session");
-  const titleWidth = signal(0);
+  const titleKey = computed(() => `${props.session().id}:${props.session().title}`);
+  const titleWidth = linkedSignal(() => {
+    void titleKey();
+    return 0;
+  });
   let viewportWidth = 0;
+  const fade = linkedSignal(() => {
+    void titleKey();
+    void hovering();
+    return sessionTitleScroll(titleWidth(), viewportWidth).offset < -1;
+  });
   let started = false;
-  let currentTitle = "";
   let run = 0;
   let scheduled: number | undefined;
   const start = () => {
@@ -152,17 +159,13 @@ function SessionTitle(props: { session: () => SessionMeta; selected: () => boole
     });
   };
   effect(() => {
-    const titleKey = `${props.session().id}:${props.session().title}`;
+    void props.session().id;
+    void props.session().title;
     const active = hovering();
-    if (currentTitle !== titleKey) {
-      currentTitle = titleKey;
-      titleWidth.set(0);
-    }
     started = false;
     run += 1;
     offset.stop();
     offset.set(0);
-    fade.set(sessionTitleScroll(titleWidth(), viewportWidth).offset < -1);
     if (active) scheduled = requestAnimationFrame(start);
     return () => {
       run += 1;

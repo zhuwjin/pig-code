@@ -16,6 +16,7 @@ import {
   computed,
   effect,
   keymap,
+  linkedSignal,
   openUrl,
   signal,
   token,
@@ -251,9 +252,16 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
   let tickerScrollFrame: number | undefined;
   let tickerScroll: ScrollRef | undefined;
 
+  let tickerSyncSeq = 0;
   const syncTicker = () => {
     tickerCurrent.set(roll.displayed?.text ?? "");
     tickerPrevious.set(roll.exiting ? { text: roll.exiting.text } : null);
+  };
+  const scheduleSyncTicker = () => {
+    const seq = ++tickerSyncSeq;
+    queueMicrotask(() => {
+      if (seq === tickerSyncSeq) syncTicker();
+    });
   };
   const scrollTickerToEnd = () => {
     if (tickerScrollFrame !== undefined) cancelAnimationFrame(tickerScrollFrame);
@@ -302,7 +310,7 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
       tickerAnimation?.stop();
       roll.reset(null);
       tickerProgress.set(1);
-      syncTicker();
+      scheduleSyncTicker();
       return;
     }
     const target = reasoningTickerTail(props.textFor(item()));
@@ -312,11 +320,11 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
       tickerAnimation?.stop();
       roll.reset(null);
       tickerProgress.set(1);
-      syncTicker();
+      scheduleSyncTicker();
       return;
     }
     const promoted = roll.feed(target);
-    syncTicker();
+    scheduleSyncTicker();
     if (promoted) {
       playTicker();
       armTicker();
@@ -921,17 +929,19 @@ function retryLabel(
 }
 
 function TailRows(props: UiContext & { navEligible: boolean }) {
-  const now = signal(Date.now());
   const id = () => props.store.current();
   const running = () => id() ? (props.store.running()[id()!] ?? false) : false;
   const turn = () => props.store.currentTurns().findLast((candidate) => candidate.status === "running");
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
   const expertStream = () => id() ? props.store.expertStreams()[id()!] : null;
+  const now = linkedSignal(() => {
+    void retry();
+    return Date.now();
+  });
   const fallbackStarted = new WeakMap<object, number>();
   effect(() => {
     const intervalMs = retry() ? 250 : 1000;
-    now.set(Date.now());
     const timer = setInterval(() => now.set(Date.now()), intervalMs);
     return () => clearInterval(timer);
   });
@@ -1030,28 +1040,19 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     ),
     { equals: conversationRowsEqual },
   );
-  const itemTextSignals = new Map<string, ReturnType<typeof signal<string>>>();
-  const signalForItem = (id: string, initial: string) => {
-    let entry = itemTextSignals.get(id);
-    if (!entry) {
-      entry = signal(initial);
-      itemTextSignals.set(id, entry);
-    }
-    return entry;
-  };
-  effect(() => {
-    const activeIds = new Set<string>();
-    for (const item of props.items) {
-      if (item.kind !== "markdown" && item.kind !== "reasoning") continue;
-      activeIds.add(item.id);
-      const entry = signalForItem(item.id, item.text);
-      if (entry() !== item.text) entry.set(item.text);
-    }
-    for (const id of itemTextSignals.keys()) {
-      if (!activeIds.has(id)) itemTextSignals.delete(id);
-    }
-  });
-  const textFor = (item: MarkdownItem): string => signalForItem(item.id, item.text)() ?? item.text;
+  const itemTextById = computed<Record<string, string>>(
+    () => {
+      const next: Record<string, string> = {};
+      for (const item of props.items) {
+        if (item.kind === "markdown" || item.kind === "reasoning") {
+          next[item.id] = item.text;
+        }
+      }
+      return next;
+    },
+    { equals: () => false },
+  );
+  const textFor = (item: MarkdownItem): string => itemTextById()[item.id] ?? item.text;
   const userRows = () => rows().flatMap((row, index) => row.type === "item" && row.item.kind === "user"
     ? [{ row, index, user: row.item }]
     : []);

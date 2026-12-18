@@ -35,6 +35,8 @@ async function installMoon(app: Awaited<ReturnType<typeof openApp>>) {
   await app.press("id:settings-extensions");
   await app.waitFor("id:extensions-tab-plugins");
   await app.press("id:extensions-tab-plugins");
+  await app.waitFor("id:plugin-manual-install-open");
+  await app.press("id:plugin-manual-install-open");
   await app.waitFor("id:plugin-package-path");
   await app.type("id:plugin-package-path", "target/test-tmp/moon-plugin/moon.pigpkg");
   await app.type("id:plugin-root-path", "target/test-tmp/moon-plugin/root.pub");

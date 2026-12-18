@@ -80,9 +80,11 @@ export function SettingsPage(props: UiContext & {
     void props.page;
     void props.extensionsTab;
     void props.hostsTab;
-    if (props.store.globalError()) props.store.globalError.set("");
-    if (props.store.relayError()) props.store.relayError.set("");
-    if (props.store.remoteDevicesError()) props.store.remoteDevicesError.set("");
+    queueMicrotask(() => {
+      if (props.store.globalError()) props.store.globalError.set("");
+      if (props.store.relayError()) props.store.relayError.set("");
+      if (props.store.remoteDevicesError()) props.store.remoteDevicesError.set("");
+    });
   });
   const appearancePickerProps = () => ({
     section: "appearance" as const,

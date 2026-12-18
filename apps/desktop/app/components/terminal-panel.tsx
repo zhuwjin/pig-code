@@ -112,7 +112,9 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
       const tab = tabs.find((item) => item.remoteId === remoteId);
       if (tab && !tab.exited()) tab.exited.set(true);
     });
-    untracked(openTab);
+    queueMicrotask(() => {
+      if (!disposed) openTab();
+    });
     return () => {
       disposed = true;
       unsubOutput();

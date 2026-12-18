@@ -1,4 +1,4 @@
-import { List, Scroll, Text, View, computed, effect, openUrl, platform, signal, token, type ListRef } from "nsh";
+import { List, Scroll, Text, View, computed, effect, linkedSignal, openUrl, platform, signal, token, type ListRef } from "nsh";
 import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
@@ -175,26 +175,38 @@ function ChangeSection(props: UiContext & {
 function ChangesContent(props: UiContext) {
   const { store, themeStore } = props;
   const layout = signal<"unified" | "split">("unified");
-  const reviewNotes = signal<DiffReviewNote[]>([]);
-  const draftTarget = signal<DiffDraftTarget | null>(null);
-  const draftBody = signal("");
-  const commitMessage = signal("");
-  const discardPendingPath = signal<string | null>(null);
+  const scopeKey = computed(() => `${store.cwd()}|${store.remoteDeviceId() ?? ""}|${store.workMode()}`);
+  const reviewNotes = linkedSignal<DiffReviewNote[]>(() => {
+    void scopeKey();
+    return [];
+  });
+  const draftTarget = linkedSignal<DiffDraftTarget | null>(() => {
+    void scopeKey();
+    return null;
+  });
+  const draftBody = linkedSignal(() => {
+    void scopeKey();
+    return "";
+  });
+  const commitMessage = linkedSignal(() => {
+    void scopeKey();
+    return "";
+  });
+  const discardPendingPath = linkedSignal<string | null>(() => {
+    void scopeKey();
+    return null;
+  });
   let diffRef: DiffViewRef | undefined;
   let noteSeq = 0;
 
   effect(() => {
-    store.cwd();
-    store.remoteDeviceId();
-    store.workMode();
-    store.closeGitDiff();
-    store.clearGitFeedback();
-    reviewNotes.set([]);
-    draftTarget.set(null);
-    draftBody.set("");
-    commitMessage.set("");
-    discardPendingPath.set(null);
-    store.refreshGitStatus();
+    const key = scopeKey();
+    queueMicrotask(() => {
+      if (scopeKey() !== key) return;
+      store.closeGitDiff();
+      store.clearGitFeedback();
+      store.refreshGitStatus();
+    });
   });
 
   const status = () => store.gitStatus();
@@ -841,13 +853,12 @@ function FileContent(props: UiContext & { request: Extract<RightPanelRequest, { 
 
 function TaskContent(props: UiContext & { request: Extract<RightPanelRequest, { kind: "task" }> }) {
   const task = () => props.request.task;
-  const output = signal(task().output_tail);
+  const output = linkedSignal(() => task().output_tail);
   const cardsHeight = signal(0);
   const commandMaxHeight = () => cardsHeight() > 0
     ? Math.max(40, Math.floor((cardsHeight() - 8) / 2) - 26)
     : 160;
   effect(() => {
-    output.set(task().output_tail);
     const spillPath = task().spill_path;
     if (!spillPath) return;
     let cancelled = false;
@@ -1004,14 +1015,16 @@ function SubagentContent(props: UiContext & { request: Extract<RightPanelRequest
     textFor: (item) => item.text,
     onImage: () => {},
   };
-  const latestVisible = signal(false);
+  const latestVisible = linkedSignal(() => {
+    void sessionKey();
+    return false;
+  });
   let list: ListRef | undefined;
   let followedKey = "";
   effect(() => {
     const key = sessionKey();
     if (key === followedKey) return;
     followedKey = key;
-    latestVisible.set(false);
     const timer = setTimeout(() => list?.scrollToEnd({ animated: false }), 40);
     return () => clearTimeout(timer);
   });
@@ -1310,7 +1323,6 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
   const projectTabs = signal<RightPanelRequest[]>([{ kind: "changes", key: "changes" }]);
   const projectActiveKey = signal("changes");
   const botAuxTabs = signal<RightPanelRequest[]>([]);
-  const botActiveKey = signal("");
   const addOpen = signal(false);
   const tabListOpen = signal(false);
   const tabQuery = signal("");
@@ -1331,6 +1343,14 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
     return null;
   };
 
+  const primaryBotId = computed(() => {
+    if (!isBotMode()) return "";
+    const primary = primaryBotTab();
+    return primary ? tabId(primary) : "";
+  });
+
+  const botActiveKey = linkedSignal(() => primaryBotId());
+
   const tabs = (): RightPanelRequest[] => {
     if (!isBotMode()) return projectTabs();
     const primary = primaryBotTab();
@@ -1345,54 +1365,44 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
     else projectActiveKey.set(id);
   };
 
-  // Track active Bot / Team Channel changes in Bot mode so the primary panel stays in sync.
-  let lastPrimaryBotId = "";
-  effect(() => {
-    if (!isBotMode()) return;
-    const primary = primaryBotTab();
-    const nextId = primary ? tabId(primary) : "";
-    if (nextId !== lastPrimaryBotId) {
-      lastPrimaryBotId = nextId;
-      if (nextId) botActiveKey.set(nextId);
-    }
-  });
-
   // Apply explicit right-panel open requests into the appropriate mode's tab strip.
   let lastRequestKey = "";
   effect(() => {
     const incoming = props.store.rightPanelRequest();
     if (!incoming || incoming.key === lastRequestKey) return;
     lastRequestKey = incoming.key;
-    const id = tabId(incoming);
-    if (incoming.kind === "team" || incoming.kind === "bot") {
-      const primary = primaryBotTab();
-      const primaryId = primary ? tabId(primary) : "";
-      if (id !== primaryId) {
-        const existing = botAuxTabs().find((tab) => tabId(tab) === id);
-        if (!existing) botAuxTabs.update((current) => [...current, incoming]);
-        else if (existing.key !== incoming.key) {
-          botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+    queueMicrotask(() => {
+      const id = tabId(incoming);
+      if (incoming.kind === "team" || incoming.kind === "bot") {
+        const primary = primaryBotTab();
+        const primaryId = primary ? tabId(primary) : "";
+        if (id !== primaryId) {
+          const existing = botAuxTabs().find((tab) => tabId(tab) === id);
+          if (!existing) botAuxTabs.update((current) => [...current, incoming]);
+          else if (existing.key !== incoming.key) {
+            botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+          }
         }
+        botActiveKey.set(id);
+        return;
+      }
+      if (incoming.kind === "changes" || incoming.kind === "context" || incoming.kind === "routines" || !isBotMode()) {
+        const existing = projectTabs().find((tab) => tabId(tab) === id);
+        if (!existing) projectTabs.update((current) => [...current, incoming]);
+        else if (existing.key !== incoming.key) {
+          projectTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
+        }
+        projectActiveKey.set(id);
+        return;
+      }
+      // File / subagent / task / compact opened from inside Bot mode.
+      const existing = botAuxTabs().find((tab) => tabId(tab) === id);
+      if (!existing) botAuxTabs.update((current) => [...current, incoming]);
+      else if (existing.key !== incoming.key) {
+        botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
       }
       botActiveKey.set(id);
-      return;
-    }
-    if (incoming.kind === "changes" || incoming.kind === "context" || incoming.kind === "routines" || !isBotMode()) {
-      const existing = projectTabs().find((tab) => tabId(tab) === id);
-      if (!existing) projectTabs.update((current) => [...current, incoming]);
-      else if (existing.key !== incoming.key) {
-        projectTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
-      }
-      projectActiveKey.set(id);
-      return;
-    }
-    // File / subagent / task / compact opened from inside Bot mode.
-    const existing = botAuxTabs().find((tab) => tabId(tab) === id);
-    if (!existing) botAuxTabs.update((current) => [...current, incoming]);
-    else if (existing.key !== incoming.key) {
-      botAuxTabs.update((current) => current.map((tab) => (tabId(tab) === id ? incoming : tab)));
-    }
-    botActiveKey.set(id);
+    });
   });
 
   const active = () => {

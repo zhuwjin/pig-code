@@ -204,65 +204,68 @@ export function RoutineEditorDialog(props: UiContext & {
       : `create:${fixed?.teamChannelId ?? ""}:${fixed?.botId ?? ""}:${fixed?.cwd ?? ""}`;
     if (sessionKey === hydratedSessionKey) return;
     hydratedSessionKey = sessionKey;
-    formError.set("");
-    if (routine) {
-      name.set(routine.name);
-      prompt.set(routine.prompt);
-      scheduleKind.set(routine.schedule.kind);
-      switch (routine.schedule.kind) {
-        case "cron":
-          scheduleValue.set(routine.schedule.expression);
-          break;
-        case "interval":
-          scheduleValue.set(String(Math.max(1, Math.round(routine.schedule.every_secs / 60))));
-          break;
-        case "once":
-          scheduleValue.set(String(Math.max(1, Math.round((routine.schedule.run_at_ms - Date.now()) / 60_000))));
-          break;
-        case "webhook":
-          scheduleValue.set(routine.schedule.secret_token);
-          break;
-      }
-      channel.set(routine.channel);
-      precheckCommand.set(routine.precheck_command ?? "");
-      providerId.set(routine.provider_id ?? null);
-      modelId.set(routine.model_id ?? null);
-      reasoningLevel.set(routine.reasoning_level ?? null);
-      selectedTeamChannelId.set(routine.team_channel_id ?? fixed?.teamChannelId ?? null);
-      selectedBotId.set(routine.bot_id ?? null);
-      targetWorkspaceCwd.set(routine.cwd ?? fixed?.cwd ?? store.activeWorkspacePath());
-      if (routine.team_channel_id) targetScopeKind.set("team");
-      else if (routine.bot_id) targetScopeKind.set("bot");
-      else targetScopeKind.set("project");
-      quiet.set(routine.quiet_when_no_update);
-    } else {
-      name.set("");
-      prompt.set("");
-      scheduleKind.set("cron");
-      scheduleValue.set("0 9 * * *");
-      channel.set("alongside");
-      precheckCommand.set("");
-      providerId.set(null);
-      modelId.set(null);
-      reasoningLevel.set(null);
-      selectedTeamChannelId.set(fixed?.teamChannelId ?? null);
-      selectedBotId.set(fixed?.teamChannelId ? null : (fixed?.botId ?? null));
-      const fallbackWorkspace = store.activeWorkspacePath()
-        || store.workspaces().find((w) => !w.hidden)?.path
-        || "";
-      targetWorkspaceCwd.set(fixed?.cwd ?? fallbackWorkspace);
-      if (fixed?.teamChannelId) {
-        targetScopeKind.set("team");
-      } else if (fixed?.botId) {
-        targetScopeKind.set("bot");
-      } else if (!fallbackWorkspace && store.bots().length > 0) {
-        targetScopeKind.set("bot");
-        selectedBotId.set(store.activeBot()?.bot_id ?? store.bots()[0]!.bot_id);
+    queueMicrotask(() => {
+      if (hydratedSessionKey !== sessionKey) return;
+      formError.set("");
+      if (routine) {
+        name.set(routine.name);
+        prompt.set(routine.prompt);
+        scheduleKind.set(routine.schedule.kind);
+        switch (routine.schedule.kind) {
+          case "cron":
+            scheduleValue.set(routine.schedule.expression);
+            break;
+          case "interval":
+            scheduleValue.set(String(Math.max(1, Math.round(routine.schedule.every_secs / 60))));
+            break;
+          case "once":
+            scheduleValue.set(String(Math.max(1, Math.round((routine.schedule.run_at_ms - Date.now()) / 60_000))));
+            break;
+          case "webhook":
+            scheduleValue.set(routine.schedule.secret_token);
+            break;
+        }
+        channel.set(routine.channel);
+        precheckCommand.set(routine.precheck_command ?? "");
+        providerId.set(routine.provider_id ?? null);
+        modelId.set(routine.model_id ?? null);
+        reasoningLevel.set(routine.reasoning_level ?? null);
+        selectedTeamChannelId.set(routine.team_channel_id ?? fixed?.teamChannelId ?? null);
+        selectedBotId.set(routine.bot_id ?? null);
+        targetWorkspaceCwd.set(routine.cwd ?? fixed?.cwd ?? store.activeWorkspacePath());
+        if (routine.team_channel_id) targetScopeKind.set("team");
+        else if (routine.bot_id) targetScopeKind.set("bot");
+        else targetScopeKind.set("project");
+        quiet.set(routine.quiet_when_no_update);
       } else {
-        targetScopeKind.set("project");
+        name.set("");
+        prompt.set("");
+        scheduleKind.set("cron");
+        scheduleValue.set("0 9 * * *");
+        channel.set("alongside");
+        precheckCommand.set("");
+        providerId.set(null);
+        modelId.set(null);
+        reasoningLevel.set(null);
+        selectedTeamChannelId.set(fixed?.teamChannelId ?? null);
+        selectedBotId.set(fixed?.teamChannelId ? null : (fixed?.botId ?? null));
+        const fallbackWorkspace = store.activeWorkspacePath()
+          || store.workspaces().find((w) => !w.hidden)?.path
+          || "";
+        targetWorkspaceCwd.set(fixed?.cwd ?? fallbackWorkspace);
+        if (fixed?.teamChannelId) {
+          targetScopeKind.set("team");
+        } else if (fixed?.botId) {
+          targetScopeKind.set("bot");
+        } else if (!fallbackWorkspace && store.bots().length > 0) {
+          targetScopeKind.set("bot");
+          selectedBotId.set(store.activeBot()?.bot_id ?? store.bots()[0]!.bot_id);
+        } else {
+          targetScopeKind.set("project");
+        }
+        quiet.set(true);
       }
-      quiet.set(true);
-    }
+    });
   });
 
   const activeTeamChannel = () => {

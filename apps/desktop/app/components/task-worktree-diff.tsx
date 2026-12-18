@@ -1,4 +1,4 @@
-import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { computed, Scroll, Text, View, linkedSignal, signal, token } from "nsh";
 import {
   Button,
   DiffView,
@@ -38,34 +38,41 @@ function errorMessage(err: unknown): string {
 
 export function TaskWorktreeDiffSection(props: TaskWorktreeDiffProps) {
   const { store, themeStore } = props;
-  const selectedPath = signal<string | null>(null);
-  const loadingPath = signal<string | null>(null);
-  const diffLoadError = signal<string>("");
+  const taskId = computed(() => props.task().task_id);
+  const selectedPath = linkedSignal<string | null>(() => {
+    void taskId();
+    return null;
+  });
+  const loadingPath = linkedSignal<string | null>(() => {
+    void taskId();
+    return null;
+  });
+  const diffLoadError = linkedSignal<string>(() => {
+    void taskId();
+    return "";
+  });
   const layout = signal<"unified" | "split">("unified");
   const softWrap = signal<boolean>(true);
   const expandedHeight = signal<boolean>(false);
-  const reviewNotes = signal<WorktreeReviewNote[]>([]);
-  const draftTarget = signal<DraftTarget | null>(null);
-  const draftBody = signal<string>("");
-  const sendingReview = signal<boolean>(false);
+  const reviewNotes = linkedSignal<WorktreeReviewNote[]>(() => {
+    void taskId();
+    return [];
+  });
+  const draftTarget = linkedSignal<DraftTarget | null>(() => {
+    void taskId();
+    return null;
+  });
+  const draftBody = linkedSignal<string>(() => {
+    void taskId();
+    return "";
+  });
+  const sendingReview = linkedSignal<boolean>(() => {
+    void taskId();
+    return false;
+  });
 
   let diffRef: DiffViewRef | undefined;
-  let lastTaskId = "";
   let noteSeq = 0;
-
-  effect(() => {
-    const taskId = props.task().task_id;
-    if (taskId !== lastTaskId) {
-      lastTaskId = taskId;
-      selectedPath.set(null);
-      loadingPath.set(null);
-      diffLoadError.set("");
-      reviewNotes.set([]);
-      draftTarget.set(null);
-      draftBody.set("");
-      sendingReview.set(false);
-    }
-  });
 
   const diffFiles = (): GitFileChange[] => props.worktreeStatus()?.diff_files ?? [];
   const totalAdditions = () => diffFiles().reduce((sum, f) => sum + f.additions, 0);

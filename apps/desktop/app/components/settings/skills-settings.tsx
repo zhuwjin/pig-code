@@ -125,7 +125,12 @@ export function SkillsSettings(props: UiContext) {
     if (scopeKind() !== "project" || workspacePath()) return;
     const available = workspaces();
     const selected = available.find((workspace) => workspace.current) ?? available[0];
-    if (selected) workspacePath.set(selected.path);
+    if (selected) {
+      const nextPath = selected.path;
+      queueMicrotask(() => {
+        if (scopeKind() === "project" && !workspacePath()) workspacePath.set(nextPath);
+      });
+    }
   });
 
   const refresh = () => {

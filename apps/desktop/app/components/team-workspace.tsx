@@ -553,7 +553,7 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
 
   effect(() => {
     draft();
-    mentionIndex.set(0);
+    queueMicrotask(() => mentionIndex.set(0));
   });
 
   effect(() => {
@@ -598,7 +598,9 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     const found = searchMatches();
     if (!found.length) return;
     const clamped = Math.min(activeSearchMatch(), found.length - 1);
-    if (clamped !== activeSearchMatch()) activeSearchMatch.set(clamped);
+    if (clamped !== activeSearchMatch()) {
+      queueMicrotask(() => activeSearchMatch.set(clamped));
+    }
     const targetId = found[clamped]?.message_id;
     if (targetId) {
       requestAnimationFrame(() => scrollToMessageId(targetId, true));
@@ -616,14 +618,17 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
 
   // Reset draft attachments, search, and scroll anchor on channel or topic switch.
   effect(() => {
-    roomKey();
-    replyTo.set(null);
-    draftImages.set([]);
-    draft.set("");
-    latestVisible.set(false);
-    searchQuery.set("");
-    activeSearchMatch.set(0);
-    editor.setContent(buildComposerDocument("", [], []));
+    const key = roomKey();
+    queueMicrotask(() => {
+      if (roomKey() !== key) return;
+      editor.setContent(buildComposerDocument("", [], []));
+      replyTo.set(null);
+      draftImages.set([]);
+      draft.set("");
+      latestVisible.set(false);
+      searchQuery.set("");
+      activeSearchMatch.set(0);
+    });
     if (!store.teamHighlightMessageId()) {
       const timer = setTimeout(() => messagesList?.scrollToEnd({ animated: false }), 40);
       return () => clearTimeout(timer);
@@ -637,8 +642,10 @@ export function TeamWorkspace(props: UiContext & { channel: TeamChannel }) {
     const list = messages();
     const index = list.findIndex((item) => item.message_id === targetId);
     if (index < 0) return;
-    highlightedMessageId.set(targetId);
-    store.clearTeamHighlightMessage();
+    queueMicrotask(() => {
+      highlightedMessageId.set(targetId);
+      store.clearTeamHighlightMessage();
+    });
     const frame = requestAnimationFrame(() => {
       messagesList?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
     });
@@ -1584,9 +1591,12 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     const target = store.memoryTargetFile();
     if (!target || target.owner !== `team:${props.channelId}`) return;
     if (target.file && target.file !== "*") {
-      selectedFile.set(target.file);
-      memoryDirty.set(false);
+      const nextFile = target.file;
       lastLoadedFileKey = "";
+      queueMicrotask(() => {
+        selectedFile.set(nextFile);
+        memoryDirty.set(false);
+      });
     }
   });
 
@@ -1595,12 +1605,16 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
     const currentPath = selectedFile();
     const match = files.find((f) => f.path === currentPath) ?? files[0];
     if (!match) return;
-    if (match.path !== currentPath) selectedFile.set(match.path);
+    const nextPath = match.path !== currentPath ? match.path : null;
     const key = `${props.channelId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
-    if (!memoryDirty() && key !== lastLoadedFileKey) {
-      lastLoadedFileKey = key;
-      memoryDraft.set(match.content);
-    }
+    const shouldLoadContent = !memoryDirty() && key !== lastLoadedFileKey;
+    if (shouldLoadContent) lastLoadedFileKey = key;
+    if (!nextPath && !shouldLoadContent) return;
+    const nextContent = match.content;
+    queueMicrotask(() => {
+      if (nextPath) selectedFile.set(nextPath);
+      if (shouldLoadContent && !memoryDirty()) memoryDraft.set(nextContent);
+    });
   });
 
   const selectMemoryFile = (path: string) => {
@@ -2680,13 +2694,16 @@ export function TeamSettingsDialog(props: UiContext & {
 
   effect(() => {
     if (!props.open) return;
-    name.set(props.channel.name);
-    description.set(props.channel.description);
-    selectedIds.set([...props.channel.member_bot_ids]);
-    leadBotId.set(props.channel.lead_bot_id ?? null);
-    workspaces.set([...props.channel.workspaces]);
-    maxHops.set(String(props.channel.max_mention_hops || 2));
-    error.set("");
+    const ch = props.channel;
+    queueMicrotask(() => {
+      name.set(ch.name);
+      description.set(ch.description);
+      selectedIds.set([...ch.member_bot_ids]);
+      leadBotId.set(ch.lead_bot_id ?? null);
+      workspaces.set([...ch.workspaces]);
+      maxHops.set(String(ch.max_mention_hops || 2));
+      error.set("");
+    });
   });
 
   const toggleMember = (botId: string) => {

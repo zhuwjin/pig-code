@@ -1,4 +1,4 @@
-import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Scroll, Text, View, linkedSignal, signal, token } from "nsh";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type {
@@ -51,29 +51,13 @@ export function SecuritySettings(props: UiContext) {
   };
   const unknownDomainPolicy = (): SandboxUnknownDomainPolicy =>
     config()?.sandbox?.unknown_domain_policy === "prompt" ? "prompt" : "deny";
-  const allowedDomainsInput = signal((config()?.sandbox?.allowed_domains ?? []).join(", "));
+  const allowedDomainsInput = linkedSignal(() => (config()?.sandbox?.allowed_domains ?? []).join(", "));
   const browserMode = (): BrowserMode => config()?.browser?.mode ?? "headless";
-  const cdpUrl = signal(config()?.browser?.cdp_url ?? "");
-  const executable = signal(config()?.browser?.executable ?? "");
+  const cdpUrl = linkedSignal(() => config()?.browser?.cdp_url ?? "");
+  const executable = linkedSignal(() => config()?.browser?.executable ?? "");
   const desktopEnabled = () => config()?.desktop?.enabled ?? false;
-  const desktopDeniedInput = signal((config()?.desktop?.denied_apps ?? []).join(", "));
-  const desktopAllowedInput = signal((config()?.desktop?.allowed_apps ?? []).join(", "));
-
-  effect(() => {
-    allowedDomainsInput.set((config()?.sandbox?.allowed_domains ?? []).join(", "));
-  });
-  effect(() => {
-    cdpUrl.set(config()?.browser?.cdp_url ?? "");
-  });
-  effect(() => {
-    executable.set(config()?.browser?.executable ?? "");
-  });
-  effect(() => {
-    desktopDeniedInput.set((config()?.desktop?.denied_apps ?? []).join(", "));
-  });
-  effect(() => {
-    desktopAllowedInput.set((config()?.desktop?.allowed_apps ?? []).join(", "));
-  });
+  const desktopDeniedInput = linkedSignal(() => (config()?.desktop?.denied_apps ?? []).join(", "));
+  const desktopAllowedInput = linkedSignal(() => (config()?.desktop?.allowed_apps ?? []).join(", "));
 
   const saveDesktopDeniedApps = () => {
     const next = parseAppList(desktopDeniedInput());

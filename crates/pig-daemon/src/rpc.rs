@@ -348,12 +348,51 @@ pub async fn handle_rpc(
             Ok(Value::Bool(true))
         }
         "plugin.install" => {
-            let package = resolve_existing_path(required_str(&params, "package")?, &ctx.cwd);
-            let root = resolve_existing_path(required_str(&params, "root")?, &ctx.cwd);
+            let package_b64 = params
+                .get("package_base64")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            let package_name = params
+                .get("package_name")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let package_path = if package_b64.is_none() {
+                Some(resolve_existing_path(
+                    required_str(&params, "package")?,
+                    &ctx.cwd,
+                ))
+            } else {
+                None
+            };
+            let root_b64 = params
+                .get("root_base64")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            let root_name = params
+                .get("root_name")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let root_path = if root_b64.is_none() {
+                Some(resolve_existing_path(required_str(&params, "root")?, &ctx.cwd))
+            } else {
+                None
+            };
             let plugins = ctx.plugins.clone();
-            tokio::task::spawn_blocking(move || plugins.install(&package, &root))
-                .await
-                .map_err(|error| error.to_string())?
+            tokio::task::spawn_blocking(move || {
+                install_plugin_from_paths_or_uploads(
+                    &plugins,
+                    package_path,
+                    package_b64.as_deref(),
+                    package_name.as_deref(),
+                    root_path,
+                    root_b64.as_deref(),
+                    root_name.as_deref(),
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())?
         }
         "plugin.uninstall" => {
             let package = required_str(&params, "package")?;
@@ -1863,6 +1902,104 @@ fn resolve_existing_path(raw: &str, cwd: &Path) -> PathBuf {
     path
 }
 
+const MAX_PLUGIN_PACKAGE_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PLUGIN_ROOT_UPLOAD_BYTES: usize = 1024 * 1024;
+
+struct TempDirGuard(Option<PathBuf>);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn sanitize_upload_filename(raw: Option<&str>, fallback: &str) -> String {
+    let base = raw
+        .and_then(|value| Path::new(value).file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+        .take(120)
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        fallback.to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn write_uploaded_plugin_file(
+    staging_dir: &mut Option<PathBuf>,
+    b64: &str,
+    name: Option<&str>,
+    fallback: &str,
+    max_bytes: usize,
+) -> Result<PathBuf, String> {
+    let bytes = pig_utils::image::base64_decode(b64)?;
+    if bytes.is_empty() {
+        return Err(format!("uploaded file `{fallback}` is empty"));
+    }
+    if bytes.len() > max_bytes {
+        return Err(format!(
+            "uploaded file `{fallback}` exceeds maximum allowed size ({max_bytes} bytes)"
+        ));
+    }
+    let dir = if let Some(existing) = staging_dir.as_ref() {
+        existing.clone()
+    } else {
+        let created =
+            std::env::temp_dir().join(format!("pig-plugin-install-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&created)
+            .map_err(|error| format!("create plugin staging dir: {error}"))?;
+        *staging_dir = Some(created.clone());
+        created
+    };
+    let filename = sanitize_upload_filename(name, fallback);
+    let target = dir.join(filename);
+    std::fs::write(&target, &bytes)
+        .map_err(|error| format!("write uploaded plugin file: {error}"))?;
+    Ok(target)
+}
+
+fn install_plugin_from_paths_or_uploads(
+    plugins: &pig_plugin_host::PluginSystemManager,
+    package_path: Option<PathBuf>,
+    package_b64: Option<&str>,
+    package_name: Option<&str>,
+    root_path: Option<PathBuf>,
+    root_b64: Option<&str>,
+    root_name: Option<&str>,
+) -> Result<Value, String> {
+    let mut staging = TempDirGuard(None);
+    let package = match (package_b64, package_path) {
+        (Some(b64), _) => write_uploaded_plugin_file(
+            &mut staging.0,
+            b64,
+            package_name,
+            "plugin.pigpkg",
+            MAX_PLUGIN_PACKAGE_UPLOAD_BYTES,
+        )?,
+        (None, Some(path)) => path,
+        (None, None) => return Err("missing parameter `package`".to_string()),
+    };
+    let root = match (root_b64, root_path) {
+        (Some(b64), _) => write_uploaded_plugin_file(
+            &mut staging.0,
+            b64,
+            root_name,
+            "root.pub",
+            MAX_PLUGIN_ROOT_UPLOAD_BYTES,
+        )?,
+        (None, Some(path)) => path,
+        (None, None) => return Err("missing parameter `root`".to_string()),
+    };
+    plugins.install(&package, &root)
+}
+
 fn read_file_preview(path: &str, cwd: &Path) -> Result<Value, String> {
     let path = PathBuf::from(path);
     let path = if path.is_absolute() {
@@ -2117,4 +2254,53 @@ fn load_session_image(
     };
     let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok((bytes, mime.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_upload_filename_strips_traversal_and_falls_back() {
+        assert_eq!(
+            sanitize_upload_filename(Some("../../evil/demo.pigpkg"), "plugin.pigpkg"),
+            "demo.pigpkg"
+        );
+        assert_eq!(
+            sanitize_upload_filename(Some(".."), "root.pub"),
+            "root.pub"
+        );
+        assert_eq!(sanitize_upload_filename(None, "root.pub"), "root.pub");
+    }
+
+    #[test]
+    fn uploaded_plugin_staging_writes_and_cleans_up_on_drop() {
+        let b64 = pig_utils::image::base64_encode(b"signed-plugin-bytes");
+        let staged_dir: PathBuf;
+        {
+            let mut guard = TempDirGuard(None);
+            let path = write_uploaded_plugin_file(
+                &mut guard.0,
+                &b64,
+                Some("demo.pigpkg"),
+                "plugin.pigpkg",
+                MAX_PLUGIN_PACKAGE_UPLOAD_BYTES,
+            )
+            .expect("write uploaded plugin file");
+            assert_eq!(std::fs::read(&path).expect("read back"), b"signed-plugin-bytes");
+            staged_dir = guard.0.clone().expect("staging dir created");
+            assert!(staged_dir.exists());
+        }
+        assert!(!staged_dir.exists());
+    }
+
+    #[test]
+    fn uploaded_plugin_rejects_oversized_payload() {
+        let b64 = pig_utils::image::base64_encode(&[1u8; 64]);
+        let mut guard = TempDirGuard(None);
+        let err = write_uploaded_plugin_file(&mut guard.0, &b64, Some("big.pub"), "root.pub", 32)
+            .expect_err("should reject oversized upload");
+        assert!(err.contains("exceeds maximum allowed size"));
+        assert!(guard.0.is_none());
+    }
 }

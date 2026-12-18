@@ -104,27 +104,35 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     hydratedBotId = current.bot_id;
     hydratedBotKey = key;
     profileDirty = false;
-    name.set(current.name);
-    description.set(current.description);
-    systemPrompt.set(current.system_prompt);
-    providerId.set(current.provider_id ?? null);
-    modelId.set(current.model_id ?? null);
-    reasoningLevel.set(current.reasoning_level ?? null);
-    allowedFolders.set([...(current.allowed_folders ?? [])]);
+    queueMicrotask(() => {
+      if (hydratedBotKey !== key) return;
+      name.set(current.name);
+      description.set(current.description);
+      systemPrompt.set(current.system_prompt);
+      providerId.set(current.provider_id ?? null);
+      modelId.set(current.model_id ?? null);
+      reasoningLevel.set(current.reasoning_level ?? null);
+      allowedFolders.set([...(current.allowed_folders ?? [])]);
+    });
   });
 
   effect(() => {
     const id = props.botId;
-    void store.inspectBotMemory(id);
-    void store.loadBotParticipations(id);
-    void store.loadBotSkills(id);
+    queueMicrotask(() => {
+      void store.inspectBotMemory(id);
+      void store.loadBotParticipations(id);
+      void store.loadBotSkills(id);
+    });
   });
 
   effect(() => {
     if (tab() !== "capabilities") return;
-    void store.loadBotSkills(props.botId);
-    void store.refreshSkills("user");
-    void store.refreshMcpServers();
+    const id = props.botId;
+    queueMicrotask(() => {
+      void store.loadBotSkills(id);
+      void store.refreshSkills("user");
+      void store.refreshMcpServers();
+    });
   });
 
   const privateSkills = (): BotSkillInfo[] => store.botSkills()[props.botId] ?? [];
@@ -149,9 +157,12 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     const target = store.memoryTargetFile();
     if (!target || target.owner !== `bot:${props.botId}`) return;
     if (target.file && target.file !== "*") {
-      selectedFile.set(target.file);
-      memoryDirty.set(false);
+      const nextFile = target.file;
       lastLoadedFileKey = "";
+      queueMicrotask(() => {
+        selectedFile.set(nextFile);
+        memoryDirty.set(false);
+      });
     }
   });
 
@@ -160,12 +171,16 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     const currentPath = selectedFile();
     const match = files.find((f) => f.path === currentPath) ?? files[0];
     if (!match) return;
-    if (match.path !== currentPath) selectedFile.set(match.path);
+    const nextPath = match.path !== currentPath ? match.path : null;
     const key = `${props.botId}:${match.path}:${match.updated_at_ms}:${match.content.length}`;
-    if (!memoryDirty() && key !== lastLoadedFileKey) {
-      lastLoadedFileKey = key;
-      memoryDraft.set(match.content);
-    }
+    const shouldLoadContent = !memoryDirty() && key !== lastLoadedFileKey;
+    if (shouldLoadContent) lastLoadedFileKey = key;
+    if (!nextPath && !shouldLoadContent) return;
+    const nextContent = match.content;
+    queueMicrotask(() => {
+      if (nextPath) selectedFile.set(nextPath);
+      if (shouldLoadContent && !memoryDirty()) memoryDraft.set(nextContent);
+    });
   });
 
   const modelOptions = () => {
