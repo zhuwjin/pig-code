@@ -171,3 +171,61 @@ export function SheetHeader(props: {
     </View>
   );
 }
+
+export interface ToastNotice {
+  id: number;
+  kind: "error" | "success" | "info";
+  message: string;
+}
+
+/** Floating mobile top toast notification (auto-dismisses, tap to close). */
+export function ToastBanner(props: {
+  toast: () => ToastNotice | null;
+  topOffset: number;
+  onDismiss: () => void;
+}) {
+  return (
+    <If when={props.toast() !== null}>
+      {() => {
+        const current = props.toast()!;
+        const iconName: IconName =
+          current.kind === "error"
+            ? "circle-alert"
+            : current.kind === "success"
+              ? "check"
+              : "info";
+        const accentColor =
+          current.kind === "error"
+            ? token("destructive")
+            : current.kind === "success"
+              ? token("success")
+              : token("primary");
+        const borderClass =
+          current.kind === "error"
+            ? "border-destructive/40"
+            : current.kind === "success"
+              ? "border-primary/40"
+              : "border-border";
+        return (
+          <View
+            testID="mobile-toast"
+            class="absolute left-4 right-4 z-50"
+            style={{ top: props.topOffset }}
+          >
+            <Button
+              testID="mobile-toast-dismiss"
+              class={`flex-row items-center gap-2.5 rounded-2xl border ${borderClass} bg-popover px-3.5 py-3 shadow-lg`}
+              onPress={props.onDismiss}
+            >
+              <Icon name={iconName} size={16} color={accentColor} />
+              <Text style={{ numberOfLines: 3 }} class="min-w-0 flex-1 text-xs leading-4 text-foreground">
+                {current.message}
+              </Text>
+              <Icon name="x" size={14} color={token("muted-foreground")} />
+            </Button>
+          </View>
+        );
+      }}
+    </If>
+  );
+}

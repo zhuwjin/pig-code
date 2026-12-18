@@ -22,6 +22,9 @@
   "dependencies": {
     "pig-qr-scanner": {
       "path": "../../packages/pig-qr-scanner"
+    },
+    "pig-media": {
+      "path": "../../packages/pig-media"
     }
   }
 }

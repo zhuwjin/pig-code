@@ -653,15 +653,15 @@ export function ChatsScreen(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pb-6 pt-2"
         accessibilityLabel={t("mobile.chats.new_session")}
       >
         <View class="gap-4">
-          <Text class="text-base font-semibold text-foreground">{t("mobile.chats.new_session")}</Text>
+          <Text class="px-5 text-base font-semibold text-foreground">{t("mobile.chats.new_session")}</Text>
           <View class="gap-2">
-            <Text class="text-xs font-medium text-muted-foreground">{t("mobile.chats.workspace_label")}</Text>
+            <Text class="px-5 text-xs font-medium text-muted-foreground">{t("mobile.chats.workspace_label")}</Text>
             <Scroll class="max-h-56">
-              <View class="gap-1.5">
+              <View class="gap-1.5 px-5">
                 <Each of={store.workspaces().filter((w) => !w.hidden)} key={(w) => w.path}>
                   {(ws) => {
                     const active = () => (selectedWorkspace() || store.cwd()) === ws().path;
@@ -691,13 +691,15 @@ export function ChatsScreen(props: {
               </View>
             </Scroll>
           </View>
-          <Button
-            testID="mobile-confirm-new-chat"
-            class="items-center rounded-xl bg-primary py-3"
-            onPress={startNewChat}
-          >
-            <Text class="text-sm font-medium text-primary-foreground">{t("mobile.chats.create_button")}</Text>
-          </Button>
+          <View class="px-5">
+            <Button
+              testID="mobile-confirm-new-chat"
+              class="items-center rounded-xl bg-primary py-3"
+              onPress={startNewChat}
+            >
+              <Text class="text-sm font-medium text-primary-foreground">{t("mobile.chats.create_button")}</Text>
+            </Button>
+          </View>
         </View>
       </Sheet>
 

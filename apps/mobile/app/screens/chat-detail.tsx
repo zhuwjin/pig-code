@@ -35,6 +35,7 @@ import {
 import { MobileAttachSheet, MobileAuxStrip, MobileQueuePanel } from "../components/chat-overlays";
 import { MobileConversationRow, MobileConversationTail } from "../components/conversation-rows";
 import { Icon } from "../components/icon";
+import { MobileImageViewer, type MobileImageViewerItem } from "../components/image-viewer";
 import { MarkdownView } from "../components/markdown";
 import { ProviderIcon } from "../components/provider-icon";
 import { MobileQuestionCard } from "../components/question-card";
@@ -65,8 +66,35 @@ export function ChatDetailScreen(props: {
   const statsOpen = signal(false);
   const attachOpen = signal(false);
   const selectedTool = signal<ToolItem | null>(null);
-  const previewImageSrc = signal<string | null>(null);
+  const viewerImages = signal<MobileImageViewerItem[]>([]);
+  const viewerIndex = signal<number | null>(null);
   const summarySheetText = signal<string | null>(null);
+
+  const openImageViewer = (src: string, label?: string) => {
+    const gallery: MobileImageViewerItem[] = [];
+    const seen = new Set<string>();
+    for (const item of items()) {
+      const nums = item.kind === "user" || item.kind === "tool" ? (item.imageNums ?? []) : [];
+      for (const num of nums) {
+        const itemSrc = store.sessionImageSource(sessionId, num);
+        if (!itemSrc || seen.has(itemSrc)) continue;
+        seen.add(itemSrc);
+        gallery.push({
+          src: itemSrc,
+          label: item.kind === "tool" ? toolLabel(item.tool, false) : t("messages.image_label", { index: gallery.length + 1 }),
+        });
+      }
+    }
+    const existingIdx = gallery.findIndex((entry) => entry.src === src);
+    if (existingIdx >= 0) {
+      if (label && !gallery[existingIdx].label) gallery[existingIdx].label = label;
+      viewerImages.set(gallery);
+      viewerIndex.set(existingIdx);
+      return;
+    }
+    viewerImages.set([{ src, label }]);
+    viewerIndex.set(0);
+  };
   const copiedToolOutput = signal(false);
   const showScrollToBottom = signal(false);
 
@@ -299,7 +327,7 @@ export function ChatDetailScreen(props: {
                 copiedToolOutput.set(false);
                 selectedTool.set(tool);
               }}
-              onImage={(src) => previewImageSrc.set(src)}
+              onImage={(src, label) => openImageViewer(src, label)}
               onOpenSummary={(text) => summarySheetText.set(text)}
               onOpenSession={props.onOpenSession}
             />
@@ -570,24 +598,25 @@ export function ChatDetailScreen(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("mobile.chat.controls")}
       >
         {/* Main Controls View */}
         <If when={controlsView() === "main"}>
-          <Scroll class="flex-1">
-            <View testID="mobile-controls-sheet" class="gap-5 pb-4">
-              <View class="flex-row items-center justify-between gap-2">
-                <Text class="text-base font-semibold text-foreground">{t("mobile.chat.controls")}</Text>
-                <Button
-                  testID="mobile-controls-sheet-close"
-                  accessibilityLabel={t("mobile.chat.close")}
-                  class="h-8 w-8 items-center justify-center rounded-full bg-muted"
-                  onPress={closeControls}
-                >
-                  <Icon name="x" size={14} color={token("foreground")} />
-                </Button>
-              </View>
+          <View testID="mobile-controls-sheet" class="flex-1">
+            <View class="flex-row items-center justify-between gap-2 px-5 pb-3">
+              <Text class="text-base font-semibold text-foreground">{t("mobile.chat.controls")}</Text>
+              <Button
+                testID="mobile-controls-sheet-close"
+                accessibilityLabel={t("mobile.chat.close")}
+                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+                onPress={closeControls}
+              >
+                <Icon name="x" size={14} color={token("foreground")} />
+              </Button>
+            </View>
+            <Scroll class="flex-1">
+              <View class="gap-5 px-5 pb-8">
 
               {/* Current Model Selector Row (drills into provider-grouped Model Picker) */}
               <If when={allProviderTabs().length > 0}>
@@ -700,13 +729,14 @@ export function ChatDetailScreen(props: {
                 />
               </View>
             </View>
-          </Scroll>
+            </Scroll>
+          </View>
         </If>
 
         {/* Provider-Grouped Model Picker Drill-Down View */}
         <If when={controlsView() === "models"}>
-          <View testID="mobile-model-picker-view" class="flex-1 gap-3 pb-2">
-            <View class="flex-row items-center justify-between gap-2">
+          <View testID="mobile-model-picker-view" class="flex-1 gap-3">
+            <View class="flex-row items-center justify-between gap-2 px-5">
               <View class="flex-row items-center gap-2">
                 <Button
                   testID="mobile-model-picker-back"
@@ -730,18 +760,20 @@ export function ChatDetailScreen(props: {
             </View>
 
             {/* Search Input */}
-            <Input
-              testID="mobile-model-search"
-              value={modelQuery()}
-              placeholder={t("composer.search_models")}
-              onChange={({ value }) => modelQuery.set(value)}
-              class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-            />
+            <View class="px-5">
+              <Input
+                testID="mobile-model-search"
+                value={modelQuery()}
+                placeholder={t("composer.search_models")}
+                onChange={({ value }) => modelQuery.set(value)}
+                class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+              />
+            </View>
 
             {/* Horizontal Provider Filter Chips when 2+ providers exist */}
             <If when={allProviderTabs().length > 1}>
               <Scroll horizontal bounces={false} class="shrink-0">
-                <View class="flex-row items-center gap-1.5 pb-0.5">
+                <View class="flex-row items-center gap-1.5 px-5 pb-0.5">
                   <Button
                     testID="mobile-provider-filter-all"
                     class={selectedProviderFilter() === null
@@ -784,7 +816,7 @@ export function ChatDetailScreen(props: {
 
             {/* Grouped Model List */}
             <Scroll class="flex-1">
-              <View class="gap-4 pb-4">
+              <View class="gap-4 px-5 pb-8">
                 <If when={providerGroups().length === 0}>
                   <Text class="py-8 text-center text-xs text-muted-foreground">{t("composer.no_models")}</Text>
                 </If>
@@ -864,22 +896,23 @@ export function ChatDetailScreen(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("mobile.chat.stats")}
       >
-        <Scroll class="flex-1">
-          <View testID="mobile-stats-sheet" class="gap-4 pb-4">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-base font-semibold text-foreground">{t("mobile.chat.stats")}</Text>
-              <Button
-                testID="mobile-stats-sheet-close"
-                accessibilityLabel={t("mobile.chat.close")}
-                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
-                onPress={() => statsOpen.set(false)}
-              >
-                <Icon name="x" size={14} color={token("foreground")} />
-              </Button>
-            </View>
+        <View testID="mobile-stats-sheet" class="flex-1">
+          <View class="flex-row items-center justify-between gap-2 px-5 pb-3">
+            <Text class="text-base font-semibold text-foreground">{t("mobile.chat.stats")}</Text>
+            <Button
+              testID="mobile-stats-sheet-close"
+              accessibilityLabel={t("mobile.chat.close")}
+              class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+              onPress={() => statsOpen.set(false)}
+            >
+              <Icon name="x" size={14} color={token("foreground")} />
+            </Button>
+          </View>
+          <Scroll class="flex-1">
+            <View class="gap-4 px-5 pb-8">
 
             <If when={Boolean(usage())}>
               {() => {
@@ -968,8 +1001,9 @@ export function ChatDetailScreen(props: {
                 );
               }}
             </If>
-          </View>
-        </Scroll>
+            </View>
+          </Scroll>
+        </View>
       </Sheet>
 
       {/* Tool Detail & Native Unified Diff Sheet */}
@@ -984,7 +1018,7 @@ export function ChatDetailScreen(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("mobile.chat.tool_details")}
       >
         <If when={selectedTool() !== null}>
@@ -992,54 +1026,56 @@ export function ChatDetailScreen(props: {
             const tool = selectedTool()!;
             const copyPayload = tool.edit?.unified_diff || tool.output || tool.detail;
             return (
-              <Scroll class="flex-1">
-                <View class="gap-4 pb-4">
-                  <View class="flex-row items-start justify-between gap-3">
-                    <View class="min-w-0 flex-1 gap-1">
-                      <View class="flex-row items-center gap-2">
-                        <Icon name={toolIcon(tool.tool)} size={16} color={token("muted-foreground")} />
-                        <Text class="text-base font-semibold text-foreground">
-                          {toolLabel(tool.tool, tool.status === "running" || tool.status === "input")}
-                        </Text>
-                        <If when={Boolean(tool.edit)}>
-                          <Text class="font-mono text-xs text-success">+{tool.edit!.additions}</Text>
-                          <Text class="font-mono text-xs text-destructive">-{tool.edit!.deletions}</Text>
-                        </If>
-                      </View>
-                      <If when={tool.summary.length > 0}>
-                        <Text style={{ userSelect: "text" }} class="font-mono text-xs text-muted-foreground">
-                          {tool.summary}
-                        </Text>
+              <View class="flex-1">
+                <View class="flex-row items-start justify-between gap-3 px-5 pb-3">
+                  <View class="min-w-0 flex-1 gap-1">
+                    <View class="flex-row items-center gap-2">
+                      <Icon name={toolIcon(tool.tool)} size={16} color={token("muted-foreground")} />
+                      <Text class="text-base font-semibold text-foreground">
+                        {toolLabel(tool.tool, tool.status === "running" || tool.status === "input")}
+                      </Text>
+                      <If when={Boolean(tool.edit)}>
+                        <Text class="font-mono text-xs text-success">+{tool.edit!.additions}</Text>
+                        <Text class="font-mono text-xs text-destructive">-{tool.edit!.deletions}</Text>
                       </If>
                     </View>
-                    <View class="flex-row items-center gap-1.5">
-                      <If when={copyPayload.length > 0}>
-                        <Button
-                          class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted"
-                          onPress={() => {
-                            void Clipboard.write({ text: copyPayload }).then(() => {
-                              controller.hapticSelect();
-                              copiedToolOutput.set(true);
-                            });
-                          }}
-                        >
-                          <Icon
-                            name={copiedToolOutput() ? "check" : "copy"}
-                            size={14}
-                            color={token(copiedToolOutput() ? "success" : "foreground")}
-                          />
-                        </Button>
-                      </If>
-                      <Button
-                        testID="mobile-tool-sheet-close"
-                        accessibilityLabel={t("mobile.chat.close")}
-                        class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted"
-                        onPress={() => selectedTool.set(null)}
-                      >
-                        <Icon name="x" size={14} color={token("foreground")} />
-                      </Button>
-                    </View>
+                    <If when={tool.summary.length > 0}>
+                      <Text style={{ userSelect: "text" }} class="font-mono text-xs text-muted-foreground">
+                        {tool.summary}
+                      </Text>
+                    </If>
                   </View>
+                  <View class="flex-row items-center gap-1.5">
+                    <If when={copyPayload.length > 0}>
+                      <Button
+                        class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted"
+                        onPress={() => {
+                          void Clipboard.write({ text: copyPayload }).then(() => {
+                            controller.hapticSelect();
+                            copiedToolOutput.set(true);
+                          });
+                        }}
+                      >
+                        <Icon
+                          name={copiedToolOutput() ? "check" : "copy"}
+                          size={14}
+                          color={token(copiedToolOutput() ? "success" : "foreground")}
+                        />
+                      </Button>
+                    </If>
+                    <Button
+                      testID="mobile-tool-sheet-close"
+                      accessibilityLabel={t("mobile.chat.close")}
+                      class="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted"
+                      onPress={() => selectedTool.set(null)}
+                    >
+                      <Icon name="x" size={14} color={token("foreground")} />
+                    </Button>
+                  </View>
+                </View>
+
+                <Scroll class="flex-1">
+                  <View class="gap-4 px-5 pb-8">
 
                   <If when={Boolean(tool.edit?.unified_diff)}>
                     <View class="gap-1.5">
@@ -1099,7 +1135,7 @@ export function ChatDetailScreen(props: {
                                 class="overflow-hidden rounded-xl border border-border"
                                 onPress={() => {
                                   selectedTool.set(null);
-                                  previewImageSrc.set(src());
+                                  openImageViewer(src(), toolLabel(tool.tool, false));
                                 }}
                               >
                                 <Image src={src()} class="h-48 w-full rounded-xl" style={{ objectFit: "contain" }} />
@@ -1110,8 +1146,9 @@ export function ChatDetailScreen(props: {
                       </Each>
                     </View>
                   </If>
-                </View>
-              </Scroll>
+                  </View>
+                </Scroll>
+              </View>
             );
           }}
         </If>
@@ -1129,44 +1166,31 @@ export function ChatDetailScreen(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("messages.view_summary")}
       >
         <If when={summarySheetText() !== null}>
-          <Scroll class="flex-1">
-            <View class="gap-3 pb-4">
+          <View class="flex-1">
+            <View class="px-5 pb-3">
               <Text class="text-base font-semibold text-foreground">{t("messages.view_summary")}</Text>
-              <MarkdownView markdown={summarySheetText()!} />
             </View>
-          </Scroll>
-        </If>
-      </Sheet>
-
-      {/* Full-Screen Image Viewer Sheet */}
-      <Sheet
-        open={previewImageSrc() !== null}
-        onOpenChange={({ open }) => {
-          if (!open) previewImageSrc.set(null);
-        }}
-        side="bottom"
-        closeOnSwipe
-        detents={["large"]}
-        grabber
-        grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
-        backdropClass="bg-black/80"
-        popupClass="rounded-t-2xl bg-background px-4 pb-6 pt-2"
-        accessibilityLabel={t("mobile.chat.image_preview")}
-      >
-        <If when={previewImageSrc() !== null}>
-          <View class="flex-1 items-center justify-center gap-3">
-            <Image
-              src={previewImageSrc()!}
-              class="h-full w-full flex-1"
-              style={{ objectFit: "contain" }}
-            />
+            <Scroll class="flex-1">
+              <View class="gap-3 px-5 pb-8">
+                <MarkdownView markdown={summarySheetText()!} />
+              </View>
+            </Scroll>
           </View>
         </If>
       </Sheet>
+
+      {/* Full-Screen Immersive Image Lightbox */}
+      <MobileImageViewer
+        controller={controller}
+        images={viewerImages()}
+        index={viewerIndex()}
+        onIndexChange={(next) => viewerIndex.set(next)}
+        onClose={() => viewerIndex.set(null)}
+      />
     </View>
   );
 }

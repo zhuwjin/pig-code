@@ -16,7 +16,7 @@ import { Button, Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
 import { Icon, iconSvgMarkup, type IconName } from "./components/icon";
-import { connectionStatusColor } from "./components/ui";
+import { ToastBanner, connectionStatusColor } from "./components/ui";
 import { MobileAppController } from "./connection";
 import { BotsScreen } from "./screens/bots";
 import { ChannelChatScreen } from "./screens/channel-chat";
@@ -405,17 +405,25 @@ export function MobileApp(props: { controller?: MobileAppController }) {
         </NavStack>
       </If>
 
+      {/* Floating Auto-Dismiss Toast Notifications */}
+      <ToastBanner
+        toast={() => controller.toast()}
+        topOffset={Math.max(12, safeArea().top + 8)}
+        onDismiss={() => controller.dismissToast()}
+      />
+
       {/* Untrusted pigcode:// Deep-Link Confirmation Dialog */}
-      <Dialog
-        open={controller.pendingPairing() !== null}
-        onOpenChange={({ open }) => {
-          if (!open) controller.pendingPairing.set(null);
-        }}
-        backdropClass="bg-black/60"
-        class="mx-6 rounded-2xl border border-border bg-popover p-5 shadow-xl"
-        accessibilityLabel={t("mobile.connect.confirm_title")}
-      >
-        <If when={controller.pendingPairing() !== null}>
+      <If when={controller.pendingPairing() !== null}>
+        <Dialog
+          open
+          animation="fade"
+          onOpenChange={({ open }) => {
+            if (!open) controller.pendingPairing.set(null);
+          }}
+          backdropClass="bg-black/55"
+          class="m-auto w-[332px] max-w-[88%] rounded-2xl border border-border bg-popover p-5 shadow-xl"
+          accessibilityLabel={t("mobile.connect.confirm_title")}
+        >
           {() => {
             const pending = controller.pendingPairing()!;
             const body = pending.mode === "lan"
@@ -424,8 +432,8 @@ export function MobileApp(props: { controller?: MobileAppController }) {
             return (
               <View class="gap-4">
                 <Text class="text-base font-semibold text-foreground">{t("mobile.connect.confirm_title")}</Text>
-                <Text class="text-sm text-muted-foreground">{body}</Text>
-                <View class="flex-row justify-end gap-2">
+                <Text class="text-sm leading-5 text-muted-foreground">{body}</Text>
+                <View class="flex-row justify-end gap-2 pt-1">
                   <Button
                     testID="mobile-pair-cancel"
                     class="rounded-xl border border-border px-4 py-2"
@@ -437,7 +445,10 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                     testID="mobile-pair-confirm"
                     class="rounded-xl bg-primary px-4 py-2"
                     onPress={() => {
-                      void controller.confirmPendingPairing().then(() => showAddConnection.set(false));
+                      controller.dismissToast();
+                      void controller.confirmPendingPairing().then(() => {
+                        if (controller.activeTarget()) showAddConnection.set(false);
+                      });
                     }}
                   >
                     <Text class="text-sm font-medium text-primary-foreground">
@@ -448,8 +459,8 @@ export function MobileApp(props: { controller?: MobileAppController }) {
               </View>
             );
           }}
-        </If>
-      </Dialog>
+        </Dialog>
+      </If>
     </View>
   );
 }

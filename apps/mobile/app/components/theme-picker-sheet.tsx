@@ -117,56 +117,58 @@ export function ThemePickerSheet(props: {
         if (!open) close();
       }}
       backdropClass="bg-black/50"
-      class="max-h-[85%] rounded-t-3xl border-t border-border bg-popover px-4 pt-3"
+      class="max-h-[85%] rounded-t-3xl border-t border-border bg-popover pt-3"
       style={{ paddingBottom: Math.max(18, safeArea().bottom + 10) }}
       accessibilityLabel={t("mobile.settings.theme_preset")}
     >
       <View testID="mobile-theme-picker-sheet" class="gap-3">
-        <SheetHeader
-          title={t("mobile.settings.theme_preset")}
-          subtitle={t("mobile.settings.theme_preset_count", { count: BUILTIN_THEMES.length })}
-          onClose={close}
-          closeTestID="mobile-theme-picker-close"
-        />
-
-        {/* Search input */}
-        <View class="flex-row items-center gap-2 rounded-xl border border-border bg-background px-3 py-2">
-          <Icon name="search" size={15} color={token("muted-foreground")} />
-          <Input
-            testID="mobile-theme-search"
-            value={query()}
-            placeholder={t("settings.appearance.search")}
-            onChange={({ value }) => query.set(value)}
-            class="flex-1 bg-transparent text-sm text-foreground"
+        <View class="gap-3 px-4">
+          <SheetHeader
+            title={t("mobile.settings.theme_preset")}
+            subtitle={t("mobile.settings.theme_preset_count", { count: BUILTIN_THEMES.length })}
+            onClose={close}
+            closeTestID="mobile-theme-picker-close"
           />
-          <If when={query().length > 0}>
-            <Button
-              accessibilityLabel={t("mobile.chat.close")}
-              class="h-5 w-5 items-center justify-center rounded-full bg-muted"
-              onPress={() => query.set("")}
-            >
-              <Icon name="x" size={12} color={token("muted-foreground")} />
-            </Button>
-          </If>
-        </View>
 
-        {/* All / Light / Dark filter */}
-        <SegmentedControl<ThemeFilter>
-          options={[
-            { id: "all", label: t("settings.appearance.filter.all"), testID: "mobile-theme-filter-all" },
-            { id: "light", label: t("settings.appearance.filter.light"), icon: "sun", testID: "mobile-theme-filter-light" },
-            { id: "dark", label: t("settings.appearance.filter.dark"), icon: "moon", testID: "mobile-theme-filter-dark" },
-          ]}
-          value={filter}
-          onChange={(next) => {
-            controller.hapticSelect();
-            filter.set(next);
-          }}
-        />
+          {/* Search input */}
+          <View class="flex-row items-center gap-2 rounded-xl border border-border bg-background px-3 py-2">
+            <Icon name="search" size={15} color={token("muted-foreground")} />
+            <Input
+              testID="mobile-theme-search"
+              value={query()}
+              placeholder={t("settings.appearance.search")}
+              onChange={({ value }) => query.set(value)}
+              class="flex-1 bg-transparent text-sm text-foreground"
+            />
+            <If when={query().length > 0}>
+              <Button
+                accessibilityLabel={t("mobile.chat.close")}
+                class="h-5 w-5 items-center justify-center rounded-full bg-muted"
+                onPress={() => query.set("")}
+              >
+                <Icon name="x" size={12} color={token("muted-foreground")} />
+              </Button>
+            </If>
+          </View>
+
+          {/* All / Light / Dark filter */}
+          <SegmentedControl<ThemeFilter>
+            options={[
+              { id: "all", label: t("settings.appearance.filter.all"), testID: "mobile-theme-filter-all" },
+              { id: "light", label: t("settings.appearance.filter.light"), icon: "sun", testID: "mobile-theme-filter-light" },
+              { id: "dark", label: t("settings.appearance.filter.dark"), icon: "moon", testID: "mobile-theme-filter-dark" },
+            ]}
+            value={filter}
+            onChange={(next) => {
+              controller.hapticSelect();
+              filter.set(next);
+            }}
+          />
+        </View>
 
         {/* Theme list */}
         <Scroll class="max-h-[420px]">
-          <View class="gap-2 pb-2">
+          <View class="gap-2 px-4 pb-2">
             <If when={filteredThemes().length === 0}>
               <View class="items-center py-10">
                 <Text class="text-xs text-muted-foreground">{t("settings.appearance.no_matches")}</Text>

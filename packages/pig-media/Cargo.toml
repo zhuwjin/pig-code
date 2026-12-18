@@ -1,0 +1,25 @@
+[package]
+name = "pig-media"
+description = "Native image gallery saver module (nshm) for Pig Code Mobile on Android, iOS, and desktop preview."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.9.0"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "0.9.0", default-features = false }
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios = { version = "0.9.0", default-features = false }
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIImage"] }
+
+[package.metadata.nsh.ios.infoPlist]
+NSPhotoLibraryAddUsageDescription = "Save images from Pig Code conversations to your photo library."

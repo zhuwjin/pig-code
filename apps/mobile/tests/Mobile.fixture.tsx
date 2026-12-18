@@ -61,6 +61,9 @@ export function ConnectedMobileFixture() {
       },
     ],
   });
+  (store as unknown as { imageSources: { set: (v: Record<string, string>) => void } }).imageSources.set({
+    "s-mobile-1:1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  });
   store.items.set({
     "s-mobile-1": [
       {
@@ -68,7 +71,7 @@ export function ConnectedMobileFixture() {
         id: "u1",
         text: "Check the build status",
         files: [],
-        imageNums: [],
+        imageNums: [1],
         sentAtMs: Date.now() - 60_000,
       },
       {

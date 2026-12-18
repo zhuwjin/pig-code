@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { MediaSaver } from "pig-media";
 import { QrScanner } from "pig-qr-scanner";
 import {
   decodeWireFrame,
@@ -331,4 +332,41 @@ test("native pig-qr-scanner decodes real ISO 18004 LAN pairing QR codes in Rust"
   const decoded = QrScanner.decodeGrayscale(pixels, side, side);
   expect(decoded).toBe(uri);
   expect(await QrScanner.available()).toBe(false);
+});
+
+test("full-screen image lightbox zooms, resets, closes, and validates native MediaSaver", async () => {
+  const app = await open("./Mobile.fixture.tsx", {
+    platform: "android",
+    locale: "zh-CN",
+    width: 390,
+    height: 844,
+    colorScheme: "dark",
+  });
+
+  await app.waitFor("id:mobile-session-row-s-mobile-1");
+  await app.press("id:mobile-session-row-s-mobile-1");
+  await app.waitFor("id:mobile-chat-detail");
+  await app.waitFor("id:mobile-user-image-1");
+
+  // Open full-screen lightbox.
+  await app.press("id:mobile-user-image-1");
+  await app.waitFor("id:mobile-image-viewer");
+  await app.waitFor("id:mobile-image-viewer-save");
+  expect(app.texts()).toContain("100%");
+
+  // Zoom in and reset.
+  await app.press("id:mobile-image-viewer-zoom-in");
+  expect(app.texts()).toContain("140%");
+  await app.press("id:mobile-image-viewer-fit");
+  expect(app.texts()).toContain("100%");
+
+  // Close lightbox.
+  await app.press("id:mobile-image-viewer-close");
+  await app.waitFor("id:mobile-image-viewer", { state: "gone" });
+
+  // Native pig-media module checks (without writing stray files to user Pictures).
+  expect(await MediaSaver.available()).toBe(true);
+  const invalid = await MediaSaver.saveDataUrl("not-a-data-url", null);
+  expect(invalid.saved).toBe(false);
+  expect(Boolean(invalid.error)).toBe(true);
 });

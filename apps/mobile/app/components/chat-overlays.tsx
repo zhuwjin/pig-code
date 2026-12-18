@@ -56,9 +56,9 @@ export function MobileQueuePanel(props: {
     <If when={visible()}>
       <View
         testID="mobile-queue-panel"
-        class="mx-3 mb-1.5 gap-1.5 rounded-2xl border border-border bg-tool-surface px-3 py-2"
+        class="mx-3 mb-1.5 gap-1.5 rounded-2xl border border-border bg-tool-surface py-2"
       >
-        <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row items-center justify-between gap-2 px-3">
           <Text class="text-[11px] font-medium text-muted-foreground">
             {queue().paused ? pausedLabel() : t("mobile.chat.queue_title", { count: allItems().length })}
           </Text>
@@ -77,7 +77,7 @@ export function MobileQueuePanel(props: {
         </View>
 
         <Scroll class="max-h-28" bounces={false}>
-          <View class="gap-1">
+          <View class="gap-1 px-3">
             <Each of={allItems()} key={(entry) => entry.item.id}>
               {(entry) => {
                 const item = () => entry().item;
@@ -239,28 +239,28 @@ export function MobileAuxStrip(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("tasks.todos")}
       >
-        <Scroll class="flex-1">
-          <View testID="mobile-todos-sheet" class="gap-3 pb-4">
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="flex-row items-center gap-2">
-                <Text class="text-base font-semibold text-foreground">{t("tasks.todos")}</Text>
-                <Text class="text-xs text-muted-foreground">
-                  {t("tasks.todo_count", { done: doneTodos(), total: todos().length })}
-                </Text>
-              </View>
-              <Button
-                testID="mobile-todos-sheet-close"
-                accessibilityLabel={t("mobile.chat.close")}
-                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
-                onPress={() => activeSheet.set(null)}
-              >
-                <Icon name="x" size={14} color={token("foreground")} />
-              </Button>
+        <View testID="mobile-todos-sheet" class="flex-1">
+          <View class="flex-row items-center justify-between gap-2 px-5 pb-3">
+            <View class="flex-row items-center gap-2">
+              <Text class="text-base font-semibold text-foreground">{t("tasks.todos")}</Text>
+              <Text class="text-xs text-muted-foreground">
+                {t("tasks.todo_count", { done: doneTodos(), total: todos().length })}
+              </Text>
             </View>
-            <View class="gap-2">
+            <Button
+              testID="mobile-todos-sheet-close"
+              accessibilityLabel={t("mobile.chat.close")}
+              class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+              onPress={() => activeSheet.set(null)}
+            >
+              <Icon name="x" size={14} color={token("foreground")} />
+            </Button>
+          </View>
+          <Scroll class="flex-1">
+            <View class="gap-2 px-5 pb-8">
               <Each of={todos()} key={(todo, idx) => `${idx}-${todo.content}-${todo.status}`}>
                 {(todo) => (
                   <View class="flex-row items-start gap-2.5 rounded-xl border border-border/70 bg-background px-3 py-2.5">
@@ -277,8 +277,8 @@ export function MobileAuxStrip(props: {
                 )}
               </Each>
             </View>
-          </View>
-        </Scroll>
+          </Scroll>
+        </View>
       </Sheet>
 
       {/* Cumulative Changes Diff Sheet */}
@@ -293,30 +293,29 @@ export function MobileAuxStrip(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("tasks.changes")}
       >
-        <Scroll class="flex-1">
-          <View testID="mobile-changes-sheet" class="gap-3 pb-4">
-            <View class="flex-row items-center justify-between gap-2">
-              <View class="flex-row items-center gap-2">
-                <Text class="text-base font-semibold text-foreground">
-                  {t("turn.files_changed", { count: changes().length })}
-                </Text>
-                <Text class="font-mono text-xs text-success">+{totals().additions}</Text>
-                <Text class="font-mono text-xs text-destructive">-{totals().deletions}</Text>
-              </View>
-              <Button
-                testID="mobile-changes-sheet-close"
-                accessibilityLabel={t("mobile.chat.close")}
-                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
-                onPress={() => activeSheet.set(null)}
-              >
-                <Icon name="x" size={14} color={token("foreground")} />
-              </Button>
+        <View testID="mobile-changes-sheet" class="flex-1">
+          <View class="flex-row items-center justify-between gap-2 px-5 pb-3">
+            <View class="flex-row items-center gap-2">
+              <Text class="text-base font-semibold text-foreground">
+                {t("turn.files_changed", { count: changes().length })}
+              </Text>
+              <Text class="font-mono text-xs text-success">+{totals().additions}</Text>
+              <Text class="font-mono text-xs text-destructive">-{totals().deletions}</Text>
             </View>
-
-            <View class="gap-2">
+            <Button
+              testID="mobile-changes-sheet-close"
+              accessibilityLabel={t("mobile.chat.close")}
+              class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+              onPress={() => activeSheet.set(null)}
+            >
+              <Icon name="x" size={14} color={token("foreground")} />
+            </Button>
+          </View>
+          <Scroll class="flex-1">
+            <View class="gap-2 px-5 pb-8">
               <Each of={changes()} key={(file) => file.path}>
                 {(file) => {
                   const open = () => expandedDiffPath() === file().path;
@@ -356,8 +355,8 @@ export function MobileAuxStrip(props: {
                 }}
               </Each>
             </View>
-          </View>
-        </Scroll>
+          </Scroll>
+        </View>
       </Sheet>
 
       {/* Background Jobs Sheet */}
@@ -372,23 +371,23 @@ export function MobileAuxStrip(props: {
         grabber
         grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
         backdropClass="bg-black/50"
-        popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+        popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("tasks.background_terminal")}
       >
-        <Scroll class="flex-1">
-          <View testID="mobile-jobs-sheet" class="gap-3 pb-4">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-base font-semibold text-foreground">{t("tasks.background_terminal")}</Text>
-              <Button
-                testID="mobile-jobs-sheet-close"
-                accessibilityLabel={t("mobile.chat.close")}
-                class="h-8 w-8 items-center justify-center rounded-full bg-muted"
-                onPress={() => activeSheet.set(null)}
-              >
-                <Icon name="x" size={14} color={token("foreground")} />
-              </Button>
-            </View>
-            <View class="gap-2">
+        <View testID="mobile-jobs-sheet" class="flex-1">
+          <View class="flex-row items-center justify-between gap-2 px-5 pb-3">
+            <Text class="text-base font-semibold text-foreground">{t("tasks.background_terminal")}</Text>
+            <Button
+              testID="mobile-jobs-sheet-close"
+              accessibilityLabel={t("mobile.chat.close")}
+              class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+              onPress={() => activeSheet.set(null)}
+            >
+              <Icon name="x" size={14} color={token("foreground")} />
+            </Button>
+          </View>
+          <Scroll class="flex-1">
+            <View class="gap-2 px-5 pb-8">
               <Each of={jobs()} key={(job) => job.id}>
                 {(job) => {
                   const icon = () => jobStatusIcon(job().status);
@@ -413,8 +412,8 @@ export function MobileAuxStrip(props: {
                 }}
               </Each>
             </View>
-          </View>
-        </Scroll>
+          </Scroll>
+        </View>
       </Sheet>
     </>
   );
@@ -494,12 +493,12 @@ export function MobileAttachSheet(props: {
       grabber
       grabberClass="mx-auto my-2 h-1 w-10 rounded-full bg-border"
       backdropClass="bg-black/50"
-      popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
+      popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
       accessibilityLabel={t("mobile.chat.attach_menu")}
     >
       {/* Main Menu View */}
       <If when={mode() === "menu"}>
-        <View testID="mobile-attach-sheet" class="gap-3 pb-2">
+        <View testID="mobile-attach-sheet" class="gap-3 px-5 pb-6">
           <Text class="text-base font-semibold text-foreground">{t("mobile.chat.attach_menu")}</Text>
           <View class="gap-2">
             <Button
@@ -582,8 +581,8 @@ export function MobileAttachSheet(props: {
 
       {/* Skills Picker View */}
       <If when={mode() === "skills"}>
-        <View testID="mobile-skill-picker" class="flex-1 gap-3 pb-2">
-          <View class="flex-row items-center gap-2">
+        <View testID="mobile-skill-picker" class="flex-1 gap-3">
+          <View class="flex-row items-center gap-2 px-5">
             <Button
               class="h-8 w-8 items-center justify-center rounded-full bg-muted"
               onPress={() => mode.set("menu")}
@@ -592,15 +591,17 @@ export function MobileAttachSheet(props: {
             </Button>
             <Text class="text-base font-semibold text-foreground">{t("mobile.chat.attach_skill")}</Text>
           </View>
-          <Input
-            testID="mobile-skill-search"
-            value={skillQuery()}
-            placeholder={t("mobile.chat.search_skills")}
-            onChange={({ value }) => skillQuery.set(value)}
-            class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-          />
+          <View class="px-5">
+            <Input
+              testID="mobile-skill-search"
+              value={skillQuery()}
+              placeholder={t("mobile.chat.search_skills")}
+              onChange={({ value }) => skillQuery.set(value)}
+              class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
           <Scroll class="flex-1">
-            <View class="gap-1.5 pb-4">
+            <View class="gap-1.5 px-5 pb-8">
               <If when={availableSkills().length === 0}>
                 <Text class="py-8 text-center text-xs text-muted-foreground">{t("mobile.chat.no_skills")}</Text>
               </If>
@@ -633,8 +634,8 @@ export function MobileAttachSheet(props: {
 
       {/* Workspace Files Picker View */}
       <If when={mode() === "files"}>
-        <View testID="mobile-file-picker" class="flex-1 gap-3 pb-2">
-          <View class="flex-row items-center gap-2">
+        <View testID="mobile-file-picker" class="flex-1 gap-3">
+          <View class="flex-row items-center gap-2 px-5">
             <Button
               class="h-8 w-8 items-center justify-center rounded-full bg-muted"
               onPress={() => mode.set("menu")}
@@ -643,15 +644,17 @@ export function MobileAttachSheet(props: {
             </Button>
             <Text class="text-base font-semibold text-foreground">{t("mobile.chat.attach_file")}</Text>
           </View>
-          <Input
-            testID="mobile-file-search"
-            value={fileQuery()}
-            placeholder={t("mobile.chat.search_files")}
-            onChange={({ value }) => triggerFileSearch(value)}
-            class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-          />
+          <View class="px-5">
+            <Input
+              testID="mobile-file-search"
+              value={fileQuery()}
+              placeholder={t("mobile.chat.search_files")}
+              onChange={({ value }) => triggerFileSearch(value)}
+              class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+            />
+          </View>
           <Scroll class="flex-1">
-            <View class="gap-1.5 pb-4">
+            <View class="gap-1.5 px-5 pb-8">
               <If when={fileMatches().length === 0}>
                 <Text class="py-8 text-center text-xs text-muted-foreground">{t("mobile.chat.no_files")}</Text>
               </If>

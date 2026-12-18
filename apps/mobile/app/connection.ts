@@ -23,7 +23,38 @@ import {
   relayPollDeviceCodeDirect,
   relayRegisterDirect,
   relayStartDeviceCodeDirect,
+  t,
 } from "../../../packages/client-core";
+import type { ToastNotice } from "./components/ui";
+
+export function formatFriendlyMobileError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  if (!raw) return t("mobile.connect.err_unreachable");
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("os error 10061")
+    || lower.includes("connection refused")
+    || lower.includes("econnrefused")
+    || lower.includes("websocket connection failed")
+    || lower.includes("failed to connect")
+    || lower.includes("network error")
+  ) {
+    return t("mobile.connect.err_unreachable");
+  }
+  if (lower.includes("timed out") || lower.includes("timeout")) {
+    return t("mobile.connect.err_timeout");
+  }
+  if (
+    lower.includes("401")
+    || lower.includes("unauthorized")
+    || lower.includes("invalid username or password")
+    || lower.includes("invalid token")
+    || lower.includes("missing or invalid")
+  ) {
+    return t("mobile.connect.err_unauthorized");
+  }
+  return raw;
+}
 
 export interface BrowserRelayPairing {
   relayUrl: string;
@@ -69,9 +100,12 @@ export class MobileAppController {
   readonly hapticsEnabled = signal(true);
   readonly busy = signal(false);
   readonly error = signal("");
+  readonly toast = signal<ToastNotice | null>(null);
   readonly pendingPairing = signal<ParsedPairingTarget | null>(null);
   readonly relayProviders = signal<RelayAuthProviders | null>(null);
   readonly browserPairing = signal<BrowserRelayPairing | null>(null);
+  private toastSeq = 0;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(initialStore?: AgentStore) {
     setDefaultCriticalAttention(() => {
@@ -94,6 +128,41 @@ export class MobileAppController {
     if (this.hapticsEnabled()) Haptics.notification(kind);
   }
 
+  showToast(message: string, kind: "error" | "success" | "info" = "info", durationMs = 3500): void {
+    const text = message.trim();
+    if (!text) return;
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    const id = ++this.toastSeq;
+    this.toast.set({ id, kind, message: text });
+    if (kind === "error") {
+      this.error.set(text);
+    }
+    this.toastTimer = setTimeout(() => {
+      if (this.toast()?.id === id) {
+        this.toast.set(null);
+        this.error.set("");
+      }
+      this.toastTimer = null;
+    }, durationMs);
+  }
+
+  reportError(err: unknown): void {
+    const friendly = formatFriendlyMobileError(err);
+    this.showToast(friendly, "error", 4000);
+  }
+
+  dismissToast(): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toast.set(null);
+    this.error.set("");
+  }
+
   async hydrate(): Promise<void> {
     try {
       const raw = await Storage.getItem(STORAGE_KEY);
@@ -111,7 +180,7 @@ export class MobileAppController {
         if (parsed.activeTarget && parsed.activeTarget.kind !== "local") {
           this.activeTarget.set(parsed.activeTarget);
           void this.store.connectTarget(parsed.activeTarget).catch((err) => {
-            this.error.set(err instanceof Error ? err.message : String(err));
+            this.reportError(err);
           });
         }
         if (parsed.relay) {
@@ -216,7 +285,7 @@ export class MobileAppController {
       void openUrl(verificationUri).catch(() => {});
       return active;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : String(err));
+      this.reportError(err);
       this.hapticNotify("error");
       return null;
     } finally {
@@ -283,7 +352,7 @@ export class MobileAppController {
       this.hapticNotify("success");
       return true;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : String(err));
+      this.reportError(err);
       this.hapticNotify("error");
       return false;
     } finally {
@@ -301,7 +370,7 @@ export class MobileAppController {
         devices.filter((d) => d.device_id !== session.deviceId && isDaemonDevice(d)),
       );
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : String(err));
+      this.reportError(err);
     }
   }
 
@@ -321,9 +390,11 @@ export class MobileAppController {
       this.activeTarget.set(target);
       await this.persist();
       await this.store.connectTarget(target);
+      this.dismissToast();
+      this.showToast(t("mobile.connect.connected_toast", { name: device.name }), "success", 2200);
       this.hapticNotify("success");
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : String(err));
+      this.reportError(err);
       this.hapticNotify("error");
     } finally {
       this.busy.set(false);
@@ -355,10 +426,12 @@ export class MobileAppController {
       this.activeTarget.set(target);
       await this.persist();
       await this.store.connectTarget(target);
+      this.dismissToast();
+      this.showToast(t("mobile.connect.connected_toast", { name }), "success", 2200);
       this.hapticNotify("success");
       return true;
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : String(err));
+      this.reportError(err);
       this.hapticNotify("error");
       return false;
     } finally {

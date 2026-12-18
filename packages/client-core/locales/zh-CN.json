@@ -1466,7 +1466,13 @@
     "next": "下一张图片",
     "zoom_out": "缩小",
     "zoom_in": "放大",
-    "fit": "适配"
+    "fit": "适配",
+    "reset_zoom": "重置缩放",
+    "save": "保存",
+    "saving": "保存中…",
+    "saved": "已保存",
+    "saved_to_gallery": "图片已保存到相册",
+    "save_failed": "保存图片失败"
   },
   "messages": {
     "image_label": "图片 {index}",
@@ -2255,7 +2261,11 @@
       "scanner_unavailable": "当前设备不支持原生相机扫码，请改用粘贴配对链接或手动连接。",
       "scanner_permission_denied": "未获得相机权限，请在系统设置中开启相机权限，或改用粘贴链接/手动连接。",
       "lan_manual_connect": "手动连接",
-      "lan_back_to_scan": "返回扫码配对"
+      "lan_back_to_scan": "返回扫码配对",
+      "err_unreachable": "无法连接到目标电脑，请确认对方已运行 Pig Code 且网络可达。",
+      "err_timeout": "连接超时，请检查网络连接或防火墙设置。",
+      "err_unauthorized": "认证失败，请检查账号密码或重新生成配对令牌。",
+      "connected_toast": "已连接到 {name}"
     },
     "chats": {
       "title": "对话",

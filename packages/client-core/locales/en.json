@@ -1466,7 +1466,13 @@
     "next": "Next image",
     "zoom_out": "Zoom out",
     "zoom_in": "Zoom in",
-    "fit": "Fit"
+    "fit": "Fit",
+    "reset_zoom": "Reset zoom",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "saved_to_gallery": "Image saved to gallery.",
+    "save_failed": "Could not save image."
   },
   "messages": {
     "image_label": "Image {index}",
@@ -2255,7 +2261,11 @@
       "scanner_unavailable": "Native camera scanner is unavailable on this device. Paste the link or use manual connection.",
       "scanner_permission_denied": "Camera permission was denied. Enable camera access in system settings or paste the link.",
       "lan_manual_connect": "Manual Connection",
-      "lan_back_to_scan": "Back to QR Scan"
+      "lan_back_to_scan": "Back to QR Scan",
+      "err_unreachable": "Unable to reach host. Make sure Pig Code is running on the same network.",
+      "err_timeout": "Connection timed out. Please check your network or firewall.",
+      "err_unauthorized": "Authentication failed. Please check your credentials or pairing token.",
+      "connected_toast": "Connected to {name}"
     },
     "chats": {
       "title": "Chats",

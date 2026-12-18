@@ -23,7 +23,6 @@ export function OnboardingScreen(props: {
   const lanName = signal("");
   const manualLan = signal(false);
   const scannerOpen = signal(false);
-  const localError = signal("");
 
   effect(() => {
     const isRelayTab = tab() === "relay";
@@ -54,7 +53,7 @@ export function OnboardingScreen(props: {
         if (status === "approved") {
           if (controller.activeTarget()) props.onConnected?.();
         } else if (status === "expired") {
-          localError.set(t("mobile.connect.browser_expired"));
+          controller.showToast(t("mobile.connect.browser_expired"), "error");
         }
       }).finally(() => {
         polling = false;
@@ -64,7 +63,7 @@ export function OnboardingScreen(props: {
   });
 
   const startBrowserSignIn = async (provider?: "google" | "github") => {
-    localError.set("");
+    controller.dismissToast();
     if (!relayUrl().trim()) return;
     await controller.startRelayBrowserSignIn(
       relayUrl().trim(),
@@ -76,7 +75,7 @@ export function OnboardingScreen(props: {
   const allowPasswordRegister = () => controller.relayProviders()?.allow_password_registration !== false;
 
   const submitRelay = async (mode: "login" | "register") => {
-    localError.set("");
+    controller.dismissToast();
     if (!relayUrl().trim() || !username().trim() || !password()) return;
     const ok = await controller.signInRelay(
       mode,
@@ -92,7 +91,7 @@ export function OnboardingScreen(props: {
   };
 
   const submitLan = async () => {
-    localError.set("");
+    controller.dismissToast();
     if (!lanUrl().trim() || !lanToken().trim()) return;
     const ok = await controller.connectLanHost({
       url: lanUrl().trim(),
@@ -103,36 +102,36 @@ export function OnboardingScreen(props: {
   };
 
   const pastePairing = async () => {
-    localError.set("");
+    controller.dismissToast();
     try {
       const text = (await Clipboard.readText()).trim();
       if (!controller.handleIncomingUrl(text)) {
-        localError.set(t("mobile.connect.paste_invalid"));
+        controller.showToast(t("mobile.connect.paste_invalid"), "error");
       }
     } catch {
-      localError.set(t("mobile.connect.paste_invalid"));
+      controller.showToast(t("mobile.connect.paste_invalid"), "error");
     }
   };
 
   const handleScannedCode = (code: string) => {
     scannerOpen.set(false);
-    localError.set("");
+    controller.dismissToast();
     if (controller.handleIncomingUrl(code)) {
       controller.hapticNotify("success");
     } else {
       controller.hapticNotify("error");
-      localError.set(t("mobile.connect.scanner_invalid"));
+      controller.showToast(t("mobile.connect.scanner_invalid"), "error");
     }
   };
 
   const handleScannerUnavailable = (reason: ScannerUnavailableReason, detail?: string) => {
     scannerOpen.set(false);
     if (reason === "denied") {
-      localError.set(t("mobile.connect.scanner_permission_denied"));
+      controller.showToast(t("mobile.connect.scanner_permission_denied"), "error");
     } else if (detail) {
-      localError.set(`${t("mobile.connect.scanner_unavailable")} (${detail})`);
+      controller.showToast(`${t("mobile.connect.scanner_unavailable")} (${detail})`, "error");
     } else {
-      localError.set(t("mobile.connect.scanner_unavailable"));
+      controller.showToast(t("mobile.connect.scanner_unavailable"), "error");
     }
   };
 
@@ -173,15 +172,10 @@ export function OnboardingScreen(props: {
             value={tab}
             onChange={(next) => {
               controller.hapticSelect();
+              controller.dismissToast();
               tab.set(next);
             }}
           />
-
-          <If when={(localError() || controller.error()).length > 0}>
-            <View testID="onboarding-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5">
-              <Text class="text-xs text-destructive">{localError() || controller.error()}</Text>
-            </View>
-          </If>
 
           <If when={tab() === "relay"}>
             <View class="gap-4">
@@ -424,7 +418,7 @@ export function OnboardingScreen(props: {
                     class="w-full flex-row items-center justify-center gap-2 rounded-xl bg-primary py-3"
                     onPress={() => {
                       controller.hapticImpact("light");
-                      localError.set("");
+                      controller.dismissToast();
                       scannerOpen.set(true);
                     }}
                   >

@@ -121,6 +121,7 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
                   <If when={src().length > 0}>
                     <View class="relative h-16 w-16">
                       <Button
+                        testID={`mobile-user-image-${num()}`}
                         class="h-16 w-16 overflow-hidden rounded-xl border border-border"
                         onPress={() => props.onImage(src(), t("messages.image_label", { index: index() + 1 }))}
                       >

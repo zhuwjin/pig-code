@@ -135,15 +135,17 @@ export function MobileQuestionCard(props: {
     }
   };
 
+  const padX = props.compact ? "" : "px-3.5";
+
   return (
     <View
       testID={`mobile-question-card-${props.question.requestId}`}
       class={props.compact
         ? "gap-2.5"
-        : "mx-3 mb-2 gap-3 rounded-2xl border border-info/40 bg-card p-3.5 shadow-sm"}
+        : "mx-3 mb-2 gap-3 rounded-2xl border border-info/40 bg-card py-3.5 shadow-sm"}
     >
       <If when={Boolean(props.question.awaitingDispatcher)}>
-        <View class="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2">
+        <View class={`rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 ${props.compact ? "" : "mx-3.5"}`}>
           <Text class="text-xs text-foreground">
             {t("question.awaiting_dispatcher", {
               bot:
@@ -156,7 +158,7 @@ export function MobileQuestionCard(props: {
       </If>
 
       <If when={!props.question.awaitingDispatcher && Boolean(props.question.escalatedReason)}>
-        <View class="rounded-xl border border-info/30 bg-info/10 px-3 py-2">
+        <View class={`rounded-xl border border-info/30 bg-info/10 px-3 py-2 ${props.compact ? "" : "mx-3.5"}`}>
           <Text class="text-xs text-foreground">
             {t("question.escalated_by_bot", {
               bot:
@@ -175,7 +177,7 @@ export function MobileQuestionCard(props: {
           return (
             <View class="gap-2.5">
               {/* Header & Progress */}
-              <View class="gap-1">
+              <View class={`gap-1 ${padX}`}>
                 <View class="flex-row items-center gap-1.5">
                   <Icon name="message-circle-question-mark" size={14} color={token("info")} />
                   <Text class="text-xs font-medium text-muted-foreground">
@@ -190,7 +192,7 @@ export function MobileQuestionCard(props: {
 
               {/* Scrollable options list */}
               <Scroll class="max-h-48" bounces={false}>
-                <View class="gap-2">
+                <View class={`gap-2 ${padX}`}>
                   <If when={Boolean(q().multi_select)}>
                     <View class="gap-2">
                       <Each of={options()} key={(opt) => opt.label}>
@@ -246,23 +248,25 @@ export function MobileQuestionCard(props: {
               </Scroll>
 
               {/* Custom Answer Input */}
-              <Input
-                testID={`mobile-question-other-${page()}`}
-                value={other()}
-                placeholder={t("question.other_placeholder")}
-                onChange={({ value }) => {
-                  const index = page();
-                  others.update((all) => {
-                    const copy = [...all];
-                    copy[index] = value;
-                    return copy;
-                  });
-                }}
-                class="rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground"
-              />
+              <View class={padX}>
+                <Input
+                  testID={`mobile-question-other-${page()}`}
+                  value={other()}
+                  placeholder={t("question.other_placeholder")}
+                  onChange={({ value }) => {
+                    const index = page();
+                    others.update((all) => {
+                      const copy = [...all];
+                      copy[index] = value;
+                      return copy;
+                    });
+                  }}
+                  class="rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground"
+                />
+              </View>
 
               {/* Footer Actions */}
-              <View class="flex-row items-center justify-between gap-2 pt-0.5">
+              <View class={`flex-row items-center justify-between gap-2 pt-0.5 ${padX}`}>
                 <View class="flex-row items-center gap-2">
                   <If when={page() > 0}>
                     <Button
