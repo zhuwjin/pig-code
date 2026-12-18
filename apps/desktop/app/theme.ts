@@ -1,4 +1,4 @@
-import { Storage, setColorScheme, setFontScale, signal } from "nsh";
+import { Storage, colorScheme, setColorScheme, setFontScale, signal } from "nsh";
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
@@ -36,6 +36,14 @@ export class ThemeStore {
       this.selectableThemes()[0] ??
       BUILTIN_THEMES[0]
     );
+  }
+
+  resolvedMode(): "light" | "dark" {
+    const fixed = this.active().mode;
+    if (fixed === "light" || fixed === "dark") return fixed;
+    const pref = this.mode();
+    if (pref === "light" || pref === "dark") return pref;
+    return colorScheme() === "dark" ? "dark" : "light";
   }
 
   selectableThemes(): ThemeDefinition[] {

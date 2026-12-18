@@ -1,16 +1,36 @@
 import { expect, open, test } from "nsh/test";
 
-async function openStats(locale: "en" | "zh-CN" = "zh-CN") {
-  return open("./App.stats.fixture.tsx", {
+async function openStats(locale: "en" | "zh-CN" = "zh-CN", enableExtension = true) {
+  const app = await open("./App.stats.fixture.tsx", {
     platform: "macos",
     locale,
     width: 1200,
     height: 800,
     colorScheme: "dark",
   });
+  if (enableExtension) {
+    await app.press("id:enable-token-stats-ext");
+  }
+  return app;
 }
 
-test("shows turn readings and the session status row", async () => {
+test("host renders no turn or session statistics until the token-stats extension is activated", async () => {
+  const app = await openStats("zh-CN", false);
+  expect(app.shows("id:turn-speed-turn-stats")).toBe(false);
+  expect(app.shows("id:turn-usage-turn-stats")).toBe(false);
+  expect(app.shows("id:session-status")).toBe(false);
+  expect(app.shows("id:context-usage-ring")).toBe(false);
+
+  await app.press("id:enable-token-stats-ext");
+  await app.waitFor("id:turn-speed-turn-stats");
+  expect(app.shows("id:session-status")).toBe(true);
+
+  await app.press("id:disable-token-stats-ext");
+  await app.waitFor("id:turn-speed-turn-stats", { state: "gone" });
+  expect(app.shows("id:session-status")).toBe(false);
+});
+
+test("shows turn readings and the session status row when token-stats extension is enabled", async () => {
   const app = await openStats();
   await app.waitFor("id:turn-speed-turn-stats");
   expect(app.texts()).toContain("133.3 tok/s");
@@ -61,7 +81,6 @@ test("opens turn and session statistic details", async () => {
   expect(app.texts()).toContain("上下文已使用 1%");
   expect(app.texts()).toContain("系统提示（估算）");
 });
-
 
 test("shows localized critical-path labels in English", async () => {
   const app = await openStats("en");

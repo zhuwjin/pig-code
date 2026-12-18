@@ -31,6 +31,8 @@ export type PluginMessageKind =
   | "tools.cancel"
   | "log.event"
   | "host.action"
+  | "ui.invoke"
+  | "ui.result"
   | "runtime";
 
 export type PluginErrorCode =

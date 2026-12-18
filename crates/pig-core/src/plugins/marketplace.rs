@@ -299,6 +299,7 @@ mod tests {
                 size: bytes.len() as u64,
                 sha256: format!("{:x}", Sha256::digest(bytes)),
             }],
+            ui_extensions: Default::default(),
         }
     }
 
@@ -361,6 +362,7 @@ mod tests {
                 size: bytes.len() as u64,
                 sha256: format!("{:x}", Sha256::digest(&bytes)),
             }],
+            ui_extensions: Default::default(),
         };
         let (index_url, server) =
             server(vec![("/packages/moon/moon.nshpkg".into(), bytes.clone())]);

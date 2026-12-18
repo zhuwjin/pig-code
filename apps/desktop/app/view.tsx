@@ -6,7 +6,12 @@ import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
+import {
+  UiExtensionRegistry,
+  type UiExtensionHostBindings,
+} from "../../../packages/client-core/plugins/ui-extensions";
 import type { UiContext } from "./ui-context";
+import { ExtensionBoundary } from "./components/extension-boundary";
 import { Sidebar } from "./components/sidebar";
 import { TitleBar } from "./components/title-bar";
 import { Workspace } from "./components/workspace";
@@ -26,8 +31,9 @@ import { ConfirmDialog } from "./ui/dialog";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
 function ThemeBackground(props: UiContext) {
+  const dynamicBg = () => props.uiExtensions?.activeBackground() ?? null;
   const background = () => props.themeStore.background();
-  return (
+  const renderStatic = () => (
     <If when={background()}>
       {(value) => {
         const background = value();
@@ -48,6 +54,31 @@ function ThemeBackground(props: UiContext) {
         );
       }}
     </If>
+  );
+  return (
+    <>
+      <If when={dynamicBg()}>
+        {(entry) => (
+          <View testID={`extension-background-${entry().id}`} class="absolute inset-0 pointer-events-none">
+            <ExtensionBoundary
+              extensionId={entry().extensionId}
+              slot={`background:${entry().id}`}
+              silent
+              fallback={renderStatic}
+              render={() =>
+                entry().render({
+                  api: props.uiExtensions!.apiFor(entry().extensionId),
+                  extensionId: entry().extensionId,
+                  themeMode: props.themeStore.resolvedMode(),
+                  reducedMotion: reduceMotion(),
+                })
+              }
+            />
+          </View>
+        )}
+      </If>
+      <If when={!dynamicBg()}>{renderStatic()}</If>
+    </>
   );
 }
 
@@ -454,16 +485,73 @@ function App(props: UiContext) {
   );
 }
 
+export function createDesktopExtensionBindings(
+  store: AgentStore,
+  themeStore: ThemeStore,
+): UiExtensionHostBindings {
+  return {
+    host: "desktop",
+    locale: () => appLocale(),
+    themeMode: () => themeStore.resolvedMode(),
+    activeThemeId: () => themeStore.activeId(),
+    currentSession: () => {
+      const id = store.current();
+      if (!id) return null;
+      const meta = store.sessions().find((s) => s.id === id);
+      return {
+        id,
+        title: meta?.title ?? "",
+        cwd: meta?.cwd ?? store.cwd(),
+        running: store.running()[id] ?? false,
+        remoteDeviceId: meta?.remote_device_id ?? store.remoteDeviceId() ?? null,
+      };
+    },
+    activeWorkspace: () => store.activeWorkspacePath() || store.cwd() || null,
+    installedPlugins: () =>
+      store.pluginPackages().map((pkg) => ({
+        id: pkg.id,
+        name: pkg.name,
+        version: pkg.version,
+        enabled: pkg.enabled,
+      })),
+    sessionStats: () => ({
+      totals: store.sessionTotals(),
+      usage: store.currentUsage() ?? null,
+      breakdown: store.currentBreakdown() ?? null,
+    }),
+    invokeBackend: <T = unknown>(pluginId: string, method: string, params?: unknown) =>
+      store.invokePluginUi<T>(pluginId, method, params),
+    openRightPanelTab: (tabId: string) => store.openExtensionTab(tabId),
+    setDraft: (text: string) => store.draft.set(text),
+    showNotice: (message: string, kind?: "info" | "success" | "error") => {
+      if (kind === "error") {
+        store.globalError.set(message);
+      } else {
+        store.globalError.set("");
+      }
+    },
+  };
+}
+
 export function mountApp(selftest = false, selftestUntrusted = false): void {
   const themeStore = new ThemeStore();
   const store = new AgentStore(selftest, selftestUntrusted);
   const desktopConn = selftest ? undefined : new DesktopConnectionController(store);
+  const uiExtensions = new UiExtensionRegistry("desktop");
+  void uiExtensions.activate(createDesktopExtensionBindings(store, themeStore));
   mount(() => {
     currentWindow().set({
       title: "Pig Code",
       ...(platform.os === "windows" ? { frame: "none" as const } : {}),
       titleBar: { style: "hidden" as const, height: TITLE_BAR_HEIGHT },
     });
-    return <App store={store} themeStore={themeStore} desktopConn={desktopConn} />;
+    return (
+      <App
+        store={store}
+        themeStore={themeStore}
+        desktopConn={desktopConn}
+        uiExtensions={uiExtensions}
+      />
+    );
   });
 }

@@ -2,7 +2,8 @@ import { List, Scroll, Text, View, computed, effect, openUrl, platform, signal, 
 import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
-import { t } from "../i18n";
+import { appLocale, t } from "../i18n";
+import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
 import { formatDiskBytes } from "../store";
 import { type UiContext } from "../ui-context";
@@ -16,6 +17,7 @@ import {
   type DiffDraftTarget,
   type DiffReviewNote,
 } from "./diff-review";
+import { ExtensionBoundary } from "./extension-boundary";
 import { Icon, type IconName } from "./icon";
 import { BotInspectorContent } from "./bot-inspector";
 import { MessageRow, type MessageProps } from "./messages";
@@ -35,6 +37,7 @@ function tabId(request: RightPanelRequest): string {
     case "bot": return `bot:${request.botId}`;
     case "team": return `team:${request.channelId}`;
     case "routines": return "routines";
+    case "extension": return `extension:${request.tabId}`;
   }
 }
 
@@ -42,6 +45,7 @@ function tabTitle(
   request: RightPanelRequest,
   botName?: (botId: string) => string | undefined,
   teamName?: (channelId: string) => string | undefined,
+  extensionTitle?: (tabId: string) => string | undefined,
 ): string {
   switch (request.kind) {
     case "changes": return t("right_panel.tab.changes");
@@ -53,10 +57,14 @@ function tabTitle(
     case "bot": return botName?.(request.botId) ?? t("right_panel.tab.bot");
     case "team": return teamName?.(request.channelId) ?? t("right_panel.tab.team");
     case "routines": return t("right_panel.tab.routines");
+    case "extension": return extensionTitle?.(request.tabId) ?? request.tabId;
   }
 }
 
-function tabIcon(request: RightPanelRequest): IconName {
+function tabIcon(
+  request: RightPanelRequest,
+  extensionIcon?: (tabId: string) => IconName | undefined,
+): IconName {
   switch (request.kind) {
     case "changes": return "git-branch";
     case "context": return "layers";
@@ -67,6 +75,7 @@ function tabIcon(request: RightPanelRequest): IconName {
     case "bot": return "bot";
     case "team": return "users";
     case "routines": return "clock";
+    case "extension": return extensionIcon?.(request.tabId) ?? "package";
   }
 }
 
@@ -1263,6 +1272,36 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
       <If when={props.request.kind === "routines"}>
         <RoutinesPanel {...props} cwd={(props.request as Extract<RightPanelRequest, { kind: "routines" }>).cwd} projectOnly />
       </If>
+      <If when={props.request.kind === "extension"}>
+        <ExtensionTabContent {...props} tabId={(props.request as Extract<RightPanelRequest, { kind: "extension" }>).tabId} />
+      </If>
+    </View>
+  );
+}
+
+function ExtensionTabContent(props: UiContext & { tabId: string }) {
+  const tab = () => props.uiExtensions?.findRightPanelTab(props.tabId) ?? null;
+  return (
+    <View testID={`extension-right-tab-${props.tabId}`} class="min-h-0 flex-1">
+      <If when={tab()}>
+        {(entry) => (
+          <ExtensionBoundary
+            extensionId={entry().extensionId}
+            slot={`right-panel:${entry().id}`}
+            render={() =>
+              entry().render({
+                api: props.uiExtensions!.apiFor(entry().extensionId),
+                extensionId: entry().extensionId,
+              })
+            }
+          />
+        )}
+      </If>
+      <If when={!tab()}>
+        <View class="flex-1 items-center justify-center p-6">
+          <Text class="text-xs text-muted-foreground">{t("ui_extensions.tab_unavailable")}</Text>
+        </View>
+      </If>
     </View>
   );
 }
@@ -1401,12 +1440,22 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
       request,
       (botId) => props.store.botById(botId)?.name,
       (channelId) => props.store.teamChannels().find((c) => c.channel_id === channelId)?.name,
+      (extTabId) => {
+        const entry = props.uiExtensions?.findRightPanelTab(extTabId);
+        return entry ? resolveLocalizedLabel(entry.title, appLocale()) : undefined;
+      },
     );
+  const resolveTabIcon = (request: RightPanelRequest): IconName =>
+    tabIcon(request, (extTabId) => {
+      const entry = props.uiExtensions?.findRightPanelTab(extTabId);
+      return (entry?.icon as IconName | undefined) ?? "package";
+    });
+  const extensionTabs = () => props.uiExtensions?.rightPanelTabs() ?? [];
   const filteredTabs = () => {
     const query = tabQuery().trim().toLowerCase();
     return query ? tabs().filter((tab) => resolveTabTitle(tab).toLowerCase().includes(query)) : tabs();
   };
-  const showAddMenu = () => !isBotMode() || activeChannelMembers().length > 0;
+  const showAddMenu = () => !isBotMode() || activeChannelMembers().length > 0 || extensionTabs().length > 0;
   return (
     <View testID="right-panel" class="w-full flex-1 bg-background">
       <View class="shrink-0 flex-row items-center border-b border-border" style={{ height: titleBar().height || TITLE_BAR_HEIGHT, paddingRight: platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 2 : titleBar().right, borderBottomWidth: 0.5 }} desktop={{ windowDrag: true }}>
@@ -1463,7 +1512,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                               tabListOpen.set(false);
                             }}
                           >
-                            <Icon name={tabIcon(tab())} size={14} color={token("muted-foreground")} />
+                            <Icon name={resolveTabIcon(tab())} size={14} color={token("muted-foreground")} />
                             <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-foreground">{resolveTabTitle(tab())}</Text>
                           </Button>
                           <Button
@@ -1504,7 +1553,7 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                       onPress={() => setActiveKey(id())}
                     >
                       <Icon
-                        name={tabIcon(tab())}
+                        name={resolveTabIcon(tab())}
                         size={14}
                         color={activeKey() === id() ? token("foreground") : token("muted-foreground")}
                       />
@@ -1596,6 +1645,29 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                       <Icon name="bot" size={14} color={token("muted-foreground")} />
                       <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
                         {member().name}
+                      </Text>
+                    </MenuItem>
+                  )}
+                </Each>
+              </If>
+              <If when={extensionTabs().length > 0}>
+                <Each of={extensionTabs()} key={(tab) => tab.id}>
+                  {(tab) => (
+                    <MenuItem
+                      testID={`right-tab-add-ext-${tab().id}`}
+                      class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                      onSelect={() => {
+                        addOpen.set(false);
+                        props.store.openExtensionTab(tab().id);
+                      }}
+                    >
+                      <Icon
+                        name={(tab().icon as IconName | undefined) ?? "package"}
+                        size={14}
+                        color={token("muted-foreground")}
+                      />
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm text-foreground">
+                        {resolveLocalizedLabel(tab().title, appLocale())}
                       </Text>
                     </MenuItem>
                   )}

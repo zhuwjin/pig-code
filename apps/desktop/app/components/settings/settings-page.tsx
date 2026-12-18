@@ -108,6 +108,7 @@ export function SettingsPage(props: UiContext & {
     onUninstallPlugin: (plugin: Parameters<UiContext["store"]["uninstallPlugin"]>[0]) => props.store.uninstallPlugin(plugin),
     showFps: () => props.store.config()?.developer?.show_fps ?? false,
     onShowFpsChange: (checked: boolean) => props.store.saveDeveloperOptions({ show_fps: checked }),
+    uiExtensions: props.uiExtensions,
   });
 
   return (

@@ -149,6 +149,10 @@ export interface CommandDefinition {
 
 export type CommandHandler = (call: { commandId: string }) => unknown | Promise<unknown>;
 
+export type UiMethodHandler<Params = unknown, Result = unknown> = (
+  params: Params,
+) => Result | Promise<Result>;
+
 // --- Providers ---------------------------------------------------------------
 
 /** One of the host's protocol adapters. A plugin contributes a provider
@@ -736,6 +740,13 @@ export interface PluginContext {
   readonly hooks: {
     register(definition: HookDefinition): Disposer;
   };
+  /** Bridge methods callable by paired NSH client UI extensions via `api.invokeBackend(...)`. */
+  readonly ui: {
+    handle<Params = unknown, Result = unknown>(
+      method: string,
+      handler: UiMethodHandler<Params, Result>,
+    ): Disposer;
+  };
   readonly services: PluginServices;
   /** Alias of `services.on` for host events. */
   readonly events: {
@@ -879,6 +890,7 @@ class PluginRuntime {
   private readonly commands = new Map<string, { definition: CommandDefinition; handler: CommandHandler }>();
   private readonly providers = new Map<string, ProviderDefinition>();
   private readonly hooks = new Map<string, HookDefinition>();
+  private readonly uiHandlers = new Map<string, UiMethodHandler<any, any>>();
   private readonly eventListeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
   private readonly readyListeners = new Set<() => void>();
   private readonly disposers: Disposer[] = [];
@@ -1097,6 +1109,9 @@ class PluginRuntime {
       hooks: {
         register: (definition) => runtime.registerHook(definition),
       },
+      ui: {
+        handle: (method, handler) => runtime.registerUiHandler(method, handler as UiMethodHandler<any, any>),
+      },
       services,
       events: { on },
       log: {
@@ -1153,6 +1168,9 @@ class PluginRuntime {
       }
       case "host.action":
         if (body.name === "command.invoke") void this.invokeCommand(String(body.commandId ?? ""));
+        break;
+      case "ui.invoke":
+        void this.invokeUiMethod(body, envelope.requestId ?? null);
         break;
       case "service.response":
         this.settleService(body, envelope.requestId ?? "");
@@ -1485,6 +1503,58 @@ class PluginRuntime {
       { request_id: requestId, error: error.toJSON() },
       requestId,
     );
+  }
+
+  private registerUiHandler(method: string, handler: UiMethodHandler<any, any>): Disposer {
+    const key = method.trim();
+    if (!key) throw new PluginError("invalid_contribution", "ui handler method must not be empty");
+    this.uiHandlers.set(key, handler);
+    return () => {
+      if (this.uiHandlers.get(key) === handler) this.uiHandlers.delete(key);
+    };
+  }
+
+  private async invokeUiMethod(body: Record<string, unknown>, requestId: string | null): Promise<void> {
+    if (!requestId) return;
+    const method = String(body.method ?? "").trim();
+    const handler = this.uiHandlers.get(method);
+    if (!handler) {
+      this.send(
+        "ui.result",
+        "services",
+        {
+          requestId,
+          ok: false,
+          error: new PluginError("not_found", `UI method \`${method}\` is not registered`).toJSON(),
+        },
+        requestId,
+      );
+      return;
+    }
+    try {
+      const value = await handler(body.params);
+      this.send(
+        "ui.result",
+        "services",
+        {
+          requestId,
+          ok: true,
+          result: jsonSafe(value),
+        },
+        requestId,
+      );
+    } catch (failure) {
+      this.send(
+        "ui.result",
+        "services",
+        {
+          requestId,
+          ok: false,
+          error: asPluginError(failure).toJSON(),
+        },
+        requestId,
+      );
+    }
   }
 
   private log(level: string, message: string, fields?: Record<string, unknown>): void {

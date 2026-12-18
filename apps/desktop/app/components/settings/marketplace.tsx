@@ -1,5 +1,6 @@
 import { effect, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Input } from "nsh/base";
+import { Application } from "nsh/desktop";
 import { appLocale, t, tCount } from "../../i18n";
 import {
   errorMessage,
@@ -31,6 +32,12 @@ export function localizedMarketplaceDescription(
     ?? plugin.description.en
     ?? Object.values(plugin.description)[0]
     ?? plugin.id;
+}
+
+export function isPureUiExtensionPackage(plugin: PluginMarketplacePackage): boolean {
+  const hasUi = Boolean(plugin.ui_extensions?.desktop || plugin.ui_extensions?.mobile);
+  if (!hasUi) return false;
+  return !plugin.files.some((file) => file.path.toLowerCase().endsWith(".pigpkg"));
 }
 
 function installedPackage(packages: PluginPackageInfo[], id: string): PluginPackageInfo | undefined {
@@ -261,29 +268,107 @@ export function PluginMarketplace(props: UiContext) {
             </If>
             <Each of={packages()} key={(plugin) => plugin.id}>
               {(plugin) => {
+                const pureUi = () => isPureUiExtensionPackage(plugin());
+                const desktopUi = () => plugin().ui_extensions?.desktop ?? null;
                 const installed = () => installedPackage(store.pluginPackages(), plugin().id);
+                const uiInstalled = () => {
+                  const target = desktopUi();
+                  if (!target || !props.uiExtensions) return null;
+                  return props.uiExtensions.installed().find((ext) => ext.id === target.id) ?? null;
+                };
+                const uiPendingRestart = () => {
+                  const target = desktopUi();
+                  return Boolean(target && props.uiExtensions?.pendingRestart()[target.id]);
+                };
+                const uiDownloading = () => {
+                  const target = desktopUi();
+                  return Boolean(target && props.uiExtensions?.downloading()[target.id]);
+                };
+                const uiNotice = signal("");
                 const action = () => marketplaceAction(
                   installed(),
                   plugin().digest,
                   installing()?.sourceId === activeId() && installing()?.packageId === plugin().id,
                 );
+                const installUiOnly = async () => {
+                  const target = desktopUi();
+                  if (!target || !props.uiExtensions) return;
+                  uiNotice.set("");
+                  try {
+                    const result = await props.uiExtensions.installOrUpdateExtension(
+                      target.id,
+                      target.feedUrl ?? null,
+                      appLocale(),
+                    );
+                    if (result.status === "downloaded") {
+                      uiNotice.set(t("ui_extensions.restart_to_apply"));
+                    } else if (result.status === "up_to_date") {
+                      uiNotice.set(t("ui_extensions.up_to_date"));
+                    } else {
+                      uiNotice.set(t("ui_extensions.dev_unavailable"));
+                    }
+                  } catch (error) {
+                    uiNotice.set(errorMessage(error));
+                  }
+                };
                 return (
                   <View class="gap-2 rounded-(--radius) border border-border p-3">
                     <View class="flex-row items-center gap-3">
                       <View class="min-w-0 flex-1 gap-1">
-                        <Text style={{ numberOfLines: 1 }} class="text-sm font-semibold text-foreground">{plugin().name}</Text>
+                        <View class="flex-row items-center gap-2">
+                          <Text style={{ numberOfLines: 1 }} class="text-sm font-semibold text-foreground">{plugin().name}</Text>
+                          <If when={Boolean(desktopUi())}>
+                            <Text class="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {`UI · API ${desktopUi()!.api}`}
+                            </Text>
+                          </If>
+                        </View>
                         <Text style={{ numberOfLines: 1 }} class="font-mono text-xs text-muted-foreground">{plugin().id} · {plugin().version}</Text>
                       </View>
-                      <Button
-                        testID={`market-install-${plugin().id}`}
-                        disabled={action() === "installed" || Boolean(installing())}
-                        class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
-                        onPress={() => void store.installMarketplacePlugin(plugin())}
-                      >
-                        <Text class="text-xs text-foreground">{t(`settings.marketplace.${action()}`)}</Text>
-                      </Button>
+                      <If when={pureUi() && Boolean(desktopUi()) && Boolean(props.uiExtensions)}>
+                        <If when={uiPendingRestart()}>
+                          <Button
+                            testID={`market-restart-${plugin().id}`}
+                            class="shrink-0 rounded-(--radius) bg-primary px-3 py-1.5"
+                            onPress={() => Application.restart()}
+                          >
+                            <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+                          </Button>
+                        </If>
+                        <If when={!uiPendingRestart()}>
+                          <Button
+                            testID={`market-install-${plugin().id}`}
+                            disabled={uiDownloading()}
+                            class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
+                            onPress={() => void installUiOnly()}
+                          >
+                            <Text class="text-xs text-foreground">
+                              {t(
+                                uiDownloading()
+                                  ? "ui_extensions.downloading"
+                                  : uiInstalled()
+                                    ? "ui_extensions.check_update"
+                                    : "ui_extensions.install_ui",
+                              )}
+                            </Text>
+                          </Button>
+                        </If>
+                      </If>
+                      <If when={!pureUi()}>
+                        <Button
+                          testID={`market-install-${plugin().id}`}
+                          disabled={action() === "installed" || Boolean(installing())}
+                          class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
+                          onPress={() => void store.installMarketplacePlugin(plugin())}
+                        >
+                          <Text class="text-xs text-foreground">{t(`settings.marketplace.${action()}`)}</Text>
+                        </Button>
+                      </If>
                     </View>
                     <Text class="text-sm leading-5 text-muted-foreground">{localizedMarketplaceDescription(plugin())}</Text>
+                    <If when={uiNotice()}>
+                      <Text class="text-xs text-muted-foreground">{uiNotice()}</Text>
+                    </If>
                   </View>
                 );
               }}

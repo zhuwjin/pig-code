@@ -1,10 +1,21 @@
 {
   "name": "pig-code",
-  "id": "com.example.pigcode",
+  "id": "com.pigcode.desktop",
   "version": "1.0.0",
   "build": 1,
   "theme": "theme.json",
   "appearance": "system",
+  "updater": {
+    "source": "runtime",
+    "publicKey": "FdkwnAXoQqir4hQGdOlegevhWb32s5Vsh8YYPLYCUpE="
+  },
+  "extensions": {
+    "api": "1.0",
+    "source": "runtime",
+    "roots": [
+      "XxNsTzT1Uh4mljBe60yQpqGTLYnEpw8bpzokgY9pG6E="
+    ]
+  },
   "window": {
     "backdrop": "popover"
   },
@@ -39,7 +50,8 @@
   },
   "resolve": {
     "alias": {
-      "pig/plugin": "../../sdk/pig-plugin/mod.ts"
+      "pig/plugin": "../../sdk/pig-plugin/mod.ts",
+      "pig/ui-plugin": "../../sdk/pig-ui-plugin/mod.ts"
     }
   }
 }

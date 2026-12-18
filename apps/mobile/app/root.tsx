@@ -39,6 +39,7 @@ export function MobileApp(props: { controller?: MobileAppController }) {
   const rootNav = createNavStack<RootRoute>([{ kind: "tabs" }]);
 
   void controller.hydrate();
+  void controller.activateUiExtensions();
 
   // Deep-link pairing: `pigcode://connect?...` always opens an explicit confirmation dialog.
   const initialUrl = UrlScheme.url();

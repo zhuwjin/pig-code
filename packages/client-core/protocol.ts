@@ -397,7 +397,8 @@ export type RightPanelRequest =
   | { kind: "compact"; key: string; text: string }
   | { kind: "bot"; key: string; botId: string }
   | { kind: "team"; key: string; channelId: string }
-  | { kind: "routines"; key: string; cwd: string };
+  | { kind: "routines"; key: string; cwd: string }
+  | { kind: "extension"; key: string; tabId: string };
 
 export interface NoteItem {
   kind: "note";
@@ -761,6 +762,18 @@ export interface PluginMarketplaceFile {
   sha256: string;
 }
 
+export interface PluginUiExtensionTarget {
+  id: string;
+  api: string;
+  feedUrl?: string | null;
+  slots?: string[];
+}
+
+export interface PluginUiExtensions {
+  desktop?: PluginUiExtensionTarget | null;
+  mobile?: PluginUiExtensionTarget | null;
+}
+
 export interface PluginMarketplacePackage {
   id: string;
   name: string;
@@ -769,6 +782,7 @@ export interface PluginMarketplacePackage {
   description: Record<string, string>;
   digest: string;
   files: PluginMarketplaceFile[];
+  ui_extensions?: PluginUiExtensions;
 }
 
 export interface PluginMarketplaceCatalog {
@@ -862,6 +876,7 @@ export interface PluginPackageInfo {
   incompatible?: string | null;
   backend?: string | null;
   capabilities: PluginCapabilityRequest[];
+  ui_extensions?: PluginUiExtensions;
   contributions: {
     themes?: { id: string; entry: string }[];
     tools?: unknown[];

@@ -1983,6 +1983,7 @@ mod tests {
             backend: None,
             contributions: Default::default(),
             capabilities: Vec::new(),
+            ui_extensions: Default::default(),
         };
         let request = |_request_id: &str, key: Option<&str>| PluginServiceRequest {
             service: PluginService::StorageWrite,
@@ -2045,6 +2046,7 @@ mod tests {
                 name: "git.read".into(),
                 targets: vec!["*".into()],
             }],
+            ui_extensions: Default::default(),
         };
         let git = PluginServiceRequest {
             service: PluginService::GitStatus,
@@ -2099,6 +2101,7 @@ mod tests {
                 name: "session.create".into(),
                 targets: vec!["*".into()],
             }],
+            ui_extensions: Default::default(),
         };
         let execution = gateway.execute(
             &package,
@@ -2162,6 +2165,7 @@ mod tests {
                     targets: vec!["*".into()],
                 },
             ],
+            ui_extensions: Default::default(),
         };
         let execute = |service, payload, request_id: &str| {
             gateway.execute(
@@ -2276,6 +2280,7 @@ mod tests {
                 name: "navigation.open".into(),
                 targets: vec!["*".into()],
             }],
+            ui_extensions: Default::default(),
         };
         let navigate = |page_id: &str| {
             gateway.execute(

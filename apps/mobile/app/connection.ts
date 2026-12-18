@@ -1,9 +1,11 @@
-import { Storage, openUrl, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
+import { Storage, colorScheme, openUrl, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { Haptics } from "nsh/mobile";
 import {
   AgentStore,
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
+  UiExtensionRegistry,
+  appLocale,
   serializedTheme,
   setDefaultCriticalAttention,
   setLanguagePreference,
@@ -89,6 +91,7 @@ const STORAGE_KEY = "pigcode.mobile.v1";
 
 export class MobileAppController {
   readonly store: AgentStore;
+  readonly uiExtensions = new UiExtensionRegistry("mobile");
   readonly hydrated = signal(false);
   readonly relaySession = signal<RelayAuthSession | null>(null);
   readonly relayDevices = signal<RelayDeviceInfo[]>([]);
@@ -115,6 +118,50 @@ export class MobileAppController {
       }
     });
     this.store = initialStore ?? new AgentStore(false, false);
+  }
+
+  activateUiExtensions(): Promise<unknown> {
+    return this.uiExtensions.activate({
+      host: "mobile",
+      locale: () => appLocale(),
+      themeMode: () => {
+        const pref = this.appearance();
+        if (pref === "light" || pref === "dark") return pref;
+        return colorScheme() === "dark" ? "dark" : "light";
+      },
+      activeThemeId: () => this.themeId(),
+      currentSession: () => {
+        const id = this.store.current();
+        if (!id) return null;
+        const meta = this.store.sessions().find((s) => s.id === id);
+        return {
+          id,
+          title: meta?.title ?? "",
+          cwd: meta?.cwd ?? this.store.cwd(),
+          running: this.store.running()[id] ?? false,
+          remoteDeviceId: meta?.remote_device_id ?? this.store.remoteDeviceId() ?? null,
+        };
+      },
+      activeWorkspace: () => this.store.activeWorkspacePath() || this.store.cwd() || null,
+      installedPlugins: () =>
+        this.store.pluginPackages().map((pkg) => ({
+          id: pkg.id,
+          name: pkg.name,
+          version: pkg.version,
+          enabled: pkg.enabled,
+        })),
+      sessionStats: () => ({
+        totals: this.store.sessionTotals(),
+        usage: this.store.currentUsage() ?? null,
+        breakdown: this.store.currentBreakdown() ?? null,
+      }),
+      invokeBackend: <T = unknown>(pluginId: string, method: string, params?: unknown) =>
+        this.store.invokePluginUi<T>(pluginId, method, params),
+      openRightPanelTab: () => {},
+      setDraft: (text: string) => this.store.draft.set(text),
+      showNotice: (message: string, kind?: "info" | "success" | "error") =>
+        this.showToast(message, kind ?? "info"),
+    });
   }
 
   hapticSelect(): void {

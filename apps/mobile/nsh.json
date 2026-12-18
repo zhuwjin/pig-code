@@ -5,6 +5,17 @@
   "build": 1,
   "theme": "theme.json",
   "appearance": "system",
+  "updater": {
+    "source": "runtime",
+    "publicKey": "FdkwnAXoQqir4hQGdOlegevhWb32s5Vsh8YYPLYCUpE="
+  },
+  "extensions": {
+    "api": "1.0",
+    "source": "runtime",
+    "roots": [
+      "XxNsTzT1Uh4mljBe60yQpqGTLYnEpw8bpzokgY9pG6E="
+    ]
+  },
   "schemes": ["pigcode"],
   "fileTypes": [
     {
@@ -32,6 +43,11 @@
     },
     "pig-media": {
       "path": "../../packages/pig-media"
+    }
+  },
+  "resolve": {
+    "alias": {
+      "pig/ui-plugin": "../../sdk/pig-ui-plugin/mod.ts"
     }
   }
 }

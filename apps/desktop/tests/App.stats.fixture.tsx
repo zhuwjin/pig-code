@@ -1,12 +1,19 @@
 import { mount, View } from "nsh";
+import { Button } from "nsh/base";
+import { UiExtensionRegistry } from "../../../packages/client-core/plugins/ui-extensions";
+import tokenStatsExtension from "../../../examples/token-stats-ui/Entry";
 import { Composer } from "../app/components/composer";
 import { MessageList } from "../app/components/messages";
 import type { ChatItem, TurnState } from "../app/protocol";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
+import { createDesktopExtensionBindings } from "../app/view";
 
 const store = new AgentStore(true);
 const themeStore = new ThemeStore();
+const uiExtensions = new UiExtensionRegistry("desktop");
+void uiExtensions.activate(createDesktopExtensionBindings(store, themeStore));
+
 const turn: TurnState = {
   id: "turn-stats",
   status: "done",
@@ -51,7 +58,31 @@ store.contextBreakdowns.set({
 
 mount(() => (
   <View class="h-full w-full">
-    <MessageList store={store} themeStore={themeStore} items={store.items().stats ?? []} />
-    <Composer store={store} themeStore={themeStore} />
+    <View class="flex-row gap-2 p-1">
+      <Button
+        testID="enable-token-stats-ext"
+        onPress={() =>
+          void uiExtensions.registerLocalExtension(
+            "com.pigcode.ext.token-stats",
+            tokenStatsExtension,
+          )
+        }
+      >
+        Enable Token Stats
+      </Button>
+      <Button
+        testID="disable-token-stats-ext"
+        onPress={() => uiExtensions.unregisterLocalExtension("com.pigcode.ext.token-stats")}
+      >
+        Disable Token Stats
+      </Button>
+    </View>
+    <MessageList
+      store={store}
+      themeStore={themeStore}
+      uiExtensions={uiExtensions}
+      items={store.items().stats ?? []}
+    />
+    <Composer store={store} themeStore={themeStore} uiExtensions={uiExtensions} />
   </View>
 ));

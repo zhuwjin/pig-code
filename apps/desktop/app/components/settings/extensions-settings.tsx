@@ -159,6 +159,7 @@ export function ExtensionsSettings(props: UiContext & {
       plugin: Parameters<UiContext["store"]["clearPluginSecret"]>[0],
       credential: string,
     ) => props.store.clearPluginSecret(plugin, credential),
+    uiExtensions: props.uiExtensions,
   });
 
   return (

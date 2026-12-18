@@ -378,6 +378,12 @@ pub async fn handle_rpc(
             ctx.plugins.dispatch_command(instance, command)?;
             Ok(Value::Bool(true))
         }
+        "plugin.ui_invoke" => {
+            let package = required_str(&params, "package")?;
+            let method = required_str(&params, "method")?;
+            let args = params.get("params").cloned().unwrap_or(Value::Null);
+            ctx.plugins.invoke_ui(package, method, args).await
+        }
         "plugin.load_themes" => {
             let packages = match params.get("packages") {
                 Some(Value::String(s)) => s.clone(),

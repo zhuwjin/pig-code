@@ -551,6 +551,7 @@ mod tests {
                 ..Default::default()
             },
             capabilities: Vec::new(),
+            ui_extensions: Default::default(),
         }
     }
 

@@ -41,6 +41,7 @@ pub(super) struct Inner {
     retries: BTreeMap<String, RetryInstance>,
     failed: BTreeSet<String>,
     pending: BTreeMap<String, PendingCall>,
+    pending_ui: BTreeMap<String, PendingUiCall>,
     retired_outgoing: BTreeMap<String, (u64, PluginSequenceTracker)>,
     /// The last configuration snapshot the core sent: workspace trust checks
     /// for project packages and the workspace config overlay need it.
@@ -163,6 +164,12 @@ struct PendingCall {
     deadline: Instant,
 }
 
+struct PendingUiCall {
+    instance: String,
+    epoch: u64,
+    tx: tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>,
+}
+
 impl PluginSystemManager {
     pub fn new(
         data_dir: PathBuf,
@@ -182,6 +189,7 @@ impl PluginSystemManager {
                 retries: BTreeMap::new(),
                 failed: BTreeSet::new(),
                 pending: BTreeMap::new(),
+                pending_ui: BTreeMap::new(),
                 retired_outgoing: BTreeMap::new(),
                 config: None,
                 session_cwds: BTreeMap::new(),
@@ -323,6 +331,68 @@ impl PluginSystemManager {
             serde_json::json!({"name": "command.invoke", "commandId": command_id}),
         );
         Ok(())
+    }
+
+    /// Invokes a named UI bridge handler (`ctx.ui.handle(method, fn)`) on an
+    /// active server-side plugin backend and awaits its JSON result.
+    pub async fn invoke_ui(
+        &self,
+        package_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let method = method.trim();
+        if package_id.trim().is_empty() || method.is_empty() {
+            return Err("package and method are required".into());
+        }
+        let (key, epoch, request_id, rx) = {
+            let mut inner = self.inner.lock().expect("plugin manager lock");
+            let active = inner.instances.iter().find_map(|(key, instance)| {
+                (instance.package.id == package_id
+                    && instance.state == PluginLifecycleState::Active)
+                    .then(|| (key.clone(), instance.epoch))
+            });
+            let Some((key, epoch)) = active else {
+                return Err(format!("plugin `{package_id}` has no active backend"));
+            };
+            let request_id = format!("ui:{}:{}", epoch, next_event_id());
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            inner.pending_ui.insert(
+                request_id.clone(),
+                PendingUiCall {
+                    instance: key.clone(),
+                    epoch,
+                    tx,
+                },
+            );
+            (key, epoch, request_id, rx)
+        };
+
+        self.send_to_instance(
+            &key,
+            PluginMessageKind::UiInvoke,
+            PluginStream::Services,
+            Some(request_id.clone()),
+            serde_json::json!({
+                "method": method,
+                "params": params,
+            }),
+        );
+
+        match tokio::time::timeout(Duration::from_secs(15), rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("plugin backend closed before replying to ui.invoke".into()),
+            Err(_) => {
+                let mut inner = self.inner.lock().expect("plugin manager lock");
+                if let Some(pending) = inner.pending_ui.get(&request_id)
+                    && pending.instance == key
+                    && pending.epoch == epoch
+                {
+                    inner.pending_ui.remove(&request_id);
+                }
+                Err(format!("plugin `{package_id}` ui.invoke `{method}` timed out"))
+            }
+        }
     }
 
     pub fn set_locale(&self, locale: &str) {
@@ -1180,6 +1250,9 @@ impl PluginSystemManager {
             PluginMessageKind::ToolsResult => {
                 self.complete_tool(key, epoch, envelope.body);
             }
+            PluginMessageKind::UiResult => {
+                self.complete_ui_call(key, epoch, envelope.request_id.as_deref(), envelope.body);
+            }
             PluginMessageKind::LogEvent => {
                 self.record_log(key, epoch, envelope.body);
             }
@@ -1588,6 +1661,7 @@ impl PluginSystemManager {
             self.send_service_reply(reply);
         }
         self.cancel_pending_tools(key, "the plugin instance stopped");
+        self.cancel_pending_ui(key, "the plugin instance stopped");
         if registered {
             self.clear_core_contributions(&instance.package, generation, epoch);
         }
@@ -1640,6 +1714,67 @@ impl PluginSystemManager {
                     )),
                 );
             }
+        }
+    }
+
+    fn complete_ui_call(
+        &self,
+        key: &str,
+        epoch: u64,
+        request_id: Option<&str>,
+        body: serde_json::Value,
+    ) {
+        let Some(request_id) = request_id.or_else(|| body.get("requestId").and_then(|v| v.as_str()))
+        else {
+            return;
+        };
+        let pending = {
+            let mut inner = self.inner.lock().expect("plugin manager lock");
+            let matches = inner
+                .pending_ui
+                .get(request_id)
+                .is_some_and(|pending| pending.instance == key && pending.epoch == epoch);
+            if matches {
+                inner.pending_ui.remove(request_id)
+            } else {
+                None
+            }
+        };
+        let Some(pending) = pending else {
+            return;
+        };
+        let ok = body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        let outcome = if ok {
+            Ok(body.get("result").cloned().unwrap_or(serde_json::Value::Null))
+        } else {
+            let message = body
+                .get("error")
+                .and_then(|err| {
+                    err.get("message")
+                        .and_then(|m| m.as_str())
+                        .or_else(|| err.as_str())
+                })
+                .unwrap_or("plugin ui handler failed");
+            Err(message.to_owned())
+        };
+        let _ = pending.tx.send(outcome);
+    }
+
+    fn cancel_pending_ui(&self, key: &str, message: &str) {
+        let pending: Vec<PendingUiCall> = {
+            let mut inner = self.inner.lock().expect("plugin manager lock");
+            let ids: Vec<String> = inner
+                .pending_ui
+                .iter()
+                .filter(|(_, pending)| pending.instance == key)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| inner.pending_ui.remove(&id))
+                .collect()
+        };
+        for call in pending {
+            let _ = call.tx.send(Err(message.to_owned()));
         }
     }
 
@@ -1724,6 +1859,7 @@ impl PluginSystemManager {
             self.send_service_reply(reply);
         }
         self.cancel_pending_tools(key, "the plugin engine failed");
+        self.cancel_pending_ui(key, "the plugin engine failed");
         if registered {
             self.clear_core_contributions(&package, generation, actual_epoch);
         }
@@ -2318,6 +2454,7 @@ mod tests {
             backend: None,
             contributions: PluginContributions::default(),
             capabilities: Vec::new(),
+            ui_extensions: Default::default(),
         };
         let user = instance_key(&package, Path::new("/workspace"));
         assert!(user.ends_with(":user:default"));

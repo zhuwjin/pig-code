@@ -753,6 +753,36 @@ pub enum PluginCapability {
     WriteConfig,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginUiExtensionTarget {
+    /// Signed NSH extension id (e.g. `com.pigcode.ext.diagram-viewer`).
+    pub id: String,
+    /// Host UI extension API version (`MAJOR.MINOR`, e.g. `"1.0"`).
+    pub api: String,
+    /// Optional feed manifest URL passed to `checkForExtension(id, { url })`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_url: Option<String>,
+    /// Declared UI slot categories for settings/install previews.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginUiExtensions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<PluginUiExtensionTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile: Option<PluginUiExtensionTarget>,
+}
+
+impl PluginUiExtensions {
+    pub fn is_empty(&self) -> bool {
+        self.desktop.is_none() && self.mobile.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PluginPackageInfo {
     pub id: String,
@@ -776,6 +806,8 @@ pub struct PluginPackageInfo {
     pub contributions: PluginContributions,
     #[serde(default)]
     pub capabilities: Vec<PluginCapabilityRequest>,
+    #[serde(default, skip_serializing_if = "PluginUiExtensions::is_empty")]
+    pub ui_extensions: PluginUiExtensions,
 }
 
 pub const PLUGIN_MANIFEST_FILE: &str = "pig-plugin.json";
@@ -800,6 +832,8 @@ pub struct PluginManifest {
     pub capabilities: Vec<PluginCapabilityRequest>,
     #[serde(default)]
     pub contributions: PluginContributions,
+    #[serde(default, skip_serializing_if = "PluginUiExtensions::is_empty")]
+    pub ui_extensions: PluginUiExtensions,
 }
 
 /// The host-version check of a manifest's `minHostVersion`.
@@ -900,6 +934,8 @@ pub struct PluginMarketplacePackage {
     pub description: BTreeMap<String, String>,
     pub digest: String,
     pub files: Vec<PluginMarketplaceFile>,
+    #[serde(default, skip_serializing_if = "PluginUiExtensions::is_empty")]
+    pub ui_extensions: PluginUiExtensions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

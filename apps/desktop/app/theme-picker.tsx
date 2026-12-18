@@ -1,15 +1,19 @@
 import { colorScheme, platform, Scroll, Text, token, View, signal } from "nsh";
 import { Button, Input, Select, Switch } from "nsh/base";
+import { Application } from "nsh/desktop";
 import { HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
+import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
-import { languagePreference, setLanguagePreference, t } from "./i18n";
+import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
+import type { UiExtensionRegistry } from "../../../packages/client-core/plugins/ui-extensions";
+import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
 
 const MODE_OPTIONS: { value: ThemeMode; label: MessageKey }[] = [
   { value: "light", label: "settings.appearance.mode.light" },
@@ -170,9 +174,46 @@ function ThemePackageRow(props: {
     plugin: PluginPackageInfo,
     credential: string,
   ) => Promise<unknown>;
+  uiExtensions?: UiExtensionRegistry;
 }) {
   const plugin = () => props.item();
   const runtime = () => props.runtime;
+  const desktopUi = () => plugin().ui_extensions?.desktop ?? null;
+  const pairedInstalled = () => {
+    const target = desktopUi();
+    if (!target || !props.uiExtensions) return null;
+    return props.uiExtensions.installed().find((ext) => ext.id === target.id) ?? null;
+  };
+  const pairedPendingRestart = () => {
+    const target = desktopUi();
+    return Boolean(target && props.uiExtensions?.pendingRestart()[target.id]);
+  };
+  const pairedDownloading = () => {
+    const target = desktopUi();
+    return Boolean(target && props.uiExtensions?.downloading()[target.id]);
+  };
+  const uiActionMessage = signal("");
+  const installPairedUi = async () => {
+    const target = desktopUi();
+    if (!target || !props.uiExtensions) return;
+    uiActionMessage.set("");
+    try {
+      const result = await props.uiExtensions.installOrUpdateExtension(
+        target.id,
+        target.feedUrl ?? null,
+        appLocale(),
+      );
+      if (result.status === "downloaded") {
+        uiActionMessage.set(t("ui_extensions.restart_to_apply"));
+      } else if (result.status === "up_to_date") {
+        uiActionMessage.set(t("ui_extensions.up_to_date"));
+      } else {
+        uiActionMessage.set(t("ui_extensions.dev_unavailable"));
+      }
+    } catch (error) {
+      uiActionMessage.set(error instanceof Error ? error.message : String(error));
+    }
+  };
   return (
     <View class="gap-2">
       <View class="flex-row items-center gap-1">
@@ -248,6 +289,58 @@ function ThemePackageRow(props: {
         write={props.onSetSecret}
         clear={props.onClearSecret}
       />
+      <If when={props.uiExtensions ? desktopUi() : null}>
+        {(target) => (
+          <View
+            testID={`plugin-ui-ext-${plugin().id}`}
+            class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border/70 bg-muted/30 px-3 py-2"
+          >
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-xs font-medium text-foreground">
+                {t("ui_extensions.paired_label", { id: target().id })}
+              </Text>
+              <Text class="text-[11px] text-muted-foreground">
+                {uiActionMessage()
+                  || (pairedPendingRestart()
+                    ? t("ui_extensions.restart_to_apply")
+                    : pairedInstalled()
+                      ? t("ui_extensions.paired_installed", {
+                          version: pairedInstalled()!.version,
+                          state: pairedInstalled()!.state,
+                        })
+                      : t("ui_extensions.paired_not_installed", { api: target().api }))}
+              </Text>
+            </View>
+            <If when={pairedPendingRestart()}>
+              <Button
+                testID={`plugin-ui-ext-restart-${plugin().id}`}
+                class="rounded-(--radius) bg-primary px-2.5 py-1"
+                onPress={() => Application.restart()}
+              >
+                <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+              </Button>
+            </If>
+            <If when={!pairedPendingRestart()}>
+              <Button
+                testID={`plugin-ui-ext-install-${plugin().id}`}
+                disabled={pairedDownloading()}
+                class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+                onPress={() => void installPairedUi()}
+              >
+                <Text class="text-xs text-foreground">
+                  {t(
+                    pairedDownloading()
+                      ? "ui_extensions.downloading"
+                      : pairedInstalled()
+                        ? "ui_extensions.check_update"
+                        : "ui_extensions.install_ui",
+                  )}
+                </Text>
+              </Button>
+            </If>
+          </View>
+        )}
+      </If>
     </View>
   );
 }
@@ -295,6 +388,7 @@ interface ThemePickerProps {
   ) => Promise<unknown>;
   showFps?: () => boolean;
   onShowFpsChange?: (checked: boolean) => void;
+  uiExtensions?: UiExtensionRegistry;
 }
 
 export function ThemePicker(props: ThemePickerProps) {
@@ -467,13 +561,16 @@ export function ThemePicker(props: ThemePickerProps) {
                   <View class="flex-row flex-wrap gap-2">
                     <Each of={HERO_EFFECT_OPTIONS} key={(option) => option.id}>
                       {(option) => {
-                        const selected = () => props.heroEffect!() === option().id;
+                        const selected = () => !props.uiExtensions?.activeHeroId() && props.heroEffect!() === option().id;
                         return (
                           <Button
                             testID={`hero-effect-${option().id}`}
                             selected={selected()}
                             class="w-[216px] flex-col items-start gap-1 rounded-xl border border-border bg-card px-3 py-2.5 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
-                            onPress={() => props.onHeroEffectChange!(option().id)}
+                            onPress={() => {
+                              props.uiExtensions?.setActiveHero(null);
+                              props.onHeroEffectChange!(option().id);
+                            }}
                           >
                             <View class="w-full flex-row items-center justify-between gap-2">
                               <Text class="text-sm font-medium text-foreground">{t(option().labelKey)}</Text>
@@ -488,9 +585,113 @@ export function ThemePicker(props: ThemePickerProps) {
                         );
                       }}
                     </Each>
+                    <Each of={props.uiExtensions?.heroes() ?? []} key={(hero) => hero.id}>
+                      {(hero) => {
+                        const selected = () => props.uiExtensions?.activeHeroId() === hero().id;
+                        return (
+                          <Button
+                            testID={`hero-ext-${hero().id}`}
+                            selected={selected()}
+                            class="w-[216px] flex-col items-start gap-1 rounded-xl border border-border bg-card px-3 py-2.5 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
+                            onPress={() => props.uiExtensions?.setActiveHero(hero().id)}
+                          >
+                            <View class="w-full flex-row items-center justify-between gap-2">
+                              <Text class="text-sm font-medium text-foreground">
+                                {resolveLocalizedLabel(hero().name, appLocale())}
+                              </Text>
+                              <If when={selected()}>
+                                <Icon name="check" size={13} color={token("primary")} />
+                              </If>
+                            </View>
+                            <Text style={{ numberOfLines: 2 }} class="text-xs leading-4 text-muted-foreground">
+                              {hero().description
+                                ? resolveLocalizedLabel(hero().description!, appLocale())
+                                : hero().extensionId}
+                            </Text>
+                          </Button>
+                        );
+                      }}
+                    </Each>
                   </View>
                 </View>
               </If>
+              <If when={(props.uiExtensions?.backgrounds().length ?? 0) > 0}>
+                <View testID="extension-backgrounds-section" class="gap-3">
+                  <View class="gap-1">
+                    <Text class="text-lg font-semibold text-foreground">{t("ui_extensions.backgrounds.title")}</Text>
+                    <Text class="text-sm text-muted-foreground">{t("ui_extensions.backgrounds.description")}</Text>
+                  </View>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Button
+                      testID="extension-bg-none"
+                      selected={props.uiExtensions?.activeBackgroundId() === null}
+                      class="w-[216px] flex-col items-start gap-1 rounded-xl border border-border bg-card px-3 py-2.5 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
+                      onPress={() => props.uiExtensions?.setActiveBackground(null)}
+                    >
+                      <View class="w-full flex-row items-center justify-between gap-2">
+                        <Text class="text-sm font-medium text-foreground">{t("ui_extensions.backgrounds.none")}</Text>
+                        <If when={props.uiExtensions?.activeBackgroundId() === null}>
+                          <Icon name="check" size={13} color={token("primary")} />
+                        </If>
+                      </View>
+                      <Text style={{ numberOfLines: 2 }} class="text-xs leading-4 text-muted-foreground">
+                        {t("ui_extensions.backgrounds.none_description")}
+                      </Text>
+                    </Button>
+                    <Each of={props.uiExtensions?.backgrounds() ?? []} key={(bg) => bg.id}>
+                      {(bg) => {
+                        const selected = () => props.uiExtensions?.activeBackgroundId() === bg().id;
+                        return (
+                          <Button
+                            testID={`extension-bg-${bg().id}`}
+                            selected={selected()}
+                            class="w-[216px] flex-col items-start gap-1 rounded-xl border border-border bg-card px-3 py-2.5 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
+                            onPress={() => props.uiExtensions?.setActiveBackground(bg().id)}
+                          >
+                            <View class="w-full flex-row items-center justify-between gap-2">
+                              <Text class="text-sm font-medium text-foreground">
+                                {resolveLocalizedLabel(bg().name, appLocale())}
+                              </Text>
+                              <If when={selected()}>
+                                <Icon name="check" size={13} color={token("primary")} />
+                              </If>
+                            </View>
+                            <Text style={{ numberOfLines: 2 }} class="text-xs leading-4 text-muted-foreground">
+                              {bg().description
+                                ? resolveLocalizedLabel(bg().description!, appLocale())
+                                : bg().extensionId}
+                            </Text>
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+              </If>
+              <Each of={props.uiExtensions?.settingsSectionsFor("appearance") ?? []} key={(sec) => sec.id}>
+                {(sec) => (
+                  <View testID={`extension-settings-${sec().id}`} class="gap-2 rounded-xl border border-border p-4">
+                    <Text class="text-sm font-semibold text-foreground">
+                      {resolveLocalizedLabel(sec().title, appLocale())}
+                    </Text>
+                    <If when={sec().description}>
+                      <Text class="text-xs text-muted-foreground">
+                        {resolveLocalizedLabel(sec().description!, appLocale())}
+                      </Text>
+                    </If>
+                    <ExtensionBoundary
+                      extensionId={sec().extensionId}
+                      slot={`settings:${sec().id}`}
+                      render={() =>
+                        sec().render({
+                          api: props.uiExtensions!.apiFor(sec().extensionId),
+                          extensionId: sec().extensionId,
+                        })
+                      }
+                    />
+                  </View>
+                )}
+              </Each>
               <View class="gap-3">
                 <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.localization.title")}</Text>
                 <View class="rounded-xl border border-border">
@@ -721,6 +922,7 @@ export function ThemePicker(props: ThemePickerProps) {
                       currentSessionId={props.currentSessionId}
                       onSetSecret={props.setPluginSecret}
                       onClearSecret={props.clearPluginSecret}
+                      uiExtensions={props.uiExtensions}
                     />
                   )}
                 </Each>
@@ -771,6 +973,81 @@ export function ThemePicker(props: ThemePickerProps) {
                     </View>
                   </View>
                 )}
+              </If>
+              <If when={props.uiExtensions}>
+                <View testID="ui-extensions-section" class="gap-2">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("ui_extensions.installed.title")}
+                    </Text>
+                    <If when={Object.keys(props.uiExtensions!.pendingRestart()).length > 0}>
+                      <Button
+                        testID="ui-extensions-restart"
+                        class="rounded-(--radius) bg-primary px-2.5 py-1"
+                        onPress={() => Application.restart()}
+                      >
+                        <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+                      </Button>
+                    </If>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("ui_extensions.installed.description")}
+                  </Text>
+                  <If when={props.uiExtensions!.installed().length === 0}>
+                    <View class="items-center rounded-xl border border-dashed border-border px-6 py-6">
+                      <Text class="text-xs text-muted-foreground">{t("ui_extensions.installed.empty")}</Text>
+                    </View>
+                  </If>
+                  <Each of={props.uiExtensions!.installed()} key={(ext) => ext.id}>
+                    {(ext) => (
+                      <View
+                        testID={`ui-extension-row-${ext().id}`}
+                        class="flex-row items-center justify-between gap-3 rounded-(--radius) border border-border px-3 py-2"
+                      >
+                        <View class="min-w-0 flex-1 gap-0.5">
+                          <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
+                            {ext().id}
+                          </Text>
+                          <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">
+                            {`v${ext().version} (#${ext().build}) · API ${ext().api}`}
+                          </Text>
+                          <If when={ext().error}>
+                            <Text style={{ numberOfLines: 2 }} class="text-[11px] text-destructive">
+                              {ext().error}
+                            </Text>
+                          </If>
+                        </View>
+                        <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                          {ext().state}
+                        </Text>
+                      </View>
+                    )}
+                  </Each>
+                  <Each of={props.uiExtensions!.settingsSectionsFor("plugins")} key={(sec) => sec.id}>
+                    {(sec) => (
+                      <View testID={`extension-settings-${sec().id}`} class="gap-2 rounded-xl border border-border p-4">
+                        <Text class="text-sm font-semibold text-foreground">
+                          {resolveLocalizedLabel(sec().title, appLocale())}
+                        </Text>
+                        <If when={sec().description}>
+                          <Text class="text-xs text-muted-foreground">
+                            {resolveLocalizedLabel(sec().description!, appLocale())}
+                          </Text>
+                        </If>
+                        <ExtensionBoundary
+                          extensionId={sec().extensionId}
+                          slot={`settings:${sec().id}`}
+                          render={() =>
+                            sec().render({
+                              api: props.uiExtensions!.apiFor(sec().extensionId),
+                              extensionId: sec().extensionId,
+                            })
+                          }
+                        />
+                      </View>
+                    )}
+                  </Each>
+                </View>
               </If>
               <If when={Object.values(props.logs?.() ?? {}).some((logs) => logs.length > 0)}>
                 <View class="gap-1 rounded-(--radius) border border-border p-3">

@@ -65,6 +65,10 @@ pub enum PluginMessageKind {
     LogEvent,
     #[serde(rename = "host.action")]
     HostAction,
+    #[serde(rename = "ui.invoke")]
+    UiInvoke,
+    #[serde(rename = "ui.result")]
+    UiResult,
     #[serde(rename = "runtime")]
     Runtime,
 }

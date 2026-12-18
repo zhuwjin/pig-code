@@ -1390,6 +1390,16 @@ export class AgentStore {
     });
   }
 
+  openExtensionTab(tabId: string): void {
+    const trimmed = tabId.trim();
+    if (!trimmed) return;
+    this.rightPanelRequest.set({
+      kind: "extension",
+      key: `extension-${trimmed}-${Date.now()}`,
+      tabId: trimmed,
+    });
+  }
+
   setAppForeground(foreground: boolean): void {
     this.appForeground.set(foreground);
     if (foreground && this.activeTeamChannelId() === null) {
@@ -4895,6 +4905,10 @@ export class AgentStore {
     void this.agent.dispatchPluginCommand(instance, commandId).catch((error) => {
       this.globalError.set(errorMessage(error));
     });
+  }
+
+  invokePluginUi<T = unknown>(packageId: string, method: string, params?: unknown): Promise<T> {
+    return this.agent.invokePluginUi<T>(packageId, method, params);
   }
 
   retryPlugin(plugin: PluginPackageInfo): void {

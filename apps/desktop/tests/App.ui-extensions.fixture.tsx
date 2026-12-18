@@ -1,0 +1,183 @@
+import { mount, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { UiExtensionRegistry } from "../../../packages/client-core/plugins/ui-extensions";
+import { defineUiExtension } from "../../../sdk/pig-ui-plugin/mod";
+import { EmptyWorkspace } from "../app/components/hero";
+import { RightPanel } from "../app/components/right-panel";
+import { SessionStatusBar } from "../app/components/stats";
+import { ToolRow } from "../app/components/tool-card";
+import type { ToolItem } from "../app/protocol";
+import { AgentStore } from "../app/store";
+import { ThemeStore } from "../app/theme";
+import { ThemePicker } from "../app/theme-picker";
+import { createDesktopExtensionBindings } from "../app/view";
+
+function makeToolItem(overrides: Partial<ToolItem> = {}): ToolItem {
+  return {
+    kind: "tool",
+    id: "tool-1",
+    tool: "DiagramPreview",
+    summary: "architecture.mmd",
+    detail: "{}",
+    output: "graph TD; A-->B;",
+    status: "done",
+    approvalPending: false,
+    ...overrides,
+  };
+}
+
+const store = new AgentStore(true, false);
+const themeStore = new ThemeStore();
+const registry = new UiExtensionRegistry("desktop");
+const activeView = signal<"right" | "tools" | "hero" | "status" | "plugins">("right");
+
+void registry.activate(createDesktopExtensionBindings(store, themeStore)).then(() =>
+  registry.registerLocalExtension(
+    "com.pigcode.ext.demo",
+    defineUiExtension((api) => {
+      api.registerRightPanelTab({
+        id: "preview",
+        title: { en: "Live Preview", "zh-CN": "实时预览" },
+        render: () => (
+          <View testID="demo-right-panel-body">
+            <Text>Hello from Native UI Extension</Text>
+          </View>
+        ),
+      });
+      api.registerRightPanelTab({
+        id: "crashing-tab",
+        title: "Crashing Tab",
+        render: () => {
+          throw new Error("tab render crash");
+        },
+      });
+      api.registerToolRenderer({
+        id: "diagram-renderer",
+        tools: "DiagramPreview",
+        priority: 10,
+        render: ({ item }) => (
+          <View testID="custom-diagram-card">
+            <Text>{`Custom Diagram: ${item().summary}`}</Text>
+          </View>
+        ),
+      });
+      api.registerToolRenderer({
+        id: "crashing-tool-renderer",
+        tools: "CrashingTool",
+        render: () => {
+          throw new Error("tool card boom");
+        },
+      });
+      api.registerHero({
+        id: "custom-hero",
+        name: { en: "Neon Hero", "zh-CN": "霓虹封面" },
+        render: () => (
+          <View testID="demo-custom-hero">
+            <Text>Welcome to Custom Hero</Text>
+          </View>
+        ),
+      });
+      api.registerStatusWidget({
+        id: "demo-status",
+        render: () => <Text testID="demo-status-pill">EXT:OK</Text>,
+      });
+    }),
+  ),
+);
+
+mount(() => (
+  <View class="flex-1 bg-background p-2 gap-2">
+    <View class="flex-row gap-2">
+      <Button testID="open-ext-tab" onPress={() => { activeView.set("right"); store.openExtensionTab("preview"); }}>
+        <Text>Open Preview Tab</Text>
+      </Button>
+      <Button testID="open-crash-tab" onPress={() => { activeView.set("right"); store.openExtensionTab("crashing-tab"); }}>
+        <Text>Open Crash Tab</Text>
+      </Button>
+      <Button testID="show-tools" onPress={() => activeView.set("tools")}>
+        <Text>Tools</Text>
+      </Button>
+      <Button testID="show-hero" onPress={() => { registry.setActiveHero("custom-hero"); activeView.set("hero"); }}>
+        <Text>Hero</Text>
+      </Button>
+      <Button testID="show-status" onPress={() => activeView.set("status")}>
+        <Text>Status</Text>
+      </Button>
+      <Button testID="show-plugins" onPress={() => activeView.set("plugins")}>
+        <Text>Plugins</Text>
+      </Button>
+    </View>
+
+    <If when={activeView() === "right"}>
+      <RightPanel
+        store={store}
+        themeStore={themeStore}
+        uiExtensions={registry}
+        onClose={() => {}}
+        maximized={false}
+        onToggleMaximize={() => {}}
+      />
+    </If>
+
+    <If when={activeView() === "tools"}>
+      <View class="gap-3">
+        <ToolRow
+          store={store}
+          themeStore={themeStore}
+          uiExtensions={registry}
+          item={() => makeToolItem()}
+        />
+        <ToolRow
+          store={store}
+          themeStore={themeStore}
+          uiExtensions={registry}
+          item={() => makeToolItem({ id: "tool-crash", tool: "CrashingTool", summary: "safe fallback" })}
+        />
+      </View>
+    </If>
+
+    <If when={activeView() === "hero"}>
+      <EmptyWorkspace store={store} themeStore={themeStore} uiExtensions={registry} />
+    </If>
+
+    <If when={activeView() === "status"}>
+      <SessionStatusBar store={store} themeStore={themeStore} uiExtensions={registry} />
+    </If>
+
+    <If when={activeView() === "plugins"}>
+      <ThemePicker
+        section="plugins"
+        store={themeStore}
+        uiExtensions={registry}
+        packages={() => [
+          {
+            id: "com.pigcode.demo-server",
+            name: "Demo Server Plugin",
+            version: "1.0.0",
+            digest: "sha256:demo",
+            root: "/plugins/demo",
+            source: "user",
+            enabled: true,
+            capabilities: [],
+            ui_extensions: {
+              desktop: {
+                id: "com.pigcode.ext.demo",
+                api: "1.0",
+                slots: ["right_panel", "tool_renderer"],
+              },
+            },
+            contributions: {},
+          },
+        ]}
+        fontFamilies={() => []}
+        onChange={() => {}}
+        onLanguageChange={() => {}}
+        onFontsChange={() => {}}
+        onTogglePackage={() => {}}
+        onRefreshPackages={() => {}}
+        onInstallPlugin={async () => {}}
+        onUninstallPlugin={() => {}}
+      />
+    </If>
+  </View>
+));

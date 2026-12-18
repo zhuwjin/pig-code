@@ -2395,5 +2395,31 @@
       "haptics": "Haptic Feedback",
       "system_settings": "Open System Settings"
     }
+  },
+  "ui_extensions": {
+    "retry": "Retry",
+    "slot_error_title": "UI extension `{id}` encountered an error",
+    "tab_unavailable": "This UI extension tab is not currently available.",
+    "installed": {
+      "title": "Native UI Extensions (NSH)",
+      "description": "Signed client UI packages (.nshpkg) that add native panels, tool renderers, and visual effects. Security dialogs cannot be overridden.",
+      "empty": "No native UI extensions installed on this client."
+    },
+    "paired_label": "Client UI Extension · {id}",
+    "paired_installed": "Installed v{version} ({state})",
+    "paired_not_installed": "Not installed · requires UI API {api}",
+    "install_ui": "Install UI",
+    "check_update": "Check update",
+    "downloading": "Downloading…",
+    "up_to_date": "UI extension is already up to date.",
+    "dev_unavailable": "No extension build available (dev mode or feed has no newer build).",
+    "restart_to_apply": "Downloaded. Restart Pig Code to activate the new UI extension.",
+    "restart_now": "Restart now",
+    "backgrounds": {
+      "title": "Dynamic backgrounds",
+      "description": "Programmable backgrounds contributed by installed UI extensions.",
+      "none": "Theme default",
+      "none_description": "Use the active color theme's standard background."
+    }
   }
 }

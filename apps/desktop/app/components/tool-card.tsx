@@ -22,6 +22,7 @@ import {
   toolLabel,
 } from "../conversation";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
+import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
 import { CodeView, type CodeViewLine } from "./code-view";
 import { ShimmerText } from "./shimmer-text";
@@ -1037,7 +1038,30 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
     return collapsed.length > 200 ? `${collapsed.slice(0, 199).trimEnd()}…` : collapsed;
   };
   if (item().tool === "ExitPlanMode") return <PlanCard {...props} />;
-  return (
+  const customRenderer = () => props.uiExtensions?.findToolRenderer(item().tool) ?? null;
+  const renderCustomTool = () => {
+    const renderer = customRenderer();
+    if (!renderer || !props.uiExtensions) return null;
+    const rendered = renderer.render({
+      api: props.uiExtensions.apiFor(renderer.extensionId),
+      extensionId: renderer.extensionId,
+      item: () => {
+        const current = item();
+        return {
+          id: current.id,
+          tool: current.tool,
+          summary: current.summary,
+          detail: current.detail,
+          output: current.output,
+          status: current.status,
+          approvalPending: Boolean(current.approvalPending),
+          liveNote: current.liveNote,
+        };
+      },
+    });
+    return rendered ? { renderer, element: rendered } : null;
+  };
+  const renderDefaultCard = () => (
     <View class="w-full">
       <If when={(item().agents?.length ?? 0) > 0}>
         <AgentCards {...props} />
@@ -1170,5 +1194,20 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
         </Disclosure>
       </If>
     </View>
+  );
+  return (
+    <>
+      <If when={customRenderer()}>
+        {(renderer) => (
+          <ExtensionBoundary
+            extensionId={renderer().extensionId}
+            slot={`tool:${renderer().id}`}
+            fallback={renderDefaultCard}
+            render={() => renderCustomTool()?.element ?? renderDefaultCard()}
+          />
+        )}
+      </If>
+      <If when={!customRenderer()}>{renderDefaultCard()}</If>
+    </>
   );
 }

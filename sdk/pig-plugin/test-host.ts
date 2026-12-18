@@ -61,6 +61,7 @@ export interface TestHost {
   readonly serviceRequests: readonly ServiceRequestRecord[];
   start(): Promise<TestHost>;
   stop(): void;
+  invokeUi<Result = unknown>(method: string, params?: unknown): Promise<Result>;
   tool<Result = unknown>(
     name: string,
     args?: unknown,
@@ -225,6 +226,20 @@ class TestHostImpl implements TestHost {
     this.deliver("lifecycle.stop", "lifecycle", null);
     this.isDisposed = true;
     this.isReady = false;
+  }
+
+  async invokeUi<Result = unknown>(method: string, params?: unknown): Promise<Result> {
+    const requestId = `host-ui-${++this.requestCounter}`;
+    const answer = new Promise<unknown>((resolve, reject) => {
+      this.pendingCalls.set(requestId, { resolve, reject });
+    });
+    this.deliver(
+      "ui.invoke",
+      "services",
+      { method, params: params ?? null },
+      requestId,
+    );
+    return (await withTimeout(answer, this.callTimeoutMs, `ui.invoke ${method} timed out`)) as Result;
   }
 
   async tool<Result = unknown>(
@@ -429,6 +444,9 @@ class TestHostImpl implements TestHost {
         break;
       case "tools.result":
         this.settleTool(body, envelope.requestId ?? "");
+        break;
+      case "ui.result":
+        this.settleTool(body, envelope.requestId ?? String(body.requestId ?? ""));
         break;
       case "service.request":
         this.onServiceRequest(body, envelope.requestId ?? "");

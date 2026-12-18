@@ -13,4 +13,5 @@ export * from "./daemon-client";
 export * from "./relay-client";
 export * from "./wire";
 export * from "./qr";
+export * from "./plugins/ui-extensions";
 export * from "./store";

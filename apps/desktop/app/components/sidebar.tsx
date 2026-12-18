@@ -3,7 +3,8 @@ import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator 
 import { titleBar } from "nsh/desktop";
 import { revealLocalPath } from "../desktop-paths";
 import { POPUP_MOTION_CLASS, SIDEBAR_MACOS, popupGlassProps } from "../ui/glass";
-import { t } from "../i18n";
+import { appLocale, t } from "../i18n";
+import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { sessionWorkspacePath, workspaceIdentityKey, workspaceName, workspaceOptions } from "../ui-context";
@@ -11,6 +12,7 @@ import { SidebarBrand } from "./brand";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { BotQuickCreateDialog } from "./bot-quick-create";
 import { DirectoryPicker } from "./directory-picker";
+import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
 import { taskRefLabel, taskStatusClass, taskStatusLabelKey } from "./task-dialog";
@@ -1536,6 +1538,29 @@ export function Sidebar(props: UiContext & {
               )}
             </Each>
           </View>
+        </View>
+      </If>
+      <If when={props.mode === "workspace" && (props.uiExtensions?.sidebarSections().length ?? 0) > 0}>
+        <View testID="sidebar-extension-sections" class="gap-1.5 border-t border-sidebar-border px-2 py-2">
+          <Each of={props.uiExtensions?.sidebarSections() ?? []} key={(section) => section.id}>
+            {(section) => (
+              <View testID={`sidebar-extension-${section().id}`} class="gap-1">
+                <Text class="px-1 text-[11px] font-medium text-muted-foreground">
+                  {resolveLocalizedLabel(section().title, appLocale())}
+                </Text>
+                <ExtensionBoundary
+                  extensionId={section().extensionId}
+                  slot={`sidebar:${section().id}`}
+                  render={() =>
+                    section().render({
+                      api: props.uiExtensions!.apiFor(section().extensionId),
+                      extensionId: section().extensionId,
+                    })
+                  }
+                />
+              </View>
+            )}
+          </Each>
         </View>
       </If>
       <View class="gap-1 border-t border-sidebar-border p-2">

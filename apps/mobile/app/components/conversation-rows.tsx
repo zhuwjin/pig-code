@@ -1,6 +1,7 @@
 import {
   Accessor,
   Clipboard,
+  ErrorBoundary,
   Image,
   List,
   Scroll,
@@ -321,7 +322,8 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
     return <PlanToolRow {...props} item={item} />;
   }
 
-  return (
+  const customRenderer = () => props.controller.uiExtensions.findToolRenderer(item().tool);
+  const renderDefaultRow = () => (
     <View class="w-full min-w-0">
       <Button
         testID={`mobile-tool-card-${item().id}`}
@@ -432,6 +434,51 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
         </View>
       </If>
     </View>
+  );
+
+  return (
+    <>
+      <If when={customRenderer()}>
+        {(renderer) => {
+          const outcome = computed(() => {
+            try {
+              const current = renderer();
+              const rendered = current.render({
+                api: props.controller.uiExtensions.apiFor(current.extensionId),
+                extensionId: current.extensionId,
+                item: () => {
+                  const tool = item();
+                  return {
+                    id: tool.id,
+                    tool: tool.tool,
+                    summary: tool.summary,
+                    detail: tool.detail,
+                    output: tool.output,
+                    status: tool.status,
+                    approvalPending: Boolean(tool.approvalPending),
+                    liveNote: tool.liveNote,
+                  };
+                },
+              });
+              return { ok: true as const, element: rendered };
+            } catch {
+              return { ok: false as const, element: null };
+            }
+          });
+          return (
+            <ErrorBoundary fallback={() => renderDefaultRow()}>
+              <If when={outcome().ok && outcome().element !== null}>
+                {() => outcome().element!}
+              </If>
+              <If when={!outcome().ok || outcome().element === null}>
+                {renderDefaultRow()}
+              </If>
+            </ErrorBoundary>
+          );
+        }}
+      </If>
+      <If when={!customRenderer()}>{renderDefaultRow()}</If>
+    </>
   );
 }
 

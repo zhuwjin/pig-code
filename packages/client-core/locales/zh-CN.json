@@ -2395,5 +2395,31 @@
       "haptics": "触觉反馈",
       "system_settings": "打开系统设置"
     }
+  },
+  "ui_extensions": {
+    "retry": "重试",
+    "slot_error_title": "UI 扩展「{id}」发生渲染错误",
+    "tab_unavailable": "该 UI 扩展标签页当前不可用。",
+    "installed": {
+      "title": "原生 UI 扩展（NSH）",
+      "description": "运行在当前客户端的签名原生 UI 包（.nshpkg），可提供自定义面板、工具渲染器和动态背景。安全确认类弹窗始终受宿主保护，不允许覆盖。",
+      "empty": "当前客户端尚未安装原生 UI 扩展。"
+    },
+    "paired_label": "配套 UI 扩展 · {id}",
+    "paired_installed": "已安装 v{version}（{state}）",
+    "paired_not_installed": "未安装 · 需要 UI API {api}",
+    "install_ui": "安装 UI 扩展",
+    "check_update": "检查更新",
+    "downloading": "下载中…",
+    "up_to_date": "UI 扩展已是最新版本。",
+    "dev_unavailable": "暂无可用的扩展构建（开发模式或源中无新版本）。",
+    "restart_to_apply": "已下载，重启 Pig Code 后生效。",
+    "restart_now": "立即重启",
+    "backgrounds": {
+      "title": "动态背景",
+      "description": "由已安装的原生 UI 扩展提供的可编程动态背景。",
+      "none": "主题默认",
+      "none_description": "使用当前配色主题的标准背景。"
+    }
   }
 }

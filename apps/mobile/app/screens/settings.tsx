@@ -318,6 +318,35 @@ export function SettingsScreen(props: {
               </Button>
             </If>
           </SectionCard>
+
+          {/* Native UI Extensions (NSH) */}
+          <If when={controller.uiExtensions.installed().length > 0}>
+            <SectionCard>
+              <SectionHeader icon="package" title={t("ui_extensions.installed.title")} />
+              <View class="gap-2">
+                <Each of={controller.uiExtensions.installed()} key={(ext) => ext.id}>
+                  {(ext) => (
+                    <View
+                      testID={`mobile-ui-ext-${ext().id}`}
+                      class="flex-row items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3 py-2"
+                    >
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
+                          {ext().id}
+                        </Text>
+                        <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
+                          {`v${ext().version} (#${ext().build}) · API ${ext().api}`}
+                        </Text>
+                      </View>
+                      <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {ext().state}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </SectionCard>
+          </If>
         </View>
       </Scroll>
 

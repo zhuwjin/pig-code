@@ -224,6 +224,7 @@ impl PluginRegistry {
         let backend = package_manifest.backend;
         let contributions = package_manifest.contributions;
         let capabilities = package_manifest.capabilities;
+        let ui_extensions = package_manifest.ui_extensions;
         if name.trim().is_empty() || version.trim().is_empty() {
             return Err(manifest("plugin name and version must not be empty"));
         }
@@ -235,6 +236,7 @@ impl PluginRegistry {
         {
             return Err(manifest("tools and commands require a backend"));
         }
+        validate_ui_extensions(&ui_extensions)?;
         self.validate_source(&root, &identity, &source.source)?;
         validate_contributions(&root, &contributions)?;
         let installed = root.join(".pig-install.json");
@@ -257,6 +259,7 @@ impl PluginRegistry {
             backend,
             contributions,
             capabilities,
+            ui_extensions,
         })
     }
 
@@ -849,6 +852,43 @@ pub(crate) fn authorized_package(
     }
 }
 
+fn validate_ui_extension_target(
+    host: &str,
+    target: &pig_protocol::PluginUiExtensionTarget,
+) -> Result<(), CoreError> {
+    if target.id.trim().is_empty() {
+        return Err(manifest(format!("uiExtensions.{host}.id must not be empty")));
+    }
+    let mut parts = target.api.trim().split('.');
+    let major = parts.next().and_then(|part| part.parse::<u32>().ok());
+    let minor = parts.next().and_then(|part| part.parse::<u32>().ok());
+    if major.is_none() || minor.is_none() || parts.next().is_some() {
+        return Err(manifest(format!(
+            "uiExtensions.{host}.api `{}` must be MAJOR.MINOR (e.g. `1.0`)",
+            target.api
+        )));
+    }
+    if let Some(url) = &target.feed_url {
+        let trimmed = url.trim();
+        if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+            return Err(manifest(format!(
+                "uiExtensions.{host}.feedUrl must be an http(s) URL"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_ui_extensions(ui: &pig_protocol::PluginUiExtensions) -> Result<(), CoreError> {
+    if let Some(desktop) = &ui.desktop {
+        validate_ui_extension_target("desktop", desktop)?;
+    }
+    if let Some(mobile) = &ui.mobile {
+        validate_ui_extension_target("mobile", mobile)?;
+    }
+    Ok(())
+}
+
 fn validate_contributions(
     root: &Path,
     contributions: &PluginContributions,
@@ -1436,4 +1476,51 @@ fn permission(detail: impl Into<String>) -> CoreError {
 
 fn io(error: std::io::Error) -> CoreError {
     manifest(error.to_string())
+}
+
+#[cfg(test)]
+mod ui_extension_tests {
+    use super::*;
+    use pig_protocol::{PluginUiExtensionTarget, PluginUiExtensions};
+
+    #[test]
+    fn validates_ui_extension_targets() {
+        let valid = PluginUiExtensions {
+            desktop: Some(PluginUiExtensionTarget {
+                id: "com.pigcode.ext.diagram".into(),
+                api: "1.0".into(),
+                feed_url: Some("https://plugins.pigcode.dev/diagram/desktop.json".into()),
+                slots: vec!["right_panel".into(), "tool_renderer".into()],
+            }),
+            mobile: Some(PluginUiExtensionTarget {
+                id: "com.pigcode.ext.diagram.mobile".into(),
+                api: "1.0".into(),
+                feed_url: None,
+                slots: vec!["tool_renderer".into()],
+            }),
+        };
+        assert!(validate_ui_extensions(&valid).is_ok());
+
+        let bad_api = PluginUiExtensions {
+            desktop: Some(PluginUiExtensionTarget {
+                id: "com.pigcode.ext.diagram".into(),
+                api: "1.0.0".into(),
+                feed_url: None,
+                slots: Vec::new(),
+            }),
+            mobile: None,
+        };
+        assert!(validate_ui_extensions(&bad_api).is_err());
+
+        let bad_feed = PluginUiExtensions {
+            desktop: Some(PluginUiExtensionTarget {
+                id: "com.pigcode.ext.diagram".into(),
+                api: "1.0".into(),
+                feed_url: Some("file:///etc/passwd".into()),
+                slots: Vec::new(),
+            }),
+            mobile: None,
+        };
+        assert!(validate_ui_extensions(&bad_feed).is_err());
+    }
 }

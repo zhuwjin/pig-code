@@ -1700,6 +1700,14 @@ export class DaemonAgent {
     return this.rpc<boolean>("plugin.dispatch_command", { instance, command });
   }
 
+  invokePluginUi<T = unknown>(pkg: string, method: string, params?: unknown): Promise<T> {
+    return this.rpc<T>("plugin.ui_invoke", {
+      package: pkg,
+      method,
+      params: params ?? null,
+    });
+  }
+
   loadThemes(packagesJson: string): Promise<{ themes: unknown[]; errors: string[] }> {
     return this.rpc("plugin.load_themes", { packages: packagesJson });
   }
