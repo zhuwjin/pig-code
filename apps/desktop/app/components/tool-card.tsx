@@ -1,5 +1,6 @@
 import { Accessor, Clipboard, Image, List, Text, token, View } from "nsh";
 import { Button, ContextMenu, DiffView, MenuItem, TextView, Tooltip } from "nsh/base";
+import { openLocalPath, revealLocalPath } from "../desktop-paths";
 import { t } from "../i18n";
 import type { AgentCard, ToolItem } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
@@ -1092,6 +1093,16 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
                         <Icon name="eye" size={13} color={token("muted-foreground")} />
                         <Text class="flex-1 text-sm text-foreground">{t("tools.open_file_right")}</Text>
                       </MenuItem>
+                      <If when={!props.store.remoteDeviceId()}>
+                        <MenuItem testID="read-reveal-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => void revealLocalPath(item().summary, props.store.cwd())}>
+                          <Icon name="folder-open" size={13} color={token("muted-foreground")} />
+                          <Text class="flex-1 text-sm text-foreground">{t("tools.reveal_in_file_manager")}</Text>
+                        </MenuItem>
+                        <MenuItem testID="read-open-external" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent" onSelect={() => void openLocalPath(item().summary, props.store.cwd())}>
+                          <Icon name="external-link" size={13} color={token("muted-foreground")} />
+                          <Text class="flex-1 text-sm text-foreground">{t("tools.open_in_default_app")}</Text>
+                        </MenuItem>
+                      </If>
                     </ContextMenu>
                     <If when={readLineCount(item().output) > 0}>
                       <Text class="shrink-0 text-xs text-muted-foreground">{t("tools.lines", { count: readLineCount(item().output) })}</Text>

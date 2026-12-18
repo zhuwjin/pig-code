@@ -15,6 +15,7 @@ import {
   token,
 } from "nsh";
 import { Button, DiffView, Input, Sheet, Switch } from "nsh/base";
+import { isAvailable as hasMobileSystemBar } from "nsh/mobile";
 import {
   buildConversationRows,
   conversationRowsEqual,
@@ -59,6 +60,14 @@ export function ChatDetailScreen(props: {
   const { store } = controller;
 
   const draft = signal("");
+  effect(() => {
+    if (!controller.pendingSharedText()) return;
+    queueMicrotask(() => {
+      const incoming = controller.consumeSharedText();
+      if (!incoming) return;
+      draft.update((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${incoming}` : incoming));
+    });
+  });
   const controlsOpen = props.controlsOpen ?? signal(false);
   const controlsView = signal<"main" | "models">("main");
   const modelQuery = signal("");
@@ -110,29 +119,17 @@ export function ChatDetailScreen(props: {
     { equals: conversationRowsEqual },
   );
 
-  // Per-item text signals keep streaming markdown/reasoning updates surgical without recreating list rows.
-  const itemTextSignals = new Map<string, ReturnType<typeof signal<string>>>();
-  const signalForItem = (id: string, initial: string) => {
-    let entry = itemTextSignals.get(id);
-    if (!entry) {
-      entry = signal(initial);
-      itemTextSignals.set(id, entry);
-    }
-    return entry;
-  };
-  effect(() => {
-    const activeIds = new Set<string>();
+  // Per-item computed text map keeps streaming markdown/reasoning updates surgical without writing signals in effects.
+  const itemTextMap = computed(() => {
+    const map = new Map<string, string>();
     for (const item of items()) {
-      if (item.kind !== "markdown" && item.kind !== "reasoning") continue;
-      activeIds.add(item.id);
-      const entry = signalForItem(item.id, item.text);
-      if (entry() !== item.text) entry.set(item.text);
+      if (item.kind === "markdown" || item.kind === "reasoning") {
+        map.set(item.id, item.text);
+      }
     }
-    for (const id of itemTextSignals.keys()) {
-      if (!activeIds.has(id)) itemTextSignals.delete(id);
-    }
+    return map;
   });
-  const textFor = (item: MarkdownItem): string => signalForItem(item.id, item.text)() ?? item.text;
+  const textFor = (item: MarkdownItem): string => itemTextMap().get(item.id) ?? item.text;
 
   const isRunning = () => Boolean(store.running()[sessionId]);
   const approvals = () => store.approvals()[sessionId] ?? [];
@@ -298,6 +295,7 @@ export function ChatDetailScreen(props: {
           testID="mobile-message-list"
           class="flex-1"
           contentClass="pt-2 pb-2"
+          contentStyle={hasMobileSystemBar ? { paddingTop: safeArea().top + 8, paddingBottom: 8 } : undefined}
           each={rows()}
           keyExtractor={(row) => row.id}
           estimatedItemSize={48}
@@ -339,7 +337,8 @@ export function ChatDetailScreen(props: {
           <View class="absolute inset-x-0 bottom-3 items-center" style={{ pointerEvents: "box-none" }}>
             <Button
               testID="mobile-scroll-bottom"
-              class="flex-row items-center gap-1.5 rounded-full border border-border bg-popover px-3.5 py-2 shadow-lg"
+              class="flex-row items-center gap-1.5 rounded-full border border-border bg-popover/90 px-3.5 py-2 shadow-lg"
+              style={{ glassEffect: "regular interactive", backdropFilter: "blur(16px)" }}
               onPress={scrollToLatest}
             >
               <Icon name="arrow-down" size={14} color={token("muted-foreground")} />
@@ -615,7 +614,7 @@ export function ChatDetailScreen(props: {
                 <Icon name="x" size={14} color={token("foreground")} />
               </Button>
             </View>
-            <Scroll class="flex-1">
+            <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 18 }}>
               <View class="gap-5 px-5 pb-8">
 
               {/* Current Model Selector Row (drills into provider-grouped Model Picker) */}
@@ -772,7 +771,7 @@ export function ChatDetailScreen(props: {
 
             {/* Horizontal Provider Filter Chips when 2+ providers exist */}
             <If when={allProviderTabs().length > 1}>
-              <Scroll horizontal bounces={false} class="shrink-0">
+              <Scroll horizontal bounces={false} fadingEdgeLength={20} class="shrink-0">
                 <View class="flex-row items-center gap-1.5 px-5 pb-0.5">
                   <Button
                     testID="mobile-provider-filter-all"
@@ -815,7 +814,7 @@ export function ChatDetailScreen(props: {
             </If>
 
             {/* Grouped Model List */}
-            <Scroll class="flex-1">
+            <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 18 }}>
               <View class="gap-4 px-5 pb-8">
                 <If when={providerGroups().length === 0}>
                   <Text class="py-8 text-center text-xs text-muted-foreground">{t("composer.no_models")}</Text>
@@ -1074,7 +1073,7 @@ export function ChatDetailScreen(props: {
                   </View>
                 </View>
 
-                <Scroll class="flex-1">
+                <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 18 }}>
                   <View class="gap-4 px-5 pb-8">
 
                   <If when={Boolean(tool.edit?.unified_diff)}>

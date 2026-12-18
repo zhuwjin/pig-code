@@ -29,7 +29,9 @@ export function OnboardingScreen(props: {
     const signedIn = Boolean(controller.relaySession());
     const url = relayUrl().trim();
     if (!isRelayTab || signedIn || !/^https?:\/\/[^\s/]+/i.test(url)) {
-      controller.relayProviders.set(null);
+      queueMicrotask(() => {
+        if (controller.relayProviders() !== null) controller.relayProviders.set(null);
+      });
       return;
     }
     let cancelled = false;

@@ -214,7 +214,8 @@ export function ToastBanner(props: {
           >
             <Button
               testID="mobile-toast-dismiss"
-              class={`flex-row items-center gap-2.5 rounded-2xl border ${borderClass} bg-popover px-3.5 py-3 shadow-lg`}
+              class={`flex-row items-center gap-2.5 rounded-2xl border ${borderClass} bg-popover/90 px-3.5 py-3 shadow-lg`}
+              style={{ glassEffect: "regular", backdropFilter: "blur(16px)" }}
               onPress={props.onDismiss}
             >
               <Icon name={iconName} size={16} color={accentColor} />

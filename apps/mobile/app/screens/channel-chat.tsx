@@ -1,5 +1,6 @@
 import { List, Text, View, keyboardFrame, safeArea, signal, token } from "nsh";
 import { Button, Input } from "nsh/base";
+import { isAvailable as hasMobileSystemBar } from "nsh/mobile";
 import { t, type TeamMessage } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
 import { MarkdownView } from "../components/markdown";
@@ -36,6 +37,7 @@ export function ChannelChatScreen(props: {
       <List<TeamMessage>
         class="flex-1"
         contentClass="pt-2 pb-2"
+        contentStyle={hasMobileSystemBar ? { paddingTop: safeArea().top + 8, paddingBottom: 8 } : undefined}
         each={messages()}
         keyExtractor={(m) => m.message_id}
         initialScrollAtEnd

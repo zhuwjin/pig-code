@@ -1483,35 +1483,41 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
             </Scroll>
           </View>
         </Popover>
-        <Scroll horizontal scrollbar={false} class="min-w-0 flex-1" contentClass="h-9 items-center gap-1 px-1" desktop={{ windowDrag: true }}>
+        <Scroll horizontal scrollbar={false} fadingEdgeLength={16} class="min-w-0 flex-1" contentClass="h-9 items-center gap-1 px-1" desktop={{ windowDrag: true }}>
           <Tabs class="h-9 flex-row items-center gap-1">
             <Each of={tabs()} key={(tab) => tabId(tab)}>
               {(tab) => {
                 const id = () => tabId(tab());
                 return (
-                  <Tab
-                    testID={`right-tab-${id()}`}
-                    selected={activeKey() === id()}
-                    class={`h-6 flex-row items-center gap-1 rounded-(--radius) pl-2 pr-1 ${activeKey() === id() ? "bg-accent" : "hover:bg-accent/60"}`}
-                    onPress={() => setActiveKey(id())}
+                  <View
+                    onAuxClick={(event) => {
+                      if (event.button === "middle") closeTab(id());
+                    }}
                   >
-                    <Icon
-                      name={tabIcon(tab())}
-                      size={14}
-                      color={activeKey() === id() ? token("foreground") : token("muted-foreground")}
-                    />
-                    <Text class={activeKey() === id() ? "max-w-32 text-xs text-foreground" : "max-w-32 text-xs text-muted-foreground"} style={{ numberOfLines: 1 }}>
-                      {resolveTabTitle(tab())}
-                    </Text>
-                    <Button
-                      testID={`right-tab-close-${id()}`}
-                      accessibilityLabel={t("right_panel.close_tab", { name: resolveTabTitle(tab()) })}
-                      class="h-4 w-4 items-center justify-center rounded hover:bg-foreground/10"
-                      onPress={() => closeTab(id())}
+                    <Tab
+                      testID={`right-tab-${id()}`}
+                      selected={activeKey() === id()}
+                      class={`h-6 flex-row items-center gap-1 rounded-(--radius) pl-2 pr-1 ${activeKey() === id() ? "bg-accent" : "hover:bg-accent/60"}`}
+                      onPress={() => setActiveKey(id())}
                     >
-                      <Icon name="x" size={10} color={token("muted-foreground")} />
-                    </Button>
-                  </Tab>
+                      <Icon
+                        name={tabIcon(tab())}
+                        size={14}
+                        color={activeKey() === id() ? token("foreground") : token("muted-foreground")}
+                      />
+                      <Text class={activeKey() === id() ? "max-w-32 text-xs text-foreground" : "max-w-32 text-xs text-muted-foreground"} style={{ numberOfLines: 1 }}>
+                        {resolveTabTitle(tab())}
+                      </Text>
+                      <Button
+                        testID={`right-tab-close-${id()}`}
+                        accessibilityLabel={t("right_panel.close_tab", { name: resolveTabTitle(tab()) })}
+                        class="h-4 w-4 items-center justify-center rounded hover:bg-foreground/10"
+                        onPress={() => closeTab(id())}
+                      >
+                        <Icon name="x" size={10} color={token("muted-foreground")} />
+                      </Button>
+                    </Tab>
+                  </View>
                 );
               }}
             </Each>

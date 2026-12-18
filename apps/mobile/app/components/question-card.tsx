@@ -1,4 +1,4 @@
-import { Scroll, Text, View, effect, signal, token } from "nsh";
+import { Scroll, Text, View, linkedSignal, token } from "nsh";
 import { Button, Checkbox, Input, Radio, RadioGroup } from "nsh/base";
 import { t, type PendingQuestion, type QuestionOption } from "../../../../packages/client-core";
 import type { MobileAppController } from "../connection";
@@ -39,15 +39,17 @@ export function MobileQuestionCard(props: {
   const { controller, sessionId } = props;
   const { store } = controller;
 
-  const page = signal(0);
-  const selections = signal<string[][]>([]);
-  const others = signal<string[]>([]);
-
-  effect(() => {
-    props.question.requestId;
-    page.set(0);
-    selections.set([]);
-    others.set([]);
+  const page = linkedSignal(() => {
+    void props.question.requestId;
+    return 0;
+  });
+  const selections = linkedSignal<string[][]>(() => {
+    void props.question.requestId;
+    return [];
+  });
+  const others = linkedSignal<string[]>(() => {
+    void props.question.requestId;
+    return [];
   });
 
   const total = () => props.question.questions.length;

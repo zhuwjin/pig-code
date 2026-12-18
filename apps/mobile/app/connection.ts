@@ -101,6 +101,7 @@ export class MobileAppController {
   readonly busy = signal(false);
   readonly error = signal("");
   readonly toast = signal<ToastNotice | null>(null);
+  readonly pendingSharedText = signal<string | null>(null);
   readonly pendingPairing = signal<ParsedPairingTarget | null>(null);
   readonly relayProviders = signal<RelayAuthProviders | null>(null);
   readonly browserPairing = signal<BrowserRelayPairing | null>(null);
@@ -118,6 +119,24 @@ export class MobileAppController {
 
   hapticSelect(): void {
     if (this.hapticsEnabled()) Haptics.selection();
+  }
+
+  queueSharedText(text: string, subject?: string): void {
+    const body = text.trim();
+    const subj = subject?.trim() ?? "";
+    const formatted = subj && body && !body.includes(subj)
+      ? `${subj}\n\n${body}`
+      : (body || subj);
+    if (!formatted) return;
+    this.pendingSharedText.update((prev) => (prev ? `${prev}\n\n${formatted}` : formatted));
+    this.showToast(t("mobile.chat.shared_text_received"), "info");
+  }
+
+  consumeSharedText(): string | null {
+    const pending = this.pendingSharedText();
+    if (!pending) return null;
+    this.pendingSharedText.set(null);
+    return pending;
   }
 
   hapticImpact(style: "light" | "medium" | "heavy" = "light"): void {

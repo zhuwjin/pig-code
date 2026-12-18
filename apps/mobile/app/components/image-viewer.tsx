@@ -3,6 +3,7 @@ import {
   createAnimatedValue,
   effect,
   Image,
+  linkedSignal,
   reduceMotion,
   safeAreaInsets,
   signal,
@@ -40,12 +41,28 @@ export function MobileImageViewer(props: {
 }) {
   const insets = safeAreaInsets();
   const current = () => (props.index === null ? undefined : props.images[props.index]);
-  const natural = signal<{ width: number; height: number } | null>(null);
+  const activeSrc = () => current()?.src ?? "";
+  const natural = linkedSignal<{ width: number; height: number } | null>(() => {
+    void activeSrc();
+    return null;
+  });
   const viewport = signal({ width: 0, height: 0 });
-  const settledScale = signal(1);
-  const chromeVisible = signal(true);
-  const saving = signal(false);
-  const saved = signal(false);
+  const settledScale = linkedSignal(() => {
+    void activeSrc();
+    return 1;
+  });
+  const chromeVisible = linkedSignal(() => {
+    void activeSrc();
+    return true;
+  });
+  const saving = linkedSignal(() => {
+    void activeSrc();
+    return false;
+  });
+  const saved = linkedSignal(() => {
+    void activeSrc();
+    return false;
+  });
 
   const scale = createAnimatedValue(1);
   const x = createAnimatedValue(0);
@@ -57,7 +74,6 @@ export function MobileImageViewer(props: {
   let singleTapTimer: ReturnType<typeof setTimeout> | null = null;
   let savedTimer: ReturnType<typeof setTimeout> | null = null;
   let tap = { x: 0, y: 0 };
-  let lastSrc = "";
 
   const clearTimers = () => {
     if (singleTapTimer !== null) {
@@ -73,7 +89,7 @@ export function MobileImageViewer(props: {
 
   effect(() => {
     if (props.index !== null && !current()) {
-      props.onClose();
+      queueMicrotask(() => props.onClose());
     }
   });
 
@@ -83,15 +99,7 @@ export function MobileImageViewer(props: {
       clearTimers();
       return;
     }
-    if (image.src !== lastSrc) {
-      natural.set(null);
-      lastSrc = image.src;
-    }
     at = { scale: 1, x: 0, y: 0 };
-    settledScale.set(1);
-    chromeVisible.set(true);
-    saved.set(false);
-    saving.set(false);
     scale.set(1);
     x.set(0);
     y.set(0);
@@ -306,13 +314,17 @@ export function MobileImageViewer(props: {
                 testID="mobile-image-viewer-close"
                 accessibilityLabel={t("mobile.chat.close")}
                 class="h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/70"
+                style={{ glassEffect: "regular interactive", backdropFilter: "blur(16px)" }}
                 onPress={props.onClose}
               >
                 <Icon name="x" size={18} color="#ffffff" />
               </Button>
 
               <If when={props.images.length > 1 || Boolean(current()?.label)}>
-                <View class="max-w-[55%] flex-row items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1.5">
+                <View
+                  class="max-w-[55%] flex-row items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1.5"
+                  style={{ glassEffect: "regular", backdropFilter: "blur(16px)" }}
+                >
                   <If when={Boolean(current()?.label)}>
                     <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-xs font-medium text-white/95">
                       {current()?.label ?? ""}
@@ -330,6 +342,7 @@ export function MobileImageViewer(props: {
                 testID="mobile-image-viewer-zoom-label"
                 accessibilityLabel={t("image_viewer.reset_zoom")}
                 class="h-9 min-w-[54px] items-center justify-center rounded-full border border-white/15 bg-black/70 px-3"
+                style={{ glassEffect: "regular interactive", backdropFilter: "blur(16px)" }}
                 onPress={() => {
                   props.controller.hapticSelect();
                   settle({ scale: 1, x: 0, y: 0 });
@@ -347,7 +360,10 @@ export function MobileImageViewer(props: {
               class="absolute left-4 right-4 z-10 items-center"
               style={{ bottom: insets().bottom + 18 }}
             >
-              <View class="flex-row items-center gap-1 rounded-full border border-white/15 bg-black/75 px-2 py-1.5">
+              <View
+                class="flex-row items-center gap-1 rounded-full border border-white/15 bg-black/75 px-2 py-1.5"
+                style={{ glassEffect: "regular", backdropFilter: "blur(16px)" }}
+              >
                 <If when={props.images.length > 1 && props.index !== null}>
                   <Button
                     testID="mobile-image-viewer-prev"

@@ -167,7 +167,7 @@ export function ThemePickerSheet(props: {
         </View>
 
         {/* Theme list */}
-        <Scroll class="max-h-[420px]">
+        <Scroll class="max-h-[420px]" fadingEdgeLength={{ start: 8, end: 16 }}>
           <View class="gap-2 px-4 pb-2">
             <If when={filteredThemes().length === 0}>
               <View class="items-center py-10">

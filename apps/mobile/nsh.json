@@ -6,6 +6,13 @@
   "theme": "theme.json",
   "appearance": "system",
   "schemes": ["pigcode"],
+  "fileTypes": [
+    {
+      "name": "Plain Text",
+      "extensions": ["txt"],
+      "mimeTypes": ["text/plain"]
+    }
+  ],
   "capabilities": {
     "network": {
       "hosts": ["*"]

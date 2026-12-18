@@ -1,6 +1,6 @@
-import { Animated, Easing, effect, reduceMotion, signal, Text, untracked, View, createAnimatedValue } from "nsh";
+import { colorScheme, effect, signal, Text, token, untracked, View } from "nsh";
 import type { Signal } from "nsh";
-import { Button, Terminal, type TerminalRef } from "nsh/base";
+import { Button, Terminal, type TerminalPalette, type TerminalRef } from "nsh/base";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { Icon } from "./icon";
@@ -8,6 +8,20 @@ import { Icon } from "./icon";
 const FONT_SIZE = 14;
 const LINE_HEIGHT = 18;
 const SCROLLBACK = 10_000;
+
+const DARK_ANSI_PALETTE = [
+  "#1e1e24", "#f87171", "#4ade80", "#facc15",
+  "#60a5fa", "#c084fc", "#22d3ee", "#e4e4e7",
+  "#52525b", "#fca5a5", "#86efac", "#fde047",
+  "#93c5fd", "#d8b4fe", "#67e8f9", "#fafafa",
+];
+
+const LIGHT_ANSI_PALETTE = [
+  "#18181b", "#dc2626", "#16a34a", "#ca8a04",
+  "#2563eb", "#9333ea", "#0891b2", "#52525b",
+  "#71717a", "#ef4444", "#22c55e", "#eab308",
+  "#3b82f6", "#a855f7", "#06b6d4", "#09090b",
+];
 
 type TerminalTab = {
   id: number;
@@ -23,9 +37,17 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
   const tabIds = signal<number[]>([]);
   const activeId = signal(0);
   const error = signal("");
-  const cursorBlink = createAnimatedValue(1);
   let nextId = 1;
   let disposed = false;
+
+  const terminalPalette = (): TerminalPalette => {
+    const isLight = (props.themeStore.mode() === "system" ? colorScheme() : props.themeStore.mode()) === "light";
+    return {
+      foreground: token("foreground"),
+      background: token("background"),
+      ansi: isLight ? LIGHT_ANSI_PALETTE : DARK_ANSI_PALETTE,
+    };
+  };
 
   const activeTab = () => tabs.find((tab) => tab.id === activeId());
   const report = (cause: unknown) => {
@@ -104,20 +126,6 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
     activeId();
     scheduleFocus();
   });
-  effect(() => {
-    if (reduceMotion()) {
-      cursorBlink.set(1);
-      return;
-    }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.delay(530),
-      Animated.timing(cursorBlink, { toValue: 0, duration: 1, easing: Easing.linear }),
-      Animated.delay(530),
-      Animated.timing(cursorBlink, { toValue: 1, duration: 1, easing: Easing.linear }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  });
 
   return (
     <View testID="terminal-panel" class="h-full w-full bg-background">
@@ -126,7 +134,12 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
           {(id) => {
             const tab = () => tabs.find((item) => item.id === id());
             return (
-              <View class={`h-6 shrink-0 flex-row items-center rounded-(--radius) pl-3 pr-1 ${activeId() === id() ? "bg-muted" : "hover:bg-accent/60"}`}>
+              <View
+                class={`h-6 shrink-0 flex-row items-center rounded-(--radius) pl-3 pr-1 ${activeId() === id() ? "bg-muted" : "hover:bg-accent/60"}`}
+                onAuxClick={(event) => {
+                  if (event.button === "middle") closeTab(id());
+                }}
+              >
                 <Button
                   testID={`terminal-tab-${id()}`}
                   class="flex-row items-center gap-2"
@@ -217,8 +230,9 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
                     scrollback={SCROLLBACK}
                     fontSize={FONT_SIZE}
                     lineHeight={LINE_HEIGHT}
-                    cursorClass="bg-foreground/50"
-                    cursorStyle={{ opacity: cursorBlink }}
+                    cursorBlink
+                    cursorClass="bg-foreground/60"
+                    palette={terminalPalette()}
                     accessibilityLabel={t("terminal.output_label")}
                     onData={({ data }) => {
                       const current = tab();

@@ -7,7 +7,7 @@
   "appearance": "system",
   "capabilities": {
     "fs": {
-      "read": ["${homeDir}/.pigcode"],
+      "read": ["${homeDir}", "${dataDir}"],
       "write": ["${homeDir}"]
     },
     "network": {

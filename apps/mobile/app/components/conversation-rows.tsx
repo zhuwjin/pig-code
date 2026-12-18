@@ -8,6 +8,7 @@ import {
   View,
   computed,
   effect,
+  linkedSignal,
   openUrl,
   signal,
   token,
@@ -858,16 +859,20 @@ export function MobileConversationTail(props: {
   sessionId: string;
 }) {
   const { store } = props.controller;
-  const now = signal(Date.now());
   const running = () => Boolean(store.running()[props.sessionId]);
   const turn = () => (store.turns()[props.sessionId] ?? []).findLast((candidate) => candidate.status === "running");
   const retry = () => store.retrying()[props.sessionId] ?? null;
   const hook = () => store.hookRunning()[props.sessionId] ?? null;
   const expertStream = () => store.expertStreams()[props.sessionId] ?? null;
+  const now = linkedSignal(() => {
+    void running();
+    void retry();
+    void hook();
+    return Date.now();
+  });
 
   effect(() => {
     if (!running() && !retry() && !hook()) return;
-    now.set(Date.now());
     const timer = setInterval(() => now.set(Date.now()), retry() ? 250 : 1000);
     return () => clearInterval(timer);
   });

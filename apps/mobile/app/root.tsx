@@ -13,6 +13,7 @@ import {
   untracked,
 } from "nsh";
 import { Button, Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
+import { Application } from "nsh/desktop";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
 import { Icon, iconSvgMarkup, type IconName } from "./components/icon";
@@ -45,6 +46,26 @@ export function MobileApp(props: { controller?: MobileAppController }) {
   const stopUrlListener = UrlScheme.on("open", ({ url }) => {
     controller.handleIncomingUrl(url);
   });
+
+  // Incoming shared text from Android's share sheet (`text/plain`).
+  let stopOpenTextListener: (() => void) | null = null;
+  try {
+    stopOpenTextListener = Application.on("openText", ({ text, subject }) => {
+      controller.queueSharedText(text, subject);
+      const top = rootNav.routes()[rootNav.routes().length - 1];
+      if (top?.kind === "chat") return;
+      const targetSession =
+        controller.store.current()
+        ?? controller.store.sessions().find((s) => !s.archived && !s.bot_id)?.id
+        ?? null;
+      if (targetSession && controller.activeTarget()) {
+        controller.store.openSession(targetSession);
+        rootNav.push({ kind: "chat", sessionId: targetSession });
+      }
+    });
+  } catch {
+    // Platform or capability without openText listener.
+  }
 
   // Foreground resume & network recovery automatically reconnect on edge transitions only.
   let wasBackground = false;
@@ -90,6 +111,7 @@ export function MobileApp(props: { controller?: MobileAppController }) {
 
   cleanup(() => {
     stopUrlListener();
+    stopOpenTextListener?.();
     stopBackListener();
   });
 
@@ -359,6 +381,8 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                   )}
                   headerRight={renderControlsButton(controlsOpen)}
                   headerClass="bg-background text-foreground"
+                  headerTransparent={hasMobileTabBar}
+                  headerBackgroundOnScroll={hasMobileTabBar}
                   headerShadowVisible={false}
                   hidesBottomBarWhenPushed
                   header={renderFallbackHeader(
@@ -386,6 +410,8 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                 title={channelTitle(channelRoute.channelId)}
                 headerTitle={renderCompactHeaderTitle(() => channelTitle(channelRoute.channelId))}
                 headerClass="bg-background text-foreground"
+                headerTransparent={hasMobileTabBar}
+                headerBackgroundOnScroll={hasMobileTabBar}
                 headerShadowVisible={false}
                 hidesBottomBarWhenPushed
                 header={renderFallbackHeader(

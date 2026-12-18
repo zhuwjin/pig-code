@@ -259,7 +259,7 @@ export function MobileAuxStrip(props: {
               <Icon name="x" size={14} color={token("foreground")} />
             </Button>
           </View>
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
             <View class="gap-2 px-5 pb-8">
               <Each of={todos()} key={(todo, idx) => `${idx}-${todo.content}-${todo.status}`}>
                 {(todo) => (
@@ -314,7 +314,7 @@ export function MobileAuxStrip(props: {
               <Icon name="x" size={14} color={token("foreground")} />
             </Button>
           </View>
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
             <View class="gap-2 px-5 pb-8">
               <Each of={changes()} key={(file) => file.path}>
                 {(file) => {
@@ -386,7 +386,7 @@ export function MobileAuxStrip(props: {
               <Icon name="x" size={14} color={token("foreground")} />
             </Button>
           </View>
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
             <View class="gap-2 px-5 pb-8">
               <Each of={jobs()} key={(job) => job.id}>
                 {(job) => {
@@ -600,7 +600,7 @@ export function MobileAttachSheet(props: {
               class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
             />
           </View>
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
             <View class="gap-1.5 px-5 pb-8">
               <If when={availableSkills().length === 0}>
                 <Text class="py-8 text-center text-xs text-muted-foreground">{t("mobile.chat.no_skills")}</Text>
@@ -653,7 +653,7 @@ export function MobileAttachSheet(props: {
               class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
             />
           </View>
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
             <View class="gap-1.5 px-5 pb-8">
               <If when={fileMatches().length === 0}>
                 <Text class="py-8 text-center text-xs text-muted-foreground">{t("mobile.chat.no_files")}</Text>

@@ -1,6 +1,7 @@
 import { Canvas, Clipboard, Easing, List, Scroll, Text, View, createAnimatedValue, effect, platform, signal, token } from "nsh";
 import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import { revealLocalPath } from "../desktop-paths";
 import { t } from "../i18n";
 import type { SessionMeta } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -339,6 +340,12 @@ export function Sidebar(props: UiContext & {
         <Icon testID="workspace-copy-path-icon" name="copy" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.copy_path")}</Text>
       </MenuItem>
+      <If when={!group().remoteDeviceId}>
+        <MenuItem testID="workspace-reveal-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void revealLocalPath(group().path)}>
+          <Icon testID="workspace-reveal-path-icon" name="folder-open" size={13} color={token("muted-foreground")} />
+          <Text class="flex-1 text-sm text-foreground">{t("sidebar.reveal_in_file_manager")}</Text>
+        </MenuItem>
+      </If>
       <MenuItem
         testID="workspace-rename"
         class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent"
