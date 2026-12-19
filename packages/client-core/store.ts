@@ -214,6 +214,8 @@ type PendingSkillAction = {
   reject: (error: Error) => void;
 };
 
+export type SessionImageStatus = "loading" | "loaded" | "error";
+
 export class AgentStore {
   readonly agent: DaemonAgent;
   readonly cwd;
@@ -3967,10 +3969,33 @@ export class AgentStore {
           return next;
         });
       }, () => {
+        this.imageSourcesPending.delete(key);
         this.imageSources.update((all) => ({ ...all, [key]: "" }));
       });
     }
     return "";
+  }
+
+  sessionImageStatus(sessionId: string, imageNumber: number): SessionImageStatus {
+    const key = `${sessionId}:${imageNumber}`;
+    const cached = this.imageSources()[key];
+    if (cached === undefined) {
+      this.sessionImageSource(sessionId, imageNumber);
+      return "loading";
+    }
+    return cached.length > 0 ? "loaded" : "error";
+  }
+
+  retrySessionImage(sessionId: string, imageNumber: number): void {
+    const key = `${sessionId}:${imageNumber}`;
+    this.imageSourcesPending.delete(key);
+    this.imageSources.update((all) => {
+      if (!(key in all)) return all;
+      const next = { ...all };
+      delete next[key];
+      return next;
+    });
+    this.sessionImageSource(sessionId, imageNumber);
   }
 
   forkTurn(turnId: string): void {

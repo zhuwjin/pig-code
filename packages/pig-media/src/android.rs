@@ -5,7 +5,6 @@
 
 use std::mem::ManuallyDrop;
 
-use nsh_platform_android as nsh;
 use nsh::jni::JNIEnv;
 use nsh::jni::objects::{JObject, JValue};
 

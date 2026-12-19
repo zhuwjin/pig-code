@@ -2,7 +2,6 @@ import {
   Accessor,
   Clipboard,
   ErrorBoundary,
-  Image,
   List,
   Scroll,
   Text,
@@ -54,6 +53,7 @@ import type { MobileAppController } from "../connection";
 import { MobileDisclosure } from "./disclosure";
 import { Icon } from "./icon";
 import { MarkdownView } from "./markdown";
+import { SessionImageTile } from "./session-image";
 
 export interface MobileRowContext {
   controller: MobileAppController;
@@ -117,28 +117,27 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
         <If when={(item().imageNums?.length ?? 0) > 0}>
           <View class="flex-row flex-wrap gap-2">
             <Each of={item().imageNums ?? []} key={(num) => String(num)}>
-              {(num, index) => {
-                const src = () => store.sessionImageSource(props.sessionId, num());
-                return (
-                  <If when={src().length > 0}>
-                    <View class="relative h-16 w-16">
-                      <Button
-                        testID={`mobile-user-image-${num()}`}
-                        class="h-16 w-16 overflow-hidden rounded-xl border border-border"
-                        onPress={() => props.onImage(src(), t("messages.image_label", { index: index() + 1 }))}
-                      >
-                        <Image src={src()} class="h-16 w-16" style={{ objectFit: "cover" }} />
-                      </Button>
-                      <View
-                        class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
-                        style={{ pointerEvents: "none" }}
-                      >
-                        <Text class="text-[10px] text-foreground">{index() + 1}</Text>
-                      </View>
-                    </View>
-                  </If>
-                );
-              }}
+              {(num, index) => (
+                <View class="relative h-16 w-16">
+                  <SessionImageTile
+                    store={store}
+                    sessionId={props.sessionId}
+                    imageNumber={num()}
+                    testID={`mobile-user-image-${num()}`}
+                    accessibilityLabel={t("messages.image_label", { index: index() + 1 })}
+                    class="h-16 w-16 rounded-xl border border-border"
+                    imageClass="h-16 w-16"
+                    iconSize={18}
+                    onPress={(src) => props.onImage(src, t("messages.image_label", { index: index() + 1 }))}
+                  />
+                  <View
+                    class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
+                    style={{ pointerEvents: "none" }}
+                  >
+                    <Text class="text-[10px] text-foreground">{index() + 1}</Text>
+                  </View>
+                </View>
+              )}
             </Each>
           </View>
         </If>
@@ -413,23 +412,18 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
       <If when={!props.activityPreview && (item().imageNums?.length ?? 0) > 0}>
         <View class="flex-row flex-wrap gap-2 pl-6 pt-1.5 pb-1">
           <Each of={item().imageNums ?? []} key={(n) => String(n)}>
-            {(num) => {
-              const src = () => store.sessionImageSource(props.sessionId, num());
-              return (
-                <If when={src().length > 0}>
-                  <Button
-                    class="overflow-hidden rounded-xl border border-border"
-                    onPress={() => props.onImage(src())}
-                  >
-                    <Image
-                      src={src()}
-                      class="h-28 w-44 rounded-xl"
-                      style={{ objectFit: "cover" }}
-                    />
-                  </Button>
-                </If>
-              );
-            }}
+            {(num, index) => (
+              <SessionImageTile
+                store={store}
+                sessionId={props.sessionId}
+                imageNumber={num()}
+                accessibilityLabel={t("tools.screenshot_label", { index: index() + 1 })}
+                class="h-28 w-44 rounded-xl border border-border"
+                imageClass="h-28 w-44"
+                iconSize={22}
+                onPress={(src) => props.onImage(src, t("tools.screenshot_label", { index: index() + 1 }))}
+              />
+            )}
           </Each>
         </View>
       </If>

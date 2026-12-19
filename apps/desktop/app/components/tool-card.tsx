@@ -1,4 +1,4 @@
-import { Accessor, Clipboard, Image, List, Text, token, View } from "nsh";
+import { Accessor, Clipboard, List, Text, token, View } from "nsh";
 import { Button, ContextMenu, DiffView, MenuItem, TextView, Tooltip } from "nsh/base";
 import { openLocalPath, revealLocalPath } from "../desktop-paths";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
@@ -24,6 +24,7 @@ import {
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
+import { SessionImageTile } from "./session-image";
 import { CodeView, type CodeViewLine } from "./code-view";
 import { ShimmerText } from "./shimmer-text";
 
@@ -890,24 +891,19 @@ function ToolImagePreviews(props: ToolContext & { item: Accessor<ToolItem> }) {
       <View class="flex-row flex-wrap gap-2 pl-6 pt-1.5">
         <Each of={imageNums()} key={(number) => number}>
           {(number, index) => {
-            const source = () => props.store.current()
-              ? props.store.sessionImageSource(props.store.current()!, number())
-              : "";
             const label = () => t("tools.screenshot_label", { index: index() + 1 });
             return (
-              <Button
+              <SessionImageTile
+                store={props.store}
+                sessionId={() => props.store.current()}
+                imageNumber={number}
                 testID={`tool-image-${item().id}-${number()}`}
                 accessibilityLabel={label()}
-                class="h-24 w-40 overflow-hidden rounded-lg border border-border bg-tool-surface hover:border-foreground/40"
-                onPress={() => {
-                  const src = source();
-                  if (src) props.onImage?.(src, label());
-                }}
-              >
-                <If when={source()}>
-                  <Image src={source()} style={{ objectFit: "cover" }} class="h-24 w-40" fadeDuration={150} />
-                </If>
-              </Button>
+                class="h-24 w-40 rounded-lg border border-border bg-tool-surface hover:border-foreground/40"
+                imageClass="h-24 w-40"
+                iconSize={20}
+                onPress={(src) => props.onImage?.(src, label())}
+              />
             );
           }}
         </Each>

@@ -46,6 +46,10 @@ export function MobileImageViewer(props: {
     void activeSrc();
     return null;
   });
+  const loadFailed = linkedSignal(() => {
+    void activeSrc();
+    return false;
+  });
   const viewport = signal({ width: 0, height: 0 });
   const settledScale = linkedSignal(() => {
     void activeSrc();
@@ -68,11 +72,16 @@ export function MobileImageViewer(props: {
   const x = createAnimatedValue(0);
   const y = createAnimatedValue(0);
   const enter = createAnimatedValue(0);
+  const panActive = signal(true);
 
   let at = { scale: 1, x: 0, y: 0 };
   let lastTapAt = 0;
   let singleTapTimer: ReturnType<typeof setTimeout> | null = null;
   let savedTimer: ReturnType<typeof setTimeout> | null = null;
+  let panResumeTimer: ReturnType<typeof setTimeout> | null = null;
+  let pinching = false;
+  let pinchEndedAt = 0;
+  let pinchGen = 0;
   let tap = { x: 0, y: 0 };
 
   const clearTimers = () => {
@@ -84,8 +93,22 @@ export function MobileImageViewer(props: {
       clearTimeout(savedTimer);
       savedTimer = null;
     }
+    if (panResumeTimer !== null) {
+      clearTimeout(panResumeTimer);
+      panResumeTimer = null;
+    }
   };
   cleanup(clearTimers);
+
+  const resumePan = () => {
+    if (panResumeTimer !== null) {
+      clearTimeout(panResumeTimer);
+      panResumeTimer = null;
+    }
+    if (!pinching && !panActive()) {
+      panActive.set(true);
+    }
+  };
 
   effect(() => {
     if (props.index !== null && !current()) {
@@ -97,8 +120,14 @@ export function MobileImageViewer(props: {
     const image = current();
     if (!image) {
       clearTimers();
+      pinching = false;
+      pinchEndedAt = 0;
+      queueMicrotask(() => panActive.set(true));
       return;
     }
+    pinching = false;
+    pinchEndedAt = 0;
+    queueMicrotask(() => panActive.set(true));
     at = { scale: 1, x: 0, y: 0 };
     scale.set(1);
     x.set(0);
@@ -126,21 +155,34 @@ export function MobileImageViewer(props: {
     return { width: n.width * k, height: n.height * k };
   };
 
-  const settle = (next: { scale: number; x: number; y: number }) => {
+  const settle = (
+    next: { scale: number; x: number; y: number },
+    options?: { springOnlyIfClamped?: boolean },
+  ) => {
     const s = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next.scale));
     const b = box();
     const v = viewport();
     const boundX = Math.max(0, (b.width * s - v.width) / 2);
     const boundY = Math.max(0, (b.height * s - v.height) / 2);
-    at = {
-      scale: s,
-      x: s <= 1.01 ? 0 : clamp(next.x, boundX),
-      y: s <= 1.01 ? 0 : clamp(next.y, boundY),
-    };
+    const clampedX = s <= 1.01 ? 0 : clamp(next.x, boundX);
+    const clampedY = s <= 1.01 ? 0 : clamp(next.y, boundY);
+    at = { scale: s, x: clampedX, y: clampedY };
     settledScale.set(at.scale);
-    scale.spring(at.scale, { stiffness: 320, damping: 30 });
-    x.spring(at.x, { stiffness: 320, damping: 30 });
-    y.spring(at.y, { stiffness: 320, damping: 30 });
+
+    const onlyClamped = options?.springOnlyIfClamped === true;
+    const scaleClamped = Math.abs(s - next.scale) > 0.005;
+    const xClamped = Math.abs(clampedX - next.x) > 0.5;
+    const yClamped = Math.abs(clampedY - next.y) > 0.5;
+
+    if (!onlyClamped || scaleClamped) {
+      scale.spring(at.scale, { stiffness: 320, damping: 30 });
+    }
+    if (!onlyClamped || xClamped) {
+      x.spring(at.x, { stiffness: 320, damping: 30 });
+    }
+    if (!onlyClamped || yClamped) {
+      y.spring(at.y, { stiffness: 320, damping: 30 });
+    }
   };
 
   const navigate = (direction: -1 | 1) => {
@@ -165,9 +207,9 @@ export function MobileImageViewer(props: {
         settle({ scale: 1, x: 0, y: 0 });
         return;
       }
-      const b = box();
-      const dx = tap.x - b.width / 2;
-      const dy = tap.y - b.height / 2;
+      const v = viewport();
+      const dx = tap.x - v.width / 2;
+      const dy = tap.y - v.height / 2;
       settle({
         scale: DOUBLE_TAP_ZOOM,
         x: at.x + (at.scale - DOUBLE_TAP_ZOOM) * dx,
@@ -231,6 +273,8 @@ export function MobileImageViewer(props: {
     <If when={Boolean(current())}>
       <Dialog
         open
+        android={{ statusBarTranslucent: true }}
+        statusBar={{ hidden: true, foreground: "light", animated: true }}
         animation={reduceMotion() ? "none" : "fade"}
         backdropStyle={{ backgroundColor: "#000000" }}
         style={{ flex: 1 }}
@@ -241,66 +285,128 @@ export function MobileImageViewer(props: {
       >
         <View
           testID="mobile-image-viewer"
-          focusable={false}
-          onPress={() => chromeVisible.update((visible) => !visible)}
-          onLayout={({ bounds }) => viewport.set({ width: bounds.size.width, height: bounds.size.height })}
-          pinch={{ scale }}
-          pan={{ x, y }}
-          onPinchEnd={async () => {
-            const rawScale = await scale.getValue();
-            settle({ ...at, scale: rawScale });
-          }}
-          onPanEnd={(event) => {
-            const nextX = event.value?.x ?? at.x;
-            const nextY = event.value?.y ?? at.y;
-            const dx = nextX - at.x;
-            const dy = nextY - at.y;
-            if (at.scale <= 1.05) {
-              if (dy > SWIPE_CLOSE_Y || event.velocity.y > SWIPE_CLOSE_VY) {
-                props.onClose();
-                return;
-              }
-              if (props.images.length > 1) {
-                if (dx < -SWIPE_NAV_X || event.velocity.x < -SWIPE_NAV_VX) {
-                  navigate(1);
-                  settle({ scale: 1, x: 0, y: 0 });
-                  return;
-                }
-                if (dx > SWIPE_NAV_X || event.velocity.x > SWIPE_NAV_VX) {
-                  navigate(-1);
-                  settle({ scale: 1, x: 0, y: 0 });
-                  return;
-                }
-              }
-              settle({ scale: 1, x: 0, y: 0 });
-              return;
-            }
-            settle({ scale: at.scale, x: nextX, y: nextY });
-          }}
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#000000" }}
+          style={{ flex: 1, backgroundColor: "#000000" }}
         >
-          {/* Zoomable & Pannable Image Surface */}
+          {/* Full-screen gesture surface kept free of interactive children so Android Box.java
+              always delivers ACTION_DOWN directly here (avoids onInterceptTouchEvent pinch NPE). */}
           <View
-            testID="mobile-image-viewer-frame"
-            accessibilityLabel={current()?.label ?? t("mobile.chat.image_preview")}
-            role="image"
+            testID="mobile-image-viewer-surface"
+            focusable={false}
+            onLayout={({ bounds }) => viewport.set({ width: bounds.size.width, height: bounds.size.height })}
             onTouchStart={(event) => {
               tap = { x: event.locationX, y: event.locationY };
+              if (!pinching && !panActive()) panActive.set(true);
             }}
+            onTouchEnd={resumePan}
+            onTouchCancel={resumePan}
             onPress={handleImagePress}
-            style={{
-              width: box().width,
-              height: box().height,
-              opacity: enter,
-              translate: [x, y],
-              scale: scale.mul(enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] })),
+            pinch={{ scale }}
+            pan={panActive() ? { x, y } : undefined}
+            onPinchStart={() => {
+              pinching = true;
+              pinchGen += 1;
+              if (panResumeTimer !== null) {
+                clearTimeout(panResumeTimer);
+                panResumeTimer = null;
+              }
+              if (panActive()) panActive.set(false);
             }}
+            onPinchEnd={async (event) => {
+              const gen = pinchGen;
+              pinching = false;
+              pinchEndedAt = Date.now();
+              const liveScale = await scale.getValue();
+              if (gen !== pinchGen) return;
+              const fallbackScale = at.scale * (Number.isFinite(event.scale) && event.scale > 0 ? event.scale : 1);
+              const rawScale = Number.isFinite(liveScale) && liveScale > 0 ? liveScale : fallbackScale;
+              settle({ ...at, scale: rawScale }, { springOnlyIfClamped: true });
+              if (panResumeTimer !== null) clearTimeout(panResumeTimer);
+              panResumeTimer = setTimeout(() => {
+                panResumeTimer = null;
+                resumePan();
+              }, 240);
+            }}
+            onPanEnd={(event) => {
+              if (pinching || (pinchEndedAt > 0 && Date.now() - pinchEndedAt < 350)) {
+                x.set(at.x);
+                y.set(at.y);
+                return;
+              }
+              const nextX = event.value?.x ?? at.x;
+              const nextY = event.value?.y ?? at.y;
+              const dx = nextX - at.x;
+              const dy = nextY - at.y;
+              if (at.scale <= 1.05) {
+                if (dy > SWIPE_CLOSE_Y || event.velocity.y > SWIPE_CLOSE_VY) {
+                  props.onClose();
+                  return;
+                }
+                if (props.images.length > 1) {
+                  if (dx < -SWIPE_NAV_X || event.velocity.x < -SWIPE_NAV_VX) {
+                    navigate(1);
+                    settle({ scale: 1, x: 0, y: 0 });
+                    return;
+                  }
+                  if (dx > SWIPE_NAV_X || event.velocity.x > SWIPE_NAV_VX) {
+                    navigate(-1);
+                    settle({ scale: 1, x: 0, y: 0 });
+                    return;
+                  }
+                }
+                settle({ scale: 1, x: 0, y: 0 });
+                return;
+              }
+              settle({ scale: at.scale, x: nextX, y: nextY }, { springOnlyIfClamped: true });
+            }}
+            class="absolute inset-0 items-center justify-center"
           >
-            <Image
-              src={current()?.src ?? ""}
-              onLoad={({ size }) => natural.set({ width: size.width, height: size.height })}
-              style={{ width: "100%", height: "100%", objectFit: "contain" }}
-            />
+            {/* Centered Loading / Error Indicator while Full-Screen Image Decodes */}
+            <If when={natural() === null && !loadFailed()}>
+              <View
+                testID="mobile-image-viewer-loading"
+                class="pointer-events-none absolute inset-0 items-center justify-center"
+              >
+                <View class="h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
+                  <Icon name="loader-circle" size={22} class="animate-spin" color="#ffffff" />
+                </View>
+              </View>
+            </If>
+            <If when={loadFailed()}>
+              <View
+                testID="mobile-image-viewer-error"
+                class="pointer-events-none absolute inset-0 items-center justify-center"
+              >
+                <View class="h-16 w-16 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
+                  <Icon name="image-off" size={26} color="#ffffff" />
+                </View>
+              </View>
+            </If>
+
+            {/* Zoomable & Pannable Image Frame (non-interactive so gestures stay on surface) */}
+            <View
+              testID="mobile-image-viewer-frame"
+              class="pointer-events-none"
+              accessibilityLabel={current()?.label ?? t("mobile.chat.image_preview")}
+              role="image"
+              style={{
+                width: box().width,
+                height: box().height,
+                opacity: enter,
+                translate: [x, y],
+                scale: scale.mul(enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] })),
+              }}
+            >
+              <Image
+                src={current()?.src ?? ""}
+                fadeDuration={120}
+                onLoad={({ size }) => {
+                  loadFailed.set(false);
+                  natural.set({ width: size.width, height: size.height });
+                }}
+                onError={() => loadFailed.set(true)}
+                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+            </View>
           </View>
 
           {/* Top Floating Bar */}
@@ -308,7 +414,7 @@ export function MobileImageViewer(props: {
             <View
               onPress={() => {}}
               class="absolute left-3.5 right-3.5 z-10 flex-row items-center justify-between gap-2"
-              style={{ top: insets().top + 10 }}
+              style={{ top: Math.max(insets().top, 12) + 10 }}
             >
               <Button
                 testID="mobile-image-viewer-close"

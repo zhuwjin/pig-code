@@ -382,8 +382,6 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                   )}
                   headerRight={renderControlsButton(controlsOpen)}
                   headerClass="bg-background text-foreground"
-                  headerTransparent={hasMobileTabBar}
-                  headerBackgroundOnScroll={hasMobileTabBar}
                   headerShadowVisible={false}
                   hidesBottomBarWhenPushed
                   header={renderFallbackHeader(
@@ -411,8 +409,6 @@ export function MobileApp(props: { controller?: MobileAppController }) {
                 title={channelTitle(channelRoute.channelId)}
                 headerTitle={renderCompactHeaderTitle(() => channelTitle(channelRoute.channelId))}
                 headerClass="bg-background text-foreground"
-                headerTransparent={hasMobileTabBar}
-                headerBackgroundOnScroll={hasMobileTabBar}
                 headerShadowVisible={false}
                 hidesBottomBarWhenPushed
                 header={renderFallbackHeader(

@@ -4,7 +4,6 @@ import {
   Clipboard,
   createAnimatedValue,
   Easing,
-  Image,
   List,
   type ListRef,
   reduceMotion,
@@ -43,6 +42,7 @@ import {
   userMessageIsLong,
 } from "../conversation";
 import { BotAvatar } from "./bot-avatar";
+import { SessionImageTile } from "./session-image";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
 import { FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
@@ -130,32 +130,28 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
         <If when={item().imageNums.length > 0}>
           <View class="flex-row flex-wrap gap-2 pb-2">
             <Each of={item().imageNums} key={(number) => number}>
-              {(number, index) => {
-                const source = () => props.store.current()
-                  ? props.store.sessionImageSource(props.store.current()!, number())
-                  : "";
-                return (
-                  <View class="relative h-14 w-14">
-                    <Button
-                      testID={`user-image-${item().id}-${number()}`}
-                      accessibilityLabel={t("messages.image_label", { index: index() + 1 })}
-                      class="h-14 w-14 overflow-hidden rounded-lg border border-border"
-                      onPress={() => props.onImage(source(), t("messages.image_label", { index: index() + 1 }))}
-                    >
-                      <If when={source()}>
-                        <Image src={source()} style={{ objectFit: "cover" }} class="h-14 w-14" fadeDuration={150} />
-                      </If>
-                    </Button>
-                    <View
-                      testID={`user-image-badge-${item().id}-${number()}`}
-                      class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
-                      style={{ pointerEvents: "none" }}
-                    >
-                      <Text style={{ fontSize: 10, lineHeight: 12 }} class="text-foreground">{index() + 1}</Text>
-                    </View>
+              {(number, index) => (
+                <View class="relative h-14 w-14">
+                  <SessionImageTile
+                    store={props.store}
+                    sessionId={() => props.store.current()}
+                    imageNumber={number}
+                    testID={`user-image-${item().id}-${number()}`}
+                    accessibilityLabel={t("messages.image_label", { index: index() + 1 })}
+                    class="h-14 w-14 rounded-lg border border-border"
+                    imageClass="h-14 w-14"
+                    iconSize={16}
+                    onPress={(src) => props.onImage(src, t("messages.image_label", { index: index() + 1 }))}
+                  />
+                  <View
+                    testID={`user-image-badge-${item().id}-${number()}`}
+                    class="absolute -bottom-1 -right-1 h-5 min-w-5 items-center justify-center rounded-full border border-border bg-background px-1"
+                    style={{ pointerEvents: "none" }}
+                  >
+                    <Text style={{ fontSize: 10, lineHeight: 12 }} class="text-foreground">{index() + 1}</Text>
                   </View>
-                );
-              }}
+                </View>
+              )}
             </Each>
           </View>
         </If>

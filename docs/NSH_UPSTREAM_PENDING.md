@@ -142,6 +142,23 @@ updater = ["nsh-core/updater", "nsh-engine/updater"]
 - 修复后删除 `packages/pig-nsh-updater-fix` 及 `apps/desktop/nsh.json`、`apps/mobile/nsh.json` 中对应的依赖项。
 - 重新执行 `nsh package --target windows`，确认依赖 `nsh/base/plot` 的 `com.pigcode.ext.token-stats` 仍可通过插件市场在线下载、安装并重启生效。
 
+### 5. Android `Box.onInterceptTouchEvent` 拦截子视图双指捏合时未启动变换且导致 `velocity` 空指针闪退
+
+**现状**
+
+NSH `0.10.0` 的 `nsh-platform-android/java/com/longbridge/nsh/Box.java:2110-2114` 在同时配置了 `pinch` 和 `pan` 的父容器包含可交互子视图（例如带 `onPress` 的子节点）时：
+- 第一根手指的 `ACTION_DOWN` 被子视图消费，父 `Box` 的 `onTouchEvent(ACTION_DOWN)` 从未运行，`velocity` 为 `null`。
+- 第二根手指按下触发父 `Box.onInterceptTouchEvent(ACTION_POINTER_DOWN)`：仅设置 `tracking = false; return true;` 就拦截了事件，但**既没有调用 `startTransform(e)`，也没有初始化 `velocity = VelocityTracker.obtain()`**。
+- Android 随后不会再把该 `ACTION_POINTER_DOWN` 传给父 `Box.onTouchEvent`，导致后续 `ACTION_MOVE` 因 `transforming == false` 落入 `panning = true` 分支；抬手时 `Box.java:2222` 执行 `velocity.computeCurrentVelocity(1000)` 直接抛出 `NullPointerException` 导致 App 闪退。
+
+**上游修复**
+
+在 `Box.java:2110-2114` 拦截 `ACTION_POINTER_DOWN` 时初始化 `velocity` 并立即调用 `startTransform(e)`，同时在 `Box.java:2220-2227` 对 `velocity != null` 做防御检查。
+
+**当前规避**
+
+`apps/mobile/app/components/image-viewer.tsx` 将手势承接层 `mobile-image-viewer-surface`（挂载 `pinch`、`pan`、`onPress`、`onTouchStart`）与顶部/底部悬浮控制栏拆为兄弟节点，并给内部图片容器 `mobile-image-viewer-frame` 设置 `pointerEvents="none"`，确保所有双指/单指触摸均直接落到同一 `Box` 的 `onTouchEvent`，不经过 `onInterceptTouchEvent` 拦截路径。
+
 ## 升级检查
 
 后续升级 NSH 时，先处理公开 API 的兼容变化，再运行：

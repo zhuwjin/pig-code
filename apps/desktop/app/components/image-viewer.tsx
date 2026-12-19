@@ -46,6 +46,10 @@ export function ImageViewer(props: {
     void currentSrc();
     return null;
   });
+  const loadFailed = linkedSignal(() => {
+    void currentSrc();
+    return false;
+  });
   const viewport = signal({ width: 0, height: 0 });
   const settledScale = linkedSignal(() => {
     void currentSrc();
@@ -161,6 +165,26 @@ export function ImageViewer(props: {
         }}
         style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" }}
       >
+        <If when={natural() === null && !loadFailed()}>
+          <View
+            testID="image-viewer-loading"
+            class="pointer-events-none absolute inset-0 items-center justify-center"
+          >
+            <View class="h-14 w-14 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
+              <Icon name="loader-circle" size={22} class="animate-spin" color="#ffffff" />
+            </View>
+          </View>
+        </If>
+        <If when={loadFailed()}>
+          <View
+            testID="image-viewer-error"
+            class="pointer-events-none absolute inset-0 items-center justify-center"
+          >
+            <View class="h-16 w-16 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
+              <Icon name="image-off" size={26} color="#ffffff" />
+            </View>
+          </View>
+        </If>
         <View
           testID="image-viewer-frame"
           accessibilityLabel={shown()?.label}
@@ -177,7 +201,12 @@ export function ImageViewer(props: {
         >
           <Image
             src={shown()?.src ?? ""}
-            onLoad={({ size }) => natural.set({ width: size.width, height: size.height })}
+            fadeDuration={120}
+            onLoad={({ size }) => {
+              loadFailed.set(false);
+              natural.set({ width: size.width, height: size.height });
+            }}
+            onError={() => loadFailed.set(true)}
             style={{ width: "100%", height: "100%", objectFit: "contain" }}
           />
         </View>

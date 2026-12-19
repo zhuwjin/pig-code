@@ -15,7 +15,6 @@ import {
   token,
 } from "nsh";
 import { Button, DiffView, Input, Sheet, Switch } from "nsh/base";
-import { isAvailable as hasMobileSystemBar } from "nsh/mobile";
 import {
   buildConversationRows,
   conversationRowsEqual,
@@ -37,6 +36,7 @@ import { MobileAttachSheet, MobileAuxStrip, MobileQueuePanel } from "../componen
 import { MobileConversationRow, MobileConversationTail } from "../components/conversation-rows";
 import { Icon } from "../components/icon";
 import { MobileImageViewer, type MobileImageViewerItem } from "../components/image-viewer";
+import { SessionImageTile } from "../components/session-image";
 import { MarkdownView } from "../components/markdown";
 import { ProviderIcon } from "../components/provider-icon";
 import { MobileQuestionCard } from "../components/question-card";
@@ -294,8 +294,7 @@ export function ChatDetailScreen(props: {
           ref={(node) => { listRef = node; }}
           testID="mobile-message-list"
           class="flex-1"
-          contentClass="pt-2 pb-2"
-          contentStyle={hasMobileSystemBar ? { paddingTop: safeArea().top + 8, paddingBottom: 8 } : undefined}
+          contentClass="pt-2 pb-3"
           each={rows()}
           keyExtractor={(row) => row.id}
           estimatedItemSize={48}
@@ -1126,22 +1125,22 @@ export function ChatDetailScreen(props: {
                   <If when={(tool.imageNums?.length ?? 0) > 0}>
                     <View class="gap-2">
                       <Each of={tool.imageNums ?? []} key={(n) => String(n)}>
-                        {(num) => {
-                          const src = () => store.sessionImageSource(sessionId, num());
-                          return (
-                            <If when={src().length > 0}>
-                              <Button
-                                class="overflow-hidden rounded-xl border border-border"
-                                onPress={() => {
-                                  selectedTool.set(null);
-                                  openImageViewer(src(), toolLabel(tool.tool, false));
-                                }}
-                              >
-                                <Image src={src()} class="h-48 w-full rounded-xl" style={{ objectFit: "contain" }} />
-                              </Button>
-                            </If>
-                          );
-                        }}
+                        {(num, index) => (
+                          <SessionImageTile
+                            store={store}
+                            sessionId={sessionId}
+                            imageNumber={num()}
+                            accessibilityLabel={t("tools.screenshot_label", { index: index() + 1 })}
+                            class="h-48 w-full rounded-xl border border-border"
+                            imageClass="h-48 w-full"
+                            objectFit="contain"
+                            iconSize={26}
+                            onPress={(src) => {
+                              selectedTool.set(null);
+                              openImageViewer(src, toolLabel(tool.tool, false));
+                            }}
+                          />
+                        )}
                       </Each>
                     </View>
                   </If>

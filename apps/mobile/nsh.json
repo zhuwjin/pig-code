@@ -32,7 +32,8 @@
     "clipboard": true,
     "picker": true,
     "openUrl": true,
-    "notifications": true
+    "notifications": true,
+    "statusBar": true
   },
   "android": {
     "usesCleartextTraffic": true
