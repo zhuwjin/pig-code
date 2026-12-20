@@ -12,7 +12,25 @@ import {
   token,
   untracked,
 } from "nsh";
-import { Button, Dialog, NavPage, NavStack, createNavStack } from "nsh/base";
+import {
+  Button,
+  Checkbox,
+  DatePicker,
+  Dialog,
+  Input,
+  NavPage,
+  NavStack,
+  Radio,
+  RadioGroup,
+  Select,
+  Slider,
+  Tab,
+  Tabs,
+  TextView,
+  TimeField,
+  Toggle,
+  createNavStack,
+} from "nsh/base";
 import { Application } from "nsh/desktop";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
@@ -32,7 +50,27 @@ type RootRoute =
   | { kind: "chat"; sessionId: string }
   | { kind: "channel"; channelId: string };
 
+// Retain `nsh/base` components in packaged mobile builds so signed UI extensions
+// (such as `com.pigcode.ext.a2ui`) can import them at runtime.
+export const RETAINED_EXTENSION_RUNTIME_PARTS = {
+  Button,
+  Checkbox,
+  DatePicker,
+  Dialog,
+  Input,
+  Radio,
+  RadioGroup,
+  Select,
+  Slider,
+  Tab,
+  Tabs,
+  TextView,
+  TimeField,
+  Toggle,
+};
+
 export function MobileApp(props: { controller?: MobileAppController }) {
+  (globalThis as Record<string, unknown>).__pigUiRuntimeParts = RETAINED_EXTENSION_RUNTIME_PARTS;
   const controller = props.controller ?? new MobileAppController();
   const activeTab = signal(0);
   const showAddConnection = signal(false);

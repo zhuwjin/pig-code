@@ -160,6 +160,31 @@ fn main() {
     }
     fs::write(&output, &bytes).expect("write .pigpkg");
 
+    // Self-verify the signed package against the root public key and full PluginRegistry rules.
+    let verify_dir = env::temp_dir().join(format!("pig-plugin-pack-verify-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&verify_dir);
+    fs::create_dir_all(&verify_dir).expect("create verify temp dir");
+    let root_pub_path = verify_dir.join("root.pub");
+    fs::write(&root_pub_path, format!("{}\n", root.public().to_base64())).expect("write temp root.pub");
+    let verified = pig_plugin_host::loader::load_verified(&output, &root_pub_path, &verify_dir)
+        .unwrap_or_else(|error| {
+            let _ = fs::remove_dir_all(&verify_dir);
+            panic!("self-verify load_verified failed: {error}");
+        });
+    let mut registry = pig_core::plugins::PluginRegistry::new(verify_dir.clone());
+    let snapshot = registry.sync(vec![pig_protocol::PluginPackageSource {
+        root: verified.assets,
+        source: pig_protocol::PluginSource::User,
+    }]);
+    let _ = fs::remove_dir_all(&verify_dir);
+    if !snapshot.errors.is_empty() || snapshot.packages.is_empty() {
+        panic!(
+            "self-verify failed: packages={}, errors={:?}",
+            snapshot.packages.len(),
+            snapshot.errors
+        );
+    }
+
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     println!(
         "{}",

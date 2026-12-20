@@ -389,8 +389,8 @@ export function PluginMarketplace(props: UiContext) {
                             class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
                             onPress={() => {
                               void (async () => {
-                                await store.installMarketplacePlugin(plugin());
-                                if (desktopUi() && props.uiExtensions) {
+                                const ok = await store.installMarketplacePlugin(plugin());
+                                if (ok && desktopUi() && props.uiExtensions) {
                                   await installUiOnly();
                                 }
                               })();

@@ -1,6 +1,23 @@
 import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
 import type { JSX, Signal, Theme } from "nsh";
-import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import {
+  Button,
+  Checkbox,
+  DatePicker,
+  Dialog,
+  Input,
+  Radio,
+  RadioGroup,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Select,
+  Slider,
+  Tab,
+  Tabs,
+  TextView,
+  TimeField,
+  Toggle,
+} from "nsh/base";
 import { Arc, Plot } from "nsh/base/plot";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
@@ -566,9 +583,26 @@ export function createDesktopExtensionBindings(
   };
 }
 
-// Retain `nsh/base/plot` in packaged desktop builds so signed UI extensions
-// (such as `com.pigcode.ext.token-stats`) can use `<Plot>` / `<Arc>`.
-export const RETAINED_EXTENSION_RUNTIME_PARTS = { Plot, Arc };
+// Retain `nsh/base` and `nsh/base/plot` components in packaged desktop builds so
+// signed UI extensions (such as `token-stats` and `a2ui`) can import them at runtime.
+export const RETAINED_EXTENSION_RUNTIME_PARTS = {
+  Plot,
+  Arc,
+  Button,
+  Checkbox,
+  DatePicker,
+  Dialog,
+  Input,
+  Radio,
+  RadioGroup,
+  Select,
+  Slider,
+  Tab,
+  Tabs,
+  TextView,
+  TimeField,
+  Toggle,
+};
 
 export function mountApp(selftest = false, selftestUntrusted = false): void {
   (globalThis as Record<string, unknown>).__pigUiRuntimeParts = RETAINED_EXTENSION_RUNTIME_PARTS;

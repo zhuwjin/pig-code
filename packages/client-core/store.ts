@@ -4824,15 +4824,17 @@ export class AgentStore {
   async installMarketplacePlugin(
     plugin: PluginMarketplacePackage,
     sourceId = this.activePluginMarketplace(),
-  ): Promise<void> {
+  ): Promise<boolean> {
     const source = this.pluginMarketplaces().find((item) => item.id === sourceId);
-    if (!source || this.pluginMarketplaceInstalling()) return;
+    if (!source || this.pluginMarketplaceInstalling()) return false;
     this.pluginMarketplaceInstalling.set({ sourceId, packageId: plugin.id });
     this.pluginMarketplaceErrors.update((all) => ({ ...all, [sourceId]: "" }));
     try {
       await this.agent.installMarketplacePlugin(JSON.stringify(plugin), source.index_url, null);
+      return true;
     } catch (error) {
       this.pluginMarketplaceErrors.update((all) => ({ ...all, [sourceId]: errorMessage(error) }));
+      return false;
     } finally {
       this.pluginMarketplaceInstalling.set(null);
     }
