@@ -48,14 +48,27 @@ export interface DesktopBrowserPairing {
 export type DesktopConnectionMode = "none" | "local" | "remote" | "lan";
 export type DesktopStartupMode = "ask" | "local";
 
+type PersistedDesktopRelayMeta = Omit<RelayAuthSession, "sessionToken">;
+type PersistedDesktopLanHostMeta = Omit<SavedDesktopLanHost, "token">;
+type PersistedDesktopTargetMeta =
+  | { kind: "remote"; relayUrl: string; deviceId: string; deviceName: string }
+  | { kind: "lan"; url: string; deviceName: string };
+
 interface PersistedDesktopConnection {
+  startupMode?: DesktopStartupMode;
+  relaySession?: PersistedDesktopRelayMeta | null;
+  lanHosts?: PersistedDesktopLanHostMeta[];
+  lastRemoteTarget?: PersistedDesktopTargetMeta | null;
+}
+
+interface HydratedDesktopConnection {
   startupMode?: DesktopStartupMode;
   relaySession?: RelayAuthSession | null;
   lanHosts?: SavedDesktopLanHost[];
   lastRemoteTarget?: Extract<DaemonTarget, { kind: "remote" | "lan" }> | null;
 }
 
-const STORAGE_KEY = "pigcode.desktop.connection.v1";
+const STORAGE_KEY = "pigcode.desktop.connection.v2";
 const SECRETS_KEY = "pigcode.desktop.secrets.v1";
 
 function defaultDesktopClientName(): string {
@@ -93,7 +106,7 @@ export class DesktopConnectionController {
     this.vault = new SecretVault({ memoryOnly: options?.memorySecrets });
   }
 
-  private async hydrate(): Promise<PersistedDesktopConnection> {
+  private async hydrate(): Promise<HydratedDesktopConnection> {
     try {
       const [raw, storedSecrets] = await Promise.all([
         Storage.getItem(STORAGE_KEY),
@@ -102,31 +115,24 @@ export class DesktopConnectionController {
       if (!raw) return {};
       const parsed = JSON.parse(raw) as PersistedDesktopConnection;
       const secrets = storedSecrets ?? {};
-      let needsSecretMigration = false;
 
       if (parsed.startupMode === "local" || parsed.startupMode === "ask") {
         this.startupMode.set(parsed.startupMode);
       }
 
       let hydratedRelay: RelayAuthSession | null = null;
-      if (parsed.relaySession) {
-        const legacySessionToken = parsed.relaySession.sessionToken || "";
-        if (legacySessionToken) needsSecretMigration = true;
-        const sessionToken = secrets.relaySessionToken || legacySessionToken;
-        if (sessionToken) {
-          hydratedRelay = {
-            ...parsed.relaySession,
-            sessionToken,
-          };
-          this.clientRelaySession.set(hydratedRelay);
-        }
+      if (parsed.relaySession && secrets.relaySessionToken) {
+        hydratedRelay = {
+          ...parsed.relaySession,
+          sessionToken: secrets.relaySessionToken,
+        };
+        this.clientRelaySession.set(hydratedRelay);
       }
 
       const hydratedLanHosts: SavedDesktopLanHost[] = [];
       if (Array.isArray(parsed.lanHosts)) {
         for (const host of parsed.lanHosts) {
-          if (host.token) needsSecretMigration = true;
-          const token = secrets.lanTokens?.[host.url] || host.token || "";
+          const token = secrets.lanTokens?.[host.url];
           if (token) hydratedLanHosts.push({ ...host, token });
         }
         this.lanHosts.set(hydratedLanHosts);
@@ -136,27 +142,14 @@ export class DesktopConnectionController {
       const savedTarget = parsed.lastRemoteTarget;
       if (savedTarget) {
         if (savedTarget.kind === "remote") {
-          if (savedTarget.sessionToken) needsSecretMigration = true;
-          const token = hydratedRelay?.sessionToken || savedTarget.sessionToken || "";
-          if (token) {
-            hydratedTarget = { ...savedTarget, sessionToken: token };
-          }
+          const sessionToken = hydratedRelay?.sessionToken;
+          if (sessionToken) hydratedTarget = { ...savedTarget, sessionToken };
         } else if (savedTarget.kind === "lan") {
-          if (savedTarget.token) needsSecretMigration = true;
-          const lanToken =
-            secrets.lanTokens?.[savedTarget.url]
-            || hydratedLanHosts.find((h) => h.url === savedTarget.url)?.token
-            || savedTarget.token
-            || "";
-          if (lanToken) {
-            hydratedTarget = { ...savedTarget, token: lanToken };
-          }
+          const token = secrets.lanTokens?.[savedTarget.url];
+          if (token) hydratedTarget = { ...savedTarget, token };
         }
       }
 
-      if (needsSecretMigration) {
-        void this.persist(hydratedTarget);
-      }
       return {
         startupMode: parsed.startupMode,
         relaySession: hydratedRelay,
@@ -209,21 +202,38 @@ export class DesktopConnectionController {
       ...(Object.keys(lanTokens).length > 0 ? { lanTokens } : {}),
     };
 
-    const sanitizedRelay: RelayAuthSession | null = relay
-      ? { ...relay, sessionToken: "" }
+    const relayMeta: PersistedDesktopRelayMeta | null = relay
+      ? {
+          relayUrl: relay.relayUrl,
+          userId: relay.userId,
+          username: relay.username,
+          displayName: relay.displayName,
+          avatarUrl: relay.avatarUrl,
+          deviceId: relay.deviceId,
+          deviceName: relay.deviceName,
+        }
       : null;
-    const sanitizedHosts: SavedDesktopLanHost[] = hosts.map((host) => ({ ...host, token: "" }));
-    const sanitizedTarget: Extract<DaemonTarget, { kind: "remote" | "lan" }> | null = !existingTarget
+    const lanHostsMeta: PersistedDesktopLanHostMeta[] = hosts.map(({ token: _token, ...meta }) => meta);
+    const targetMeta: PersistedDesktopTargetMeta | null = !existingTarget
       ? null
       : existingTarget.kind === "remote"
-        ? { ...existingTarget, sessionToken: "" }
-        : { ...existingTarget, token: "" };
+        ? {
+            kind: "remote",
+            relayUrl: existingTarget.relayUrl,
+            deviceId: existingTarget.deviceId,
+            deviceName: existingTarget.deviceName,
+          }
+        : {
+            kind: "lan",
+            url: existingTarget.url,
+            deviceName: existingTarget.deviceName,
+          };
 
     const payload: PersistedDesktopConnection = {
       startupMode: this.startupMode(),
-      relaySession: sanitizedRelay,
-      lanHosts: sanitizedHosts,
-      lastRemoteTarget: sanitizedTarget,
+      relaySession: relayMeta,
+      lanHosts: lanHostsMeta,
+      lastRemoteTarget: targetMeta,
     };
     try {
       await Promise.all([

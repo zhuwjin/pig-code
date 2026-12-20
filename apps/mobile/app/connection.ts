@@ -85,17 +85,23 @@ export interface SavedLanHost {
 
 export type AppearancePreference = "system" | "light" | "dark";
 
+type PersistedRelayMeta = Omit<RelayAuthSession, "sessionToken">;
+type PersistedLanHostMeta = Omit<SavedLanHost, "token">;
+type PersistedTargetMeta =
+  | { kind: "remote"; relayUrl: string; deviceId: string; deviceName: string }
+  | { kind: "lan"; url: string; deviceName: string };
+
 interface PersistedMobileState {
-  relay?: RelayAuthSession | null;
-  lanHosts?: SavedLanHost[];
-  activeTarget?: DaemonTarget | null;
+  relay?: PersistedRelayMeta | null;
+  lanHosts?: PersistedLanHostMeta[];
+  activeTarget?: PersistedTargetMeta | null;
   themeId?: string;
   appearance?: AppearancePreference;
   language?: LanguagePreference;
   haptics?: boolean;
 }
 
-const STORAGE_KEY = "pigcode.mobile.v1";
+const STORAGE_KEY = "pigcode.mobile.v2";
 const SECRETS_KEY = "pigcode.mobile.secrets.v1";
 
 export class MobileAppController {
@@ -249,25 +255,18 @@ export class MobileAppController {
       if (raw) {
         const parsed = JSON.parse(raw) as PersistedMobileState;
         const secrets = storedSecrets ?? {};
-        let needsSecretMigration = false;
 
-        if (parsed.relay) {
-          const legacySessionToken = parsed.relay.sessionToken || "";
-          if (legacySessionToken) needsSecretMigration = true;
-          const sessionToken = secrets.relaySessionToken || legacySessionToken;
-          if (sessionToken) {
-            this.relaySession.set({
-              ...parsed.relay,
-              sessionToken,
-            });
-          }
+        if (parsed.relay && secrets.relaySessionToken) {
+          this.relaySession.set({
+            ...parsed.relay,
+            sessionToken: secrets.relaySessionToken,
+          });
         }
 
         if (Array.isArray(parsed.lanHosts)) {
           const hydratedHosts: SavedLanHost[] = [];
           for (const host of parsed.lanHosts) {
-            if (host.token) needsSecretMigration = true;
-            const token = secrets.lanTokens?.[host.url] || host.token || "";
+            const token = secrets.lanTokens?.[host.url];
             if (token) hydratedHosts.push({ ...host, token });
           }
           this.lanHosts.set(hydratedHosts);
@@ -282,24 +281,14 @@ export class MobileAppController {
         if (typeof parsed.haptics === "boolean") this.hapticsEnabled.set(parsed.haptics);
 
         const savedTarget = parsed.activeTarget;
-        if (savedTarget && savedTarget.kind !== "local") {
+        if (savedTarget) {
           let target: DaemonTarget | null = null;
           if (savedTarget.kind === "remote") {
-            if (savedTarget.sessionToken) needsSecretMigration = true;
-            const token = this.relaySession()?.sessionToken || savedTarget.sessionToken || "";
-            if (token) {
-              target = { ...savedTarget, sessionToken: token };
-            }
+            const sessionToken = this.relaySession()?.sessionToken;
+            if (sessionToken) target = { ...savedTarget, sessionToken };
           } else if (savedTarget.kind === "lan") {
-            if (savedTarget.token) needsSecretMigration = true;
-            const lanToken =
-              secrets.lanTokens?.[savedTarget.url]
-              || this.lanHosts().find((h) => h.url === savedTarget.url)?.token
-              || savedTarget.token
-              || "";
-            if (lanToken) {
-              target = { ...savedTarget, token: lanToken };
-            }
+            const token = secrets.lanTokens?.[savedTarget.url];
+            if (token) target = { ...savedTarget, token };
           }
           if (target) {
             this.activeTarget.set(target);
@@ -309,9 +298,6 @@ export class MobileAppController {
           }
         }
 
-        if (needsSecretMigration) {
-          void this.persist();
-        }
         if (this.relaySession()) {
           void this.refreshRelayDevices();
         }
@@ -341,22 +327,37 @@ export class MobileAppController {
       ...(Object.keys(lanTokens).length > 0 ? { lanTokens } : {}),
     };
 
-    const sanitizedRelay: RelayAuthSession | null = relay
-      ? { ...relay, sessionToken: "" }
+    const relayMeta: PersistedRelayMeta | null = relay
+      ? {
+          relayUrl: relay.relayUrl,
+          userId: relay.userId,
+          username: relay.username,
+          displayName: relay.displayName,
+          avatarUrl: relay.avatarUrl,
+          deviceId: relay.deviceId,
+          deviceName: relay.deviceName,
+        }
       : null;
-    const sanitizedHosts: SavedLanHost[] = hosts.map((host) => ({ ...host, token: "" }));
-    const sanitizedTarget: DaemonTarget | null = !active
+    const lanHostsMeta: PersistedLanHostMeta[] = hosts.map(({ token: _token, ...meta }) => meta);
+    const activeTargetMeta: PersistedTargetMeta | null = !active || active.kind === "local"
       ? null
       : active.kind === "remote"
-        ? { ...active, sessionToken: "" }
-        : active.kind === "lan"
-          ? { ...active, token: "" }
-          : active;
+        ? {
+            kind: "remote",
+            relayUrl: active.relayUrl,
+            deviceId: active.deviceId,
+            deviceName: active.deviceName,
+          }
+        : {
+            kind: "lan",
+            url: active.url,
+            deviceName: active.deviceName,
+          };
 
     const payload: PersistedMobileState = {
-      relay: sanitizedRelay,
-      lanHosts: sanitizedHosts,
-      activeTarget: sanitizedTarget,
+      relay: relayMeta,
+      lanHosts: lanHostsMeta,
+      activeTarget: activeTargetMeta,
       themeId: this.themeId(),
       appearance: this.appearance(),
       language: this.language(),
