@@ -1,14 +1,22 @@
 import { Storage, colorScheme, openUrl, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { Haptics } from "nsh/mobile";
+import { OAuth2 } from "nsh-oauth2";
 import {
   AgentStore,
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
+  NATIVE_OAUTH_CALLBACK_SCHEME,
+  SecretVault,
   UiExtensionRegistry,
   appLocale,
+  isEmptySecrets,
+  parseOAuthCallbackUrl,
+  relayExchangeOAuthCodeDirect,
+  relayOAuthStartUrl,
   serializedTheme,
   setDefaultCriticalAttention,
   setLanguagePreference,
+  type ConnectionSecrets,
   type DaemonTarget,
   type LanguagePreference,
   type ParsedPairingTarget,
@@ -88,10 +96,12 @@ interface PersistedMobileState {
 }
 
 const STORAGE_KEY = "pigcode.mobile.v1";
+const SECRETS_KEY = "pigcode.mobile.secrets.v1";
 
 export class MobileAppController {
   readonly store: AgentStore;
   readonly uiExtensions = new UiExtensionRegistry("mobile");
+  private readonly vault: SecretVault;
   readonly hydrated = signal(false);
   readonly relaySession = signal<RelayAuthSession | null>(null);
   readonly relayDevices = signal<RelayDeviceInfo[]>([]);
@@ -118,6 +128,7 @@ export class MobileAppController {
       }
     });
     this.store = initialStore ?? new AgentStore(false, false);
+    this.vault = new SecretVault({ memoryOnly: Boolean(initialStore) });
   }
 
   activateUiExtensions(): Promise<unknown> {
@@ -231,11 +242,37 @@ export class MobileAppController {
 
   async hydrate(): Promise<void> {
     try {
-      const raw = await Storage.getItem(STORAGE_KEY);
+      const [raw, storedSecrets] = await Promise.all([
+        Storage.getItem(STORAGE_KEY),
+        this.vault.readJson<ConnectionSecrets>(SECRETS_KEY),
+      ]);
       if (raw) {
         const parsed = JSON.parse(raw) as PersistedMobileState;
-        if (parsed.relay) this.relaySession.set(parsed.relay);
-        if (Array.isArray(parsed.lanHosts)) this.lanHosts.set(parsed.lanHosts);
+        const secrets = storedSecrets ?? {};
+        let needsSecretMigration = false;
+
+        if (parsed.relay) {
+          const legacySessionToken = parsed.relay.sessionToken || "";
+          if (legacySessionToken) needsSecretMigration = true;
+          const sessionToken = secrets.relaySessionToken || legacySessionToken;
+          if (sessionToken) {
+            this.relaySession.set({
+              ...parsed.relay,
+              sessionToken,
+            });
+          }
+        }
+
+        if (Array.isArray(parsed.lanHosts)) {
+          const hydratedHosts: SavedLanHost[] = [];
+          for (const host of parsed.lanHosts) {
+            if (host.token) needsSecretMigration = true;
+            const token = secrets.lanTokens?.[host.url] || host.token || "";
+            if (token) hydratedHosts.push({ ...host, token });
+          }
+          this.lanHosts.set(hydratedHosts);
+        }
+
         if (parsed.themeId) this.applyTheme(parsed.themeId, false);
         if (parsed.appearance) {
           const activeMode = this.activeTheme().mode;
@@ -243,13 +280,39 @@ export class MobileAppController {
         }
         if (parsed.language) this.applyLanguage(parsed.language, false);
         if (typeof parsed.haptics === "boolean") this.hapticsEnabled.set(parsed.haptics);
-        if (parsed.activeTarget && parsed.activeTarget.kind !== "local") {
-          this.activeTarget.set(parsed.activeTarget);
-          void this.store.connectTarget(parsed.activeTarget).catch((err) => {
-            this.reportError(err);
-          });
+
+        const savedTarget = parsed.activeTarget;
+        if (savedTarget && savedTarget.kind !== "local") {
+          let target: DaemonTarget | null = null;
+          if (savedTarget.kind === "remote") {
+            if (savedTarget.sessionToken) needsSecretMigration = true;
+            const token = this.relaySession()?.sessionToken || savedTarget.sessionToken || "";
+            if (token) {
+              target = { ...savedTarget, sessionToken: token };
+            }
+          } else if (savedTarget.kind === "lan") {
+            if (savedTarget.token) needsSecretMigration = true;
+            const lanToken =
+              secrets.lanTokens?.[savedTarget.url]
+              || this.lanHosts().find((h) => h.url === savedTarget.url)?.token
+              || savedTarget.token
+              || "";
+            if (lanToken) {
+              target = { ...savedTarget, token: lanToken };
+            }
+          }
+          if (target) {
+            this.activeTarget.set(target);
+            void this.store.connectTarget(target).catch((err) => {
+              this.reportError(err);
+            });
+          }
         }
-        if (parsed.relay) {
+
+        if (needsSecretMigration) {
+          void this.persist();
+        }
+        if (this.relaySession()) {
           void this.refreshRelayDevices();
         }
       }
@@ -261,17 +324,49 @@ export class MobileAppController {
   }
 
   private async persist(): Promise<void> {
+    const relay = this.relaySession();
+    const hosts = this.lanHosts();
+    const active = this.activeTarget();
+
+    const lanTokens: Record<string, string> = {};
+    for (const host of hosts) {
+      if (host.token) lanTokens[host.url] = host.token;
+    }
+    if (active?.kind === "lan" && active.token) {
+      lanTokens[active.url] = active.token;
+    }
+
+    const secrets: ConnectionSecrets = {
+      ...(relay?.sessionToken ? { relaySessionToken: relay.sessionToken } : {}),
+      ...(Object.keys(lanTokens).length > 0 ? { lanTokens } : {}),
+    };
+
+    const sanitizedRelay: RelayAuthSession | null = relay
+      ? { ...relay, sessionToken: "" }
+      : null;
+    const sanitizedHosts: SavedLanHost[] = hosts.map((host) => ({ ...host, token: "" }));
+    const sanitizedTarget: DaemonTarget | null = !active
+      ? null
+      : active.kind === "remote"
+        ? { ...active, sessionToken: "" }
+        : active.kind === "lan"
+          ? { ...active, token: "" }
+          : active;
+
     const payload: PersistedMobileState = {
-      relay: this.relaySession(),
-      lanHosts: this.lanHosts(),
-      activeTarget: this.activeTarget(),
+      relay: sanitizedRelay,
+      lanHosts: sanitizedHosts,
+      activeTarget: sanitizedTarget,
       themeId: this.themeId(),
       appearance: this.appearance(),
       language: this.language(),
       haptics: this.hapticsEnabled(),
     };
     try {
-      await Storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      await Promise.all([
+        this.vault.writeJson(SECRETS_KEY, isEmptySecrets(secrets) ? null : secrets),
+        Storage.setItem(STORAGE_KEY, JSON.stringify(payload)),
+      ]);
     } catch {
       // Ignore quota / unavailable storage errors in tests.
     }
@@ -359,8 +454,59 @@ export class MobileAppController {
     }
   }
 
+  async signInRelayOAuth(
+    relayUrl: string,
+    provider: "google" | "github",
+    deviceName: string,
+  ): Promise<boolean> {
+    this.busy.set(true);
+    this.error.set("");
+    this.browserPairing.set(null);
+    try {
+      const startUrl = relayOAuthStartUrl(relayUrl, provider);
+      const callbackUrl = await OAuth2.openAuthSession({
+        url: startUrl,
+        callbackScheme: NATIVE_OAUTH_CALLBACK_SCHEME,
+      });
+      if (!callbackUrl) return false;
+      const parsed = parseOAuthCallbackUrl(callbackUrl);
+      if (parsed.error) {
+        this.reportError(new Error(parsed.error));
+        this.hapticNotify("error");
+        return false;
+      }
+      if (!parsed.code) {
+        this.reportError(new Error("Missing OAuth authorization code"));
+        this.hapticNotify("error");
+        return false;
+      }
+      const session = await relayExchangeOAuthCodeDirect(relayUrl, parsed.code, deviceName);
+      this.relaySession.set(session);
+      await this.persist();
+      await this.refreshRelayDevices();
+      const online = this.relayDevices().find((d) => d.online && d.device_id !== session.deviceId);
+      if (online) {
+        await this.connectRelayDevice(online);
+      }
+      this.hapticNotify("success");
+      return true;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+        await this.startRelayBrowserSignIn(relayUrl, deviceName, provider);
+        return false;
+      }
+      this.reportError(err);
+      this.hapticNotify("error");
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   cancelRelayBrowserSignIn(): void {
     this.browserPairing.set(null);
+    void OAuth2.closeAuthSession().catch(() => {});
   }
 
   async pollRelayBrowserSignInOnce(): Promise<"pending" | "expired" | "approved" | "idle"> {

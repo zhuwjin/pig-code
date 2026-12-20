@@ -2,6 +2,50 @@
   "version": 2,
   "packages": [
     {
+      "name": "nsh-icon",
+      "version": "0.2.5",
+      "source": "crates.io",
+      "checksum": "sha256-a432f0b1c3d327f27edc24ceef7cb7b7c964f1eea99ef06e311978ac7d2e81cf",
+      "dir": "nsh-icon/0.2.5",
+      "module": "nsh-icon"
+    },
+    {
+      "name": "nsh-icon-lucide",
+      "version": "0.2.5",
+      "source": "crates.io",
+      "checksum": "sha256-a8ca069318be77d76a5a703c8bd88d9160d388a19266fb59dc42de152ff3e163",
+      "dir": "nsh-icon-lucide/0.2.5",
+      "module": "nsh-icon-lucide/native",
+      "exports": {
+        "nsh-icon-lucide": "tsx/index.ts"
+      },
+      "dependencies": [
+        "nsh-icon"
+      ]
+    },
+    {
+      "name": "nsh-oauth2",
+      "version": "0.3.0",
+      "source": "crates.io",
+      "checksum": "sha256-33026079072b43e64971d5fe3b569fa4b5373f61c2e819550ee5262a01f47559",
+      "dir": "nsh-oauth2/0.3.0",
+      "module": "nsh-oauth2"
+    },
+    {
+      "name": "nsh-secure-storage",
+      "version": "0.3.0",
+      "source": "crates.io",
+      "checksum": "sha256-751c0bdbc2562aad963285c8ada1858e3b6a62c805728b56d743d67b24cbe7ba",
+      "dir": "nsh-secure-storage/0.3.0",
+      "module": "nsh-secure-storage/native",
+      "exports": {
+        "nsh-secure-storage": "tsx/index.ts",
+        "nsh-secure-storage/host": "tsx/host.ts",
+        "nsh-secure-storage/memory": "tsx/memory.ts",
+        "nsh-secure-storage/rust": "tsx/rust.ts"
+      }
+    },
+    {
       "name": "pig-media",
       "version": "0.1.0",
       "path": "../../packages/pig-media",

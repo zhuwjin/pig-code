@@ -16,17 +16,25 @@
       "XxNsTzT1Uh4mljBe60yQpqGTLYnEpw8bpzokgY9pG6E="
     ]
   },
-  "schemes": ["pigcode"],
+  "schemes": [
+    "pigcode"
+  ],
   "fileTypes": [
     {
       "name": "Plain Text",
-      "extensions": ["txt"],
-      "mimeTypes": ["text/plain"]
+      "extensions": [
+        "txt"
+      ],
+      "mimeTypes": [
+        "text/plain"
+      ]
     }
   ],
   "capabilities": {
     "network": {
-      "hosts": ["*"]
+      "hosts": [
+        "*"
+      ]
     },
     "application": true,
     "clipboard": true,
@@ -47,7 +55,11 @@
     },
     "pig-nsh-updater-fix": {
       "path": "../../packages/pig-nsh-updater-fix"
-    }
+    },
+    "nsh-icon": "^0.2.5",
+    "nsh-icon-lucide": "^0.2.5",
+    "nsh-secure-storage": "^0.3.0",
+    "nsh-oauth2": "^0.3.0"
   },
   "resolve": {
     "alias": {

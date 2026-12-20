@@ -251,11 +251,17 @@ pub async fn exchange_code_for_profile(
     }
 }
 
+/// Allowlisted native app callback URI handled by `nsh-oauth2` on Desktop, iOS, and Android.
+pub const NATIVE_OAUTH_CALLBACK_URI: &str = "pigcode://oauth/callback";
+
 /// Sanitize a client-supplied post-login redirect path so open redirects are impossible.
 pub fn sanitize_return_to(raw: Option<&str>) -> String {
     let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return "/".to_string();
     };
+    if value == NATIVE_OAUTH_CALLBACK_URI {
+        return NATIVE_OAUTH_CALLBACK_URI.to_string();
+    }
     if !value.starts_with('/') || value.starts_with("//") || value.contains("://") {
         return "/".to_string();
     }
@@ -263,4 +269,22 @@ pub fn sanitize_return_to(raw: Option<&str>) -> String {
         return "/".to_string();
     }
     value.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NATIVE_OAUTH_CALLBACK_URI, sanitize_return_to};
+
+    #[test]
+    fn sanitize_return_to_allows_relative_paths_and_native_callback_only() {
+        assert_eq!(sanitize_return_to(None), "/");
+        assert_eq!(sanitize_return_to(Some("/settings")), "/settings");
+        assert_eq!(
+            sanitize_return_to(Some(NATIVE_OAUTH_CALLBACK_URI)),
+            NATIVE_OAUTH_CALLBACK_URI
+        );
+        assert_eq!(sanitize_return_to(Some("pigcode://evil/callback")), "/");
+        assert_eq!(sanitize_return_to(Some("https://evil.example/")), "/");
+        assert_eq!(sanitize_return_to(Some("//evil.example/")), "/");
+    }
 }

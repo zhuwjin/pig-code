@@ -243,7 +243,7 @@ export function StartupConnectDialog(props: {
                         testID="startup-relay-google"
                         disabled={busy() || !relayUrl().trim()}
                         class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent disabled:opacity-40"
-                        onPress={() => void controller.startClientBrowserSignIn(relayUrl().trim(), "google")}
+                        onPress={() => void controller.signInClientRelayOAuth(relayUrl().trim(), "google")}
                       >
                         <Icon name="globe" size={14} color={token("foreground")} />
                         <Text class="text-xs font-medium text-foreground">{t("settings.remote.continue_google")}</Text>
@@ -254,7 +254,7 @@ export function StartupConnectDialog(props: {
                         testID="startup-relay-github"
                         disabled={busy() || !relayUrl().trim()}
                         class="flex-row items-center gap-2 rounded-(--radius) border border-border bg-background px-3 py-2 hover:bg-accent disabled:opacity-40"
-                        onPress={() => void controller.startClientBrowserSignIn(relayUrl().trim(), "github")}
+                        onPress={() => void controller.signInClientRelayOAuth(relayUrl().trim(), "github")}
                       >
                         <Icon name="github" size={14} color={token("foreground")} />
                         <Text class="text-xs font-medium text-foreground">{t("settings.remote.continue_github")}</Text>

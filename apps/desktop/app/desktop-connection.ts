@@ -1,10 +1,18 @@
 import process from "process";
 import { Storage, openUrl, platform, signal } from "nsh";
-import type {
-  DaemonTarget,
-  RelayAuthProviders,
-  RelayAuthSession,
-  RelayDeviceInfo,
+import { OAuth2 } from "nsh-oauth2";
+import {
+  NATIVE_OAUTH_CALLBACK_SCHEME,
+  SecretVault,
+  isEmptySecrets,
+  parseOAuthCallbackUrl,
+  relayExchangeOAuthCodeDirect,
+  relayOAuthStartUrl,
+  type ConnectionSecrets,
+  type DaemonTarget,
+  type RelayAuthProviders,
+  type RelayAuthSession,
+  type RelayDeviceInfo,
 } from "../../../packages/client-core";
 import {
   appendOAuthProviderHint,
@@ -48,6 +56,7 @@ interface PersistedDesktopConnection {
 }
 
 const STORAGE_KEY = "pigcode.desktop.connection.v1";
+const SECRETS_KEY = "pigcode.desktop.secrets.v1";
 
 function defaultDesktopClientName(): string {
   const host = (process.env.COMPUTERNAME || process.env.HOSTNAME || "").trim();
@@ -77,26 +86,83 @@ export class DesktopConnectionController {
   readonly busy = signal(false);
   readonly error = signal("");
   private bootstrapped = false;
+  private readonly vault: SecretVault;
 
-  constructor(store: AgentStore) {
+  constructor(store: AgentStore, options?: { memorySecrets?: boolean }) {
     this.store = store;
+    this.vault = new SecretVault({ memoryOnly: options?.memorySecrets });
   }
 
   private async hydrate(): Promise<PersistedDesktopConnection> {
     try {
-      const raw = await Storage.getItem(STORAGE_KEY);
+      const [raw, storedSecrets] = await Promise.all([
+        Storage.getItem(STORAGE_KEY),
+        this.vault.readJson<ConnectionSecrets>(SECRETS_KEY),
+      ]);
       if (!raw) return {};
       const parsed = JSON.parse(raw) as PersistedDesktopConnection;
+      const secrets = storedSecrets ?? {};
+      let needsSecretMigration = false;
+
       if (parsed.startupMode === "local" || parsed.startupMode === "ask") {
         this.startupMode.set(parsed.startupMode);
       }
+
+      let hydratedRelay: RelayAuthSession | null = null;
       if (parsed.relaySession) {
-        this.clientRelaySession.set(parsed.relaySession);
+        const legacySessionToken = parsed.relaySession.sessionToken || "";
+        if (legacySessionToken) needsSecretMigration = true;
+        const sessionToken = secrets.relaySessionToken || legacySessionToken;
+        if (sessionToken) {
+          hydratedRelay = {
+            ...parsed.relaySession,
+            sessionToken,
+          };
+          this.clientRelaySession.set(hydratedRelay);
+        }
       }
+
+      const hydratedLanHosts: SavedDesktopLanHost[] = [];
       if (Array.isArray(parsed.lanHosts)) {
-        this.lanHosts.set(parsed.lanHosts);
+        for (const host of parsed.lanHosts) {
+          if (host.token) needsSecretMigration = true;
+          const token = secrets.lanTokens?.[host.url] || host.token || "";
+          if (token) hydratedLanHosts.push({ ...host, token });
+        }
+        this.lanHosts.set(hydratedLanHosts);
       }
-      return parsed;
+
+      let hydratedTarget: Extract<DaemonTarget, { kind: "remote" | "lan" }> | null = null;
+      const savedTarget = parsed.lastRemoteTarget;
+      if (savedTarget) {
+        if (savedTarget.kind === "remote") {
+          if (savedTarget.sessionToken) needsSecretMigration = true;
+          const token = hydratedRelay?.sessionToken || savedTarget.sessionToken || "";
+          if (token) {
+            hydratedTarget = { ...savedTarget, sessionToken: token };
+          }
+        } else if (savedTarget.kind === "lan") {
+          if (savedTarget.token) needsSecretMigration = true;
+          const lanToken =
+            secrets.lanTokens?.[savedTarget.url]
+            || hydratedLanHosts.find((h) => h.url === savedTarget.url)?.token
+            || savedTarget.token
+            || "";
+          if (lanToken) {
+            hydratedTarget = { ...savedTarget, token: lanToken };
+          }
+        }
+      }
+
+      if (needsSecretMigration) {
+        void this.persist(hydratedTarget);
+      }
+      return {
+        startupMode: parsed.startupMode,
+        relaySession: hydratedRelay,
+        lanHosts: hydratedLanHosts,
+        lastRemoteTarget: hydratedTarget,
+      };
     } catch {
       return {};
     }
@@ -127,14 +193,43 @@ export class DesktopConnectionController {
     } else {
       existingTarget = lastRemoteTarget;
     }
+
+    const relay = this.clientRelaySession();
+    const hosts = this.lanHosts();
+    const lanTokens: Record<string, string> = {};
+    for (const host of hosts) {
+      if (host.token) lanTokens[host.url] = host.token;
+    }
+    if (existingTarget?.kind === "lan" && existingTarget.token) {
+      lanTokens[existingTarget.url] = existingTarget.token;
+    }
+
+    const secrets: ConnectionSecrets = {
+      ...(relay?.sessionToken ? { relaySessionToken: relay.sessionToken } : {}),
+      ...(Object.keys(lanTokens).length > 0 ? { lanTokens } : {}),
+    };
+
+    const sanitizedRelay: RelayAuthSession | null = relay
+      ? { ...relay, sessionToken: "" }
+      : null;
+    const sanitizedHosts: SavedDesktopLanHost[] = hosts.map((host) => ({ ...host, token: "" }));
+    const sanitizedTarget: Extract<DaemonTarget, { kind: "remote" | "lan" }> | null = !existingTarget
+      ? null
+      : existingTarget.kind === "remote"
+        ? { ...existingTarget, sessionToken: "" }
+        : { ...existingTarget, token: "" };
+
     const payload: PersistedDesktopConnection = {
       startupMode: this.startupMode(),
-      relaySession: this.clientRelaySession(),
-      lanHosts: this.lanHosts(),
-      lastRemoteTarget: existingTarget,
+      relaySession: sanitizedRelay,
+      lanHosts: sanitizedHosts,
+      lastRemoteTarget: sanitizedTarget,
     };
     try {
-      await Storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      await Promise.all([
+        this.vault.writeJson(SECRETS_KEY, isEmptySecrets(secrets) ? null : secrets),
+        Storage.setItem(STORAGE_KEY, JSON.stringify(payload)),
+      ]);
     } catch {
       // Ignore storage failures in restricted environments.
     }
@@ -214,6 +309,7 @@ export class DesktopConnectionController {
 
   closePicker(): void {
     this.pickerOpen.set(false);
+    void OAuth2.closeAuthSession().catch(() => {});
   }
 
   async startLocalDaemon(rememberAutoStart?: boolean): Promise<boolean> {
@@ -331,8 +427,54 @@ export class DesktopConnectionController {
     }
   }
 
+  async signInClientRelayOAuth(
+    relayUrl: string,
+    provider: "google" | "github",
+  ): Promise<boolean> {
+    this.busy.set(true);
+    this.error.set("");
+    this.clientBrowserPairing.set(null);
+    try {
+      const deviceName = defaultDesktopClientName();
+      const callbackUrl = await OAuth2.openAuthSession({
+        url: relayOAuthStartUrl(relayUrl, provider),
+        callbackScheme: NATIVE_OAUTH_CALLBACK_SCHEME,
+      });
+      if (!callbackUrl) return false;
+      const parsed = parseOAuthCallbackUrl(callbackUrl);
+      if (parsed.error) {
+        this.error.set(parsed.error);
+        return false;
+      }
+      if (!parsed.code) {
+        this.error.set("Missing OAuth authorization code");
+        return false;
+      }
+      const session = await relayExchangeOAuthCodeDirect(relayUrl, parsed.code, deviceName);
+      this.clientRelaySession.set(session);
+      await this.persist();
+      await this.refreshClientRelayDevices();
+      const online = this.clientRelayDevices().find((d) => d.online);
+      if (online) {
+        await this.connectClientRelayDevice(online);
+      }
+      return true;
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+        await this.startClientBrowserSignIn(relayUrl, provider);
+        return false;
+      }
+      this.error.set(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   cancelClientBrowserSignIn(): void {
     this.clientBrowserPairing.set(null);
+    void OAuth2.closeAuthSession().catch(() => {});
   }
 
   async pollClientBrowserSignInOnce(): Promise<"pending" | "expired" | "approved" | "idle"> {

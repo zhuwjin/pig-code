@@ -19,16 +19,26 @@
   "window": {
     "backdrop": "popover"
   },
+  "schemes": ["pigcode"],
   "capabilities": {
     "fs": {
-      "read": ["${homeDir}", "${dataDir}"],
-      "write": ["${homeDir}"]
+      "read": [
+        "${homeDir}",
+        "${dataDir}"
+      ],
+      "write": [
+        "${homeDir}"
+      ]
     },
     "network": {
-      "hosts": ["*"]
+      "hosts": [
+        "*"
+      ]
     },
     "process": {
-      "execute": ["pig-daemon"],
+      "execute": [
+        "pig-daemon"
+      ],
       "env": [
         "PIG_DAEMON_URL",
         "PIG_DAEMON_TOKEN",
@@ -51,7 +61,11 @@
   "dependencies": {
     "pig-nsh-updater-fix": {
       "path": "../../packages/pig-nsh-updater-fix"
-    }
+    },
+    "nsh-icon": "^0.2.5",
+    "nsh-icon-lucide": "^0.2.5",
+    "nsh-secure-storage": "^0.3.0",
+    "nsh-oauth2": "^0.3.0"
   },
   "resolve": {
     "alias": {

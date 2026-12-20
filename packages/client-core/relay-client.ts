@@ -233,6 +233,50 @@ export async function relayPollDeviceCodeDirect(
   return { status: "pending" };
 }
 
+export const NATIVE_OAUTH_CALLBACK_SCHEME = "pigcode";
+export const NATIVE_OAUTH_CALLBACK_URI = `${NATIVE_OAUTH_CALLBACK_SCHEME}://oauth/callback`;
+
+export function relayOAuthStartUrl(
+  relayUrl: string,
+  provider: "google" | "github",
+  returnTo = NATIVE_OAUTH_CALLBACK_URI,
+): string {
+  const base = normalizeRelayBaseUrl(relayUrl);
+  if (!base) throw new Error("Relay URL is required");
+  return `${base}/api/v1/auth/oauth/${provider}/start?next=${encodeURIComponent(returnTo)}`;
+}
+
+export function parseOAuthCallbackUrl(callbackUrl: string): { code?: string; error?: string } {
+  const raw = callbackUrl.trim();
+  const hashIdx = raw.indexOf("#");
+  const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const fragment = hashIdx >= 0 ? raw.slice(hashIdx + 1) : "";
+  const queryIdx = withoutHash.indexOf("?");
+  const query = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : "";
+  const params = {
+    ...parseQueryString(fragment),
+    ...parseQueryString(query),
+  };
+  const code = params.oauth_code?.trim() || params.code?.trim();
+  const error = params.oauth_error?.trim() || params.error_description?.trim() || params.error?.trim();
+  return {
+    ...(code ? { code } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+export async function relayExchangeOAuthCodeDirect(
+  relayUrl: string,
+  code: string,
+  fallbackDeviceName = "Pig Code",
+): Promise<RelayAuthSession> {
+  const raw = await relayFetchJson<RawAuthResponse>(relayUrl, "/api/v1/auth/oauth/exchange", {
+    method: "POST",
+    body: { code },
+  });
+  return parseAuthResponse(relayUrl, raw, fallbackDeviceName);
+}
+
 export function appendOAuthProviderHint(
   verificationUri: string,
   provider?: "google" | "github",

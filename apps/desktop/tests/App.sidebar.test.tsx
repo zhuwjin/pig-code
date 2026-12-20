@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { languagePreference, setLanguagePreference } from "../app/i18n";
-import { ICON_ELEMENTS } from "../app/components/icon-elements";
+import { ICON_URIS, iconSvgMarkup } from "../../../packages/client-core";
 import {
   blendColors,
   formatSessionTime,
@@ -46,7 +46,8 @@ test("maps managed worktree sessions back to their parent repository workspace",
 });
 
 test("uses filled geometry for pinned stars", () => {
-  expect(ICON_ELEMENTS["star-fill"].every((element) => element.filled)).toBe(true);
+  expect(iconSvgMarkup("star-fill")).toContain("fill='currentColor'");
+  expect(ICON_URIS["star-fill"].startsWith("data:image/svg+xml,")).toBe(true);
 });
 
 test("blends six and eight digit hex colors for the sidebar surface", () => {

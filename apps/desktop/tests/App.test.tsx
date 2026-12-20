@@ -1,8 +1,7 @@
 import { token } from "nsh";
-import type { CanvasRenderingContext2D } from "nsh";
 import { expect, open, test } from "nsh/test";
-import { iconTint, paintIcon } from "../app/components/icon";
-import { ICON_ELEMENTS } from "../app/components/icon-elements";
+import { ICON_URIS, iconSvgMarkup } from "../../../packages/client-core";
+import { iconTint } from "../app/components/icon";
 import en from "../../../packages/client-core/locales/en.json";
 import zhCN from "../../../packages/client-core/locales/zh-CN.json";
 import { ThemeStore } from "../app/theme";
@@ -56,41 +55,11 @@ test("uses theme foreground for controls and preserves the full-color brand", ()
   expect(iconTint("pig") === undefined).toBe(true);
 });
 
-test("draws original SVG geometry at the requested size and tint", () => {
-  let scale = 0;
-  let strokes = 0;
-  const context = {
-    scale(x: number, _y: number) { scale = x; },
-    beginPath() {},
-    arc() {},
-    stroke() { strokes += 1; },
-  } as unknown as CanvasRenderingContext2D;
-  paintIcon(context, ICON_ELEMENTS.sun, "#f5f5f5ff", 14);
-  expect(scale).toBe(14 / 24);
-  expect(context.strokeStyle).toBe("#f5f5f5ff");
-  expect(context.lineWidth).toBe(2);
-  expect(context.lineCap).toBe("round");
-  expect(context.lineJoin).toBe("round");
-  expect(strokes).toBe(ICON_ELEMENTS.sun.length);
-});
-
-test("draws filled dots from the generated catalog without losing their strokes", () => {
-  expect(Object.keys(ICON_ELEMENTS).length).toBe(1832);
-  let fills = 0;
-  let strokes = 0;
-  const context = {
-    scale() {},
-    beginPath() {},
-    arc() {},
-    fill() { fills += 1; },
-    stroke() { strokes += 1; },
-  } as unknown as CanvasRenderingContext2D;
-  const elements = ICON_ELEMENTS["chart-scatter"];
-  paintIcon(context, elements, "#f5f5f5ff", 12);
-  expect(elements.filter((element) => element.filled).length).toBe(5);
-  expect(fills).toBe(5);
-  expect(strokes).toBe(elements.length);
-  expect(context.fillStyle).toBe("#f5f5f5ff");
+test("resolves curated nsh-icon-lucide SVG data URIs cleanly", () => {
+  expect(ICON_URIS.sun.startsWith("data:image/svg+xml,")).toBe(true);
+  expect(iconSvgMarkup("sun").startsWith("<svg ")).toBe(true);
+  expect(ICON_URIS.github.startsWith("data:image/svg+xml,")).toBe(true);
+  expect(ICON_URIS["star-fill"]).toContain("fill='currentColor'");
 });
 
 test("keeps the macOS traffic-light zone clear and places the interactive wordmark", async () => {

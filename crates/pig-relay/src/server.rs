@@ -32,7 +32,8 @@ use uuid::Uuid;
 
 use crate::auth::compute_websocket_accept;
 use crate::oauth::{
-    OAuthConfig, build_authorize_url, exchange_code_for_profile, sanitize_return_to,
+    NATIVE_OAUTH_CALLBACK_URI, OAuthConfig, build_authorize_url, exchange_code_for_profile,
+    sanitize_return_to,
 };
 use crate::store::{
     DeviceCodeStatus, OAuthIdentityInfo, RelaySessionInfo, RelayStore, now_ms,
@@ -666,10 +667,14 @@ async fn handle_oauth_callback(
             return redirect_with_fragment(&consumed.return_to, "oauth_error", &detail);
         }
     };
-    let label = match provider {
-        "google" => "Web Console (Google)",
-        "github" => "Web Console (GitHub)",
-        _ => "Web Console (OAuth)",
+    let is_native_app = consumed.return_to == NATIVE_OAUTH_CALLBACK_URI;
+    let label = match (is_native_app, provider) {
+        (true, "google") => "Pig Code App (Google)",
+        (true, "github") => "Pig Code App (GitHub)",
+        (true, _) => "Pig Code App (OAuth)",
+        (false, "google") => "Web Console (Google)",
+        (false, "github") => "Web Console (GitHub)",
+        (false, _) => "Web Console (OAuth)",
     };
     match store.create_oauth_exchange_code(&user.user_id, label) {
         Ok(exchange_code) => {
@@ -1440,7 +1445,13 @@ fn redirect_with_fragment(return_to: &str, key: &str, value: &str) -> Response<F
     let encoded: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair(key, value)
         .finish();
-    let target = format!("{}#{}", sanitize_return_to(Some(return_to)), encoded);
+    let safe = sanitize_return_to(Some(return_to));
+    let sep = if safe == NATIVE_OAUTH_CALLBACK_URI {
+        if safe.contains('?') { '&' } else { '?' }
+    } else {
+        '#'
+    };
+    let target = format!("{safe}{sep}{encoded}");
     redirect_response(&target)
 }
 

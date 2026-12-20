@@ -64,6 +64,17 @@ export function OnboardingScreen(props: {
     return () => clearInterval(timer);
   });
 
+  const startOAuthSignIn = async (provider: "google" | "github") => {
+    controller.dismissToast();
+    if (!relayUrl().trim()) return;
+    const ok = await controller.signInRelayOAuth(
+      relayUrl().trim(),
+      provider,
+      phoneName().trim() || t("mobile.connect.device_name_placeholder"),
+    );
+    if (ok && controller.activeTarget()) props.onConnected?.();
+  };
+
   const startBrowserSignIn = async (provider?: "google" | "github") => {
     controller.dismissToast();
     if (!relayUrl().trim()) return;
@@ -200,7 +211,7 @@ export function OnboardingScreen(props: {
                         testID="mobile-relay-oauth-google"
                         disabled={controller.busy() || !relayUrl().trim()}
                         class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 disabled:opacity-40"
-                        onPress={() => void startBrowserSignIn("google")}
+                        onPress={() => void startOAuthSignIn("google")}
                       >
                         <Icon name="globe" size={15} color={token("foreground")} />
                         <Text class="text-sm font-medium text-foreground">{t("mobile.connect.continue_google")}</Text>
@@ -211,7 +222,7 @@ export function OnboardingScreen(props: {
                         testID="mobile-relay-oauth-github"
                         disabled={controller.busy() || !relayUrl().trim()}
                         class="flex-row items-center justify-center gap-2 rounded-xl border border-border bg-background py-2.5 disabled:opacity-40"
-                        onPress={() => void startBrowserSignIn("github")}
+                        onPress={() => void startOAuthSignIn("github")}
                       >
                         <Icon name="github" size={15} color={token("foreground")} />
                         <Text class="text-sm font-medium text-foreground">{t("mobile.connect.continue_github")}</Text>
