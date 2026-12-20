@@ -55,6 +55,16 @@ impl SecretKey {
         Ok(Self(SigningKey::generate(&mut OsRng)))
     }
 
+    pub fn from_base64(input: &str) -> Result<Self, String> {
+        let bytes = STANDARD
+            .decode(input.trim())
+            .map_err(|error| format!("invalid base64 secret key: {error}"))?;
+        let array: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| "Ed25519 secret key must be 32 bytes".to_string())?;
+        Ok(Self(SigningKey::from_bytes(&array)))
+    }
+
     pub fn public(&self) -> PublicKey {
         PublicKey(self.0.verifying_key())
     }

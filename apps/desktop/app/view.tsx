@@ -555,6 +555,7 @@ export function createDesktopExtensionBindings(
       store.invokePluginUi<T>(pluginId, method, params),
     openRightPanelTab: (tabId: string) => store.openExtensionTab(tabId),
     setDraft: (text: string) => store.draft.set(text),
+    sendMessage: (text: string) => store.sendExtensionMessage(text),
     showNotice: (message: string, kind?: "info" | "success" | "error") => {
       if (kind === "error") {
         store.globalError.set(message);

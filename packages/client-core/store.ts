@@ -3625,6 +3625,31 @@ export class AgentStore {
     this.fileSearchResults.set({ query: "", results: [] });
   }
 
+  sendExtensionMessage(raw: string): boolean {
+    const content = raw.trim();
+    const sessionId = this.current();
+    if (!content || !sessionId) return false;
+    if (this.questions()[sessionId] || (this.approvals()[sessionId] ?? []).length > 0) {
+      return false;
+    }
+    if (this.projectTrustRequired()) {
+      this.requestProjectTrust();
+      return false;
+    }
+    const configuration = this.configuration();
+    return this.command({
+      SendMessage: {
+        session_id: sessionId,
+        content,
+        files: [],
+        skills: [],
+        images: [],
+        permissions: configuration.permissions,
+        delivery: "queue",
+      },
+    });
+  }
+
   addDraftFile(path: string): void {
     if (!this.draftFiles().includes(path)) this.draftFiles.update((files) => [...files, path]);
   }

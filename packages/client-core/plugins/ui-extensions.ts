@@ -85,6 +85,7 @@ export interface UiExtensionHostBindings {
   ) => Promise<T>;
   readonly openRightPanelTab: (tabId: string) => void;
   readonly setDraft: (text: string) => void;
+  readonly sendMessage?: (text: string) => boolean;
   readonly showNotice: (message: string, kind?: "info" | "success" | "error") => void;
 }
 
@@ -533,6 +534,12 @@ export class UiExtensionRegistry {
         getBindings().invokeBackend<T>(pluginId, method, params),
       openRightPanelTab: (tabId) => getBindings().openRightPanelTab(tabId),
       setDraft: (text) => getBindings().setDraft(text),
+      sendMessage: (text) => {
+        const bindings = getBindings();
+        if (bindings.sendMessage) return bindings.sendMessage(text);
+        bindings.setDraft(text);
+        return false;
+      },
       showNotice: (message, kind) => getBindings().showNotice(message, kind),
     };
   }

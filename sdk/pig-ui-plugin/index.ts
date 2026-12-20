@@ -246,6 +246,8 @@ export interface PigUiApi {
   invokeBackend<T = unknown>(pluginId: string, method: string, params?: unknown): Promise<T>;
   openRightPanelTab(tabId: string): void;
   setDraft(text: string): void;
+  /** Sends a user message into the active session (e.g. from an interactive Generative UI action). */
+  sendMessage?(text: string): boolean;
   showNotice(message: string, kind?: "info" | "success" | "error"): void;
 }
 

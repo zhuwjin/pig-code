@@ -355,14 +355,50 @@ export function PluginMarketplace(props: UiContext) {
                         </If>
                       </If>
                       <If when={!pureUi()}>
-                        <Button
-                          testID={`market-install-${plugin().id}`}
-                          disabled={action() === "installed" || Boolean(installing())}
-                          class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
-                          onPress={() => void store.installMarketplacePlugin(plugin())}
-                        >
-                          <Text class="text-xs text-foreground">{t(`settings.marketplace.${action()}`)}</Text>
-                        </Button>
+                        <View class="flex-row items-center gap-2">
+                          <If when={Boolean(desktopUi()) && Boolean(props.uiExtensions) && uiPendingRestart()}>
+                            <Button
+                              testID={`market-restart-${plugin().id}`}
+                              class="shrink-0 rounded-(--radius) bg-primary px-3 py-1.5"
+                              onPress={() => Application.restart()}
+                            >
+                              <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+                            </Button>
+                          </If>
+                          <If when={Boolean(desktopUi()) && Boolean(props.uiExtensions) && !uiPendingRestart() && action() === "installed"}>
+                            <Button
+                              testID={`market-install-ui-${plugin().id}`}
+                              disabled={uiDownloading()}
+                              class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
+                              onPress={() => void installUiOnly()}
+                            >
+                              <Text class="text-xs text-foreground">
+                                {t(
+                                  uiDownloading()
+                                    ? "ui_extensions.downloading"
+                                    : uiInstalled()
+                                      ? "ui_extensions.check_update"
+                                      : "ui_extensions.install_ui",
+                                )}
+                              </Text>
+                            </Button>
+                          </If>
+                          <Button
+                            testID={`market-install-${plugin().id}`}
+                            disabled={action() === "installed" || Boolean(installing())}
+                            class="shrink-0 rounded-(--radius) border border-border px-3 py-1.5 hover:bg-accent disabled:opacity-50"
+                            onPress={() => {
+                              void (async () => {
+                                await store.installMarketplacePlugin(plugin());
+                                if (desktopUi() && props.uiExtensions) {
+                                  await installUiOnly();
+                                }
+                              })();
+                            }}
+                          >
+                            <Text class="text-xs text-foreground">{t(`settings.marketplace.${action()}`)}</Text>
+                          </Button>
+                        </View>
                       </If>
                     </View>
                     <Text class="text-sm leading-5 text-muted-foreground">{localizedMarketplaceDescription(plugin())}</Text>

@@ -176,6 +176,7 @@ export class MobileAppController {
         this.store.invokePluginUi<T>(pluginId, method, params),
       openRightPanelTab: () => {},
       setDraft: (text: string) => this.store.draft.set(text),
+      sendMessage: (text: string) => this.store.sendExtensionMessage(text),
       showNotice: (message: string, kind?: "info" | "success" | "error") =>
         this.showToast(message, kind ?? "info"),
     });
