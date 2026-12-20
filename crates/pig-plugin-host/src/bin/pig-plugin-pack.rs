@@ -1,9 +1,15 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pig_plugin_host::package::{PackageApp, PackageContents, SecretKey, build, certify};
+use pig_plugin_host::runtime::{EngineLimits, HostChannel, PluginEngine};
+use pig_protocol::{
+    PLUGIN_PROTOCOL_VERSION, PLUGIN_SERVICES_PROTOCOL_VERSION, PluginEnvelope, PluginHello,
+    PluginMessageKind, PluginStream,
+};
 use sha2::{Digest as _, Sha256};
 
 fn usage() -> ! {
@@ -185,6 +191,10 @@ fn main() {
         );
     }
 
+    if let Some(backend_source) = verified.backend {
+        verify_backend_lifecycle(&id, &backend_source);
+    }
+
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     println!(
         "{}",
@@ -199,4 +209,117 @@ fn main() {
             "rootPublicKey": root.public().to_base64(),
         })
     );
+}
+
+fn verify_backend_lifecycle(plugin_id: &str, source: &str) {
+    let instance = format!("verify:{plugin_id}");
+    let epoch = 1u64;
+    let generation = 1u64;
+    let host = HostChannel::new();
+    host.set_params(
+        serde_json::json!({
+            "plugin": {
+                "instance": instance,
+                "epoch": epoch,
+                "generation": generation,
+                "protocol": PLUGIN_PROTOCOL_VERSION,
+                "servicesProtocol": PLUGIN_SERVICES_PROTOCOL_VERSION,
+                "locale": "en",
+                "package": {
+                    "id": plugin_id,
+                    "digest": "sha256:verify",
+                },
+                "resourcePrefix": format!("plugin://{plugin_id}/verify/"),
+            }
+        })
+        .as_object()
+        .expect("plugin params")
+        .clone(),
+    );
+
+    let (tx, rx) = mpsc::channel::<PluginEnvelope>();
+    host.handle("plugin.protocol", move |call| {
+        let envelope: PluginEnvelope = serde_json::from_value(call.data().clone())
+            .unwrap_or_else(|error| panic!("invalid plugin envelope from backend: {error}"));
+        envelope
+            .validate()
+            .unwrap_or_else(|error| panic!("plugin envelope validation failed: {}", error.message));
+        let _ = tx.send(envelope);
+    });
+
+    let engine = PluginEngine::start(
+        source.to_string(),
+        host.clone(),
+        EngineLimits::default(),
+        |error| panic!("backend QuickJS error during self-verify: {error}"),
+    )
+    .expect("start backend QuickJS engine");
+
+    let hello_env = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("backend did not send lifecycle.hello");
+    assert_eq!(hello_env.kind, PluginMessageKind::LifecycleHello);
+    let hello: PluginHello =
+        serde_json::from_value(hello_env.body).expect("invalid lifecycle.hello body");
+    let negotiation = hello.negotiate("en").expect("lifecycle.hello negotiation failed");
+
+    let start_env = PluginEnvelope::new(
+        PluginMessageKind::LifecycleStart,
+        &instance,
+        epoch,
+        PluginStream::Lifecycle,
+        1,
+        generation,
+        serde_json::to_value(negotiation).expect("serialize negotiation"),
+    );
+    host.send("plugin.protocol", serde_json::to_value(start_env).unwrap())
+        .expect("send lifecycle.start");
+
+    let ready_env = loop {
+        let env = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("backend did not send lifecycle.ready");
+        if env.kind == PluginMessageKind::LifecycleReady {
+            break env;
+        }
+    };
+    assert_eq!(ready_env.stream, PluginStream::Lifecycle);
+
+    let health_token = 42u64;
+    let health_env = PluginEnvelope::new(
+        PluginMessageKind::LifecycleHealth,
+        &instance,
+        epoch,
+        PluginStream::Lifecycle,
+        2,
+        generation,
+        serde_json::json!({ "token": health_token }),
+    );
+    host.send("plugin.protocol", serde_json::to_value(health_env).unwrap())
+        .expect("send lifecycle.health");
+
+    let health_reply = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("backend did not reply to lifecycle.health");
+    assert_eq!(health_reply.kind, PluginMessageKind::LifecycleHealth);
+    assert_eq!(
+        health_reply
+            .body
+            .get("token")
+            .and_then(serde_json::Value::as_u64),
+        Some(health_token),
+        "backend lifecycle.health reply token mismatch"
+    );
+
+    let stop_env = PluginEnvelope::new(
+        PluginMessageKind::LifecycleStop,
+        &instance,
+        epoch,
+        PluginStream::Lifecycle,
+        3,
+        generation,
+        serde_json::json!({}),
+    );
+    let _ = host.send("plugin.protocol", serde_json::to_value(stop_env).unwrap());
+    drop(engine);
 }
