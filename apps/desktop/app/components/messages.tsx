@@ -29,6 +29,7 @@ import {
   activitySummary,
   buildConversationRows,
   conversationRowsEqual,
+  effectiveToolName,
   groupConversationActivity,
   type ConversationRow,
   formatClock,
@@ -1033,6 +1034,14 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     () => buildConversationRows(
       props.items,
       props.store.currentTurns(),
+      props.uiExtensions
+        ? {
+          isProminentTool: (tool) => {
+            const target = effectiveToolName(tool);
+            return target !== "CallTool" && Boolean(props.uiExtensions?.findToolRenderer(target));
+          },
+        }
+        : undefined,
     ),
     { equals: conversationRowsEqual },
   );

@@ -3,6 +3,7 @@ import {
   activitySummary,
   buildConversationRows,
   conversationRowsEqual,
+  effectiveToolName,
   flattenConversationRows,
   formatClock,
   groupConversationActivity,
@@ -164,6 +165,35 @@ test("keeps row identity while Markdown streams and releases it when the text se
     ? { ...item, streaming: true }
     : item);
   expect(conversationRowsEqual(before, buildConversationRows(settled, [runningTurn]))).toBe(false);
+});
+
+test("unwraps CallTool targets and keeps prominent tool cards outside the work fold", () => {
+  const renderCall: ChatItem = {
+    kind: "tool",
+    id: "t-render",
+    turnId: "turn-1",
+    tool: "CallTool",
+    summary: "RenderUi · {\"title\":\"Demo\"}",
+    detail: "{\"name\":\"RenderUi\",\"arguments\":{\"title\":\"Demo\"}}",
+    output: "{\"kind\":\"pig.a2ui.v1\",\"title\":\"Demo\",\"surfaceId\":\"main\",\"messages\":[]}",
+    status: "done",
+  };
+  expect(effectiveToolName(renderCall)).toBe("RenderUi");
+  expect(effectiveToolName({ tool: "CallTool", summary: "mcp__docs__search · {}", detail: "" })).toBe("mcp__docs__search");
+  expect(effectiveToolName({ tool: "Read", summary: "a.ts", detail: "" })).toBe("Read");
+
+  const rows = buildConversationRows(
+    [
+      items[0],
+      items[1],
+      renderCall,
+      items[3],
+    ],
+    [turn],
+    { isProminentTool: (tool) => effectiveToolName(tool) === "RenderUi" },
+  );
+  expect(rows.map((row) => row.type)).toEqual(["item", "work", "item", "item", "changes", "actions"]);
+  expect(rows[2].type === "item" && rows[2].item.id).toBe("t-render");
 });
 
 test("parses numbered Read output and preserves trailing notes", () => {

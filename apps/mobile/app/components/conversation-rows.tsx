@@ -17,6 +17,7 @@ import { Button } from "nsh/base";
 import {
   activitySummary,
   changeTotals,
+  effectiveToolName,
   formatClock,
   formatCompactDuration,
   formatDuration,
@@ -321,7 +322,12 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
     return <PlanToolRow {...props} item={item} />;
   }
 
-  const customRenderer = () => props.controller.uiExtensions.findToolRenderer(item().tool);
+  const customRenderer = () => {
+    const current = item();
+    const target = effectiveToolName(current);
+    return props.controller.uiExtensions.findToolRenderer(target)
+      ?? (target !== current.tool ? props.controller.uiExtensions.findToolRenderer(current.tool) : null);
+  };
   const renderDefaultRow = () => (
     <View class="w-full min-w-0">
       <Button

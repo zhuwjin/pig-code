@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import type { AgentCard, ToolItem } from "../protocol";
 import { toggleExpanded, type UiContext } from "../ui-context";
 import {
+  effectiveToolName,
   isExecTool,
   isTaskTool,
   parseMemorySearch,
@@ -1034,7 +1035,13 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
     return collapsed.length > 200 ? `${collapsed.slice(0, 199).trimEnd()}…` : collapsed;
   };
   if (item().tool === "ExitPlanMode") return <PlanCard {...props} />;
-  const customRenderer = () => props.uiExtensions?.findToolRenderer(item().tool) ?? null;
+  const customRenderer = () => {
+    if (!props.uiExtensions) return null;
+    const current = item();
+    const target = effectiveToolName(current);
+    return props.uiExtensions.findToolRenderer(target)
+      ?? (target !== current.tool ? props.uiExtensions.findToolRenderer(current.tool) : null);
+  };
   const renderCustomTool = () => {
     const renderer = customRenderer();
     if (!renderer || !props.uiExtensions) return null;

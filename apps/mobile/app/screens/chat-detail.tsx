@@ -18,6 +18,7 @@ import { Button, DiffView, Input, Sheet, Switch } from "nsh/base";
 import {
   buildConversationRows,
   conversationRowsEqual,
+  effectiveToolName,
   fileComposerImage,
   formatCompactDuration,
   formatTokens,
@@ -115,7 +116,12 @@ export function ChatDetailScreen(props: {
   const items = () => store.items()[sessionId] ?? [];
   const turns = () => store.turns()[sessionId] ?? [];
   const rows = computed(
-    () => buildConversationRows(items(), turns()),
+    () => buildConversationRows(items(), turns(), {
+      isProminentTool: (tool) => {
+        const target = effectiveToolName(tool);
+        return target !== "CallTool" && Boolean(props.controller.uiExtensions.findToolRenderer(target));
+      },
+    }),
     { equals: conversationRowsEqual },
   );
 

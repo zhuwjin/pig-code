@@ -1,6 +1,36 @@
 import { t, tCount, type MessageKey } from "./i18n";
-import type { ChatItem, EditDiff, MarkdownItem, JobStatus, TurnState, TurnUsageStats } from "./protocol";
+import type { ChatItem, EditDiff, MarkdownItem, JobStatus, ToolItem, TurnState, TurnUsageStats } from "./protocol";
 import type { IconName } from "./icon-types";
+
+export interface ConversationRowOptions {
+  /**
+   * Tools returning true (e.g. plugin tools backed by a custom UI renderer)
+   * stay visible outside the collapsed "Worked for N s" fold and activity
+   * clusters, matching `ExitPlanMode`.
+   */
+  isProminentTool?: (item: ToolItem) => boolean;
+}
+
+/**
+ * Unwraps deferred `CallTool` proxy calls into the underlying MCP or plugin
+ * tool name (e.g. `"RenderUi"`), falling back to `item.tool` when unknown.
+ */
+export function effectiveToolName(item: Pick<ToolItem, "tool" | "summary" | "detail">): string {
+  if (item.tool !== "CallTool") return item.tool;
+  const fromDetail = partialJsonField(item.detail, "name").trim();
+  if (fromDetail) return fromDetail;
+  const summary = item.summary.trim();
+  if (summary) {
+    const head = summary.split(/\s*·\s*|\s+/, 1)[0]?.trim();
+    if (head) return head;
+  }
+  return item.tool;
+}
+
+function isProminentToolItem(item: ChatItem, options?: ConversationRowOptions): boolean {
+  if (item.kind !== "tool") return false;
+  return item.tool === "ExitPlanMode" || Boolean(options?.isProminentTool?.(item));
+}
 
 export type ConversationRow =
   | { id: string; type: "item"; item: ChatItem }
@@ -11,7 +41,10 @@ export type ConversationRow =
 
 export type ConversationActivityRow = Extract<ConversationRow, { type: "item" | "activity" }>;
 
-export function groupConversationActivity(items: ChatItem[]): ConversationActivityRow[] {
+export function groupConversationActivity(
+  items: ChatItem[],
+  options?: ConversationRowOptions,
+): ConversationActivityRow[] {
   const rows: ConversationActivityRow[] = [];
   let activity: ChatItem[] = [];
   const flush = () => {
@@ -20,7 +53,7 @@ export function groupConversationActivity(items: ChatItem[]): ConversationActivi
     activity = [];
   };
   for (const item of items) {
-    if (item.kind === "reasoning" || item.kind === "tool") {
+    if ((item.kind === "reasoning" || item.kind === "tool") && !isProminentToolItem(item, options)) {
       activity.push(item);
       continue;
     }
@@ -95,6 +128,7 @@ function bodyEndOf(group: ChatItem[]): number {
 export function buildConversationRows(
   items: ChatItem[],
   turns: TurnState[],
+  options?: ConversationRowOptions,
 ): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let index = 0;
@@ -132,13 +166,14 @@ export function buildConversationRows(
     const workItems = turn && ended && hasWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
-        const isPlan = entry.kind === "tool" && entry.tool === "ExitPlanMode";
-        return entryIndex < bodyEnd && foldable && !isPlan;
+        return entryIndex < bodyEnd && foldable && !isProminentToolItem(entry, options);
       })
       : [];
     const workItemSet = new Set(workItems);
-    if (turn && ended && hasWork) rows.push({ id: `work-${turnId}`, type: "work", turn, items: workItems });
-    rows.push(...groupConversationActivity(group.filter((entry) => !workItemSet.has(entry))));
+    if (turn && ended && hasWork && workItems.length > 0) {
+      rows.push({ id: `work-${turnId}`, type: "work", turn, items: workItems });
+    }
+    rows.push(...groupConversationActivity(group.filter((entry) => !workItemSet.has(entry)), options));
     if (turn?.changes.length) rows.push({ id: `changes-${turnId}`, type: "changes", turn });
     if (turn && ended) {
       rows.push({
@@ -156,10 +191,11 @@ export function flattenConversationRows(
   items: ChatItem[],
   turns: TurnState[],
   isTurnExpanded: (id: string) => boolean,
+  options?: ConversationRowOptions,
 ): ConversationRow[] {
   const rows: ConversationRow[] = [];
   const pushGrouped = (entries: ChatItem[]) => {
-    for (const child of groupConversationActivity(entries)) rows.push(child);
+    for (const child of groupConversationActivity(entries, options)) rows.push(child);
   };
   let index = 0;
   while (index < items.length) {
@@ -192,12 +228,11 @@ export function flattenConversationRows(
     const workItems = turn && ended && hasWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
-        const isPlan = entry.kind === "tool" && entry.tool === "ExitPlanMode";
-        return entryIndex < bodyEnd && foldable && !isPlan;
+        return entryIndex < bodyEnd && foldable && !isProminentToolItem(entry, options);
       })
       : [];
     const workItemSet = new Set(workItems);
-    if (turn && ended && hasWork) {
+    if (turn && ended && hasWork && workItems.length > 0) {
       rows.push({ id: `work-${turnId}`, type: "work", turn, items: workItems });
       if (isTurnExpanded(turnId)) pushGrouped(workItems);
     }
