@@ -514,7 +514,9 @@ pub async fn handle_rpc(
                     .await
                     .map_err(|error| format!("{error:?}"))?;
             let plugins = ctx.plugins.clone();
-            tokio::task::spawn_blocking(move || plugins.install(&downloaded.package_path, &root))
+            tokio::task::spawn_blocking(move || {
+                plugins.install_with_options(&downloaded.package_path, &root, true)
+            })
                 .await
                 .map_err(|error| error.to_string())?
         }

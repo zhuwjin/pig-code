@@ -85,6 +85,27 @@ void registry.activate(createDesktopExtensionBindings(store, themeStore)).then((
   ),
 );
 
+const packages = signal([
+  {
+    id: "com.pigcode.demo-server",
+    name: "Demo Server Plugin",
+    version: "1.0.0",
+    digest: "sha256:demo",
+    root: "/plugins/demo",
+    source: "user" as const,
+    enabled: true,
+    capabilities: [],
+    ui_extensions: {
+      desktop: {
+        id: "com.pigcode.ext.demo",
+        api: "1.0",
+        slots: ["right_panel", "tool_renderer"],
+      },
+    },
+    contributions: {},
+  },
+]);
+
 mount(() => (
   <View class="flex-1 bg-background p-2 gap-2">
     <View class="flex-row gap-2">
@@ -149,34 +170,21 @@ mount(() => (
         section="plugins"
         store={themeStore}
         uiExtensions={registry}
-        packages={() => [
-          {
-            id: "com.pigcode.demo-server",
-            name: "Demo Server Plugin",
-            version: "1.0.0",
-            digest: "sha256:demo",
-            root: "/plugins/demo",
-            source: "user",
-            enabled: true,
-            capabilities: [],
-            ui_extensions: {
-              desktop: {
-                id: "com.pigcode.ext.demo",
-                api: "1.0",
-                slots: ["right_panel", "tool_renderer"],
-              },
-            },
-            contributions: {},
-          },
-        ]}
+        packages={packages}
         fontFamilies={() => []}
         onChange={() => {}}
         onLanguageChange={() => {}}
         onFontsChange={() => {}}
-        onTogglePackage={() => {}}
+        onTogglePackage={(plugin) => {
+          packages.update((items) =>
+            items.map((item) => (item.id === plugin.id ? { ...item, enabled: !item.enabled } : item)),
+          );
+        }}
         onRefreshPackages={() => {}}
         onInstallPlugin={async () => {}}
-        onUninstallPlugin={() => {}}
+        onUninstallPlugin={(plugin) => {
+          packages.update((items) => items.filter((item) => item.id !== plugin.id));
+        }}
       />
     </If>
   </View>

@@ -111,10 +111,30 @@ test("UI extension slots render right panel tabs, custom tool cards, heroes, sta
   expect(app.count("id:demo-status-pill")).toBe(1);
   expect(app.texts()).toContain("EXT:OK");
 
-  // 5. Plugins settings displays installed UI extensions & paired server plugin UI extension info
+  // 5. Plugins settings merges paired backend + UI extension into one unified card
   await app.press("id:show-plugins");
-  await app.waitFor("id:ui-extensions-section");
-  expect(app.count("id:ui-extensions-section")).toBe(1);
-  expect(app.count("id:ui-extension-row-com.pigcode.ext.demo")).toBe(1);
-  expect(app.count("id:plugin-ui-ext-com.pigcode.demo-server")).toBe(1);
+  await app.waitFor("id:plugin-card-com.pigcode.demo-server");
+  expect(app.count("id:plugin-card-com.pigcode.demo-server")).toBe(1);
+  // Paired UI extension is merged into the server plugin card instead of duplicated
+  expect(app.count("id:plugin-card-com.pigcode.ext.demo")).toBe(0);
+
+  // 6. Disabling the unified plugin immediately hides its UI slots, and re-enabling restores them
+  await app.press("id:theme-package-com.pigcode.demo-server");
+  await app.press("id:show-status");
+  expect(app.count("id:demo-status-pill")).toBe(0);
+
+  await app.press("id:show-plugins");
+  await app.press("id:theme-package-com.pigcode.demo-server");
+  await app.press("id:show-status");
+  await app.waitFor("id:demo-status-pill");
+  expect(app.count("id:demo-status-pill")).toBe(1);
+
+  // 7. Uninstalling removes both backend package and paired UI extension cleanly
+  await app.press("id:show-plugins");
+  await app.press("id:plugin-uninstall-com.pigcode.demo-server");
+  await app.waitFor("id:plugin-uninstall-confirm");
+  await app.press("id:plugin-uninstall-confirm");
+  await app.waitFor("id:plugin-card-com.pigcode.demo-server", { state: "gone" });
+  await app.press("id:show-status");
+  expect(app.count("id:demo-status-pill")).toBe(0);
 });

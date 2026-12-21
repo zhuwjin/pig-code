@@ -1,5 +1,8 @@
 import {
+  Canvas,
+  Clipboard,
   Notifications,
+  Path2D,
   Text,
   UrlScheme,
   View,
@@ -17,20 +20,31 @@ import {
   Checkbox,
   DatePicker,
   Dialog,
+  DiffView,
+  Editor,
   Input,
   NavPage,
   NavStack,
+  Progress,
   Radio,
   RadioGroup,
   Select,
   Slider,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Tabs,
   TextView,
   TimeField,
   Toggle,
+  Tree,
   createNavStack,
 } from "nsh/base";
+import { Arc, Area, Bar, Dot, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
 import { Application } from "nsh/desktop";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
@@ -50,23 +64,45 @@ type RootRoute =
   | { kind: "chat"; sessionId: string }
   | { kind: "channel"; channelId: string };
 
-// Retain `nsh/base` components in packaged mobile builds so signed UI extensions
-// (such as `com.pigcode.ext.a2ui`) can import them at runtime.
+// Retain `nsh/base` and `nsh/base/plot` components in packaged mobile builds so
+// signed UI extensions (such as `com.pigcode.ext.a2ui`) can import them at runtime.
 export const RETAINED_EXTENSION_RUNTIME_PARTS = {
+  Canvas,
+  Clipboard,
+  Path2D,
+  Plot,
+  PlotAxis,
+  Arc,
+  Area,
+  Bar,
+  Dot,
+  Grid,
+  Line,
+  Pie,
   Button,
   Checkbox,
   DatePicker,
   Dialog,
+  DiffView,
+  Editor,
   Input,
+  Progress,
   Radio,
   RadioGroup,
   Select,
   Slider,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Tabs,
   TextView,
   TimeField,
   Toggle,
+  Tree,
 };
 
 export function MobileApp(props: { controller?: MobileAppController }) {

@@ -1,8 +1,8 @@
 import { Buffer } from "buffer";
-import { colorScheme, Picker, platform, Scroll, Text, token, View, signal } from "nsh";
+import { colorScheme, computed, Picker, platform, Scroll, Text, token, View, signal } from "nsh";
 import { Button, Dialog, Input, Select, Switch } from "nsh/base";
 import { Application } from "nsh/desktop";
-import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState } from "./protocol";
+import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState, PluginUiExtensionTarget } from "./protocol";
 import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
@@ -13,7 +13,7 @@ import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
-import type { UiExtensionRegistry } from "../../../packages/client-core/plugins/ui-extensions";
+import type { UiExtensionRegistry, UiInstalledExtension } from "../../../packages/client-core/plugins/ui-extensions";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
 
 const MODE_OPTIONS: { value: ThemeMode; label: MessageKey }[] = [
@@ -148,12 +148,45 @@ function ModeCard(props: { option: { value: ThemeMode; label: MessageKey }; sele
   );
 }
 
-function ThemePackageRow(props: {
-  item: () => PluginPackageInfo;
-  runtime?: PluginRuntimeState;
-  onToggle: (plugin: PluginPackageInfo) => void;
+interface UnifiedPluginEntry {
+  readonly id: string;
+  readonly key: string;
+  readonly name: string;
+  readonly version: string;
+  readonly description?: string;
+  readonly kind: "backend" | "ui" | "hybrid";
+  readonly backend?: PluginPackageInfo;
+  readonly uiTarget?: PluginUiExtensionTarget | null;
+  readonly uiInstalled?: UiInstalledExtension | null;
+}
+
+function prettyExtensionName(id: string): string {
+  const leaf = id.split(".").filter(Boolean).pop() ?? id;
+  return leaf
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function localizedRecord(
+  value: unknown,
+  locale = appLocale(),
+): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === "string") return value.trim() || undefined;
+  if (typeof value !== "object" || Array.isArray(value)) return undefined;
+  const map = value as Record<string, unknown>;
+  const candidate = map[locale] ?? map.en ?? Object.values(map)[0];
+  return typeof candidate === "string" ? candidate.trim() || undefined : undefined;
+}
+
+function UnifiedPluginCard(props: {
+  entry: () => UnifiedPluginEntry;
+  runtime: () => PluginRuntimeState | undefined;
+  onToggleBackend: (plugin: PluginPackageInfo) => void;
   onRetry?: () => void;
-  onRemove: () => void;
+  onRemove: (entry: UnifiedPluginEntry) => void;
   onReadConfig?: (
     plugin: PluginPackageInfo,
     key: string,
@@ -177,31 +210,54 @@ function ThemePackageRow(props: {
   ) => Promise<unknown>;
   uiExtensions?: UiExtensionRegistry;
 }) {
-  const plugin = () => props.item();
-  const runtime = () => props.runtime;
-  const desktopUi = () => plugin().ui_extensions?.desktop ?? null;
-  const pairedInstalled = () => {
-    const target = desktopUi();
-    if (!target || !props.uiExtensions) return null;
-    return props.uiExtensions.installed().find((ext) => ext.id === target.id) ?? null;
+  const entry = () => props.entry();
+  const backend = () => entry().backend;
+  const runtime = () => props.runtime();
+  const uiTarget = () => entry().uiTarget ?? null;
+  const uiInstalled = () => entry().uiInstalled ?? null;
+  const uiId = () => uiTarget()?.id ?? uiInstalled()?.id ?? null;
+  const uiFeedUrl = () => uiTarget()?.feedUrl ?? uiInstalled()?.feedUrl ?? null;
+
+  const uiPendingRestart = () => {
+    const id = uiId();
+    return Boolean(id && props.uiExtensions?.pendingRestart()[id]);
   };
-  const pairedPendingRestart = () => {
-    const target = desktopUi();
-    return Boolean(target && props.uiExtensions?.pendingRestart()[target.id]);
+  const uiDownloading = () => {
+    const id = uiId();
+    return Boolean(id && props.uiExtensions?.downloading()[id]);
   };
-  const pairedDownloading = () => {
-    const target = desktopUi();
-    return Boolean(target && props.uiExtensions?.downloading()[target.id]);
-  };
+
+  const detailsOpen = signal(false);
   const uiActionMessage = signal("");
-  const installPairedUi = async () => {
-    const target = desktopUi();
-    if (!target || !props.uiExtensions) return;
+
+  const enabled = () => {
+    const b = backend();
+    const ui = uiInstalled();
+    if (b && ui) return b.enabled && ui.enabled;
+    if (b) return b.enabled;
+    if (ui) return ui.enabled;
+    return false;
+  };
+
+  const toggleEnabled = (nextChecked: boolean) => {
+    const b = backend();
+    const ui = uiInstalled();
+    if (b && b.enabled !== nextChecked) {
+      props.onToggleBackend(b);
+    }
+    if (ui && props.uiExtensions && ui.enabled !== nextChecked) {
+      props.uiExtensions.setExtensionEnabled(ui.id, nextChecked);
+    }
+  };
+
+  const installOrUpdateUi = async () => {
+    const id = uiId();
+    if (!id || !props.uiExtensions) return;
     uiActionMessage.set("");
     try {
       const result = await props.uiExtensions.installOrUpdateExtension(
-        target.id,
-        target.feedUrl ?? null,
+        id,
+        uiFeedUrl(),
         appLocale(),
       );
       if (result.status === "downloaded") {
@@ -215,44 +271,221 @@ function ThemePackageRow(props: {
       uiActionMessage.set(error instanceof Error ? error.message : String(error));
     }
   };
+
+  const localizeRuntimeState = (state: string): string => {
+    switch (state) {
+      case "active":
+        return t("ui_extensions.state.running");
+      case "starting":
+      case "restarting":
+        return t("settings.plugins.state.starting");
+      case "stopped":
+        return t("settings.plugins.state.disabled");
+      case "failed":
+        return t("ui_extensions.state.failed");
+      default:
+        return state;
+    }
+  };
+
+  const statusText = () => {
+    const b = backend();
+    const rt = runtime();
+    const ui = uiInstalled();
+    if (uiPendingRestart()) return t("ui_extensions.state.restart_required");
+    if (b) {
+      if (rt?.state) return localizeRuntimeState(rt.state);
+      if (b.incompatible) return t("settings.plugins.state.incompatible");
+      if (!enabled()) return t("settings.plugins.state.disabled");
+      if (uiTarget() && !ui) return t("ui_extensions.state.ui_missing");
+      if (ui?.state === "failed") return t("ui_extensions.state.failed");
+      if (ui?.state === "incompatible") return t("ui_extensions.state.incompatible");
+      return t("settings.plugins.state.enabled");
+    }
+    if (ui) {
+      if (!ui.enabled) return t("ui_extensions.state.disabled");
+      if (ui.state === "failed") return t("ui_extensions.state.failed");
+      if (ui.state === "incompatible") return t("ui_extensions.state.incompatible");
+      return t("ui_extensions.state.running");
+    }
+    return t("settings.plugins.state.disabled");
+  };
+
+  const isStatusError = () => {
+    const b = backend();
+    const rt = runtime();
+    const ui = uiInstalled();
+    return Boolean(
+      b?.incompatible
+      || rt?.state === "failed"
+      || ui?.state === "failed"
+      || ui?.state === "incompatible",
+    );
+  };
+
+  const kindBadge = () => t(`ui_extensions.kind.${entry().kind}` as MessageKey);
+
+  const hasDetails = () => Boolean(runtime() || uiInstalled() || uiTarget());
+
   return (
-    <View class="gap-2">
-      <View class="flex-row items-center gap-1">
-      <Button
-        testID={`theme-package-${plugin().id}`}
-        selected={plugin().enabled}
-        accessibilityLabel={t(plugin().enabled ? "settings.plugins.toggle.disable" : "settings.plugins.toggle.enable", { name: plugin().name })}
-        class="flex-1 rounded-(--radius) border border-border px-3 py-2 hover:bg-accent/50 selected:border-primary/60 selected:bg-accent/30"
-        onPress={() => props.onToggle(plugin())}
-      >
-        <View class="flex-row items-center gap-2">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">{plugin().name}</Text>
-            <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">{plugin().id} · {plugin().version}</Text>
-          </View>
-          <View class="items-end">
-            <Text class="text-xs text-muted-foreground">
-              {runtime()?.state ??
-                t(plugin().incompatible
-                  ? "settings.plugins.state.incompatible"
-                  : plugin().enabled
-                    ? "settings.plugins.state.enabled"
-                    : "settings.plugins.state.disabled")}
+    <View
+      testID={`plugin-card-${entry().id}`}
+      class="gap-2 rounded-xl border border-border bg-card/30 p-3.5"
+    >
+      <View class="flex-row items-center gap-3">
+        <View class="min-w-0 flex-1 gap-0.5">
+          <View class="flex-row items-center gap-2">
+            <Text style={{ numberOfLines: 1 }} class="text-sm font-semibold text-foreground">
+              {entry().name}
             </Text>
-            <If when={plugin().incompatible}>
-              <Text style={{ numberOfLines: 2 }} class="max-w-36 text-[10px] text-destructive">
-                {t("settings.plugins.incompatible", { detail: plugin().incompatible ?? "" })}
+            <Text class="rounded bg-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {kindBadge()}
+            </Text>
+            <Text class="font-mono text-[11px] text-muted-foreground">
+              {`v${entry().version}`}
+            </Text>
+          </View>
+          <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+            {entry().id}
+          </Text>
+          <If when={Boolean(entry().description)}>
+            <Text style={{ numberOfLines: 2 }} class="pt-0.5 text-xs leading-4 text-muted-foreground">
+              {entry().description}
+            </Text>
+          </If>
+        </View>
+
+        <View class="shrink-0 flex-row items-center gap-2">
+          <Text
+            class={isStatusError()
+              ? "rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive"
+              : "rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"}
+          >
+            {statusText()}
+          </Text>
+
+          <If when={uiPendingRestart()}>
+            <Button
+              testID={`plugin-ui-ext-restart-${entry().id}`}
+              class="rounded-(--radius) bg-primary px-2.5 py-1"
+              onPress={() => Application.restart()}
+            >
+              <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+            </Button>
+          </If>
+
+          <If when={!uiPendingRestart() && runtime()?.state === "failed" && Boolean(props.onRetry)}>
+            <Button
+              testID={`plugin-retry-${entry().id}`}
+              class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent"
+              onPress={() => props.onRetry?.()}
+            >
+              <Text class="text-xs text-foreground">{t("settings.plugins.retry")}</Text>
+            </Button>
+          </If>
+
+          <If when={!uiPendingRestart() && runtime()?.state !== "failed" && Boolean(props.uiExtensions && uiTarget() && !uiInstalled())}>
+            <Button
+              testID={`plugin-ui-ext-install-${entry().id}`}
+              disabled={uiDownloading()}
+              class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+              onPress={() => void installOrUpdateUi()}
+            >
+              <Text class="text-xs text-foreground">
+                {t(uiDownloading() ? "ui_extensions.downloading" : "ui_extensions.install_local_ui")}
               </Text>
-            </If>
-            <If when={runtime()}>
-              <Text class="text-[10px] text-muted-foreground">
+            </Button>
+          </If>
+
+          <If when={!uiPendingRestart() && runtime()?.state !== "failed" && Boolean(props.uiExtensions && uiInstalled() && uiFeedUrl())}>
+            <Button
+              testID={`plugin-ui-ext-update-${entry().id}`}
+              disabled={uiDownloading()}
+              class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+              onPress={() => void installOrUpdateUi()}
+            >
+              <Text class="text-xs text-foreground">
+                {t(uiDownloading() ? "ui_extensions.downloading" : "ui_extensions.check_update")}
+              </Text>
+            </Button>
+          </If>
+
+          <Switch
+            testID={`theme-package-${entry().id}`}
+            checked={enabled()}
+            disabled={Boolean(backend()?.incompatible && !uiInstalled())}
+            accessibilityLabel={t(
+              enabled() ? "settings.plugins.toggle.disable" : "settings.plugins.toggle.enable",
+              { name: entry().name },
+            )}
+            onChange={({ checked }) => toggleEnabled(checked)}
+            trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
+            thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+          />
+
+          <If when={hasDetails()}>
+            <Button
+              testID={`plugin-details-${entry().id}`}
+              accessibilityLabel={t(detailsOpen() ? "ui_extensions.details.hide" : "ui_extensions.details.show")}
+              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted"
+              onPress={() => detailsOpen.update((open) => !open)}
+            >
+              <Icon
+                name={detailsOpen() ? "chevron-down" : "chevron-right"}
+                size={13}
+                color={token("muted-foreground")}
+              />
+            </Button>
+          </If>
+
+          <Button
+            testID={`plugin-uninstall-${entry().id}`}
+            accessibilityLabel={t("settings.plugins.uninstall.label", { name: entry().name })}
+            class="rounded-(--radius) px-2 py-1 hover:bg-destructive/10"
+            onPress={() => props.onRemove(entry())}
+          >
+            <Text class="text-xs text-destructive">{t("settings.plugins.uninstall.action")}</Text>
+          </Button>
+        </View>
+      </View>
+
+      <If when={Boolean(backend()?.incompatible)}>
+        <Text class="rounded-(--radius) bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          {t("settings.plugins.incompatible", { detail: backend()?.incompatible ?? "" })}
+        </Text>
+      </If>
+
+      <If when={Boolean(runtime()?.message)}>
+        <Text class="rounded-(--radius) bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          {runtime()?.message}
+        </Text>
+      </If>
+
+      <If when={Boolean(uiInstalled()?.error)}>
+        <Text class="rounded-(--radius) bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+          {uiInstalled()?.error}
+        </Text>
+      </If>
+
+      <If when={Boolean(uiActionMessage())}>
+        <Text class="text-xs text-muted-foreground">{uiActionMessage()}</Text>
+      </If>
+
+      <If when={detailsOpen() && hasDetails()}>
+        <View class="gap-1.5 rounded-(--radius) border border-border/70 bg-muted/25 px-3 py-2">
+          <If when={Boolean(runtime())}>
+            <View class="gap-0.5">
+              <Text class="text-[11px] font-medium text-foreground">
+                {`${t("ui_extensions.details.backend")} · ${runtime()?.state ?? ""}`}
+              </Text>
+              <Text class="font-mono text-[10px] text-muted-foreground">
                 {t("settings.plugins.metrics.resources", {
                   epoch: runtime()?.epoch ?? 0,
                   requests: runtime()?.metrics?.pendingRequests ?? 0,
                   queue: runtime()?.metrics?.queueDepth ?? 0,
                 })}
               </Text>
-              <Text class="text-[10px] text-muted-foreground">
+              <Text class="font-mono text-[10px] text-muted-foreground">
                 {t("settings.plugins.metrics.network", {
                   network: runtime()?.metrics?.networkBytes ?? 0,
                   storage: runtime()?.metrics?.storageBytes ?? 0,
@@ -261,86 +494,37 @@ function ThemePackageRow(props: {
                   dropped: runtime()?.metrics?.droppedEvents ?? 0,
                 })}
               </Text>
-            </If>
-            <If when={runtime()?.message}>
-              <Text style={{ numberOfLines: 2 }} class="max-w-36 text-[10px] text-destructive">{runtime()?.message}</Text>
-            </If>
-          </View>
+            </View>
+          </If>
+          <If when={Boolean(uiInstalled() || uiTarget())}>
+            <View class="gap-0.5">
+              <Text class="text-[11px] font-medium text-foreground">
+                {t("ui_extensions.details.ui")}
+              </Text>
+              <Text class="font-mono text-[10px] text-muted-foreground">
+                {uiInstalled()
+                  ? `${uiInstalled()!.id} · v${uiInstalled()!.version} (#${uiInstalled()!.build}) · API ${uiInstalled()!.api} · ${uiInstalled()!.state}`
+                  : t("ui_extensions.paired_not_installed", { api: uiTarget()?.api ?? "1.0" })}
+              </Text>
+            </View>
+          </If>
         </View>
-      </Button>
-      <If when={runtime()?.state === "failed"}>
-        <Button testID={`plugin-retry-${plugin().id}`} class="rounded-(--radius) px-2 py-1 hover:bg-muted" onPress={props.onRetry}>
-          <Text class="text-xs">{t("settings.plugins.retry")}</Text>
-        </Button>
       </If>
-      <Button testID={`plugin-uninstall-${plugin().id}`} accessibilityLabel={t("settings.plugins.uninstall.label", { name: plugin().name })} class="rounded-(--radius) px-2 py-1 hover:bg-destructive/10" onPress={props.onRemove}>
-        <Text class="text-xs text-destructive">{t("settings.plugins.uninstall.action")}</Text>
-      </Button>
-      </View>
-      <If when={(plugin().contributions.config?.items?.length ?? 0) > 0}>
+
+      <If when={Boolean(backend() && (backend()!.contributions.config?.items?.length ?? 0) > 0)}>
         <PluginConfigEditor
-          plugin={props.item}
+          plugin={() => backend()!}
           read={props.onReadConfig}
           write={props.onWriteConfig}
           sessionId={props.currentSessionId}
         />
       </If>
-      <PluginCredentialEditor
-        plugin={props.item}
-        write={props.onSetSecret}
-        clear={props.onClearSecret}
-      />
-      <If when={props.uiExtensions ? desktopUi() : null}>
-        {(target) => (
-          <View
-            testID={`plugin-ui-ext-${plugin().id}`}
-            class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border/70 bg-muted/30 px-3 py-2"
-          >
-            <View class="min-w-0 flex-1 gap-0.5">
-              <Text class="text-xs font-medium text-foreground">
-                {t("ui_extensions.paired_label", { id: target().id })}
-              </Text>
-              <Text class="text-[11px] text-muted-foreground">
-                {uiActionMessage()
-                  || (pairedPendingRestart()
-                    ? t("ui_extensions.restart_to_apply")
-                    : pairedInstalled()
-                      ? t("ui_extensions.paired_installed", {
-                          version: pairedInstalled()!.version,
-                          state: pairedInstalled()!.state,
-                        })
-                      : t("ui_extensions.paired_not_installed", { api: target().api }))}
-              </Text>
-            </View>
-            <If when={pairedPendingRestart()}>
-              <Button
-                testID={`plugin-ui-ext-restart-${plugin().id}`}
-                class="rounded-(--radius) bg-primary px-2.5 py-1"
-                onPress={() => Application.restart()}
-              >
-                <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
-              </Button>
-            </If>
-            <If when={!pairedPendingRestart()}>
-              <Button
-                testID={`plugin-ui-ext-install-${plugin().id}`}
-                disabled={pairedDownloading()}
-                class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
-                onPress={() => void installPairedUi()}
-              >
-                <Text class="text-xs text-foreground">
-                  {t(
-                    pairedDownloading()
-                      ? "ui_extensions.downloading"
-                      : pairedInstalled()
-                        ? "ui_extensions.check_update"
-                        : "ui_extensions.install_ui",
-                  )}
-                </Text>
-              </Button>
-            </If>
-          </View>
-        )}
+      <If when={Boolean(backend())}>
+        <PluginCredentialEditor
+          plugin={() => backend()!}
+          write={props.onSetSecret}
+          clear={props.onClearSecret}
+        />
       </If>
     </View>
   );
@@ -401,8 +585,61 @@ interface ThemePickerProps {
 
 export function ThemePicker(props: ThemePickerProps) {
   const store = props.store;
-  const pendingUninstall = signal<PluginPackageInfo | null>(null);
+  const pendingUninstall = signal<UnifiedPluginEntry | null>(null);
+  const uninstallNotice = signal<{ message: string; restart: boolean } | null>(null);
   const manualInstallOpen = signal(false);
+  const unifiedPlugins = computed<UnifiedPluginEntry[]>(() => {
+    const rawBackendList = props.packages();
+    const backendById = new Map<string, PluginPackageInfo>();
+    for (const pkg of rawBackendList) {
+      const existing = backendById.get(pkg.id);
+      if (!existing || (pkg.enabled && !existing.enabled)) {
+        backendById.set(pkg.id, pkg);
+      }
+    }
+    const backendList = Array.from(backendById.values());
+    const uiList = props.uiExtensions?.installed() ?? [];
+    const uiById = new Map<string, UiInstalledExtension>();
+    for (const ext of uiList) uiById.set(ext.id, ext);
+    const consumedUiIds = new Set<string>();
+    const entries: UnifiedPluginEntry[] = [];
+
+    for (const pkg of backendList) {
+      const uiTarget = pkg.ui_extensions?.desktop ?? null;
+      const pairedId = uiTarget?.id ?? pkg.id;
+      const uiInstalled = uiById.get(pairedId) ?? null;
+      if (uiInstalled) consumedUiIds.add(uiInstalled.id);
+      const kind = uiTarget || uiInstalled ? "hybrid" : "backend";
+      const description = localizedRecord(pkg.contributions.description);
+      entries.push({
+        id: pkg.id,
+        key: `pkg:${pkg.id}:${pkg.digest}`,
+        name: pkg.name,
+        version: pkg.version,
+        description,
+        kind,
+        backend: pkg,
+        uiTarget,
+        uiInstalled,
+      });
+    }
+
+    for (const ext of uiList) {
+      if (consumedUiIds.has(ext.id)) continue;
+      entries.push({
+        id: ext.id,
+        key: `ui:${ext.id}`,
+        name: ext.name || prettyExtensionName(ext.id),
+        version: ext.version,
+        description: localizedRecord(ext.description),
+        kind: "ui",
+        uiInstalled: ext,
+      });
+    }
+
+    entries.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return entries;
+  });
   const packagePath = signal("");
   const rootPath = signal("");
   const pickedPackage = signal<{ readonly name: string; readonly base64: string } | null>(null);
@@ -946,13 +1183,25 @@ export function ThemePicker(props: ThemePickerProps) {
                 </View>
               </If>
               <View class="gap-2">
-                <View class="flex-row items-center">
+                <View class="flex-row items-center gap-2">
                   <Text class="flex-1 text-xs font-medium text-muted-foreground">{t("settings.plugins.installed.title")}</Text>
+                  <If when={Object.keys(props.uiExtensions?.pendingRestart() ?? {}).length > 0}>
+                    <Button
+                      testID="ui-extensions-restart"
+                      class="rounded-(--radius) bg-primary px-2.5 py-1"
+                      onPress={() => Application.restart()}
+                    >
+                      <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+                    </Button>
+                  </If>
                   <Button
                     testID="theme-plugins-refresh"
                     accessibilityLabel={t("settings.plugins.installed.refresh_label")}
                     class="rounded-(--radius) px-2 py-1 hover:bg-muted"
-                    onPress={props.onRefreshPackages}
+                    onPress={() => {
+                      props.onRefreshPackages();
+                      props.uiExtensions?.refreshInstalledList();
+                    }}
                   >
                     <View class="flex-row items-center gap-1">
                       <Icon name="refresh-cw" size={12} />
@@ -960,19 +1209,48 @@ export function ThemePicker(props: ThemePickerProps) {
                     </View>
                   </Button>
                 </View>
-                <If when={props.packages().length === 0}>
+                <If when={uninstallNotice()}>
+                  {(notice) => (
+                    <View class="flex-row items-center justify-between gap-2 rounded-(--radius) border border-border bg-muted/40 px-3 py-2">
+                      <Text class="min-w-0 flex-1 text-xs text-foreground">{notice().message}</Text>
+                      <If when={notice().restart}>
+                        <Button
+                          testID="plugin-uninstall-restart"
+                          class="rounded-(--radius) bg-primary px-2.5 py-1"
+                          onPress={() => Application.restart()}
+                        >
+                          <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
+                        </Button>
+                      </If>
+                      <Button
+                        accessibilityLabel={t("common.close")}
+                        class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
+                        onPress={() => uninstallNotice.set(null)}
+                      >
+                        <Icon name="x" size={12} color={token("muted-foreground")} />
+                      </Button>
+                    </View>
+                  )}
+                </If>
+                <If when={unifiedPlugins().length === 0}>
                   <View class="items-center rounded-xl border border-dashed border-border px-6 py-10">
                     <Text class="text-sm text-muted-foreground">{t("settings.plugins.installed.empty")}</Text>
                   </View>
                 </If>
-                <Each of={props.packages()} key={(plugin) => `${plugin.id}:${plugin.digest}`}>
-                  {(plugin) => (
-                    <ThemePackageRow
-                      item={plugin}
-                      runtime={props.runtime ? props.runtime()[pluginInstance(plugin())] : undefined}
-                      onToggle={(value) => props.onTogglePackage(value)}
-                      onRetry={() => props.onRetryPackage?.(plugin())}
-                      onRemove={() => pendingUninstall.set(plugin())}
+                <Each of={unifiedPlugins()} key={(entry) => entry.key}>
+                  {(entry) => (
+                    <UnifiedPluginCard
+                      entry={entry}
+                      runtime={() => {
+                        const backend = entry().backend;
+                        return backend && props.runtime ? props.runtime()[pluginInstance(backend)] : undefined;
+                      }}
+                      onToggleBackend={(value) => props.onTogglePackage(value)}
+                      onRetry={() => {
+                        const backend = entry().backend;
+                        if (backend) props.onRetryPackage?.(backend);
+                      }}
+                      onRemove={(target) => pendingUninstall.set(target)}
                       onReadConfig={props.readPluginConfig}
                       onWriteConfig={props.writePluginConfig}
                       currentSessionId={props.currentSessionId}
@@ -1009,16 +1287,37 @@ export function ThemePicker(props: ThemePickerProps) {
                 </If>
               </View>
               <If when={pendingUninstall()}>
-                {(plugin) => (
+                {(target) => (
                   <View class="gap-2 rounded-(--radius) border border-destructive/30 bg-destructive/10 p-3">
-                    <Text class="text-xs text-foreground">{t("settings.plugins.uninstall.confirm", { name: plugin().name })}</Text>
+                    <Text class="text-xs text-foreground">{t("settings.plugins.uninstall.confirm", { name: target().name })}</Text>
                     <View class="flex-row gap-2">
                       <Button
                         testID="plugin-uninstall-confirm"
                         class="rounded-(--radius) bg-destructive px-3 py-1"
                         onPress={() => {
-                          props.onUninstallPlugin(plugin());
+                          const current = target();
                           pendingUninstall.set(null);
+                          void (async () => {
+                            if (current.backend) {
+                              props.onUninstallPlugin(current.backend);
+                            }
+                            if (current.uiInstalled && props.uiExtensions) {
+                              try {
+                                const result = await props.uiExtensions.uninstallExtension(current.uiInstalled.id);
+                                if (result.restartRecommended) {
+                                  uninstallNotice.set({
+                                    message: t("ui_extensions.uninstalled_restart"),
+                                    restart: true,
+                                  });
+                                }
+                              } catch (error) {
+                                uninstallNotice.set({
+                                  message: errorMessage(error),
+                                  restart: false,
+                                });
+                              }
+                            }
+                          })();
                         }}
                       >
                         <Text class="text-xs text-background">{t("settings.plugins.uninstall.confirm_action")}</Text>
@@ -1030,56 +1329,9 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 )}
               </If>
-              <If when={props.uiExtensions}>
-                <View testID="ui-extensions-section" class="gap-2">
-                  <View class="flex-row items-center justify-between gap-2">
-                    <Text class="text-xs font-medium text-muted-foreground">
-                      {t("ui_extensions.installed.title")}
-                    </Text>
-                    <If when={Object.keys(props.uiExtensions!.pendingRestart()).length > 0}>
-                      <Button
-                        testID="ui-extensions-restart"
-                        class="rounded-(--radius) bg-primary px-2.5 py-1"
-                        onPress={() => Application.restart()}
-                      >
-                        <Text class="text-xs text-primary-foreground">{t("ui_extensions.restart_now")}</Text>
-                      </Button>
-                    </If>
-                  </View>
-                  <Text class="text-xs text-muted-foreground">
-                    {t("ui_extensions.installed.description")}
-                  </Text>
-                  <If when={props.uiExtensions!.installed().length === 0}>
-                    <View class="items-center rounded-xl border border-dashed border-border px-6 py-6">
-                      <Text class="text-xs text-muted-foreground">{t("ui_extensions.installed.empty")}</Text>
-                    </View>
-                  </If>
-                  <Each of={props.uiExtensions!.installed()} key={(ext) => ext.id}>
-                    {(ext) => (
-                      <View
-                        testID={`ui-extension-row-${ext().id}`}
-                        class="flex-row items-center justify-between gap-3 rounded-(--radius) border border-border px-3 py-2"
-                      >
-                        <View class="min-w-0 flex-1 gap-0.5">
-                          <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
-                            {ext().id}
-                          </Text>
-                          <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">
-                            {`v${ext().version} (#${ext().build}) · API ${ext().api}`}
-                          </Text>
-                          <If when={ext().error}>
-                            <Text style={{ numberOfLines: 2 }} class="text-[11px] text-destructive">
-                              {ext().error}
-                            </Text>
-                          </If>
-                        </View>
-                        <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                          {ext().state}
-                        </Text>
-                      </View>
-                    )}
-                  </Each>
-                  <Each of={props.uiExtensions!.settingsSectionsFor("plugins")} key={(sec) => sec.id}>
+              <If when={(props.uiExtensions?.settingsSectionsFor("plugins").length ?? 0) > 0}>
+                <View testID="ui-extensions-settings-sections" class="gap-2">
+                  <Each of={props.uiExtensions?.settingsSectionsFor("plugins") ?? []} key={(sec) => sec.id}>
                     {(sec) => (
                       <View testID={`extension-settings-${sec().id}`} class="gap-2 rounded-xl border border-border p-4">
                         <Text class="text-sm font-semibold text-foreground">

@@ -28,6 +28,7 @@ import {
   parseMemoryUpdate,
   parseTaskMessageEnvelope,
   parseTaskTool,
+  parseUiActionEnvelope,
   partialJsonField,
   pathParts,
   readLineCount,
@@ -101,6 +102,7 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
   const item = () => props.item();
   const { store } = props.controller;
   const taskMsg = () => parseTaskMessageEnvelope(item().text);
+  const uiAction = () => (taskMsg() === null ? parseUiActionEnvelope(item().text) : null);
   const displayText = () => taskMsg()?.content ?? item().text;
   const long = () => userMessageIsLong(displayText());
   const open = () => store.isExpanded(`user-${item().id}`);
@@ -114,6 +116,76 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
 
   return (
     <View class="items-end gap-1">
+      <If when={uiAction() !== null}>
+        {() => {
+          const action = () => uiAction()!;
+          const previewFields = () => (open() ? action().fields : action().fields.slice(0, 4));
+          return (
+            <View class="w-full items-end gap-1">
+              <View class="flex-row items-center gap-1 pr-1">
+                <Icon name="sparkles" size={11} color={token("primary")} />
+                <Text class="text-[11px] text-muted-foreground">
+                  {action().ui
+                    ? t("messages.ui_action.source", { ui: action().ui })
+                    : t("messages.ui_action.source_plain")}
+                </Text>
+              </View>
+              <View
+                testID={`mobile-user-ui-action-${item().id}`}
+                class="max-w-[85%] gap-2 rounded-2xl border border-border bg-accent/60 px-3.5 py-2.5"
+              >
+                <Button
+                  class="flex-row items-center justify-between gap-2"
+                  onPress={() => {
+                    props.controller.hapticSelect();
+                    store.toggleExpanded(`user-${item().id}`);
+                  }}
+                >
+                  <View class="flex-row items-center gap-1.5">
+                    <View class="rounded-md bg-primary/15 px-2 py-0.5">
+                      <Text class="font-mono text-xs font-medium text-primary">
+                        {action().action}
+                      </Text>
+                    </View>
+                    <If when={action().fields.length > 0}>
+                      <Text class="text-[11px] text-muted-foreground">
+                        {t("messages.ui_action.params_count", { count: String(action().fields.length) })}
+                      </Text>
+                    </If>
+                  </View>
+                  <Icon
+                    name={open() ? "chevron-up" : "chevron-down"}
+                    size={13}
+                    color={token("muted-foreground")}
+                  />
+                </Button>
+                <If when={previewFields().length > 0}>
+                  <View class="flex-row flex-wrap gap-1.5">
+                    <Each of={previewFields()} key={(field) => field.key}>
+                      {(field) => (
+                        <View class="max-w-full flex-row items-center gap-1 rounded-lg border border-border/70 bg-background/70 px-2 py-0.5">
+                          <Text class="font-mono text-[11px] text-muted-foreground">{`${field().key}:`}</Text>
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-xs text-foreground">
+                            {field().value || t("messages.ui_action.empty_value")}
+                          </Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </If>
+                <If when={open()}>
+                  <View class="rounded-lg border border-border/70 bg-background/60 p-2">
+                    <Text style={{ userSelect: "text" }} class="font-mono text-[11px] leading-4 text-muted-foreground">
+                      {action().rawJson}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+            </View>
+          );
+        }}
+      </If>
+      <If when={uiAction() === null}>
       <View class="max-w-[85%] gap-2 rounded-2xl bg-accent px-3.5 py-2.5">
         <If when={(item().imageNums?.length ?? 0) > 0}>
           <View class="flex-row flex-wrap gap-2">
@@ -185,6 +257,7 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
           </View>
         </If>
       </View>
+      </If>
       <View class="flex-row items-center gap-1.5 pr-1">
         <If when={item().sentAtMs > 0}>
           <Text class="text-[10px] text-muted-foreground">{formatClock(item().sentAtMs)}</Text>

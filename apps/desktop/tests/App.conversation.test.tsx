@@ -11,6 +11,7 @@ import {
   mentionSegments,
   parseReadOutput,
   parseSearchOutput,
+  parseUiActionEnvelope,
   partialJsonField,
   resolveActiveUserRow,
   streamingDiffRows,
@@ -167,33 +168,94 @@ test("keeps row identity while Markdown streams and releases it when the text se
   expect(conversationRowsEqual(before, buildConversationRows(settled, [runningTurn]))).toBe(false);
 });
 
-test("unwraps CallTool targets and keeps prominent tool cards outside the work fold", () => {
+test("unwraps CallTool targets (even with nested name keys) and keeps interactive & visual tools outside folds", () => {
   const renderCall: ChatItem = {
     kind: "tool",
     id: "t-render",
     turnId: "turn-1",
     tool: "CallTool",
     summary: "RenderUi · {\"title\":\"Demo\"}",
-    detail: "{\"name\":\"RenderUi\",\"arguments\":{\"title\":\"Demo\"}}",
+    detail: JSON.stringify({
+      arguments: {
+        components: [{ id: "btn", action: { event: { name: "next_step" } } }],
+        title: "Demo",
+      },
+      name: "RenderUi",
+    }),
     output: "{\"kind\":\"pig.a2ui.v1\",\"title\":\"Demo\",\"surfaceId\":\"main\",\"messages\":[]}",
     status: "done",
   };
   expect(effectiveToolName(renderCall)).toBe("RenderUi");
+  expect(
+    effectiveToolName({
+      tool: "CallTool",
+      summary: "RenderUi · {\"components\":...",
+      detail: "{\"arguments\":{\"components\":[{\"action\":{\"event\":{\"name\":\"next_step\"",
+    }),
+  ).toBe("RenderUi");
   expect(effectiveToolName({ tool: "CallTool", summary: "mcp__docs__search · {}", detail: "" })).toBe("mcp__docs__search");
   expect(effectiveToolName({ tool: "Read", summary: "a.ts", detail: "" })).toBe("Read");
+
+  const earlierRender: ChatItem = {
+    ...renderCall,
+    id: "t-render-old",
+  };
+  const earlierShot: ChatItem = {
+    kind: "tool",
+    id: "t-shot-old",
+    turnId: "turn-1",
+    tool: "Browser",
+    summary: "screenshot",
+    detail: "{\"action\":\"screenshot\"}",
+    output: "Captured page",
+    imageNums: [1],
+    status: "done",
+  };
+  const screenshotCall: ChatItem = {
+    kind: "tool",
+    id: "t-shot",
+    turnId: "turn-1",
+    tool: "Desktop",
+    summary: "screenshot",
+    detail: "{\"action\":\"screenshot\"}",
+    output: "Captured screen",
+    imageNums: [2],
+    status: "done",
+  };
 
   const rows = buildConversationRows(
     [
       items[0],
       items[1],
+      earlierRender,
+      earlierShot,
       renderCall,
+      screenshotCall,
       items[3],
     ],
     [turn],
     { isProminentTool: (tool) => effectiveToolName(tool) === "RenderUi" },
   );
-  expect(rows.map((row) => row.type)).toEqual(["item", "work", "item", "item", "changes", "actions"]);
+  expect(rows.map((row) => row.type)).toEqual(["item", "work", "item", "item", "item", "changes", "actions"]);
+  expect(rows[1].type === "work" && rows[1].items.map((entry) => entry.id)).toEqual(["r1", "t-render-old", "t-shot-old"]);
   expect(rows[2].type === "item" && rows[2].item.id).toBe("t-render");
+  expect(rows[3].type === "item" && rows[3].item.id).toBe("t-shot");
+});
+
+test("parses A2UI action reply envelopes into structured fields", () => {
+  const parsed = parseUiActionEnvelope(
+    "[A2UI Action: demo_submit]\n```json\n{\n  \"ui\": \"交互 UI 演示\",\n  \"action\": \"demo_submit\",\n  \"context\": { \"theme\": \"dark\", \"level\": 5, \"subscribe\": true, \"name\": \"\" }\n}\n```",
+  );
+  expect(parsed).not.toBeNull();
+  expect(parsed?.ui).toBe("交互 UI 演示");
+  expect(parsed?.action).toBe("demo_submit");
+  expect(parsed?.fields).toEqual([
+    { key: "theme", value: "dark" },
+    { key: "level", value: "5" },
+    { key: "subscribe", value: "true" },
+    { key: "name", value: "" },
+  ]);
+  expect(parseUiActionEnvelope("hello world")).toBeNull();
 });
 
 test("parses numbered Read output and preserves trailing notes", () => {

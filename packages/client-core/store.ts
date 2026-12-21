@@ -740,6 +740,7 @@ export class AgentStore {
         this.globalError.set(t("store.error.plugin_event_parse", { error: errorMessage(error) }));
       }
     });
+    this.syncPlugins();
   }
 
   setWorkMode(mode: "project" | "bot"): void {
@@ -6257,6 +6258,11 @@ export class AgentStore {
         this.subagents.set({});
         this.gitStatus.set(null);
         this.gitDiff.set(null);
+        this.pluginGeneration = 0;
+        this.pluginPackages.set([]);
+        this.pluginConflicts.set([]);
+        this.pluginRuntimeContributions.set({});
+        this.pluginRuntime.set({});
         this.globalError.set("");
         this.activeDevice.set(nextRemote);
       });
@@ -6273,6 +6279,7 @@ export class AgentStore {
       );
       this.refreshSandboxStatus();
       this.refreshPluginMarketplaces();
+      this.syncPlugins();
     } catch (error) {
       this.relayError.set(errorMessage(error));
       this.activeDevice.set(null);

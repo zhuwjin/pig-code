@@ -210,6 +210,15 @@ impl PluginSystemManager {
     }
 
     pub fn install(&self, package: &Path, root: &Path) -> Result<serde_json::Value, String> {
+        self.install_with_options(package, root, false)
+    }
+
+    pub fn install_with_options(
+        &self,
+        package: &Path,
+        root: &Path,
+        auto_enable: bool,
+    ) -> Result<serde_json::Value, String> {
         let (data_dir, trust_root, agent) = {
             let inner = self.inner.lock().expect("plugin manager lock");
             (
@@ -224,11 +233,55 @@ impl PluginSystemManager {
             std::fs::copy(root, &trust_root)
                 .map_err(|error| format!("store plugin root key: {error}"))?;
         }
+
+        // Replace any older digests of the same plugin id so updates do not
+        // accumulate duplicate package entries on disk.
+        let (old_keys, had_enabled_previous) = {
+            let inner = self.inner.lock().expect("plugin manager lock");
+            let old_keys: Vec<String> = inner
+                .instances
+                .iter()
+                .filter(|(_, instance)| {
+                    instance.package.id == verified.manifest.id
+                        && instance.package.digest != verified.digest
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            let had_enabled_previous = inner.desired.values().any(|(pkg, _)| {
+                pkg.id == verified.manifest.id && pkg.digest != verified.digest && pkg.enabled
+            }) || !old_keys.is_empty();
+            (old_keys, had_enabled_previous)
+        };
+        for key in old_keys {
+            self.stop(&key);
+        }
+        let pkg_dir = data_dir.join("packages").join(&verified.manifest.id);
+        if let Ok(entries) = std::fs::read_dir(&pkg_dir) {
+            for entry in entries.filter_map(Result::ok) {
+                let name = entry.file_name();
+                if name.to_string_lossy() != verified.digest {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        let _ = std::fs::remove_dir_all(&path);
+                    }
+                }
+            }
+        }
+
         agent
             .try_send(pig_protocol::Op::SyncPlugins {
                 packages: super::loader::installed_sources(&data_dir),
             })
             .map_err(|error| error.to_string())?;
+        if auto_enable || had_enabled_previous {
+            agent
+                .try_send(pig_protocol::Op::SetPluginEnabled {
+                    package: verified.manifest.id.clone(),
+                    digest: verified.digest.clone(),
+                    enabled: true,
+                })
+                .map_err(|error| error.to_string())?;
+        }
         Ok(serde_json::json!({
             "id": verified.manifest.id,
             "digest": verified.digest,

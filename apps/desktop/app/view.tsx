@@ -1,11 +1,14 @@
-import { Animated, Easing, Image, LayoutAnimation, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
+import { Animated, Canvas, Clipboard, Easing, Image, LayoutAnimation, Path2D, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
 import type { JSX, Signal, Theme } from "nsh";
 import {
   Button,
   Checkbox,
   DatePicker,
   Dialog,
+  DiffView,
+  Editor,
   Input,
+  Progress,
   Radio,
   RadioGroup,
   ResizablePanel,
@@ -13,12 +16,19 @@ import {
   Select,
   Slider,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Tabs,
   TextView,
   TimeField,
   Toggle,
+  Tree,
 } from "nsh/base";
-import { Arc, Plot } from "nsh/base/plot";
+import { Arc, Area, Bar, Dot, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
@@ -586,22 +596,42 @@ export function createDesktopExtensionBindings(
 // Retain `nsh/base` and `nsh/base/plot` components in packaged desktop builds so
 // signed UI extensions (such as `token-stats` and `a2ui`) can import them at runtime.
 export const RETAINED_EXTENSION_RUNTIME_PARTS = {
+  Canvas,
+  Clipboard,
+  Path2D,
   Plot,
+  PlotAxis,
   Arc,
+  Area,
+  Bar,
+  Dot,
+  Grid,
+  Line,
+  Pie,
   Button,
   Checkbox,
   DatePicker,
   Dialog,
+  DiffView,
+  Editor,
   Input,
+  Progress,
   Radio,
   RadioGroup,
   Select,
   Slider,
   Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Tabs,
   TextView,
   TimeField,
   Toggle,
+  Tree,
 };
 
 export function mountApp(selftest = false, selftestUntrusted = false): void {

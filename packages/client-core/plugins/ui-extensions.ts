@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { Storage, computed, nativeModule, signal } from "nsh";
 import { Extensions, type ExtensionActivation, type ExtensionInfo } from "nsh/extensions";
 import {
   checkForExtension,
@@ -25,7 +25,17 @@ import {
   type UiTurnFooterWidgetContribution,
 } from "../../../sdk/pig-ui-plugin/index";
 
+const DISABLED_STORAGE_KEY = "pig.ui_extensions.disabled.v1";
+const META_STORAGE_KEY = "pig.ui_extensions.meta.v1";
+
 export type UiExtensionState = ExtensionInfo["state"] | "dev";
+
+export interface UiExtensionCatalogMeta {
+  readonly name?: string;
+  readonly description?: Record<string, string>;
+  readonly feedUrl?: string | null;
+  readonly api?: string;
+}
 
 export interface UiInstalledExtension {
   readonly id: string;
@@ -33,7 +43,11 @@ export interface UiInstalledExtension {
   readonly build: number;
   readonly api: string;
   readonly state: UiExtensionState;
+  readonly enabled: boolean;
   readonly source: "nsh" | "dev";
+  readonly name?: string;
+  readonly description?: Record<string, string>;
+  readonly feedUrl?: string | null;
   readonly error?: string;
 }
 
@@ -95,6 +109,11 @@ export interface UiExtensionInstallResult {
   readonly build?: number;
 }
 
+export interface UiExtensionUninstallResult {
+  readonly removed: boolean;
+  readonly restartRecommended: boolean;
+}
+
 function formatExtensionError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error.trim()) return error;
@@ -115,28 +134,90 @@ function matchesTool(tools: string | readonly string[], toolName: string): boole
 }
 
 /**
+ * Resolves the owning extension id for a registration call.
+ * NSH executes every loaded `.nshpkg` extension inside a module named
+ * `ext/<id>.js`, so inspecting the call stack attributes contributions to the
+ * exact extension even when `Extensions.activate(sharedApi)` shares one API.
+ */
+function inferCallerExtensionId(fallback: string): string {
+  if (fallback !== "nsh.extension") return fallback;
+  try {
+    const stack = new Error().stack ?? "";
+    const match = /ext\/([A-Za-z0-9._-]+)\.js/.exec(stack);
+    if (match?.[1]) return match[1];
+  } catch {
+    // Ignore stack inspection errors on runtimes without Error.stack.
+  }
+  return fallback;
+}
+
+function removeNativeExtension(id: string): boolean {
+  try {
+    const mod = nativeModule<{
+      ExtensionStorage?: { removeExtension?: (extensionId: string) => boolean };
+    }>("pig-nsh-updater-fix");
+    if (typeof mod?.ExtensionStorage?.removeExtension === "function") {
+      return Boolean(mod.ExtensionStorage.removeExtension(id));
+    }
+  } catch {
+    // Web or test runtimes without the native updater bridge.
+  }
+  return false;
+}
+
+/**
  * Reactive client-side registry and host runtime for NSH UI extensions (`.nshpkg`)
  * as well as dev/test local extensions.
  */
 export class UiExtensionRegistry {
   readonly host: PigUiExtensionHost;
   readonly installed = signal<UiInstalledExtension[]>([]);
-  readonly rightPanelTabs = signal<RegisteredRightPanelTab[]>([]);
-  readonly toolRenderers = signal<RegisteredToolRenderer[]>([]);
-  readonly sidebarSections = signal<RegisteredSidebarSection[]>([]);
-  readonly statusWidgets = signal<RegisteredStatusWidget[]>([]);
-  readonly turnFooterWidgets = signal<RegisteredTurnFooterWidget[]>([]);
-  readonly settingsSections = signal<RegisteredSettingsSection[]>([]);
-  readonly backgrounds = signal<RegisteredBackground[]>([]);
-  readonly heroes = signal<RegisteredHero[]>([]);
+  readonly disabledIds = signal<Record<string, boolean>>({});
+  readonly uninstalledIds = signal<Record<string, boolean>>({});
+  readonly catalogMeta = signal<Record<string, UiExtensionCatalogMeta>>({});
   readonly activeBackgroundId = signal<string | null>(null);
   readonly activeHeroId = signal<string | null>(null);
   readonly pendingRestart = signal<Record<string, boolean>>({});
   readonly downloading = signal<Record<string, UpdateProgress>>({});
   readonly lastError = signal("");
 
+  private readonly rawRightPanelTabs = signal<RegisteredRightPanelTab[]>([]);
+  private readonly rawToolRenderers = signal<RegisteredToolRenderer[]>([]);
+  private readonly rawSidebarSections = signal<RegisteredSidebarSection[]>([]);
+  private readonly rawStatusWidgets = signal<RegisteredStatusWidget[]>([]);
+  private readonly rawTurnFooterWidgets = signal<RegisteredTurnFooterWidget[]>([]);
+  private readonly rawSettingsSections = signal<RegisteredSettingsSection[]>([]);
+  private readonly rawBackgrounds = signal<RegisteredBackground[]>([]);
+  private readonly rawHeroes = signal<RegisteredHero[]>([]);
+
+  readonly rightPanelTabs = computed(() =>
+    this.rawRightPanelTabs().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly toolRenderers = computed(() =>
+    this.rawToolRenderers().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly sidebarSections = computed(() =>
+    this.rawSidebarSections().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly statusWidgets = computed(() =>
+    this.rawStatusWidgets().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly turnFooterWidgets = computed(() =>
+    this.rawTurnFooterWidgets().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly settingsSections = computed(() =>
+    this.rawSettingsSections().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly backgrounds = computed(() =>
+    this.rawBackgrounds().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly heroes = computed(() =>
+    this.rawHeroes().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+
   private bindings: UiExtensionHostBindings | null = null;
   private activated = false;
+  private persistedLoaded = false;
   private readonly disposersByExtension = new Map<string, Disposer[]>();
   private readonly devExtensions = new Map<string, UiInstalledExtension>();
   private readonly nshErrors = new Map<string, string>();
@@ -146,10 +227,55 @@ export class UiExtensionRegistry {
     this.host = host;
   }
 
+  private isOwnerActive(extensionId: string): boolean {
+    return !this.disabledIds()[extensionId] && !this.uninstalledIds()[extensionId];
+  }
+
+  private async loadPersistedState(): Promise<void> {
+    if (this.persistedLoaded) return;
+    this.persistedLoaded = true;
+    try {
+      const rawDisabled = await Storage.getItem(DISABLED_STORAGE_KEY);
+      if (rawDisabled) {
+        const parsed = JSON.parse(rawDisabled) as unknown;
+        if (Array.isArray(parsed)) {
+          const map: Record<string, boolean> = {};
+          for (const item of parsed) {
+            if (typeof item === "string" && item.trim()) map[item.trim()] = true;
+          }
+          this.disabledIds.set(map);
+        }
+      }
+    } catch {
+      // Ignore storage read errors in headless/restricted environments.
+    }
+    try {
+      const rawMeta = await Storage.getItem(META_STORAGE_KEY);
+      if (rawMeta) {
+        const parsed = JSON.parse(rawMeta) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          this.catalogMeta.set(parsed as Record<string, UiExtensionCatalogMeta>);
+        }
+      }
+    } catch {
+      // Ignore storage read errors.
+    }
+  }
+
+  private persistDisabledIds(map: Record<string, boolean>): void {
+    const ids = Object.keys(map).filter((key) => map[key]).sort();
+    void Storage.setItem(DISABLED_STORAGE_KEY, JSON.stringify(ids)).catch(() => {});
+  }
+
+  private persistCatalogMeta(meta: Record<string, UiExtensionCatalogMeta>): void {
+    void Storage.setItem(META_STORAGE_KEY, JSON.stringify(meta)).catch(() => {});
+  }
+
   /** Attaches host bindings and activates all launcher-loaded NSH extensions once. */
   async activate(bindings: UiExtensionHostBindings): Promise<ExtensionActivation[]> {
     this.bindings = bindings;
     this.sharedApi = this.createScopedApi("nsh.extension");
+    await this.loadPersistedState();
     this.refreshInstalledList();
     if (this.activated) return [];
     this.activated = true;
@@ -169,6 +295,113 @@ export class UiExtensionRegistry {
     }
   }
 
+  /** Stores friendly marketplace metadata so standalone UI extensions show names & descriptions. */
+  rememberCatalogMetadata(entries: Readonly<Record<string, UiExtensionCatalogMeta>>): void {
+    const current = this.catalogMeta();
+    let changed = false;
+    const next: Record<string, UiExtensionCatalogMeta> = { ...current };
+    for (const [id, meta] of Object.entries(entries)) {
+      const prev = current[id];
+      const merged: UiExtensionCatalogMeta = {
+        name: meta.name ?? prev?.name,
+        description: meta.description ?? prev?.description,
+        feedUrl: meta.feedUrl !== undefined ? meta.feedUrl : prev?.feedUrl,
+        api: meta.api ?? prev?.api,
+      };
+      if (JSON.stringify(prev) !== JSON.stringify(merged)) {
+        next[id] = merged;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.catalogMeta.set(next);
+      this.persistCatalogMeta(next);
+      this.refreshInstalledList();
+    }
+  }
+
+  /** Returns whether a UI extension is currently enabled. */
+  isExtensionEnabled(id: string): boolean {
+    return !this.disabledIds()[id];
+  }
+
+  /** Enables or disables a UI extension immediately and persists the choice. */
+  setExtensionEnabled(id: string, enabled: boolean): void {
+    const next = { ...this.disabledIds() };
+    if (enabled) {
+      delete next[id];
+    } else {
+      next[id] = true;
+    }
+    this.disabledIds.set(next);
+    this.persistDisabledIds(next);
+    if (!enabled) {
+      this.clearActiveVisualsOwnedBy(id);
+    }
+    this.refreshInstalledList();
+  }
+
+  toggleExtensionEnabled(id: string): boolean {
+    const next = !this.isExtensionEnabled(id);
+    this.setExtensionEnabled(id, next);
+    return next;
+  }
+
+  /**
+   * Uninstalls a UI extension: deletes its `.nshpkg` directory & trust build
+   * entry on disk, hides all of its live slots immediately, and removes it
+   * from the installed list.
+   */
+  async uninstallExtension(id: string): Promise<UiExtensionUninstallResult> {
+    this.lastError.set("");
+    const existing = this.installed().find((ext) => ext.id === id);
+    const isNsh = existing?.source === "nsh";
+    let removed = false;
+    if (this.devExtensions.has(id)) {
+      this.disposeExtension(id);
+      this.devExtensions.delete(id);
+      removed = true;
+    }
+    if (isNsh || !removed) {
+      try {
+        removed = removeNativeExtension(id) || removed;
+      } catch (error) {
+        const message = formatExtensionError(error);
+        this.lastError.set(message);
+        throw new Error(message);
+      }
+    }
+    this.uninstalledIds.update((all) => ({ ...all, [id]: true }));
+    if (this.disabledIds()[id]) {
+      const nextDisabled = { ...this.disabledIds() };
+      delete nextDisabled[id];
+      this.disabledIds.set(nextDisabled);
+      this.persistDisabledIds(nextDisabled);
+    }
+    if (this.pendingRestart()[id]) {
+      const nextPending = { ...this.pendingRestart() };
+      delete nextPending[id];
+      this.pendingRestart.set(nextPending);
+    }
+    this.clearActiveVisualsOwnedBy(id);
+    this.refreshInstalledList();
+    return {
+      removed: removed || Boolean(existing),
+      restartRecommended: Boolean(isNsh),
+    };
+  }
+
+  private clearActiveVisualsOwnedBy(extensionId: string): void {
+    const activeBg = this.activeBackgroundId();
+    if (activeBg && this.rawBackgrounds().some((bg) => bg.id === activeBg && bg.extensionId === extensionId)) {
+      this.activeBackgroundId.set(null);
+    }
+    const activeHero = this.activeHeroId();
+    if (activeHero && this.rawHeroes().some((hero) => hero.id === activeHero && hero.extensionId === extensionId)) {
+      this.activeHeroId.set(null);
+    }
+  }
+
   /**
    * Registers and activates an in-process UI extension (used for local development
    * under `nsh run` and end-to-end automated tests in `nsh test`).
@@ -176,13 +409,18 @@ export class UiExtensionRegistry {
   async registerLocalExtension(
     id: string,
     activateFn: PigUiExtensionActivate,
-    meta?: { version?: string; build?: number; api?: string },
+    meta?: { version?: string; build?: number; api?: string; name?: string; description?: Record<string, string> },
   ): Promise<{ ok: boolean; error?: string }> {
     const extensionId = id.trim();
     if (!extensionId) {
       return { ok: false, error: "Extension id must not be empty" };
     }
     this.unregisterLocalExtension(extensionId);
+    if (this.uninstalledIds()[extensionId]) {
+      const nextUninstalled = { ...this.uninstalledIds() };
+      delete nextUninstalled[extensionId];
+      this.uninstalledIds.set(nextUninstalled);
+    }
     const disposers: Disposer[] = [];
     this.disposersByExtension.set(extensionId, disposers);
     const api = this.createScopedApi(extensionId, disposers);
@@ -192,7 +430,10 @@ export class UiExtensionRegistry {
       build: meta?.build ?? 1,
       api: meta?.api ?? PIG_UI_EXTENSION_API_VERSION,
       state: "dev",
+      enabled: this.isExtensionEnabled(extensionId),
       source: "dev",
+      name: meta?.name,
+      description: meta?.description,
     };
     try {
       const teardown = await activateFn(api);
@@ -282,19 +523,29 @@ export class UiExtensionRegistry {
   refreshInstalledList(): void {
     const list: UiInstalledExtension[] = [];
     const seen = new Set<string>();
+    const uninstalled = this.uninstalledIds();
+    const disabled = this.disabledIds();
+    const metaMap = this.catalogMeta();
+
     try {
       const runtimeList = Extensions.list();
       const updaterList = installedExtensions();
       const sourceList = runtimeList.length > 0 ? runtimeList : updaterList;
       for (const ext of sourceList) {
+        if (uninstalled[ext.id]) continue;
         seen.add(ext.id);
+        const meta = metaMap[ext.id];
         list.push({
           id: ext.id,
           version: ext.version,
           build: ext.build,
           api: ext.api,
           state: ext.state,
+          enabled: !disabled[ext.id],
           source: "nsh",
+          name: meta?.name,
+          description: meta?.description,
+          feedUrl: meta?.feedUrl,
           error: this.nshErrors.get(ext.id),
         });
       }
@@ -302,8 +553,15 @@ export class UiExtensionRegistry {
       // Dev runs or platforms without NSH launcher extension metadata.
     }
     for (const dev of this.devExtensions.values()) {
-      if (!seen.has(dev.id)) {
-        list.push(dev);
+      if (!seen.has(dev.id) && !uninstalled[dev.id]) {
+        const meta = metaMap[dev.id];
+        list.push({
+          ...dev,
+          enabled: !disabled[dev.id],
+          name: dev.name ?? meta?.name,
+          description: dev.description ?? meta?.description,
+          feedUrl: dev.feedUrl ?? meta?.feedUrl,
+        });
       }
     }
     list.sort((a, b) => a.id.localeCompare(b.id));
@@ -346,6 +604,14 @@ export class UiExtensionRegistry {
           delete next[extensionId];
           return next;
         });
+      }
+      if (this.uninstalledIds()[extensionId]) {
+        const nextUninstalled = { ...this.uninstalledIds() };
+        delete nextUninstalled[extensionId];
+        this.uninstalledIds.set(nextUninstalled);
+      }
+      if (feedUrl) {
+        this.rememberCatalogMetadata({ [extensionId]: { feedUrl } });
       }
       this.pendingRestart.update((all) => ({ ...all, [extensionId]: true }));
       this.refreshInstalledList();
@@ -426,86 +692,93 @@ export class UiExtensionRegistry {
         },
 
       registerRightPanelTab: (tab) => {
-        const entry: RegisteredRightPanelTab = { ...tab, extensionId };
-        this.rightPanelTabs.update((items) =>
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredRightPanelTab = { ...tab, extensionId: ownerId };
+        this.rawRightPanelTabs.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
         return registerTracked(() => {
-          this.rightPanelTabs.update((items) =>
+          this.rawRightPanelTabs.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerToolRenderer: (renderer) => {
-        const entry: RegisteredToolRenderer = { ...renderer, extensionId };
-        this.toolRenderers.update((items) => [
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredToolRenderer = { ...renderer, extensionId: ownerId };
+        this.rawToolRenderers.update((items) => [
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
         return registerTracked(() => {
-          this.toolRenderers.update((items) =>
+          this.rawToolRenderers.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerSidebarSection: (section) => {
-        const entry: RegisteredSidebarSection = { ...section, extensionId };
-        this.sidebarSections.update((items) =>
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredSidebarSection = { ...section, extensionId: ownerId };
+        this.rawSidebarSections.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
         return registerTracked(() => {
-          this.sidebarSections.update((items) =>
+          this.rawSidebarSections.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerStatusWidget: (widget) => {
-        const entry: RegisteredStatusWidget = { ...widget, extensionId };
-        this.statusWidgets.update((items) =>
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredStatusWidget = { ...widget, extensionId: ownerId };
+        this.rawStatusWidgets.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
         return registerTracked(() => {
-          this.statusWidgets.update((items) =>
+          this.rawStatusWidgets.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerTurnFooterWidget: (widget) => {
-        const entry: RegisteredTurnFooterWidget = { ...widget, extensionId };
-        this.turnFooterWidgets.update((items) =>
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredTurnFooterWidget = { ...widget, extensionId: ownerId };
+        this.rawTurnFooterWidgets.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
         return registerTracked(() => {
-          this.turnFooterWidgets.update((items) =>
+          this.rawTurnFooterWidgets.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerSettingsSection: (section) => {
-        const entry: RegisteredSettingsSection = { ...section, extensionId };
-        this.settingsSections.update((items) =>
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredSettingsSection = { ...section, extensionId: ownerId };
+        this.rawSettingsSections.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
         return registerTracked(() => {
-          this.settingsSections.update((items) =>
+          this.rawSettingsSections.update((items) =>
             items.filter((item) => item !== entry),
           );
         });
       },
 
       registerBackground: (background) => {
-        const entry: RegisteredBackground = { ...background, extensionId };
-        this.backgrounds.update((items) => [
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredBackground = { ...background, extensionId: ownerId };
+        this.rawBackgrounds.update((items) => [
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
         return registerTracked(() => {
-          this.backgrounds.update((items) =>
+          this.rawBackgrounds.update((items) =>
             items.filter((item) => item !== entry),
           );
           if (this.activeBackgroundId() === entry.id) {
@@ -515,13 +788,14 @@ export class UiExtensionRegistry {
       },
 
       registerHero: (hero) => {
-        const entry: RegisteredHero = { ...hero, extensionId };
-        this.heroes.update((items) => [
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredHero = { ...hero, extensionId: ownerId };
+        this.rawHeroes.update((items) => [
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
         return registerTracked(() => {
-          this.heroes.update((items) =>
+          this.rawHeroes.update((items) =>
             items.filter((item) => item !== entry),
           );
           if (this.activeHeroId() === entry.id) {

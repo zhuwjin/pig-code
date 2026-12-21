@@ -1,7 +1,8 @@
-import { Image, Scroll, Text, View, signal, token } from "nsh";
+import { Image, Scroll, Text, View, computed, signal, token } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { AppSettings } from "nsh/mobile";
-import { t, type LanguagePreference } from "../../../../packages/client-core";
+import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo } from "../../../../packages/client-core";
+import type { UiInstalledExtension } from "../../../../packages/client-core/plugins/ui-extensions";
 import { Icon } from "../components/icon";
 import { ThemePickerSheet, ThemeSwatchDots } from "../components/theme-picker-sheet";
 import {
@@ -21,7 +22,70 @@ export function SettingsScreen(props: {
   const { store } = controller;
   const canOpenSystemSettings = signal(false);
   const themePickerOpen = signal(false);
+  const pendingUninstallId = signal<string | null>(null);
+  const uninstallNotice = signal("");
   void AppSettings.available().then((ok) => canOpenSystemSettings.set(ok)).catch(() => {});
+
+  const prettyPluginName = (id: string): string => {
+    const leaf = id.split(".").filter(Boolean).pop() ?? id;
+    return leaf
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  };
+
+  const unifiedPlugins = computed(() => {
+    const rawBackendList = store.pluginPackages();
+    const backendById = new Map<string, PluginPackageInfo>();
+    for (const pkg of rawBackendList) {
+      const existing = backendById.get(pkg.id);
+      if (!existing || (pkg.enabled && !existing.enabled)) {
+        backendById.set(pkg.id, pkg);
+      }
+    }
+    const backendList = Array.from(backendById.values());
+    const uiList = controller.uiExtensions.installed();
+    const uiById = new Map<string, UiInstalledExtension>();
+    for (const ext of uiList) uiById.set(ext.id, ext);
+    const consumed = new Set<string>();
+    const merged: {
+      id: string;
+      name: string;
+      version: string;
+      kind: "backend" | "ui" | "hybrid";
+      backend?: PluginPackageInfo;
+      ui?: UiInstalledExtension;
+    }[] = [];
+
+    for (const pkg of backendList) {
+      const pairedId = pkg.ui_extensions?.mobile?.id ?? pkg.id;
+      const ui = uiById.get(pairedId);
+      if (ui) consumed.add(ui.id);
+      merged.push({
+        id: pkg.id,
+        name: pkg.name,
+        version: pkg.version,
+        kind: pkg.ui_extensions?.mobile || ui ? "hybrid" : "backend",
+        backend: pkg,
+        ui,
+      });
+    }
+
+    for (const ext of uiList) {
+      if (consumed.has(ext.id)) continue;
+      merged.push({
+        id: ext.id,
+        name: ext.name || prettyPluginName(ext.id),
+        version: ext.version,
+        kind: "ui",
+        ui: ext,
+      });
+    }
+
+    merged.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return merged;
+  });
 
   const targetKindLabel = (): string => {
     const target = controller.activeTarget();
@@ -319,30 +383,105 @@ export function SettingsScreen(props: {
             </If>
           </SectionCard>
 
-          {/* Native UI Extensions (NSH) */}
-          <If when={controller.uiExtensions.installed().length > 0}>
+          {/* Installed Plugins (unified backend + mobile UI) */}
+          <If when={unifiedPlugins().length > 0}>
             <SectionCard>
-              <SectionHeader icon="package" title={t("ui_extensions.installed.title")} />
+              <SectionHeader icon="package" title={t("settings.plugins.installed.title")} />
+              <If when={Boolean(uninstallNotice())}>
+                <Text class="text-xs text-muted-foreground">{uninstallNotice()}</Text>
+              </If>
               <View class="gap-2">
-                <Each of={controller.uiExtensions.installed()} key={(ext) => ext.id}>
-                  {(ext) => (
-                    <View
-                      testID={`mobile-ui-ext-${ext().id}`}
-                      class="flex-row items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3 py-2"
-                    >
-                      <View class="min-w-0 flex-1 gap-0.5">
-                        <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
-                          {ext().id}
-                        </Text>
-                        <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
-                          {`v${ext().version} (#${ext().build}) · API ${ext().api}`}
-                        </Text>
+                <Each of={unifiedPlugins()} key={(item) => item.id}>
+                  {(item) => {
+                    const enabled = () => {
+                      const b = item().backend;
+                      const ui = item().ui;
+                      if (b && ui) return b.enabled && ui.enabled;
+                      if (b) return b.enabled;
+                      return Boolean(ui?.enabled);
+                    };
+                    const confirming = () => pendingUninstallId() === item().id;
+                    return (
+                      <View
+                        testID={`mobile-ui-ext-${item().id}`}
+                        class="gap-2 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                      >
+                        <View class="flex-row items-center justify-between gap-2">
+                          <View class="min-w-0 flex-1 gap-0.5">
+                            <View class="flex-row items-center gap-1.5">
+                              <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
+                                {item().name}
+                              </Text>
+                              <Text class="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                {t(`ui_extensions.kind.${item().kind}` as MessageKey)}
+                              </Text>
+                            </View>
+                            <Text style={{ numberOfLines: 1 }} class="font-mono text-[11px] text-muted-foreground">
+                              {`${item().id} · v${item().version}`}
+                            </Text>
+                          </View>
+                          <Switch
+                            testID={`mobile-plugin-toggle-${item().id}`}
+                            checked={enabled()}
+                            accessibilityLabel={t(
+                              enabled() ? "settings.plugins.toggle.disable" : "settings.plugins.toggle.enable",
+                              { name: item().name },
+                            )}
+                            onChange={({ checked }) => {
+                              const current = item();
+                              if (current.backend && current.backend.enabled !== checked) {
+                                store.setPluginEnabled(current.backend, checked);
+                              }
+                              if (current.ui && current.ui.enabled !== checked) {
+                                controller.uiExtensions.setExtensionEnabled(current.ui.id, checked);
+                              }
+                            }}
+                            trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                            thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                          />
+                          <Button
+                            testID={`mobile-plugin-uninstall-${item().id}`}
+                            class="rounded-lg px-2 py-1 active:bg-destructive/10"
+                            onPress={() => pendingUninstallId.set(confirming() ? null : item().id)}
+                          >
+                            <Text class="text-[11px] text-destructive">
+                              {t("settings.plugins.uninstall.action")}
+                            </Text>
+                          </Button>
+                        </View>
+                        <If when={confirming()}>
+                          <View class="flex-row items-center justify-between gap-2 rounded-lg bg-destructive/10 px-2.5 py-2">
+                            <Text class="min-w-0 flex-1 text-[11px] text-foreground">
+                              {t("settings.plugins.uninstall.confirm", { name: item().name })}
+                            </Text>
+                            <Button
+                              testID={`mobile-plugin-uninstall-confirm-${item().id}`}
+                              class="rounded-md bg-destructive px-2.5 py-1"
+                              onPress={() => {
+                                const current = item();
+                                pendingUninstallId.set(null);
+                                void (async () => {
+                                  if (current.backend) {
+                                    store.uninstallPlugin(current.backend);
+                                  }
+                                  if (current.ui) {
+                                    const res = await controller.uiExtensions.uninstallExtension(current.ui.id);
+                                    if (res.restartRecommended) {
+                                      uninstallNotice.set(t("ui_extensions.uninstalled_restart"));
+                                    }
+                                  }
+                                })();
+                              }}
+                            >
+                              <Text class="text-[11px] font-medium text-background">
+                                {t("settings.plugins.uninstall.confirm_action")}
+                              </Text>
+                            </Button>
+                          </View>
+                        </If>
                       </View>
-                      <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        {ext().state}
-                      </Text>
-                    </View>
-                  )}
+                    );
+                  }}
                 </Each>
               </View>
             </SectionCard>

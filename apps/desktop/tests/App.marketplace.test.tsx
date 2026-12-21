@@ -3,6 +3,7 @@ import {
   isPureUiExtensionPackage,
   localizedMarketplaceDescription,
   marketplaceAction,
+  matchesMarketplaceQuery,
 } from "../app/components/settings/marketplace";
 import type { PluginMarketplacePackage, PluginPackageInfo } from "../app/protocol";
 
@@ -32,7 +33,9 @@ function installed(digest: string, enabled = true): PluginPackageInfo {
 
 test("distinguishes installed, updating and installing marketplace packages", () => {
   expect(marketplaceAction(installed("sha256:aaaa"), catalogPackage.digest, false)).toBe("installed");
+  expect(marketplaceAction(installed("aaaa"), catalogPackage.digest, false)).toBe("installed");
   expect(marketplaceAction(installed("sha256:bbbb"), catalogPackage.digest, false)).toBe("update");
+  expect(marketplaceAction(installed("bbbb"), catalogPackage.digest, false)).toBe("update");
   expect(marketplaceAction(installed("sha256:bbbb"), catalogPackage.digest, true)).toBe("installing");
   expect(marketplaceAction(undefined, catalogPackage.digest, false)).toBe("install");
 });
@@ -73,6 +76,15 @@ test("detects pure UI extension packages separately from server .pigpkg packages
   ).toBe(false);
 });
 
+test("filters marketplace packages by name, id, localized description, and kind", () => {
+  expect(matchesMarketplaceQuery(catalogPackage, "", "zh-CN")).toBe(true);
+  expect(matchesMarketplaceQuery(catalogPackage, "moon", "zh-CN")).toBe(true);
+  expect(matchesMarketplaceQuery(catalogPackage, "com.example", "zh-CN")).toBe(true);
+  expect(matchesMarketplaceQuery(catalogPackage, "中文描述", "zh-CN")).toBe(true);
+  expect(matchesMarketplaceQuery(catalogPackage, "english", "zh-CN")).toBe(true);
+  expect(matchesMarketplaceQuery(catalogPackage, "nonexistent", "zh-CN")).toBe(false);
+});
+
 test("loads the built-in official marketplace without network in selftest", async () => {
   const app = await open("./App.selftest.tsx", {
     network: "live",
@@ -87,11 +99,19 @@ test("loads the built-in official marketplace without network in selftest", asyn
   await app.press("id:extensions-tab-marketplace");
   await app.waitFor("id:plugin-marketplace-page");
   await app.waitFor("id:marketplace-no-packages", { timeout: 10000 });
+  expect(app.count("id:marketplace-search-input")).toBe(1);
+  expect(app.count("id:marketplace-manage-open")).toBe(1);
+  expect(app.count("id:marketplace-url-input")).toBe(0);
+  expect(app.texts()).toContain("pig-code-plugins");
+
+  await app.press("id:marketplace-manage-open");
+  await app.waitFor("id:marketplace-manage-dialog");
   expect(app.count("id:marketplace-source-official")).toBe(1);
   expect(app.count("id:marketplace-remove-official")).toBe(0);
-  expect(app.texts()).toContain("pig-code-plugins");
   expect(app.texts()).toContain("sha256:d51366b52f5ece07b47e58b66c37190802bd34965ac6cf43306d0fd21c6fd1c6");
   expect(app.count("id:marketplace-url-input")).toBe(1);
+  await app.press("id:marketplace-manage-close");
+  await app.waitFor("id:marketplace-manage-dialog", { state: "gone" });
   expect(app.count("id:plugin-package-path")).toBe(0);
 
   await app.press("id:extensions-tab-plugins");

@@ -348,8 +348,10 @@ impl PluginRegistry {
                 self.pending_updates
                     .insert(id.to_owned(), digest.to_owned());
             } else if builtin {
+                self.pending_updates.remove(id);
                 self.disabled_builtin.remove(id);
             } else {
+                self.pending_updates.remove(id);
                 self.enabled.insert(id.to_owned(), digest.to_owned());
             }
         } else if self.pending_updates.get(id) == Some(&digest.to_owned()) {

@@ -777,6 +777,7 @@
       },
       "state": {
         "enabled": "Enabled",
+        "starting": "Starting",
         "disabled": "Disabled",
         "incompatible": "Incompatible"
       },
@@ -848,6 +849,11 @@
       "description": "Browse trusted sources and verify every signed package before installation.",
       "refresh": "Refresh",
       "refreshing": "Refreshing…",
+      "manage_sources": "Manage sources",
+      "search_placeholder": "Search plugins by name, ID, or description…",
+      "clear_search": "Clear search",
+      "no_matches": "No plugins match \"{query}\".",
+      "filtered_packages": "{shown} / {total} packages",
       "loading": "Loading marketplace…",
       "empty": "Open a marketplace to load its catalog.",
       "no_packages": "This marketplace has no packages yet.",
@@ -857,6 +863,7 @@
       },
       "official_badge": "Official",
       "install": "Install",
+      "install_backend": "Install backend",
       "installing": "Installing…",
       "installed": "Installed",
       "update": "Update",
@@ -1553,6 +1560,12 @@
     "task_source": {
       "dispatch": "Dispatched from task {ref} · {title}",
       "comment": "From task {ref} · {title}"
+    },
+    "ui_action": {
+      "source": "Interactive UI · {ui}",
+      "source_plain": "Interactive UI action",
+      "empty_value": "—",
+      "params_count": "{count} fields"
     },
     "retry": {
       "rate_limit": "Rate limited",
@@ -2422,6 +2435,27 @@
     "dev_unavailable": "No extension build available (dev mode or feed has no newer build).",
     "restart_to_apply": "Downloaded. Restart Pig Code to activate the new UI extension.",
     "restart_now": "Restart now",
+    "install_local_ui": "Install local UI",
+    "uninstalled_restart": "Uninstalled. Restart Pig Code to finish unloading.",
+    "kind": {
+      "ui": "UI",
+      "backend": "Agent",
+      "hybrid": "Agent + UI"
+    },
+    "state": {
+      "running": "Running",
+      "disabled": "Disabled",
+      "failed": "Failed",
+      "incompatible": "Incompatible",
+      "restart_required": "Restart required",
+      "ui_missing": "Local UI missing"
+    },
+    "details": {
+      "show": "Details",
+      "hide": "Hide details",
+      "backend": "Backend",
+      "ui": "Client UI"
+    },
     "backgrounds": {
       "title": "Dynamic backgrounds",
       "description": "Programmable backgrounds contributed by installed UI extensions.",

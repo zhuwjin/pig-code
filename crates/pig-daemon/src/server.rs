@@ -388,6 +388,8 @@ pub(crate) struct SharedState {
     dispatches: HashMap<String, ActiveDispatchState>,
     loading_sessions: HashSet<String>,
     workspaces: Vec<String>,
+    latest_plugin_snapshot: Option<Event>,
+    latest_plugin_runtime: HashMap<String, String>,
     subscribers: HashMap<u64, Subscriber>,
     next_subscriber: u64,
 }
@@ -405,6 +407,8 @@ impl SharedState {
             dispatches: HashMap::new(),
             loading_sessions: HashSet::new(),
             workspaces: Vec::new(),
+            latest_plugin_snapshot: None,
+            latest_plugin_runtime: HashMap::new(),
             subscribers: HashMap::new(),
             next_subscriber: 0,
         }
@@ -663,11 +667,39 @@ impl SharedState {
         };
         let mut delivered = sender
             .try_send(DaemonMessage::Subscription {
-                cursor: start,
+                cursor: start.clone(),
                 resync_required,
                 compression: None,
             })
             .is_ok();
+        if delivered && !can_replay {
+            if let Some(plugin_snapshot) = self.latest_plugin_snapshot.clone() {
+                if sender
+                    .try_send(DaemonMessage::Batch(ProjectedEventBatch {
+                        epoch: start.epoch.clone(),
+                        sequence: start.sequence,
+                        session_id: None,
+                        events: vec![plugin_snapshot],
+                    }))
+                    .is_err()
+                {
+                    delivered = false;
+                }
+            }
+            if delivered {
+                for payload in self.latest_plugin_runtime.values() {
+                    if sender
+                        .try_send(DaemonMessage::PluginEvent {
+                            payload: payload.clone(),
+                        })
+                        .is_err()
+                    {
+                        delivered = false;
+                        break;
+                    }
+                }
+            }
+        }
         if delivered {
             for batch in replay {
                 if sender.try_send(DaemonMessage::Batch(batch)).is_err() {
@@ -696,6 +728,17 @@ impl SharedState {
     fn broadcast_message(&mut self, message: DaemonMessage) {
         self.subscribers
             .retain(|_, subscriber| subscriber.sender.try_send(message.clone()).is_ok());
+    }
+
+    fn broadcast_plugin_event(&mut self, payload: String) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload)
+            && value.get("kind").and_then(serde_json::Value::as_str) == Some("runtime")
+            && let Some(instance) = value.get("instance").and_then(serde_json::Value::as_str)
+        {
+            self.latest_plugin_runtime
+                .insert(instance.to_string(), payload.clone());
+        }
+        self.broadcast_message(DaemonMessage::PluginEvent { payload });
     }
 
     pub(crate) fn note_op(&mut self, op: &Op) {
@@ -995,6 +1038,9 @@ impl SharedState {
                 .filter(|workspace| !workspace.hidden)
                 .map(|workspace| workspace.path.display().to_string())
                 .collect();
+        }
+        if matches!(&envelope.event, Event::PluginSnapshot { .. }) {
+            self.latest_plugin_snapshot = Some(envelope.event.clone());
         }
         self.apply_session_event(&envelope.event, false);
         self.epoch = envelope.epoch.clone();
@@ -1345,7 +1391,7 @@ pub async fn serve_with_ready(
             plugin_broadcast_state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .broadcast_message(DaemonMessage::PluginEvent { payload });
+                .broadcast_plugin_event(payload);
         }
     });
     let broadcast_state = state.clone();
@@ -2595,5 +2641,57 @@ mod tests {
             panic!("expected subscription message");
         };
         assert!(resync_required);
+    }
+
+    #[test]
+    fn new_subscriber_receives_cached_plugin_snapshot_and_runtime() {
+        let mut state = SharedState::new("epoch-1".to_string());
+        let snapshot = pig_protocol::PluginSnapshot {
+            generation: 3,
+            packages: Vec::new(),
+            conflicts: Vec::new(),
+            errors: Vec::new(),
+            runtime_contributions: std::collections::BTreeMap::new(),
+            credential_grants: Vec::new(),
+        };
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    1,
+                    Event::PluginSnapshot {
+                        snapshot: snapshot.clone(),
+                    },
+                ))
+                .is_none()
+        );
+        let runtime_payload = serde_json::json!({
+            "kind": "runtime",
+            "instance": "com.pigcode.ext.a2ui@abc",
+            "body": { "state": "active" }
+        })
+        .to_string();
+        state.broadcast_plugin_event(runtime_payload.clone());
+
+        let (tx, rx) = async_channel::bounded(16);
+        let _sub = state.subscribe(None, None, tx);
+
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(DaemonMessage::Subscription { .. })
+        ));
+        match rx.try_recv() {
+            Ok(DaemonMessage::Batch(batch)) => {
+                assert_eq!(batch.sequence, 1);
+                assert!(matches!(
+                    batch.events.as_slice(),
+                    [Event::PluginSnapshot { snapshot: got }] if got.generation == 3
+                ));
+            }
+            other => panic!("expected cached PluginSnapshot batch, got {other:?}"),
+        }
+        match rx.try_recv() {
+            Ok(DaemonMessage::PluginEvent { payload }) => assert_eq!(payload, runtime_payload),
+            other => panic!("expected cached PluginEvent runtime payload, got {other:?}"),
+        }
     }
 }

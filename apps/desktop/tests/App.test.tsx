@@ -45,7 +45,7 @@ async function installMoon(app: Awaited<ReturnType<typeof openApp>>) {
   await app.press("id:plugin-install");
   await app.waitFor("text:/com.pigcode.plugins.moon/", { timeout: 10000 });
   await app.press("id:theme-package-com.pigcode.plugins.moon");
-  await app.waitFor("text:active", { timeout: 10000 });
+  await app.waitFor("text:运行中", { timeout: 10000 });
   await app.press("id:settings-back");
 }
 

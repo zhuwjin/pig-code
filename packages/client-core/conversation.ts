@@ -17,19 +17,76 @@ export interface ConversationRowOptions {
  */
 export function effectiveToolName(item: Pick<ToolItem, "tool" | "summary" | "detail">): string {
   if (item.tool !== "CallTool") return item.tool;
-  const fromDetail = partialJsonField(item.detail, "name").trim();
-  if (fromDetail) return fromDetail;
-  const summary = item.summary.trim();
+  const trimmedDetail = item.detail.trim();
+  if (trimmedDetail.startsWith("{") && trimmedDetail.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmedDetail) as Record<string, unknown>;
+      if (typeof parsed.name === "string" && parsed.name.trim()) {
+        return parsed.name.trim();
+      }
+    } catch {
+      // Fall through to summary / partial extraction while streaming.
+    }
+  }
+  const summary = item.summary.trim().replace(/^CallTool\s+/, "");
   if (summary) {
     const head = summary.split(/\s*·\s*|\s+/, 1)[0]?.trim();
-    if (head) return head;
+    if (head && !head.startsWith("{") && !head.startsWith("[")) return head;
   }
+  const fromDetail = partialJsonField(item.detail, "name").trim();
+  if (fromDetail) return fromDetail;
   return item.tool;
+}
+
+/**
+ * Returns true when a tool produced user-facing visual media (e.g. desktop or
+ * browser screenshots, image reads, or plugin-generated images) that should
+ * stay immediately visible instead of being buried in a collapsed work fold.
+ */
+export function hasVisualToolOutput(item: Pick<ToolItem, "imageNums">): boolean {
+  return (item.imageNums?.length ?? 0) > 0;
 }
 
 function isProminentToolItem(item: ChatItem, options?: ConversationRowOptions): boolean {
   if (item.kind !== "tool") return false;
-  return item.tool === "ExitPlanMode" || Boolean(options?.isProminentTool?.(item));
+  return (
+    item.tool === "ExitPlanMode"
+    || Boolean(item.approvalPending)
+    || hasVisualToolOutput(item)
+    || Boolean(options?.isProminentTool?.(item))
+  );
+}
+
+/**
+ * Selects which tool calls in a completed turn stay directly visible outside
+ * the collapsed "Worked for N s" fold:
+ * - `ExitPlanMode` and approval-pending tools always stay visible.
+ * - Among custom UI plugin tools (e.g. `RenderUi`), only the last call per
+ *   effective tool name stays visible; earlier superseded calls fold into work.
+ * - Among visual-output tools (screenshots / images), only the last one stays
+ *   visible so multi-step automation turns do not flood the transcript.
+ */
+function prominentToolIdsForTurn(
+  group: ChatItem[],
+  options?: ConversationRowOptions,
+): Set<string> {
+  const prominent = new Set<string>();
+  let lastVisualId: string | null = null;
+  const lastCustomByTool = new Map<string, string>();
+  for (const entry of group) {
+    if (entry.kind !== "tool") continue;
+    if (entry.tool === "ExitPlanMode" || entry.approvalPending) {
+      prominent.add(entry.id);
+    }
+    if (options?.isProminentTool?.(entry)) {
+      lastCustomByTool.set(effectiveToolName(entry), entry.id);
+    } else if (hasVisualToolOutput(entry)) {
+      lastVisualId = entry.id;
+    }
+  }
+  if (lastVisualId) prominent.add(lastVisualId);
+  for (const id of lastCustomByTool.values()) prominent.add(id);
+  return prominent;
 }
 
 export type ConversationRow =
@@ -163,10 +220,11 @@ export function buildConversationRows(
     // stopped on a tool call) folds all of its work, so the work row never
     // opens empty while the work sits below it.
     const bodyEnd = bodyEndOf(group);
+    const prominentIds = turn && ended && hasWork ? prominentToolIdsForTurn(group, options) : null;
     const workItems = turn && ended && hasWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
-        return entryIndex < bodyEnd && foldable && !isProminentToolItem(entry, options);
+        return entryIndex < bodyEnd && foldable && !prominentIds!.has(entry.id);
       })
       : [];
     const workItemSet = new Set(workItems);
@@ -225,10 +283,11 @@ export function flattenConversationRows(
     const ended = turn?.status === "done" || turn?.status === "stopped";
     const hasWork = group.some((entry) => entry.kind === "reasoning" || entry.kind === "tool");
     const bodyEnd = bodyEndOf(group);
+    const prominentIds = turn && ended && hasWork ? prominentToolIdsForTurn(group, options) : null;
     const workItems = turn && ended && hasWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
-        return entryIndex < bodyEnd && foldable && !isProminentToolItem(entry, options);
+        return entryIndex < bodyEnd && foldable && !prominentIds!.has(entry.id);
       })
       : [];
     const workItemSet = new Set(workItems);
@@ -991,4 +1050,72 @@ export function parseTaskMessageEnvelope(raw: string): ParsedTaskMessageEnvelope
     content: contentMatch[1]!.trim(),
     context: contextMatch ? contextMatch[1]!.trim() : "",
   };
+}
+
+export interface UiActionField {
+  readonly key: string;
+  readonly value: string;
+}
+
+export interface ParsedUiActionEnvelope {
+  readonly action: string;
+  readonly ui: string;
+  readonly context: Record<string, unknown>;
+  readonly fields: UiActionField[];
+  readonly rawJson: string;
+}
+
+function formatUiActionValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    const compact = JSON.stringify(value);
+    return compact.length > 120 ? `${compact.slice(0, 119)}…` : compact;
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Parses an A2UI action reply sent back by an interactive UI extension:
+ *
+ * ```text
+ * [A2UI Action: demo_submit]
+ * ```json
+ * { "ui": "...", "action": "demo_submit", "context": { ... } }
+ * ```
+ * ```
+ */
+export function parseUiActionEnvelope(raw: string): ParsedUiActionEnvelope | null {
+  const trimmed = raw.trim();
+  const match = /^\[A2UI Action:\s*([^\]]+)\]\s*\r?\n```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(trimmed);
+  if (!match) return null;
+  const headerAction = match[1]!.trim();
+  const jsonText = match[2]!.trim();
+  if (!jsonText.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const action = typeof parsed.action === "string" && parsed.action.trim()
+      ? parsed.action.trim()
+      : headerAction;
+    const ui = typeof parsed.ui === "string" ? parsed.ui.trim() : "";
+    const context = parsed.context && typeof parsed.context === "object" && !Array.isArray(parsed.context)
+      ? (parsed.context as Record<string, unknown>)
+      : {};
+    const fields: UiActionField[] = Object.entries(context).map(([key, value]) => ({
+      key,
+      value: formatUiActionValue(value),
+    }));
+    return {
+      action,
+      ui,
+      context,
+      fields,
+      rawJson: jsonText,
+    };
+  } catch {
+    return null;
+  }
 }

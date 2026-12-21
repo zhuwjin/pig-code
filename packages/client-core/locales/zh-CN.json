@@ -777,6 +777,7 @@
       },
       "state": {
         "enabled": "已启用",
+        "starting": "启动中",
         "disabled": "已停用",
         "incompatible": "版本不兼容"
       },
@@ -848,6 +849,11 @@
       "description": "浏览可信市场，每个签名插件包验证通过后才会安装。",
       "refresh": "刷新",
       "refreshing": "正在刷新…",
+      "manage_sources": "管理市场",
+      "search_placeholder": "搜索插件名称、ID 或简介…",
+      "clear_search": "清除搜索",
+      "no_matches": "没有找到匹配「{query}」的插件。",
+      "filtered_packages": "{shown} / {total} 个插件",
       "loading": "正在加载市场…",
       "empty": "打开市场以加载目录。",
       "no_packages": "这个市场还没有插件。",
@@ -857,6 +863,7 @@
       },
       "official_badge": "官方",
       "install": "安装",
+      "install_backend": "安装后端",
       "installing": "正在安装…",
       "installed": "已安装",
       "update": "更新",
@@ -1553,6 +1560,12 @@
     "task_source": {
       "dispatch": "派发自任务 {ref} · {title}",
       "comment": "来自任务 {ref} · {title}"
+    },
+    "ui_action": {
+      "source": "交互界面 · {ui}",
+      "source_plain": "交互界面操作",
+      "empty_value": "—",
+      "params_count": "{count} 项参数"
     },
     "retry": {
       "rate_limit": "请求受限",
@@ -2422,6 +2435,27 @@
     "dev_unavailable": "暂无可用的扩展构建（开发模式或源中无新版本）。",
     "restart_to_apply": "已下载，重启 Pig Code 后生效。",
     "restart_now": "立即重启",
+    "install_local_ui": "安装本地界面",
+    "uninstalled_restart": "已卸载，重启 Pig Code 后完全清理。",
+    "kind": {
+      "ui": "界面",
+      "backend": "能力",
+      "hybrid": "能力 + 界面"
+    },
+    "state": {
+      "running": "运行中",
+      "disabled": "已停用",
+      "failed": "运行失败",
+      "incompatible": "不兼容",
+      "restart_required": "待重启",
+      "ui_missing": "未装本地界面"
+    },
+    "details": {
+      "show": "详情",
+      "hide": "收起详情",
+      "backend": "后端能力",
+      "ui": "客户端界面"
+    },
     "backgrounds": {
       "title": "动态背景",
       "description": "由已安装的原生 UI 扩展提供的可编程动态背景。",
