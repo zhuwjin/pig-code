@@ -63,12 +63,6 @@ pub async fn handle_rpc(
             let sample = ctx.process_sampler.sample();
             serde_json::to_value(sample).map_err(|error| error.to_string())
         }
-        "system.list_fonts" => {
-            let fonts = tokio::task::spawn_blocking(pig_core::fonts::installed_font_families)
-                .await
-                .map_err(|error| error.to_string())?;
-            serde_json::to_value(fonts).map_err(|error| error.to_string())
-        }
         "code.highlight" => {
             let code = required_str(&params, "code")?.to_string();
             let language = params

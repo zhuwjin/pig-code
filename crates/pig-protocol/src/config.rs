@@ -475,16 +475,6 @@ pub struct AppConfig {
     pub providers: Vec<ProviderConfig>,
     pub default_provider: String,
     pub default_model: String,
-    /// UI font family name (GPUI font name, e.g. "PingFang SC");
-    /// None = system default (.SystemUIFont); uninstalled fonts are treated as
-    /// default (guards against GPUI panic)
-    #[serde(default)]
-    pub ui_font: Option<String>,
-    /// Monospace font family name (code blocks/diff/command lines, e.g.
-    /// "JetBrains Mono"); None = platform default (macOS Menlo / Windows Consolas /
-    /// Linux DejaVu Sans Mono; the upstream swaps in a fallback when missing)
-    #[serde(default)]
-    pub mono_font: Option<String>,
     /// Shell path launched by the embedded terminal (e.g. "/bin/zsh",
     /// "/opt/homebrew/bin/fish"); None = system default shell ($SHELL → passwd
     /// login shell / Windows pwsh→powershell→cmd). Takes effect for terminal

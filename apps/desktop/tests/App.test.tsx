@@ -424,10 +424,10 @@ test("invokes contributed commands through the backend", async () => {
 
 test("applies configured interface and monospace fonts through theme tokens", () => {
   const store = new ThemeStore();
-  store.hydrateFonts("Menlo", "JetBrains Mono");
+  store.setFonts("Menlo", "JetBrains Mono");
   expect(store.serialized()).toContain('"font-sans":"Menlo"');
   expect(store.serialized()).toContain('"font-mono":"JetBrains Mono"');
-  store.hydrateFonts(null, null);
+  store.setFonts(null, null);
   expect(store.serialized()).not.toContain('"font-sans"');
   expect(store.serialized()).not.toContain('"font-mono"');
 });

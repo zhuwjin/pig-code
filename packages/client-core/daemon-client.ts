@@ -1590,10 +1590,6 @@ export class DaemonAgent {
     this.enqueueFrame(JSON.stringify({ kind: "op", op: { OpenSession: { session_id: sessionId } } }));
   }
 
-  listFonts(): Promise<string[]> {
-    return this.rpc<string[]>("system.list_fonts");
-  }
-
   sandboxStatus(): Promise<Record<string, unknown>> {
     return this.rpc<Record<string, unknown>>("system.sandbox_status");
   }

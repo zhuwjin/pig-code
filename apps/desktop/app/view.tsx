@@ -326,7 +326,6 @@ function App(props: UiContext) {
     queueMicrotask(() => {
       if (store.config() !== config) return;
       themeStore.hydrate(config.theme, config.theme_mode);
-      themeStore.hydrateFonts(config.ui_font, config.mono_font);
       setLanguagePreference(config.language === "zh-CN" || config.language === "en" ? config.language : "system");
     });
   });

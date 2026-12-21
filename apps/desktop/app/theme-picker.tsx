@@ -540,7 +540,6 @@ interface ThemePickerProps {
   section: "appearance" | "plugins";
   store: ThemeStore;
   packages: () => PluginPackageInfo[];
-  fontFamilies: () => string[];
   runtime?: () => Record<string, PluginRuntimeState>;
   logs?: () => Record<string, unknown[]>;
   onRetryPackage?: (plugin: PluginPackageInfo) => void;
@@ -550,7 +549,6 @@ interface ThemePickerProps {
   heroEffect?: () => HeroEffectId;
   onHeroEffectChange?: (effect: HeroEffectId) => void;
   onLanguageChange: (language: LanguagePreference) => void;
-  onFontsChange: (ui: string, mono: string) => void;
   onTogglePackage: (plugin: PluginPackageInfo) => void;
   onRefreshPackages: () => void;
   onInstallPlugin: (
@@ -711,8 +709,8 @@ export function ThemePicker(props: ThemePickerProps) {
       installing.set(false);
     }
   };
-  const uiFont = signal(store.fonts().ui ?? "");
-  const monoFont = signal(store.fonts().mono ?? "");
+  const uiFont = () => store.fonts().ui ?? "";
+  const monoFont = () => store.fonts().mono ?? "";
   const themeFilter = signal<ThemeFilter>("all");
   const themeQuery = signal("");
   const diagnosticsOpen = signal(false);
@@ -728,14 +726,10 @@ export function ThemePicker(props: ThemePickerProps) {
     { keys: `${modKey}0`, labelKey: "settings.appearance.shortcuts.font_scale_reset" },
   ];
   const chooseUiFont = (family: string | null) => {
-    uiFont.set(family ?? "");
-    store.hydrateFonts(family ?? "", monoFont());
-    props.onFontsChange(family ?? "", monoFont());
+    store.setFonts(family ?? "", monoFont());
   };
   const chooseMonoFont = (family: string | null) => {
-    monoFont.set(family ?? "");
-    store.hydrateFonts(uiFont(), family ?? "");
-    props.onFontsChange(uiFont(), family ?? "");
+    store.setFonts(uiFont(), family ?? "");
   };
   const chooseLanguage = (value: LanguagePreference) => {
     setLanguagePreference(value);
@@ -1061,14 +1055,14 @@ export function ThemePicker(props: ThemePickerProps) {
                       <Text class="text-sm font-medium text-foreground">{t("settings.appearance.fonts.ui")}</Text>
                       <Text class="text-xs text-muted-foreground">{t("settings.appearance.fonts.ui_description")}</Text>
                     </View>
-                    <FontSelect testID="ui-font-select" value={() => uiFont()} fonts={() => props.fontFamilies()} onChange={chooseUiFont} />
+                    <FontSelect testID="ui-font-select" value={() => uiFont()} fonts={() => store.fontFamilies()} onChange={chooseUiFont} />
                   </View>
                   <View class="flex-row items-center gap-4 border-b border-border p-4">
                     <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="text-sm font-medium text-foreground">{t("settings.appearance.fonts.mono")}</Text>
                       <Text class="text-xs text-muted-foreground">{t("settings.appearance.fonts.mono_description")}</Text>
                     </View>
-                    <FontSelect testID="mono-font-select" value={() => monoFont()} fonts={() => props.fontFamilies()} onChange={chooseMonoFont} />
+                    <FontSelect testID="mono-font-select" value={() => monoFont()} fonts={() => store.fontFamilies()} onChange={chooseMonoFont} />
                   </View>
                   <View class="flex-row items-center gap-4 border-b border-border p-4">
                     <View class="min-w-0 flex-1 gap-0.5">

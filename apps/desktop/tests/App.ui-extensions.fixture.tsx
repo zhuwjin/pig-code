@@ -171,10 +171,8 @@ mount(() => (
         store={themeStore}
         uiExtensions={registry}
         packages={packages}
-        fontFamilies={() => []}
         onChange={() => {}}
         onLanguageChange={() => {}}
-        onFontsChange={() => {}}
         onTogglePackage={(plugin) => {
           packages.update((items) =>
             items.map((item) => (item.id === plugin.id ? { ...item, enabled: !item.enabled } : item)),

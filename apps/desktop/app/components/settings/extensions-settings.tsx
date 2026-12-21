@@ -116,7 +116,6 @@ export function ExtensionsSettings(props: UiContext & {
     section: "plugins" as const,
     store: props.themeStore,
     packages: () => props.store.pluginPackages(),
-    fontFamilies: () => props.store.fontFamilies(),
     runtime: () => props.store.pluginRuntime(),
     logs: () => props.store.pluginLogs(),
     onRetryPackage: (plugin: Parameters<UiContext["store"]["retryPlugin"]>[0]) => props.store.retryPlugin(plugin),
@@ -129,7 +128,6 @@ export function ExtensionsSettings(props: UiContext & {
     heroEffect: () => props.store.heroEffect(),
     onHeroEffectChange: (effect: Parameters<UiContext["store"]["saveHeroEffect"]>[0]) => props.store.saveHeroEffect(effect),
     onLanguageChange: (language: Parameters<UiContext["store"]["saveLanguage"]>[0]) => props.store.saveLanguage(language),
-    onFontsChange: (ui: string, mono: string) => props.store.saveFonts(ui, mono),
     onTogglePackage: (plugin: Parameters<UiContext["store"]["setPluginEnabled"]>[0]) => {
       const current = props.store.pluginPackages().find((item) => item.id === plugin.id) ?? plugin;
       props.store.setPluginEnabled(current, !current.enabled);

@@ -16,7 +16,6 @@ pub mod control_plane;
 pub mod conversation_projection;
 pub mod credentials;
 pub mod files;
-pub mod fonts;
 pub mod git;
 pub mod hooks;
 mod journal;

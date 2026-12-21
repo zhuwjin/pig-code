@@ -1,5 +1,6 @@
 import { Storage, colorScheme, openUrl, platform, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { Haptics } from "nsh/mobile";
+import { Fonts } from "nsh-fonts";
 import { OAuth2 } from "nsh-oauth2";
 import {
   AgentStore,
@@ -101,6 +102,8 @@ interface PersistedMobileState {
   language?: LanguagePreference;
   haptics?: boolean;
   turnFoldMode?: TurnFoldMode;
+  uiFont?: string | null;
+  monoFont?: string | null;
 }
 
 const STORAGE_KEY = "pigcode.mobile.v2";
@@ -120,6 +123,9 @@ export class MobileAppController {
   readonly language = signal<LanguagePreference>("system");
   readonly hapticsEnabled = signal(true);
   readonly turnFoldMode = signal<TurnFoldMode>("compact");
+  readonly uiFont = signal<string | null>(null);
+  readonly monoFont = signal<string | null>(null);
+  readonly fontFamilies = signal<string[]>([]);
   readonly busy = signal(false);
   readonly error = signal("");
   readonly toast = signal<ToastNotice | null>(null);
@@ -127,6 +133,7 @@ export class MobileAppController {
   readonly pendingPairing = signal<ParsedPairingTarget | null>(null);
   readonly relayProviders = signal<RelayAuthProviders | null>(null);
   readonly browserPairing = signal<BrowserRelayPairing | null>(null);
+  private systemFontsLoaded = false;
   private toastSeq = 0;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -251,6 +258,7 @@ export class MobileAppController {
   }
 
   async hydrate(): Promise<void> {
+    this.loadSystemFonts();
     try {
       const [raw, storedSecrets] = await Promise.all([
         Storage.getItem(STORAGE_KEY),
@@ -276,7 +284,10 @@ export class MobileAppController {
           this.lanHosts.set(hydratedHosts);
         }
 
+        if (typeof parsed.uiFont === "string") this.uiFont.set(parsed.uiFont.trim() || null);
+        if (typeof parsed.monoFont === "string") this.monoFont.set(parsed.monoFont.trim() || null);
         if (parsed.themeId) this.applyTheme(parsed.themeId, false);
+        else if (this.uiFont() || this.monoFont()) this.syncActiveTheme();
         if (parsed.appearance) {
           const activeMode = this.activeTheme().mode;
           this.applyAppearance(activeMode ?? parsed.appearance, false);
@@ -370,6 +381,8 @@ export class MobileAppController {
       language: this.language(),
       haptics: this.hapticsEnabled(),
       turnFoldMode: this.turnFoldMode(),
+      uiFont: this.uiFont(),
+      monoFont: this.monoFont(),
     };
     try {
       await Promise.all([
@@ -388,6 +401,29 @@ export class MobileAppController {
     );
   }
 
+  private syncActiveTheme(): void {
+    const theme = this.activeTheme();
+    try {
+      setTheme(
+        JSON.parse(
+          serializedTheme(theme, [], { ui: this.uiFont(), mono: this.monoFont() }),
+        ) as Theme,
+      );
+    } catch {
+      // Ignore theme application errors in restricted test hosts.
+    }
+  }
+
+  loadSystemFonts(): void {
+    if (this.systemFontsLoaded) return;
+    this.systemFontsLoaded = true;
+    try {
+      this.fontFamilies.set(Fonts.available() ? Fonts.families() : []);
+    } catch {
+      this.fontFamilies.set([]);
+    }
+  }
+
   applyTheme(themeId: string, save = true): void {
     const theme = BUILTIN_THEMES.find((item) => item.id === themeId) ?? BUILTIN_THEMES[0];
     this.themeId.set(theme.id);
@@ -395,12 +431,15 @@ export class MobileAppController {
       this.appearance.set(theme.mode);
       setColorScheme(theme.mode);
     }
-    try {
-      setTheme(JSON.parse(serializedTheme(theme)) as Theme);
-    } catch {
-      // Ignore theme application errors in restricted test hosts.
-    }
+    this.syncActiveTheme();
     if (save) void this.persist();
+  }
+
+  setFonts(ui: string | null, mono: string | null): void {
+    this.uiFont.set(ui?.trim() || null);
+    this.monoFont.set(mono?.trim() || null);
+    this.syncActiveTheme();
+    void this.persist();
   }
 
   applyAppearance(mode: AppearancePreference, save = true): void {

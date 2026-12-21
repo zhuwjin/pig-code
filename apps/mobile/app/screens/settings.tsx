@@ -4,6 +4,7 @@ import { AppSettings } from "nsh/mobile";
 import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo, type TurnFoldMode } from "../../../../packages/client-core";
 import type { UiInstalledExtension } from "../../../../packages/client-core/plugins/ui-extensions";
 import { Icon } from "../components/icon";
+import { FontPickerSheet, type MobileFontTarget } from "../components/font-picker-sheet";
 import { ThemePickerSheet, ThemeSwatchDots } from "../components/theme-picker-sheet";
 import {
   SectionCard,
@@ -22,6 +23,7 @@ export function SettingsScreen(props: {
   const { store } = controller;
   const canOpenSystemSettings = signal(false);
   const themePickerOpen = signal(false);
+  const fontPickerTarget = signal<MobileFontTarget | null>(null);
   const pendingUninstallId = signal<string | null>(null);
   const uninstallNotice = signal("");
   void AppSettings.available().then((ok) => canOpenSystemSettings.set(ok)).catch(() => {});
@@ -334,6 +336,44 @@ export function SettingsScreen(props: {
               </View>
             </Button>
 
+            {/* Local System Font Pickers (nsh-fonts) */}
+            <View class="flex-row gap-2">
+              <Button
+                testID="mobile-settings-ui-font-trigger"
+                class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                onPress={() => {
+                  controller.hapticSelect();
+                  controller.loadSystemFonts();
+                  fontPickerTarget.set("ui");
+                }}
+              >
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="text-[11px] text-muted-foreground">{t("settings.appearance.fonts.ui")}</Text>
+                  <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                    {controller.uiFont() ?? t("settings.appearance.fonts.system_default")}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={14} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="mobile-settings-mono-font-trigger"
+                class="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-xl border border-border/70 bg-background px-3 py-2.5"
+                onPress={() => {
+                  controller.hapticSelect();
+                  controller.loadSystemFonts();
+                  fontPickerTarget.set("mono");
+                }}
+              >
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="text-[11px] text-muted-foreground">{t("settings.appearance.fonts.mono")}</Text>
+                  <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                    {controller.monoFont() ?? t("settings.appearance.fonts.system_default")}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={14} color={token("muted-foreground")} />
+              </Button>
+            </View>
+
             {/* Turn Process Display Mode */}
             <View class="gap-1.5 pt-1">
               <Text class="text-xs font-medium text-muted-foreground">{t("mobile.settings.turn_fold")}</Text>
@@ -509,6 +549,12 @@ export function SettingsScreen(props: {
         controller={controller}
         open={themePickerOpen}
         onClose={() => themePickerOpen.set(false)}
+      />
+
+      <FontPickerSheet
+        controller={controller}
+        target={fontPickerTarget}
+        onClose={() => fontPickerTarget.set(null)}
       />
     </View>
   );

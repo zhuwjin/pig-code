@@ -1,4 +1,5 @@
 import { Storage, colorScheme, setColorScheme, setFontScale, signal } from "nsh";
+import { Fonts } from "nsh-fonts";
 import type { TurnFoldMode } from "./conversation";
 import {
   BUILTIN_THEMES,
@@ -19,6 +20,8 @@ interface DisplayPrefs {
   windowGlass?: boolean;
   fontScale?: number;
   turnFoldMode?: TurnFoldMode;
+  uiFont?: string | null;
+  monoFont?: string | null;
 }
 
 export class ThemeStore {
@@ -26,12 +29,14 @@ export class ThemeStore {
   readonly activeId = signal(DEFAULT_THEME_ID);
   readonly mode = signal<ThemeMode>("system");
   readonly fonts = signal<{ ui?: string | null; mono?: string | null }>({});
+  readonly fontFamilies = signal<string[]>([]);
   readonly windowGlass = signal<boolean>(true);
   readonly fontScalePref = signal<number>(1);
   readonly turnFoldMode = signal<TurnFoldMode>("compact");
   private hydrated = false;
   private userModified = false;
   private displayPrefsHydrated = false;
+  private systemFontsLoaded = false;
 
   active(): ThemeDefinition {
     return (
@@ -103,10 +108,23 @@ export class ThemeStore {
     this.setMode(activeMode ?? (mode === "light" || mode === "dark" ? mode : "system"));
   }
 
-  hydrateFonts(ui: string | null | undefined, mono: string | null | undefined): void {
+  loadSystemFonts(): void {
+    if (this.systemFontsLoaded) return;
+    this.systemFontsLoaded = true;
+    try {
+      this.fontFamilies.set(Fonts.available() ? Fonts.families() : []);
+    } catch {
+      this.fontFamilies.set([]);
+    }
+  }
+
+  setFonts(ui: string | null | undefined, mono: string | null | undefined): void {
     const fonts = { ui: ui?.trim() || null, mono: mono?.trim() || null };
     const current = this.fonts();
-    if (current.ui !== fonts.ui || current.mono !== fonts.mono) this.fonts.set(fonts);
+    if (current.ui !== fonts.ui || current.mono !== fonts.mono) {
+      this.fonts.set(fonts);
+    }
+    this.persistDisplayPrefs();
   }
 
   select(themeId: string): void {
@@ -124,6 +142,7 @@ export class ThemeStore {
   }
 
   async hydrateDisplayPrefs(): Promise<void> {
+    this.loadSystemFonts();
     if (this.displayPrefsHydrated) return;
     this.displayPrefsHydrated = true;
     try {
@@ -135,6 +154,12 @@ export class ThemeStore {
       }
       if (parsed.turnFoldMode === "compact" || parsed.turnFoldMode === "timeline") {
         this.turnFoldMode.set(parsed.turnFoldMode);
+      }
+      if (parsed.uiFont !== undefined || parsed.monoFont !== undefined) {
+        this.fonts.set({
+          ui: typeof parsed.uiFont === "string" ? parsed.uiFont.trim() || null : null,
+          mono: typeof parsed.monoFont === "string" ? parsed.monoFont.trim() || null : null,
+        });
       }
       if (typeof parsed.fontScale === "number" && Number.isFinite(parsed.fontScale) && parsed.fontScale >= 0.8 && parsed.fontScale <= 1.4) {
         const rounded = Math.round(parsed.fontScale * 100) / 100;
@@ -184,10 +209,13 @@ export class ThemeStore {
   }
 
   private persistDisplayPrefs(): void {
+    const fonts = this.fonts();
     const payload: DisplayPrefs = {
       windowGlass: this.windowGlass(),
       fontScale: this.fontScalePref(),
       turnFoldMode: this.turnFoldMode(),
+      uiFont: fonts.ui ?? null,
+      monoFont: fonts.mono ?? null,
     };
     void Storage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(payload)).catch(() => {});
   }

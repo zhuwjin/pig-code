@@ -384,7 +384,6 @@ export class AgentStore {
   private readonly skillActions = new Map<string, PendingSkillAction>();
   private readonly skillRevisions = new Map<string, number>();
   private skillRequestSeq = 0;
-  readonly fontFamilies = signal<string[]>([]);
   readonly sandboxStatusState = signal<PlatformSandboxStatus | null>(null);
   readonly themeError = signal("");
   readonly relayStatus = signal<RelayConnectionStatus | null>(null);
@@ -616,10 +615,6 @@ export class AgentStore {
   start(): void {
     if (this.started) return;
     this.started = true;
-    void this.agent.listFonts().then(
-      (fonts) => this.fontFamilies.set(fonts),
-      () => this.fontFamilies.set([]),
-    );
     this.refreshSandboxStatus();
     this.refreshPluginMarketplaces();
     if (this.agent.getTarget().kind === "local") {
@@ -4235,11 +4230,6 @@ export class AgentStore {
   saveLanguage(language: "system" | "zh-CN" | "en"): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, language: language === "system" ? null : language });
-  }
-
-  saveFonts(ui: string, mono: string): void {
-    const config = this.config();
-    if (config) this.saveConfig({ ...config, ui_font: ui.trim() || null, mono_font: mono.trim() || null });
   }
 
   saveDeveloperOptions(options: Partial<DeveloperConfig>): void {

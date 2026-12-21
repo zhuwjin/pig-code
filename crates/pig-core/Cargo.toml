@@ -36,7 +36,6 @@ portable-pty = "0.9"
 
 [target.'cfg(not(target_env = "musl"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls", "system-proxy"] }
-font-kit = "0.14.3"
 
 [target.'cfg(target_env = "musl")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots", "system-proxy"] }
