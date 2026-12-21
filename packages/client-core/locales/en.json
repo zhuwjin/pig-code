@@ -1157,6 +1157,7 @@
     "exited_suffix": " (exited)",
     "close_tab": "Close terminal tab",
     "new_tab": "New terminal tab",
+    "search": "Search terminal",
     "collapse": "Collapse terminal",
     "empty": "No terminals",
     "new": "New terminal",

@@ -86,30 +86,7 @@ nsh run examples/repros/InputScrollRepro.tsx --target macos --window-size 900x70
 - 输入框被回收和重建时，外层状态及用户正在编辑的内容保持正确。
 - 普通表单、外观搜索框和模型编辑弹窗均通过相同场景检查。
 
-### 3. VT 把 `CSI < u` 误判为恢复光标
-
-**现状**
-
-NSH 0.6.0 的 `crates/nsh-base/src/term/vt.rs` 仍在 `csi_dispatch` 中通过 `'u' if !private` 把 `CSI < u` 交给 `restore()`，没有要求 `intermediates.is_empty()`。Claude Code 等 TUI 会发送 `ESC[<u`（kitty keyboard protocol 查询）；模拟器把 `CSI < u` 当成 `CSI u`（恢复光标），在 TUI 退出时把光标恢复到较早保存的位置，PowerShell 随后把新提示符打印到 TUI 内容上方。
-
-**复现**
-
-在终端运行 `claude`，等待安全确认界面出现后按 Esc/选择 No 退出。提示符会出现在 Claude 界面上方。抓取原始 PTY 字节并直接喂给 `VtEmulator`，可见退出序列里的 `ESC[<u` 使光标从第 19 行跳到第 2 行；过滤该序列后，光标停在 TUI 下方第 18 行。
-
-**上游修复**
-
-`'u'` 和 `'s'` 都应只在 `intermediates.is_empty()` 时分别恢复/保存光标，例如：
-
-```rust
-'u' if !private && intermediates.is_empty() => self.restore(),
-'s' if !private && intermediates.is_empty() => self.save(),
-```
-
-**当前规避**
-
-`crates/pig-daemon/src/terminal.rs` 的 `filter_kitty_keyboard` 在 PTY 输出进入官方 Terminal 前丢弃带 `<`、`>` 或 `=` 中间字节、以 `u` 结尾的 CSI 序列，并用 `filter_carry` 处理跨读取块的拆分。`0.9.0` 的 `crates/nsh-base/src/term/vt.rs` 仍未为 `'s'` / `'u'` 增加 `intermediates.is_empty()` 条件，因此继续保留此过滤；上游修复后应删除。
-
-### 4. `nsh-platform-*` 的 `updater` feature 未透传 `nsh-engine/updater`，导致运行时 OTA 扩展校验丢弃 `HostProfile.parts`
+### 3. `nsh-platform-*` 的 `updater` feature 未透传 `nsh-engine/updater`，导致运行时 OTA 扩展校验丢弃 `HostProfile.parts`
 
 **现状**
 
@@ -142,7 +119,7 @@ updater = ["nsh-core/updater", "nsh-engine/updater"]
 - 修复后删除 `packages/pig-nsh-updater-fix` 及 `apps/desktop/nsh.json`、`apps/mobile/nsh.json` 中对应的依赖项。
 - 重新执行 `nsh package --target windows`，确认依赖 `nsh/base/plot` 的 `com.pigcode.ext.token-stats` 仍可通过插件市场在线下载、安装并重启生效。
 
-### 5. Android `Box.onInterceptTouchEvent` 拦截子视图双指捏合时未启动变换且导致 `velocity` 空指针闪退
+### 4. Android `Box.onInterceptTouchEvent` 拦截子视图双指捏合时未启动变换且导致 `velocity` 空指针闪退
 
 **现状**
 

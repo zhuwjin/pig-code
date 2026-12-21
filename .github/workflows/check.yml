@@ -31,6 +31,12 @@ jobs:
         with:
           cache-on-failure: "true"
 
+      - name: Install Zig for libghostty-vt (Windows and Linux)
+        if: runner.os != 'macOS'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
       - name: Install Linux system libraries and fonts
         if: runner.os == 'Linux'
         run: |

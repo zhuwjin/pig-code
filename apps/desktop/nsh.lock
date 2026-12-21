@@ -2,6 +2,17 @@
   "version": 2,
   "packages": [
     {
+      "name": "nsh-ghostty",
+      "version": "0.10.0",
+      "source": "crates.io",
+      "checksum": "sha256-12febb1fc05f4a7d6f3a13e445cdb5475a9b061a741110d0a101bd8765fc8aac",
+      "dir": "nsh-ghostty/0.10.0",
+      "module": "nsh-ghostty/native",
+      "exports": {
+        "nsh-ghostty": "src/index.ts"
+      }
+    },
+    {
       "name": "nsh-icon",
       "version": "0.2.5",
       "source": "crates.io",

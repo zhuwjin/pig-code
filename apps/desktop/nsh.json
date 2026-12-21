@@ -19,7 +19,9 @@
   "window": {
     "backdrop": "popover"
   },
-  "schemes": ["pigcode"],
+  "schemes": [
+    "pigcode"
+  ],
   "capabilities": {
     "fs": {
       "read": [
@@ -65,7 +67,8 @@
     "nsh-icon": "^0.2.5",
     "nsh-icon-lucide": "^0.2.5",
     "nsh-secure-storage": "^0.3.0",
-    "nsh-oauth2": "^0.3.0"
+    "nsh-oauth2": "^0.3.0",
+    "nsh-ghostty": "^0.10.0"
   },
   "resolve": {
     "alias": {

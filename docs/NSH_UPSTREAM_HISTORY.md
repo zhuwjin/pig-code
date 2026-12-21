@@ -50,6 +50,16 @@ Agent 卡片由 `SubagentActivity` 分配完成序号，Swarm 按完成优先及
 
 0.4.0 期间曾使用 `maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 120 }}`，后来把阈值降到 0 仍存在用户上滚与流式新增行的时序竞态，最终改为应用侧延迟跟随。0.5.0 已按 Noop 的写法接入 `alignment="bottom"` + `maintainVisibleContentPosition`，见下面的「0.5.0 升级与窗口」。
 
+## 0.10.0 终端迁移至 `nsh-ghostty`
+
+### 1. 桌面端终端改用 `nsh-ghostty` 并关闭 VT `CSI < u` 规避（已完成）
+
+桌面端 [apps/desktop/app/components/terminal-panel.tsx](../apps/desktop/app/components/terminal-panel.tsx) 从 `nsh/base` 内置 `<Terminal>` 迁移至 `nsh-ghostty`（`v0.10.0` / `libghostty-vt 1.0.1`）：
+
+- 原 `nsh-base` `VtEmulator` 把 `CSI < u` 误判为恢复光标的待办已不再影响桌面端（移动端未使用终端）；[crates/pig-daemon/src/terminal.rs](../crates/pig-daemon/src/terminal.rs) 中的 `filter_kitty_keyboard` 过滤规避已删除，恢复 Kitty Keyboard Protocol（`CSI > u` / `CSI < u` / `CSI = u`）原样透传给 `libghostty-vt`。
+- 接入内置历史搜索栏、右键菜单、URL/路径点击识别、OSC 52 剪贴板写入及 OSC 0/2 标签标题同步；Windows 默认等宽字体显式优先使用 `Cascadia Mono, Cascadia Code, Consolas, monospace`（行高 `16.5`），避免 `Consolas` 缺失 Unicode 象限块字符（`U+2598`–`U+259D`）回退到宽字形导致字符画错位。
+- **Windows 构建说明**：`ghostty-vt-sys` 在 Windows MSVC 上默认通过本机 Zig（`0.17.0`）源码编译 `libghostty-vt 1.0.1`。如遇 Windows Schannel TLS 访问 `release.files.ghostty.org` 握手 EOF，可将 `libghostty-vt-1.0.1.tar.gz` 与 `libghostty-vt-1.0.1-deps.tar.gz` 预下载到本地目录并在执行 `nsh check` / `nsh test` / `nsh package` 前设置 `GHOSTTY_RELEASE_DIR` 环境变量。
+
 ## 0.9.0 升级
 
 ### 1. 升级到 0.9.0（已完成）

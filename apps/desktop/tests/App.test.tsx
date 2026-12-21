@@ -169,15 +169,32 @@ test("runs a real shell in the terminal panel", async () => {
   await app.waitFor("id:terminal-output", { timeout: 10000 });
   expect(app.count("id:terminal-run")).toBe(0);
   expect(app.count("id:terminal-interrupt")).toBe(0);
+  const expectTerminalContains = async (needle: string, timeoutMs = 15000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      await app.press("id:terminal-search");
+      await app.waitFor("id:terminal-search-input", { timeout: 5000 });
+      await app.type("id:terminal-search-input", needle);
+      await app.wait(150);
+      const matched = app.texts().some((text) => /^[1-9]\d* match(es)?$/.test(text));
+      await app.press("id:terminal-search-close");
+      await app.waitFor("id:terminal-search-input", { state: "gone", timeout: 5000 });
+      if (matched) return;
+      if (Date.now() >= deadline) {
+        throw new Error(`Expected terminal to contain "${needle}", but search still returned No matches`);
+      }
+      await app.wait(300);
+    }
+  };
   await app.type("id:terminal-output", "echo PIG_TERMINAL_YELLOW");
   await app.keyboard.press("enter");
-  await app.waitFor("text:/PIG_TERMINAL_YELLOW/");
+  await expectTerminalContains("PIG_TERMINAL_YELLOW");
   await app.type("id:terminal-output", "echo PIG_TERMINAL_OK");
   await app.keyboard.press("enter");
-  await app.waitFor("text:/PIG_TERMINAL_OK/", { timeout: 10000 });
+  await expectTerminalContains("PIG_TERMINAL_OK");
   await app.type("id:terminal-output", "echo PIG_TERMINAL_SECOND");
   await app.keyboard.press("enter");
-  await app.waitFor("text:/PIG_TERMINAL_SECOND/", { timeout: 10000 });
+  await expectTerminalContains("PIG_TERMINAL_SECOND");
   await app.press("id:terminal-new-tab");
   await app.waitFor("id:terminal-tab-2");
   await app.press("id:terminal-tab-close-2");
@@ -185,11 +202,11 @@ test("runs a real shell in the terminal panel", async () => {
   const lines = Array.from({ length: 24 }, (_, index) => `echo LINE_${index + 1}`).join("; ");
   await app.type("id:terminal-output", lines);
   await app.keyboard.press("enter");
-  await app.waitFor("text:/^LINE_24$/");
-  await app.scroll("id:terminal-output", -240);
+  await expectTerminalContains("LINE_24");
+  await app.wheel("id:terminal-output", { y: -240 });
   await app.type("id:terminal-output", "echo PIG_AFTER_SCROLL");
   await app.keyboard.press("enter");
-  await app.waitFor("text:/PIG_AFTER_SCROLL/");
+  await expectTerminalContains("PIG_AFTER_SCROLL");
   await app.drag("id:terminal-output", { x: -100, y: -36 });
   await app.wait(120);
   await app.keyboard.press("mod+c");

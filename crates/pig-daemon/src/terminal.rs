@@ -19,7 +19,6 @@ pub struct TerminalInfo {
 struct OutputBuffer {
     text: String,
     pending: Vec<u8>,
-    filter_carry: String,
 }
 
 impl OutputBuffer {
@@ -27,7 +26,6 @@ impl OutputBuffer {
         Self {
             text: String::new(),
             pending: Vec::new(),
-            filter_carry: String::new(),
         }
     }
 
@@ -75,53 +73,8 @@ impl OutputBuffer {
         if end == 0 {
             return String::new();
         }
-        let head: String = self.text.drain(..end).collect();
-        let combined = std::mem::take(&mut self.filter_carry) + &head;
-        let (filtered, carry) = filter_kitty_keyboard(&combined);
-        self.filter_carry = carry;
-        filtered
+        self.text.drain(..end).collect()
     }
-}
-
-/// Drops `CSI < u` (kitty keyboard query) while preserving split sequences and
-/// ordinary `CSI u` cursor restore.
-fn filter_kitty_keyboard(text: &str) -> (String, String) {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != 0x1b {
-            let character = text[index..].chars().next().expect("character");
-            out.push(character);
-            index += character.len_utf8();
-            continue;
-        }
-        if index + 1 >= bytes.len() {
-            return (out, text[index..].to_string());
-        }
-        if bytes[index + 1] != b'[' {
-            out.push('\x1b');
-            index += 1;
-            continue;
-        }
-        let mut end = index + 2;
-        while end < bytes.len() && !(0x40..=0x7e).contains(&bytes[end]) {
-            end += 1;
-        }
-        if end >= bytes.len() {
-            return (out, text[index..].to_string());
-        }
-        let intermediate = bytes[index + 2..end]
-            .iter()
-            .any(|byte| matches!(byte, b'<' | b'>' | b'='));
-        if bytes[end] == b'u' && intermediate {
-            index = end + 1;
-        } else {
-            out.push_str(&text[index..=end]);
-            index = end + 1;
-        }
-    }
-    (out, String::new())
 }
 
 struct SharedPty {
@@ -464,25 +417,9 @@ mod tests {
     }
 
     #[test]
-    fn kitty_keyboard_query_is_not_a_cursor_restore() {
+    fn kitty_keyboard_sequences_pass_through_unchanged() {
         let mut output = OutputBuffer::new();
-        output.push(b"ab\x1b[<ucd");
-        assert_eq!(output.take(MAX_READ), "abcd");
-    }
-
-    #[test]
-    fn kitty_keyboard_query_split_across_reads_is_removed() {
-        let mut output = OutputBuffer::new();
-        output.push(b"ab\x1b[<");
-        assert_eq!(output.take(MAX_READ), "ab");
-        output.push(b"ucd");
-        assert_eq!(output.take(MAX_READ), "cd");
-    }
-
-    #[test]
-    fn cursor_restore_without_intermediates_is_kept() {
-        let mut output = OutputBuffer::new();
-        output.push(b"ab\x1b[ucd");
-        assert_eq!(output.take(MAX_READ), "ab\x1b[ucd");
+        output.push(b"ab\x1b[>1u\x1b[<ucd");
+        assert_eq!(output.take(MAX_READ), "ab\x1b[>1u\x1b[<ucd");
     }
 }
