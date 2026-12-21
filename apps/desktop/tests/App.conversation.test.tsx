@@ -20,7 +20,7 @@ import {
   turnTimingBreakdown,
   userMessageIsLong,
 } from "../app/conversation";
-import type { ChatItem, TurnState } from "../app/protocol";
+import type { ChatItem, ToolItem, TurnState } from "../app/protocol";
 import { setLanguagePreference } from "../app/i18n";
 
 const turn: TurnState = {
@@ -240,6 +240,86 @@ test("unwraps CallTool targets (even with nested name keys) and keeps interactiv
   expect(rows[1].type === "work" && rows[1].items.map((entry) => entry.id)).toEqual(["r1", "t-render-old", "t-shot-old"]);
   expect(rows[2].type === "item" && rows[2].item.id).toBe("t-render");
   expect(rows[3].type === "item" && rows[3].item.id).toBe("t-shot");
+});
+
+test("keeps intermediate replies visible with single-layer tool groups in timeline turnFoldMode", () => {
+  const toolA1: ChatItem = {
+    kind: "tool",
+    id: "ta1",
+    turnId: "turn-1",
+    tool: "Read",
+    summary: "a.ts",
+    detail: "",
+    output: "ok",
+    status: "done",
+  };
+  const toolA2: ChatItem = {
+    kind: "tool",
+    id: "ta2",
+    turnId: "turn-1",
+    tool: "Grep",
+    summary: "needle",
+    detail: "",
+    output: "ok",
+    status: "done",
+  };
+  const reply1: ChatItem = {
+    kind: "markdown",
+    id: "m1",
+    turnId: "turn-1",
+    text: "Intermediate analysis",
+    streaming: false,
+  };
+  const oldRender: ChatItem = {
+    kind: "tool",
+    id: "tr1",
+    turnId: "turn-1",
+    tool: "CallTool",
+    summary: "RenderUi",
+    detail: "{\"name\":\"RenderUi\"}",
+    output: "{}",
+    status: "done",
+  };
+  const latestRender: ChatItem = {
+    ...oldRender,
+    id: "tr2",
+  };
+  const toolB1: ChatItem = {
+    kind: "tool",
+    id: "tb1",
+    turnId: "turn-1",
+    tool: "ExecCommand",
+    summary: "test",
+    detail: "",
+    output: "pass",
+    status: "done",
+  };
+  const reply2: ChatItem = {
+    kind: "markdown",
+    id: "m2",
+    turnId: "turn-1",
+    text: "Final summary",
+    streaming: false,
+  };
+
+  const turnItems = [items[0], toolA1, toolA2, reply1, oldRender, toolB1, latestRender, reply2];
+  const opts = { isProminentTool: (tool: ToolItem) => effectiveToolName(tool) === "RenderUi" };
+
+  // Default compact mode folds intermediate reply and tools into one work row.
+  const compactRows = buildConversationRows(turnItems, [turn], { ...opts, turnFoldMode: "compact" });
+  expect(compactRows.map((row) => row.type)).toEqual(["item", "work", "item", "item", "changes", "actions"]);
+  expect(compactRows[1].type === "work" && compactRows[1].items.map((entry) => entry.id)).toEqual(["ta1", "ta2", "m1", "tr1", "tb1"]);
+  expect(compactRows[2].type === "item" && compactRows[2].item.id).toBe("tr2");
+  expect(compactRows[3].type === "item" && compactRows[3].item.id).toBe("m2");
+
+  // Timeline mode keeps both markdown replies outside, with single-layer activity groups and deduplicated prominent UI tools.
+  const timelineRows = buildConversationRows(turnItems, [turn], { ...opts, turnFoldMode: "timeline" });
+  expect(timelineRows.map((row) => row.type)).toEqual(["item", "activity", "item", "activity", "item", "item", "changes", "actions"]);
+  expect(timelineRows[1].type === "activity" && timelineRows[1].items.map((entry) => entry.id)).toEqual(["ta1", "ta2"]);
+  expect(timelineRows[2].type === "item" && timelineRows[2].item.id).toBe("m1");
+  expect(timelineRows[3].type === "activity" && timelineRows[3].items.map((entry) => entry.id)).toEqual(["tr1", "tb1"]);
+  expect(timelineRows[4].type === "item" && timelineRows[4].item.id).toBe("tr2");
+  expect(timelineRows[5].type === "item" && timelineRows[5].item.id).toBe("m2");
 });
 
 test("parses A2UI action reply envelopes into structured fields", () => {

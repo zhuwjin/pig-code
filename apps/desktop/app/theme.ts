@@ -1,4 +1,5 @@
 import { Storage, colorScheme, setColorScheme, setFontScale, signal } from "nsh";
+import type { TurnFoldMode } from "./conversation";
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
@@ -17,6 +18,7 @@ export const FONT_SCALE_PRESETS = [0.9, 1, 1.1, 1.2] as const;
 interface DisplayPrefs {
   windowGlass?: boolean;
   fontScale?: number;
+  turnFoldMode?: TurnFoldMode;
 }
 
 export class ThemeStore {
@@ -26,6 +28,7 @@ export class ThemeStore {
   readonly fonts = signal<{ ui?: string | null; mono?: string | null }>({});
   readonly windowGlass = signal<boolean>(true);
   readonly fontScalePref = signal<number>(1);
+  readonly turnFoldMode = signal<TurnFoldMode>("compact");
   private hydrated = false;
   private userModified = false;
   private displayPrefsHydrated = false;
@@ -130,6 +133,9 @@ export class ThemeStore {
       if (typeof parsed.windowGlass === "boolean") {
         this.windowGlass.set(parsed.windowGlass);
       }
+      if (parsed.turnFoldMode === "compact" || parsed.turnFoldMode === "timeline") {
+        this.turnFoldMode.set(parsed.turnFoldMode);
+      }
       if (typeof parsed.fontScale === "number" && Number.isFinite(parsed.fontScale) && parsed.fontScale >= 0.8 && parsed.fontScale <= 1.4) {
         const rounded = Math.round(parsed.fontScale * 100) / 100;
         this.fontScalePref.set(rounded);
@@ -146,6 +152,11 @@ export class ThemeStore {
 
   setWindowGlass(enabled: boolean): void {
     this.windowGlass.set(enabled);
+    this.persistDisplayPrefs();
+  }
+
+  setTurnFoldMode(mode: TurnFoldMode): void {
+    this.turnFoldMode.set(mode);
     this.persistDisplayPrefs();
   }
 
@@ -176,6 +187,7 @@ export class ThemeStore {
     const payload: DisplayPrefs = {
       windowGlass: this.windowGlass(),
       fontScale: this.fontScalePref(),
+      turnFoldMode: this.turnFoldMode(),
     };
     void Storage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(payload)).catch(() => {});
   }

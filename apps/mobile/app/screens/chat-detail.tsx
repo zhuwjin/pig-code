@@ -117,6 +117,7 @@ export function ChatDetailScreen(props: {
   const turns = () => store.turns()[sessionId] ?? [];
   const rows = computed(
     () => buildConversationRows(items(), turns(), {
+      turnFoldMode: props.controller.turnFoldMode(),
       isProminentTool: (tool) => {
         const target = effectiveToolName(tool);
         return target !== "CallTool" && Boolean(props.controller.uiExtensions.findToolRenderer(target));

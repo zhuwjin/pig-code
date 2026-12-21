@@ -608,7 +608,11 @@
         "font_scale": "Interface text size",
         "font_scale_description": "Scale UI text independently of the OS setting.",
         "window_glass": "Native window glass material",
-        "window_glass_description": "Use Windows Acrylic frosted glass and macOS sidebar translucency when no custom background image is active."
+        "window_glass_description": "Use Windows Acrylic frosted glass and macOS sidebar translucency when no custom background image is active.",
+        "turn_fold": "Turn process display",
+        "turn_fold_description": "Choose whether intermediate replies and tools fold into a single summary once a turn finishes, or keep every reply visible with single-layer tool groups.",
+        "turn_fold_compact": "Collapse work",
+        "turn_fold_timeline": "Keep all replies"
       },
       "shortcuts": {
         "title": "Keyboard shortcuts",
@@ -2414,6 +2418,9 @@
       "language": "Language",
       "lang_system": "System",
       "haptics": "Haptic Feedback",
+      "turn_fold": "Turn Process Display",
+      "turn_fold_compact": "Collapse work",
+      "turn_fold_timeline": "Keep all replies",
       "system_settings": "Open System Settings"
     }
   },

@@ -10,6 +10,7 @@ import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-
 import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
+import type { TurnFoldMode } from "./conversation";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
@@ -28,6 +29,11 @@ const THEME_FILTERS: { value: ThemeFilter; label: MessageKey }[] = [
   { value: "all", label: "settings.appearance.filter.all" },
   { value: "light", label: "settings.appearance.filter.light" },
   { value: "dark", label: "settings.appearance.filter.dark" },
+];
+
+const TURN_FOLD_OPTIONS: { value: TurnFoldMode; labelKey: MessageKey }[] = [
+  { value: "compact", labelKey: "settings.appearance.display.turn_fold_compact" },
+  { value: "timeline", labelKey: "settings.appearance.display.turn_fold_timeline" },
 ];
 
 const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: MessageKey }[] = [
@@ -1081,6 +1087,29 @@ export function ThemePicker(props: ThemePickerProps) {
                               onPress={() => store.setFontScalePref(preset())}
                             >
                               <Text class="text-xs font-medium">{`${Math.round(preset() * 100)}%`}</Text>
+                            </Button>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </View>
+                  <View class="flex-row items-center gap-4 border-b border-border p-4">
+                    <View class="min-w-0 flex-1 gap-0.5">
+                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.turn_fold")}</Text>
+                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.display.turn_fold_description")}</Text>
+                    </View>
+                    <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                      <Each of={TURN_FOLD_OPTIONS} key={(option) => option.value}>
+                        {(option) => {
+                          const selected = () => store.turnFoldMode() === option().value;
+                          return (
+                            <Button
+                              testID={`appearance-turn-fold-${option().value}`}
+                              selected={selected()}
+                              class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
+                              onPress={() => store.setTurnFoldMode(option().value)}
+                            >
+                              <Text class="text-xs font-medium">{t(option().labelKey)}</Text>
                             </Button>
                           );
                         }}

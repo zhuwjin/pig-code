@@ -1108,14 +1108,17 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     () => buildConversationRows(
       props.items,
       props.store.currentTurns(),
-      props.uiExtensions
-        ? {
-          isProminentTool: (tool) => {
-            const target = effectiveToolName(tool);
-            return target !== "CallTool" && Boolean(props.uiExtensions?.findToolRenderer(target));
-          },
-        }
-        : undefined,
+      {
+        turnFoldMode: props.themeStore.turnFoldMode(),
+        ...(props.uiExtensions
+          ? {
+            isProminentTool: (tool) => {
+              const target = effectiveToolName(tool);
+              return target !== "CallTool" && Boolean(props.uiExtensions?.findToolRenderer(target));
+            },
+          }
+          : {}),
+      },
     ),
     { equals: conversationRowsEqual },
   );

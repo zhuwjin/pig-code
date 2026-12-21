@@ -2,7 +2,17 @@ import { t, tCount, type MessageKey } from "./i18n";
 import type { ChatItem, EditDiff, MarkdownItem, JobStatus, ToolItem, TurnState, TurnUsageStats } from "./protocol";
 import type { IconName } from "./icon-types";
 
+export type TurnFoldMode = "compact" | "timeline";
+
 export interface ConversationRowOptions {
+  /**
+   * Controls how a completed turn folds intermediate work:
+   * - `"compact"` (default): folds reasoning, tools, and intermediate markdown
+   *   before the final answer into a single "Worked for N s" row.
+   * - `"timeline"`: keeps every markdown reply visible outside and only groups
+   *   adjacent reasoning/tool calls into single-layer activity rows.
+   */
+  turnFoldMode?: TurnFoldMode;
   /**
    * Tools returning true (e.g. plugin tools backed by a custom UI renderer)
    * stay visible outside the collapsed "Worked for N s" fold and activity
@@ -101,6 +111,7 @@ export type ConversationActivityRow = Extract<ConversationRow, { type: "item" | 
 export function groupConversationActivity(
   items: ChatItem[],
   options?: ConversationRowOptions,
+  prominentIds?: Set<string>,
 ): ConversationActivityRow[] {
   const rows: ConversationActivityRow[] = [];
   let activity: ChatItem[] = [];
@@ -110,7 +121,10 @@ export function groupConversationActivity(
     activity = [];
   };
   for (const item of items) {
-    if ((item.kind === "reasoning" || item.kind === "tool") && !isProminentToolItem(item, options)) {
+    const isProminent = prominentIds
+      ? (item.kind === "tool" && prominentIds.has(item.id))
+      : isProminentToolItem(item, options);
+    if ((item.kind === "reasoning" || item.kind === "tool") && !isProminent) {
       activity.push(item);
       continue;
     }
@@ -215,23 +229,30 @@ export function buildConversationRows(
     const turn = turns.find((candidate) => candidate.id === turnId);
     const ended = turn?.status === "done" || turn?.status === "stopped";
     const hasWork = group.some((entry) => entry.kind === "reasoning" || entry.kind === "tool");
+    const collapseWork = (options?.turnFoldMode ?? "compact") === "compact";
     // Only a trailing markdown is the final answer left outside the work row.
     // A turn that ends on a tool or reasoning item (for example a subagent
     // stopped on a tool call) folds all of its work, so the work row never
     // opens empty while the work sits below it.
     const bodyEnd = bodyEndOf(group);
     const prominentIds = turn && ended && hasWork ? prominentToolIdsForTurn(group, options) : null;
-    const workItems = turn && ended && hasWork
+    const workItems = turn && ended && hasWork && collapseWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
         return entryIndex < bodyEnd && foldable && !prominentIds!.has(entry.id);
       })
       : [];
     const workItemSet = new Set(workItems);
-    if (turn && ended && hasWork && workItems.length > 0) {
+    if (turn && ended && hasWork && collapseWork && workItems.length > 0) {
       rows.push({ id: `work-${turnId}`, type: "work", turn, items: workItems });
     }
-    rows.push(...groupConversationActivity(group.filter((entry) => !workItemSet.has(entry)), options));
+    rows.push(
+      ...groupConversationActivity(
+        group.filter((entry) => !workItemSet.has(entry)),
+        options,
+        prominentIds ?? undefined,
+      ),
+    );
     if (turn?.changes.length) rows.push({ id: `changes-${turnId}`, type: "changes", turn });
     if (turn && ended) {
       rows.push({
@@ -252,8 +273,8 @@ export function flattenConversationRows(
   options?: ConversationRowOptions,
 ): ConversationRow[] {
   const rows: ConversationRow[] = [];
-  const pushGrouped = (entries: ChatItem[]) => {
-    for (const child of groupConversationActivity(entries, options)) rows.push(child);
+  const pushGrouped = (entries: ChatItem[], prominentIds?: Set<string>) => {
+    for (const child of groupConversationActivity(entries, options, prominentIds)) rows.push(child);
   };
   let index = 0;
   while (index < items.length) {
@@ -282,20 +303,21 @@ export function flattenConversationRows(
     const turn = turns.find((candidate) => candidate.id === turnId);
     const ended = turn?.status === "done" || turn?.status === "stopped";
     const hasWork = group.some((entry) => entry.kind === "reasoning" || entry.kind === "tool");
+    const collapseWork = (options?.turnFoldMode ?? "compact") === "compact";
     const bodyEnd = bodyEndOf(group);
     const prominentIds = turn && ended && hasWork ? prominentToolIdsForTurn(group, options) : null;
-    const workItems = turn && ended && hasWork
+    const workItems = turn && ended && hasWork && collapseWork
       ? group.filter((entry, entryIndex) => {
         const foldable = entry.kind === "reasoning" || entry.kind === "tool" || entry.kind === "markdown" || entry.kind === "notification";
         return entryIndex < bodyEnd && foldable && !prominentIds!.has(entry.id);
       })
       : [];
     const workItemSet = new Set(workItems);
-    if (turn && ended && hasWork && workItems.length > 0) {
+    if (turn && ended && hasWork && collapseWork && workItems.length > 0) {
       rows.push({ id: `work-${turnId}`, type: "work", turn, items: workItems });
-      if (isTurnExpanded(turnId)) pushGrouped(workItems);
+      if (isTurnExpanded(turnId)) pushGrouped(workItems, prominentIds ?? undefined);
     }
-    pushGrouped(group.filter((entry) => !workItemSet.has(entry)));
+    pushGrouped(group.filter((entry) => !workItemSet.has(entry)), prominentIds ?? undefined);
     if (turn?.changes.length) rows.push({ id: `changes-${turnId}`, type: "changes", turn });
     if (turn && ended) {
       rows.push({

@@ -24,6 +24,7 @@ import {
   type RelayAuthSession,
   type RelayDeviceInfo,
   type ThemeDefinition,
+  type TurnFoldMode,
   appendOAuthProviderHint,
   isDaemonDevice,
   parsePairingUri,
@@ -99,6 +100,7 @@ interface PersistedMobileState {
   appearance?: AppearancePreference;
   language?: LanguagePreference;
   haptics?: boolean;
+  turnFoldMode?: TurnFoldMode;
 }
 
 const STORAGE_KEY = "pigcode.mobile.v2";
@@ -117,6 +119,7 @@ export class MobileAppController {
   readonly appearance = signal<AppearancePreference>("system");
   readonly language = signal<LanguagePreference>("system");
   readonly hapticsEnabled = signal(true);
+  readonly turnFoldMode = signal<TurnFoldMode>("compact");
   readonly busy = signal(false);
   readonly error = signal("");
   readonly toast = signal<ToastNotice | null>(null);
@@ -280,6 +283,9 @@ export class MobileAppController {
         }
         if (parsed.language) this.applyLanguage(parsed.language, false);
         if (typeof parsed.haptics === "boolean") this.hapticsEnabled.set(parsed.haptics);
+        if (parsed.turnFoldMode === "compact" || parsed.turnFoldMode === "timeline") {
+          this.turnFoldMode.set(parsed.turnFoldMode);
+        }
 
         const savedTarget = parsed.activeTarget;
         if (savedTarget) {
@@ -363,6 +369,7 @@ export class MobileAppController {
       appearance: this.appearance(),
       language: this.language(),
       haptics: this.hapticsEnabled(),
+      turnFoldMode: this.turnFoldMode(),
     };
     try {
       await Promise.all([
@@ -411,6 +418,11 @@ export class MobileAppController {
   setHapticsEnabled(enabled: boolean): void {
     this.hapticsEnabled.set(enabled);
     if (enabled) Haptics.selection();
+    void this.persist();
+  }
+
+  setTurnFoldMode(mode: TurnFoldMode): void {
+    this.turnFoldMode.set(mode);
     void this.persist();
   }
 

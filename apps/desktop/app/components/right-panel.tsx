@@ -905,7 +905,7 @@ function subagentRows(
   task: JobSummary | undefined,
   fallbackDuration: number | undefined,
   turnCache: Map<string, TurnState>,
-  isTurnExpanded: (id: string) => boolean,
+  turnFoldMode: "compact" | "timeline",
 ): ConversationRow[] {
   if (!history) return [];
   const items: ChatItem[] = [];
@@ -973,7 +973,7 @@ function subagentRows(
       turnCache.set(turn.id, turn);
     }
   }
-  return buildConversationRows(items, turns)
+  return buildConversationRows(items, turns, { turnFoldMode })
     .filter((row) => row.type !== "actions" && row.type !== "changes");
 }
 
@@ -1005,7 +1005,7 @@ function SubagentContent(props: UiContext & { request: Extract<RightPanelRequest
         task(),
         parentTurnDuration(),
         cachedTurns,
-        (id) => props.store.isTurnExpanded(id),
+        props.themeStore.turnFoldMode(),
       );
     },
     { equals: conversationRowsEqual },

@@ -1,7 +1,7 @@
 import { Image, Scroll, Text, View, computed, signal, token } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { AppSettings } from "nsh/mobile";
-import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo } from "../../../../packages/client-core";
+import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo, type TurnFoldMode } from "../../../../packages/client-core";
 import type { UiInstalledExtension } from "../../../../packages/client-core/plugins/ui-extensions";
 import { Icon } from "../components/icon";
 import { ThemePickerSheet, ThemeSwatchDots } from "../components/theme-picker-sheet";
@@ -333,6 +333,22 @@ export function SettingsScreen(props: {
                 <Icon name="chevron-right" size={16} color={token("muted-foreground")} />
               </View>
             </Button>
+
+            {/* Turn Process Display Mode */}
+            <View class="gap-1.5 pt-1">
+              <Text class="text-xs font-medium text-muted-foreground">{t("mobile.settings.turn_fold")}</Text>
+              <SegmentedControl<TurnFoldMode>
+                options={[
+                  { id: "compact", label: t("mobile.settings.turn_fold_compact"), testID: "mobile-turn-fold-compact" },
+                  { id: "timeline", label: t("mobile.settings.turn_fold_timeline"), testID: "mobile-turn-fold-timeline" },
+                ]}
+                value={controller.turnFoldMode}
+                onChange={(mode) => {
+                  controller.hapticSelect();
+                  controller.setTurnFoldMode(mode);
+                }}
+              />
+            </View>
           </SectionCard>
 
           {/* Language */}
