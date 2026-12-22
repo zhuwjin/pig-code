@@ -65,6 +65,14 @@
       }
     },
     {
+      "name": "nsh-thinking-orbs",
+      "version": "0.8.0",
+      "source": "git+https://github.com/brookqin/nsh-thinking-orbs",
+      "commit": "271e4006887d78723351b51c47a170bb903cdd46",
+      "dir": "github.com/brookqin/nsh-thinking-orbs/0.8.0",
+      "module": "nsh-thinking-orbs"
+    },
+    {
       "name": "pig-nsh-updater-fix",
       "version": "0.1.0",
       "path": "../../packages/pig-nsh-updater-fix",

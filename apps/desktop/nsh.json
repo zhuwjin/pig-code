@@ -69,7 +69,11 @@
     "nsh-secure-storage": "^0.3.0",
     "nsh-oauth2": "^0.3.0",
     "nsh-ghostty": "^0.10.0",
-    "nsh-fonts": "^0.4.0"
+    "nsh-fonts": "^0.4.0",
+    "nsh-thinking-orbs": {
+      "github": "brookqin/nsh-thinking-orbs",
+      "version": "^0.8.0"
+    }
   },
   "resolve": {
     "alias": {

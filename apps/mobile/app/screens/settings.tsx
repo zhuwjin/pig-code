@@ -4,7 +4,9 @@ import { AppSettings } from "nsh/mobile";
 import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo, type TurnFoldMode } from "../../../../packages/client-core";
 import type { UiInstalledExtension } from "../../../../packages/client-core/plugins/ui-extensions";
 import { Icon } from "../components/icon";
+import { ActivityOrb } from "../components/activity-orb";
 import { FontPickerSheet, type MobileFontTarget } from "../components/font-picker-sheet";
+import { MotionPickerSheet } from "../components/motion-picker-sheet";
 import { ThemePickerSheet, ThemeSwatchDots } from "../components/theme-picker-sheet";
 import {
   SectionCard,
@@ -23,6 +25,7 @@ export function SettingsScreen(props: {
   const { store } = controller;
   const canOpenSystemSettings = signal(false);
   const themePickerOpen = signal(false);
+  const motionPickerOpen = signal(false);
   const fontPickerTarget = signal<MobileFontTarget | null>(null);
   const pendingUninstallId = signal<string | null>(null);
   const uninstallNotice = signal("");
@@ -374,6 +377,29 @@ export function SettingsScreen(props: {
               </Button>
             </View>
 
+            {/* Activity Motion & Border Beam Trigger Row */}
+            <Button
+              testID="mobile-settings-motion-trigger"
+              class="flex-row items-center justify-between gap-3 rounded-xl border border-border/70 bg-background px-3.5 py-2.5"
+              onPress={() => {
+                controller.hapticSelect();
+                motionPickerOpen.set(true);
+              }}
+            >
+              <View class="min-w-0 flex-1 gap-0.5">
+                <Text class="text-[11px] text-muted-foreground">{t("settings.appearance.activity_motion.title")}</Text>
+                <Text style={{ numberOfLines: 1 }} class="text-xs font-medium text-foreground">
+                  {controller.borderBeam() === "off"
+                    ? t(`settings.appearance.activity_motion.orb.${controller.orbStyle()}` as MessageKey)
+                    : `${t(`settings.appearance.activity_motion.orb.${controller.orbStyle()}` as MessageKey)} · ${t(`settings.appearance.activity_motion.beam.${controller.borderBeam()}` as MessageKey)}`}
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-2">
+                <ActivityOrb variant="solving" size={20} controller={controller} phase={0.6} />
+                <Icon name="chevron-right" size={14} color={token("muted-foreground")} />
+              </View>
+            </Button>
+
             {/* Turn Process Display Mode */}
             <View class="gap-1.5 pt-1">
               <Text class="text-xs font-medium text-muted-foreground">{t("mobile.settings.turn_fold")}</Text>
@@ -555,6 +581,12 @@ export function SettingsScreen(props: {
         controller={controller}
         target={fontPickerTarget}
         onClose={() => fontPickerTarget.set(null)}
+      />
+
+      <MotionPickerSheet
+        controller={controller}
+        open={motionPickerOpen}
+        onClose={() => motionPickerOpen.set(false)}
       />
     </View>
   );

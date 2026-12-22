@@ -3,6 +3,7 @@ import { colorScheme, computed, Picker, platform, Scroll, Text, token, View, sig
 import { Button, Dialog, Input, Select, Switch } from "nsh/base";
 import { Application } from "nsh/desktop";
 import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState, PluginUiExtensionTarget } from "./protocol";
+import { ActiveBorderBeam, ActivityOrb } from "./components/activity-orb";
 import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
@@ -10,7 +11,14 @@ import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-
 import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
-import type { TurnFoldMode } from "./conversation";
+import {
+  BORDER_BEAM_OPTIONS,
+  ORB_PREFERENCE_OPTIONS,
+  type BorderBeamPreference,
+  type OrbPreference,
+  type OrbVariant,
+  type TurnFoldMode,
+} from "./conversation";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
 import { pluginInstance } from "./plugins/runtime";
@@ -35,6 +43,16 @@ const TURN_FOLD_OPTIONS: { value: TurnFoldMode; labelKey: MessageKey }[] = [
   { value: "compact", labelKey: "settings.appearance.display.turn_fold_compact" },
   { value: "timeline", labelKey: "settings.appearance.display.turn_fold_timeline" },
 ];
+
+const AUTO_PREVIEW_ORBS: readonly OrbVariant[] = ["solving", "searching", "working", "composing"];
+
+function orbLabelKey(pref: OrbPreference): MessageKey {
+  return `settings.appearance.activity_motion.orb.${pref}` as MessageKey;
+}
+
+function beamLabelKey(pref: BorderBeamPreference): MessageKey {
+  return `settings.appearance.activity_motion.beam.${pref}` as MessageKey;
+}
 
 const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: MessageKey }[] = [
   { value: "system", labelKey: "settings.appearance.language.system" },
@@ -940,6 +958,123 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 </View>
               </If>
+              <View testID="settings-activity-motion" class="gap-3">
+                <View class="gap-1">
+                  <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.activity_motion.title")}</Text>
+                  <Text class="text-sm text-muted-foreground">{t("settings.appearance.activity_motion.description")}</Text>
+                </View>
+                <View
+                  testID="settings-activity-motion-preview"
+                  class="relative flex-row items-center gap-4 overflow-hidden rounded-xl border border-border bg-background/80 px-5 py-4"
+                >
+                  <If when={store.orbStyle() === "auto"}>
+                    <ActivityOrb variant="solving" size={44} themeStore={store} ignorePreference />
+                  </If>
+                  <If when={store.orbStyle() === "classic"}>
+                    <View class="h-11 w-11 items-center justify-center">
+                      <Icon name="loader-circle" size={24} class="animate-spin" color={token("muted-foreground")} />
+                    </View>
+                  </If>
+                  <If when={store.orbStyle() !== "auto" && store.orbStyle() !== "classic"}>
+                    <ActivityOrb variant={store.orbStyle() as OrbVariant} size={44} themeStore={store} ignorePreference />
+                  </If>
+                  <View class="min-w-0 flex-1 gap-1">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-sm font-semibold text-foreground">{t(orbLabelKey(store.orbStyle()))}</Text>
+                      <If when={store.borderBeam() !== "off"}>
+                        <Text class="rounded-full bg-accent px-2 py-0.5 text-[11px] text-muted-foreground">
+                          {t(beamLabelKey(store.borderBeam()))}
+                        </Text>
+                      </If>
+                    </View>
+                    <Text class="text-xs text-muted-foreground">
+                      {store.orbStyle() === "auto"
+                        ? t("settings.appearance.activity_motion.preview_auto_hint")
+                        : t("settings.appearance.activity_motion.preview_status")}
+                    </Text>
+                  </View>
+                  <If when={store.orbStyle() === "auto"}>
+                    <View class="shrink-0 flex-row items-center gap-2 rounded-lg border border-border/70 bg-card/70 px-2.5 py-1.5">
+                      <Each of={AUTO_PREVIEW_ORBS} key={(v) => v}>
+                        {(variant) => (
+                          <ActivityOrb variant={variant()} size={20} themeStore={store} ignorePreference />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                  <ActiveBorderBeam themeStore={store} borderRadius={12} />
+                </View>
+
+                <View class="gap-2">
+                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.appearance.activity_motion.orb_label")}</Text>
+                  <View class="flex-row flex-wrap gap-2">
+                    <Each of={ORB_PREFERENCE_OPTIONS} key={(option) => option}>
+                      {(option) => {
+                        const selected = () => store.orbStyle() === option();
+                        return (
+                          <Button
+                            testID={`appearance-orb-${option()}`}
+                            selected={selected()}
+                            class="w-[152px] flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 hover:bg-accent/40 selected:border-primary selected:bg-accent/30"
+                            onPress={() => store.setOrbStyle(option())}
+                          >
+                            <If when={option() === "classic"}>
+                              <View class="h-6 w-6 shrink-0 items-center justify-center">
+                                <Icon name="loader-circle" size={16} color={token("muted-foreground")} />
+                              </View>
+                            </If>
+                            <If when={option() === "auto"}>
+                              <ActivityOrb
+                                variant="solving"
+                                size={24}
+                                themeStore={store}
+                                ignorePreference
+                                phase={selected() ? null : 0.6}
+                              />
+                            </If>
+                            <If when={option() !== "auto" && option() !== "classic"}>
+                              <ActivityOrb
+                                variant={option() as OrbVariant}
+                                size={24}
+                                themeStore={store}
+                                ignorePreference
+                                phase={selected() ? null : 0.6}
+                              />
+                            </If>
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs font-medium text-foreground">
+                              {t(orbLabelKey(option()))}
+                            </Text>
+                            <If when={selected()}>
+                              <Icon name="check" size={12} color={token("primary")} />
+                            </If>
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+
+                <View class="flex-row items-center justify-between gap-4 rounded-xl border border-border bg-card/40 px-4 py-3">
+                  <Text class="text-sm font-medium text-foreground">{t("settings.appearance.activity_motion.beam_label")}</Text>
+                  <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                    <Each of={BORDER_BEAM_OPTIONS} key={(option) => option}>
+                      {(option) => {
+                        const selected = () => store.borderBeam() === option();
+                        return (
+                          <Button
+                            testID={`appearance-beam-${option()}`}
+                            selected={selected()}
+                            class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
+                            onPress={() => store.setBorderBeam(option())}
+                          >
+                            <Text class="text-xs font-medium">{t(beamLabelKey(option()))}</Text>
+                          </Button>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                </View>
+              </View>
               <If when={(props.uiExtensions?.backgrounds().length ?? 0) > 0}>
                 <View testID="extension-backgrounds-section" class="gap-3">
                   <View class="gap-1">

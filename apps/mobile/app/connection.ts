@@ -10,16 +10,20 @@ import {
   SecretVault,
   UiExtensionRegistry,
   appLocale,
+  isBorderBeamPreference,
   isEmptySecrets,
+  isOrbPreference,
   parseOAuthCallbackUrl,
   relayExchangeOAuthCodeDirect,
   relayOAuthStartUrl,
   serializedTheme,
   setDefaultCriticalAttention,
   setLanguagePreference,
+  type BorderBeamPreference,
   type ConnectionSecrets,
   type DaemonTarget,
   type LanguagePreference,
+  type OrbPreference,
   type ParsedPairingTarget,
   type RelayAuthProviders,
   type RelayAuthSession,
@@ -102,6 +106,8 @@ interface PersistedMobileState {
   language?: LanguagePreference;
   haptics?: boolean;
   turnFoldMode?: TurnFoldMode;
+  orbStyle?: OrbPreference;
+  borderBeam?: BorderBeamPreference;
   uiFont?: string | null;
   monoFont?: string | null;
 }
@@ -123,6 +129,8 @@ export class MobileAppController {
   readonly language = signal<LanguagePreference>("system");
   readonly hapticsEnabled = signal(true);
   readonly turnFoldMode = signal<TurnFoldMode>("compact");
+  readonly orbStyle = signal<OrbPreference>("auto");
+  readonly borderBeam = signal<BorderBeamPreference>("off");
   readonly uiFont = signal<string | null>(null);
   readonly monoFont = signal<string | null>(null);
   readonly fontFamilies = signal<string[]>([]);
@@ -297,6 +305,12 @@ export class MobileAppController {
         if (parsed.turnFoldMode === "compact" || parsed.turnFoldMode === "timeline") {
           this.turnFoldMode.set(parsed.turnFoldMode);
         }
+        if (isOrbPreference(parsed.orbStyle)) {
+          this.orbStyle.set(parsed.orbStyle);
+        }
+        if (isBorderBeamPreference(parsed.borderBeam)) {
+          this.borderBeam.set(parsed.borderBeam);
+        }
 
         const savedTarget = parsed.activeTarget;
         if (savedTarget) {
@@ -381,6 +395,8 @@ export class MobileAppController {
       language: this.language(),
       haptics: this.hapticsEnabled(),
       turnFoldMode: this.turnFoldMode(),
+      orbStyle: this.orbStyle(),
+      borderBeam: this.borderBeam(),
       uiFont: this.uiFont(),
       monoFont: this.monoFont(),
     };
@@ -462,6 +478,16 @@ export class MobileAppController {
 
   setTurnFoldMode(mode: TurnFoldMode): void {
     this.turnFoldMode.set(mode);
+    void this.persist();
+  }
+
+  setOrbStyle(style: OrbPreference): void {
+    this.orbStyle.set(style);
+    void this.persist();
+  }
+
+  setBorderBeam(beam: BorderBeamPreference): void {
+    this.borderBeam.set(beam);
     void this.persist();
   }
 

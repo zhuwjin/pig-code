@@ -24,6 +24,8 @@ import {
   formatTokens,
   groupConversationActivity,
   mentionSegments,
+  orbVariantForActiveTurn,
+  orbVariantForTool,
   parseMemorySearch,
   parseMemoryUpdate,
   parseTaskMessageEnvelope,
@@ -53,6 +55,7 @@ import {
 } from "../../../../packages/client-core";
 import type { MobileAppController } from "../connection";
 import { MobileDisclosure } from "./disclosure";
+import { ActivityOrb } from "./activity-orb";
 import { Icon } from "./icon";
 import { MarkdownView } from "./markdown";
 import { SessionImageTile } from "./session-image";
@@ -345,7 +348,12 @@ function ReasoningRow(props: MobileRowContext & { item: Accessor<MarkdownItem> }
       }
     >
       <View class="w-full min-w-0 flex-row items-center gap-2 py-1">
-        <Icon name="brain" size={15} color={token("muted-foreground")} />
+        <If when={item().streaming}>
+          <ActivityOrb variant="solving" size={18} controller={props.controller} />
+        </If>
+        <If when={!item().streaming}>
+          <Icon name="brain" size={15} color={token("muted-foreground")} />
+        </If>
         <Text class={item().streaming
           ? "shrink-0 text-[13px] leading-5 text-muted-foreground animate-pulse"
           : "shrink-0 text-[13px] leading-5 text-muted-foreground"}
@@ -412,12 +420,20 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
           props.onSelectTool(item());
         }}
       >
-        <Icon
-          name={running() ? "loader-circle" : toolIcon(item().tool)}
-          size={15}
-          class={running() ? "animate-spin" : undefined}
-          color={token("muted-foreground")}
-        />
+        <If when={running()}>
+          <ActivityOrb
+            variant={orbVariantForTool(effectiveToolName(item()))}
+            size={18}
+            controller={props.controller}
+          />
+        </If>
+        <If when={!running()}>
+          <Icon
+            name={toolIcon(item().tool)}
+            size={15}
+            color={token("muted-foreground")}
+          />
+        </If>
         <Text class={running()
           ? "shrink-0 text-[13px] font-medium leading-5 text-muted-foreground animate-pulse"
           : "shrink-0 text-[13px] font-medium leading-5 text-muted-foreground"}
@@ -480,7 +496,7 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
 
       <If when={Boolean(item().liveNote) && running()}>
         <View class="flex-row items-center gap-1.5 pl-6 pt-0.5">
-          <Icon name="loader-circle" size={11} class="animate-spin" color={token("muted-foreground")} />
+          <ActivityOrb variant="working" size={13} controller={props.controller} />
           <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
             {item().liveNote}
           </Text>
@@ -984,6 +1000,7 @@ export function MobileConversationTail(props: {
   const retry = () => store.retrying()[props.sessionId] ?? null;
   const hook = () => store.hookRunning()[props.sessionId] ?? null;
   const expertStream = () => store.expertStreams()[props.sessionId] ?? null;
+  const activeOrbVariant = () => orbVariantForActiveTurn(store.items()[props.sessionId] ?? []);
   const now = linkedSignal(() => {
     void running();
     void retry();
@@ -1030,7 +1047,11 @@ export function MobileConversationTail(props: {
               <View class="flex-row items-center gap-2">
                 <Icon name="bot" size={14} color={token("primary")} />
                 <Text class="text-xs font-semibold text-foreground">{stream.bot_name}</Text>
-                <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                <ActivityOrb
+                  variant={stream.text.trim().length > 0 ? "composing" : "solving"}
+                  size={14}
+                  controller={props.controller}
+                />
               </View>
               <If when={stream.text.trim().length > 0}>
                 <MarkdownView markdown={stream.text} streaming />
@@ -1042,7 +1063,7 @@ export function MobileConversationTail(props: {
 
       <If when={running() && !retry()}>
         <View class="flex-row items-center gap-2 py-0.5">
-          <Icon name="loader-circle" size={14} class="animate-spin" color={token("muted-foreground")} />
+          <ActivityOrb variant={activeOrbVariant()} size={18} controller={props.controller} />
           <Text class="text-[13px] leading-5 text-muted-foreground animate-pulse">
             {formatDuration(turn() ? Math.max(0, now() - turn()!.startedAt) : 0, t("messages.working_for"))}
           </Text>
@@ -1051,7 +1072,7 @@ export function MobileConversationTail(props: {
 
       <If when={retry() !== null}>
         <View class="flex-row items-center gap-2 py-0.5">
-          <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
+          <ActivityOrb variant="connecting" size={14} controller={props.controller} />
           <Button
             class="rounded-full border border-border px-2.5 py-0.5"
             onPress={() => store.retryNow()}
@@ -1064,7 +1085,7 @@ export function MobileConversationTail(props: {
 
       <If when={hook() !== null}>
         <View class="flex-row items-center gap-2 py-0.5">
-          <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
+          <ActivityOrb variant="connecting" size={14} controller={props.controller} />
           <Text class="text-xs text-muted-foreground">
             {t("messages.hook_running", { event: hook()!.event, label: hook()!.label })}
           </Text>

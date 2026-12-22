@@ -443,6 +443,112 @@ export function formatClock(ms: number, nowMs = Date.now()): string {
     : `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time}`;
 }
 
+export type OrbVariant =
+  | "working"
+  | "searching"
+  | "solving"
+  | "listening"
+  | "connecting"
+  | "weaving"
+  | "composing"
+  | "breathing"
+  | "shaping";
+
+export type OrbPreference = "auto" | OrbVariant | "classic";
+
+export type BorderBeamPreference = "off" | "ocean" | "colorful" | "sunset" | "mono";
+
+export const ORB_PREFERENCE_OPTIONS: readonly OrbPreference[] = [
+  "auto",
+  "solving",
+  "searching",
+  "working",
+  "composing",
+  "weaving",
+  "connecting",
+  "breathing",
+  "listening",
+  "shaping",
+  "classic",
+];
+
+export const BORDER_BEAM_OPTIONS: readonly BorderBeamPreference[] = [
+  "off",
+  "ocean",
+  "colorful",
+  "sunset",
+  "mono",
+];
+
+export function isOrbPreference(value: unknown): value is OrbPreference {
+  return typeof value === "string" && (ORB_PREFERENCE_OPTIONS as readonly string[]).includes(value);
+}
+
+export function isBorderBeamPreference(value: unknown): value is BorderBeamPreference {
+  return typeof value === "string" && (BORDER_BEAM_OPTIONS as readonly string[]).includes(value);
+}
+
+export function resolveOrbVariant(
+  preference: OrbPreference,
+  semantic: OrbVariant,
+): OrbVariant | null {
+  if (preference === "classic") return null;
+  if (preference === "auto") return semantic;
+  return preference;
+}
+
+export function orbVariantForTool(tool: string): OrbVariant {
+  switch (tool) {
+    case "Read":
+    case "Glob":
+    case "Grep":
+    case "WebSearch":
+    case "FetchURL":
+    case "MemorySearch":
+    case "ToolSearch":
+    case "TaskList":
+    case "RoutineList":
+      return "searching";
+    case "Write":
+    case "Edit":
+    case "ApplyPatch":
+    case "MemoryUpdate":
+    case "TaskCreate":
+    case "TaskUpdate":
+    case "TaskComment":
+    case "RoutineCreate":
+    case "RoutineUpdate":
+      return "composing";
+    case "Agent":
+    case "AgentSwarm":
+      return "weaving";
+    case "Browser":
+    case "Desktop":
+      return "connecting";
+    case "TodoList":
+    case "ExitPlanMode":
+      return "solving";
+    default:
+      return "working";
+  }
+}
+
+export function orbVariantForActiveTurn(items: ChatItem[]): OrbVariant {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const entry = items[i];
+    if (entry.kind === "tool" && (entry.status === "input" || entry.status === "running")) {
+      return orbVariantForTool(effectiveToolName(entry));
+    }
+    if (entry.kind === "reasoning" && entry.streaming) {
+      return "solving";
+    }
+    if (entry.kind === "markdown" && entry.streaming) {
+      return "composing";
+    }
+  }
+  return "working";
+}
+
 export function isExecTool(tool: string): boolean {
   return tool === "ExecCommand" || tool === "Bash" || tool === "Shell";
 }

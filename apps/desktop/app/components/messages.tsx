@@ -36,6 +36,7 @@ import {
   formatDuration,
   formatTokens,
   mentionSegments,
+  orbVariantForActiveTurn,
   parseTaskMessageEnvelope,
   parseUiActionEnvelope,
   resolveActiveUserRow,
@@ -43,6 +44,7 @@ import {
   turnDurationMs,
   userMessageIsLong,
 } from "../conversation";
+import { ActivityOrb } from "./activity-orb";
 import { BotAvatar } from "./bot-avatar";
 import { SessionImageTile } from "./session-image";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
@@ -484,7 +486,12 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
       <DisclosureTrigger class="group w-full flex-row items-center gap-2 py-1">
         {(hovered) => (
           <>
-            <Icon name="brain" size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+            <If when={item().streaming}>
+              <ActivityOrb variant="solving" size={18} themeStore={props.themeStore} />
+            </If>
+            <If when={!item().streaming}>
+              <Icon name="brain" size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+            </If>
             <If when={item().streaming}>
               <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm leading-5">
                 {label()}
@@ -1006,6 +1013,11 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
   const expertStream = () => id() ? props.store.expertStreams()[id()!] : null;
+  const activeOrbVariant = () => {
+    const sid = id();
+    const list = sid ? (props.store.items()[sid] ?? []) : [];
+    return orbVariantForActiveTurn(list);
+  };
   const now = linkedSignal(() => {
     void retry();
     return Date.now();
@@ -1045,7 +1057,11 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
                       {stream().model}
                     </Text>
                   </If>
-                  <Icon name="loader-circle" size={12} class="animate-spin" color={token("primary")} />
+                  <ActivityOrb
+                    variant={stream().text.trim().length > 0 ? "composing" : "solving"}
+                    size={14}
+                    themeStore={props.themeStore}
+                  />
                 </View>
                 <If when={stream().text.trim().length > 0}>
                   <TextView
@@ -1068,7 +1084,7 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
         </If>
         <If when={running() && !retry()}>
           <View class="flex-row items-center gap-2">
-            <Icon name="loader-circle" size={14} class="animate-spin" color={token("muted-foreground")} />
+            <ActivityOrb variant={activeOrbVariant()} size={18} themeStore={props.themeStore} />
             <Text class="text-sm leading-5 text-muted-foreground animate-pulse">
               {formatDuration(turn() ? now() - turn()!.startedAt : 0, t("messages.working_for"))}
             </Text>
@@ -1079,7 +1095,7 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
             const remaining = () => retryRemainingSecs(value());
             return (
               <View class="flex-row items-center gap-2">
-                <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
+                <ActivityOrb variant="connecting" size={14} themeStore={props.themeStore} />
                 <If when={remaining() > 0}>
                   <Button testID="retry-now" class="rounded-full border border-border px-2 py-0.5" onPress={() => props.store.retryNow()}>
                     <Text class="text-xs text-foreground">{t("messages.retry_now")}</Text>
@@ -1093,7 +1109,7 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
         <If when={hook()}>
           {(value) => (
             <View class="flex-row items-center gap-2">
-              <Icon name="loader-circle" size={13} class="animate-spin" color={token("muted-foreground")} />
+              <ActivityOrb variant="connecting" size={14} themeStore={props.themeStore} />
               <Text class="text-xs text-muted-foreground">{t("messages.hook_running", { event: value().event, label: value().label })}</Text>
             </View>
           )}

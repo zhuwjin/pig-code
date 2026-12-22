@@ -614,6 +614,35 @@
         "turn_fold_compact": "Collapse work",
         "turn_fold_timeline": "Keep all replies"
       },
+      "activity_motion": {
+        "title": "Activity motion",
+        "description": "Choose the thinking orb animation shown while the agent works and optional glowing border beam around the active composer.",
+        "preview_status": "Thinking and running tools…",
+        "preview_auto_hint": "Automatically adapts across thinking, searching, working, and composing.",
+        "orb_label": "Thinking orb style",
+        "beam_label": "Active composer border glow",
+        "orb": {
+          "auto": "Auto (semantic)",
+          "auto_description": "Adapts to thinking, searching, coding, and multi-agent stages.",
+          "solving": "Solving",
+          "searching": "Searching",
+          "working": "Working",
+          "composing": "Composing",
+          "weaving": "Weaving",
+          "connecting": "Connecting",
+          "breathing": "Breathing",
+          "listening": "Listening",
+          "shaping": "Shaping",
+          "classic": "Classic spinner"
+        },
+        "beam": {
+          "off": "Off",
+          "ocean": "Ocean",
+          "colorful": "Colorful",
+          "sunset": "Sunset",
+          "mono": "Mono"
+        }
+      },
       "shortcuts": {
         "title": "Keyboard shortcuts",
         "search": "Open quick search",

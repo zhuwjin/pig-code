@@ -19,6 +19,20 @@ const LINE_HEIGHT = 16.5;
 const SCROLLBACK = 10_000;
 const WINDOWS_TERMINAL_FONT_FALLBACK = "Cascadia Mono, Cascadia Code, Consolas, monospace";
 
+function formatTerminalTabTitle(rawTitle: string, fallbackShell: string): string {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return fallbackShell || "shell";
+  // Windows ConPTY and some shells emit the full executable path as OSC 0/2 title
+  // (e.g. "C:\Program Files\PowerShell\7\pwsh.exe"). Show the clean executable name instead.
+  const isExePath = /^(?:[A-Za-z]:[\\/]|\\\\|\/).+\.(?:exe|com|bat|cmd|ps1)$/i.test(trimmed)
+    || /^\/(?:usr\/|opt\/|bin\/|sbin\/)[^\s]+$/i.test(trimmed);
+  if (isExePath) {
+    const leaf = trimmed.split(/[\\/]/).filter(Boolean).pop() ?? trimmed;
+    return leaf.replace(/\.exe$/i, "") || fallbackShell || "shell";
+  }
+  return trimmed;
+}
+
 const DARK_ANSI_PALETTE = [
   "#1e1e24", "#f87171", "#4ade80", "#facc15",
   "#60a5fa", "#c084fc", "#22d3ee", "#e4e4e7",
@@ -182,20 +196,19 @@ export function TerminalPanel(props: UiContext & { onClose: () => void }) {
             const label = () => {
               const current = tab();
               if (!current) return "shell";
-              const title = current.controller.title().trim();
-              const base = title || current.shell || "shell";
+              const base = formatTerminalTabTitle(current.controller.title(), current.shell);
               return `${base}${current.exited() ? t("terminal.exited_suffix") : ""}`;
             };
             return (
               <View
-                class={`h-6 max-w-[220px] shrink-0 flex-row items-center rounded-(--radius) pl-3 pr-1 ${activeId() === id() ? "bg-muted" : "hover:bg-accent/60"}`}
+                class={`h-6 max-w-[220px] shrink-0 flex-row items-center gap-1 overflow-hidden rounded-(--radius) pl-2.5 pr-1 ${activeId() === id() ? "bg-muted" : "hover:bg-accent/60"}`}
                 onAuxClick={(event) => {
                   if (event.button === "middle") closeTab(id());
                 }}
               >
                 <Button
                   testID={`terminal-tab-${id()}`}
-                  class="min-w-0 flex-row items-center gap-2"
+                  class="min-w-0 shrink flex-row items-center gap-1.5 overflow-hidden"
                   onPress={() => {
                     activeId.set(id());
                     scheduleFocus(tab());

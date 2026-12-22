@@ -9,6 +9,8 @@ import {
   groupConversationActivity,
   formatTokens,
   mentionSegments,
+  orbVariantForActiveTurn,
+  orbVariantForTool,
   parseReadOutput,
   parseSearchOutput,
   parseUiActionEnvelope,
@@ -322,6 +324,23 @@ test("keeps intermediate replies visible with single-layer tool groups in timeli
   expect(timelineRows[5].type === "item" && timelineRows[5].item.id).toBe("m2");
 });
 
+test("maps tool names and active turn states to semantic thinking orb variants", () => {
+  expect(orbVariantForTool("Grep")).toBe("searching");
+  expect(orbVariantForTool("Edit")).toBe("composing");
+  expect(orbVariantForTool("AgentSwarm")).toBe("weaving");
+  expect(orbVariantForTool("Browser")).toBe("connecting");
+  expect(orbVariantForTool("ExecCommand")).toBe("working");
+  expect(orbVariantForActiveTurn([
+    { kind: "reasoning", id: "r1", turnId: "t1", text: "thinking", streaming: true },
+  ])).toBe("solving");
+  expect(orbVariantForActiveTurn([
+    { kind: "tool", id: "t1", turnId: "t1", tool: "Read", summary: "a.ts", detail: "", output: "", status: "running" },
+  ])).toBe("searching");
+  expect(orbVariantForActiveTurn([
+    { kind: "markdown", id: "m1", turnId: "t1", text: "writing", streaming: true },
+  ])).toBe("composing");
+});
+
 test("parses A2UI action reply envelopes into structured fields", () => {
   const parsed = parseUiActionEnvelope(
     "[A2UI Action: demo_submit]\n```json\n{\n  \"ui\": \"交互 UI 演示\",\n  \"action\": \"demo_submit\",\n  \"context\": { \"theme\": \"dark\", \"level\": 5, \"subscribe\": true, \"name\": \"\" }\n}\n```",
@@ -482,11 +501,12 @@ test("pastes an image and sends it as a persisted user attachment", async () => 
   await app.waitFor("label:移除图片");
   expect(app.texts()).toContain("describe this image");
   await app.press("id:send-button");
+  await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   await app.waitFor("label:图片 1", { timeout: 20000 });
   expect(app.count("label:移除图片")).toBe(0);
   expect(app.count("id:user-image-badge-user-1-1 >> text:1")).toBe(1);
   await app.press("label:图片 1");
-  await app.wait(100);
+  await app.waitFor("text:图片 1", { timeout: 5000 });
   expect(app.texts()).toContain("图片 1");
 });
 

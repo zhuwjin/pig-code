@@ -15,6 +15,7 @@ import { composerImage } from "../media";
 import { errorMessage, type PluginScope } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { sessionWorkspacePath, workspaceIdentityKey, workspaceName } from "../ui-context";
+import { ActiveBorderBeam } from "./activity-orb";
 import { ApprovalCard } from "./approval-card";
 import { ComposerAux } from "./composer-aux";
 import { ModelPicker, PermissionPicker, SlashCandidates, type SlashCandidate } from "./composer-popups";
@@ -701,8 +702,8 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
             class={themeStore.classes(
               "composer.root",
               inputFocused()
-                ? "gap-2 rounded-2xl border border-ring/40 bg-composer px-2 pb-2 pt-2"
-                : "gap-2 rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
+                ? "relative gap-2 overflow-hidden rounded-2xl border border-ring/40 bg-composer px-2 pb-2 pt-2"
+                : "relative gap-2 overflow-hidden rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
             )}
           >
           <If when={props.hero}><WorkspaceSelector {...props} /></If>
@@ -811,6 +812,9 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
               </If>
               {sendButton()}
             </View>
+          </If>
+          <If when={running() && themeStore.borderBeam() !== "off"}>
+            <ActiveBorderBeam themeStore={themeStore} borderRadius={16} />
           </If>
           </View>
           <If when={!question() && !approval() && slashCandidates().length > 0}>

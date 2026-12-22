@@ -35,6 +35,7 @@ import {
 } from "../../../../packages/client-core";
 import { MobileAttachSheet, MobileAuxStrip, MobileQueuePanel } from "../components/chat-overlays";
 import { MobileConversationRow, MobileConversationTail } from "../components/conversation-rows";
+import { ActiveBorderBeam } from "../components/activity-orb";
 import { Icon } from "../components/icon";
 import { MobileImageViewer, type MobileImageViewerItem } from "../components/image-viewer";
 import { SessionImageTile } from "../components/session-image";
@@ -423,7 +424,7 @@ export function ChatDetailScreen(props: {
       />
 
       {/* Sleek Desktop-Inspired Elevated Composer */}
-      <View class="mx-3 mt-0.5 rounded-3xl border border-border bg-composer px-3 pb-2 pt-2.5">
+      <View class="relative mx-3 mt-0.5 overflow-hidden rounded-3xl border border-border bg-composer px-3 pb-2 pt-2.5">
         {/* Draft photo, skill, and file attachment chips */}
         <If when={hasDraftAttachments()}>
           <View class="mb-2 gap-2 px-1">
@@ -576,6 +577,9 @@ export function ChatDetailScreen(props: {
             </If>
           </View>
         </View>
+        <If when={isRunning() && controller.borderBeam() !== "off"}>
+          <ActiveBorderBeam controller={controller} borderRadius={24} />
+        </If>
       </View>
 
       {/* Composer `+` Attach Menu (Photos / Skills / Workspace Files / Compact) */}

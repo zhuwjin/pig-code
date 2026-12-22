@@ -9,6 +9,7 @@ import {
   effectiveToolName,
   isExecTool,
   isTaskTool,
+  orbVariantForTool,
   parseMemorySearch,
   parseMemoryUpdate,
   parseReadOutput,
@@ -22,6 +23,7 @@ import {
   toolIcon,
   toolLabel,
 } from "../conversation";
+import { ActivityOrb } from "./activity-orb";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
@@ -818,8 +820,8 @@ function AgentRow(props: UiContext & {
             {failed() ? t("tools.failed") : `${agent().profile} · ${agent().model}`}
           </Text>
           <If when={running() && agent().live_note}>
-            <View class="flex-row items-center gap-1">
-              <Icon name="loader-circle" size={12} class="animate-spin" color={token("muted-foreground")} />
+            <View class="flex-row items-center gap-1.5">
+              <ActivityOrb variant="weaving" size={13} themeStore={props.themeStore} />
               <Text style={{ numberOfLines: 1 }} class="min-w-0 text-xs text-muted-foreground">{agent().live_note}</Text>
             </View>
           </If>
@@ -828,7 +830,7 @@ function AgentRow(props: UiContext & {
           <Text testID={`agent-waiting-${agent().agent_id}`} class="shrink-0 text-xs text-warning">{t("tools.waiting_approval")}</Text>
         </If>
         <If when={!waiting() && running()}>
-          <Icon name="loader-circle" size={14} class="animate-spin" color={token("muted-foreground")} />
+          <ActivityOrb variant="weaving" size={16} themeStore={props.themeStore} />
         </If>
         <If when={!waiting() && !running() && failed()}>
           <Text testID={`agent-failed-${agent().agent_id}`} class="shrink-0 text-xs text-destructive">{t("tools.failed")}</Text>
@@ -1086,7 +1088,16 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
             >
               {(hovered) => (
                 <>
-                  <Icon name={toolIcon(item().tool)} size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+                  <If when={running()}>
+                    <ActivityOrb
+                      variant={orbVariantForTool(effectiveToolName(item()))}
+                      size={18}
+                      themeStore={props.themeStore}
+                    />
+                  </If>
+                  <If when={!running()}>
+                    <Icon name={toolIcon(item().tool)} size={16} color={token(hovered() ? "foreground" : "muted-foreground")} />
+                  </If>
                   <If when={running()}>
                     <ShimmerText active baseOpacity={0.6} class="shrink-0" textClass="text-sm leading-5">
                       {toolLabel(item().tool, true)}
@@ -1187,7 +1198,7 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
             </DisclosureTrigger>
             <If when={item().liveNote && running()}>
               <View class="flex-row items-center gap-2 pl-6">
-                <Icon name="loader-circle" size={12} class="animate-spin" color={token("muted-foreground")} />
+                <ActivityOrb variant="working" size={13} themeStore={props.themeStore} />
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">{item().liveNote}</Text>
               </View>
             </If>

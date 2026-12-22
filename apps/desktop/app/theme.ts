@@ -1,6 +1,12 @@
 import { Storage, colorScheme, setColorScheme, setFontScale, signal } from "nsh";
 import { Fonts } from "nsh-fonts";
-import type { TurnFoldMode } from "./conversation";
+import {
+  isBorderBeamPreference,
+  isOrbPreference,
+  type BorderBeamPreference,
+  type OrbPreference,
+  type TurnFoldMode,
+} from "./conversation";
 import {
   BUILTIN_THEMES,
   DEFAULT_THEME_ID,
@@ -20,6 +26,8 @@ interface DisplayPrefs {
   windowGlass?: boolean;
   fontScale?: number;
   turnFoldMode?: TurnFoldMode;
+  orbStyle?: OrbPreference;
+  borderBeam?: BorderBeamPreference;
   uiFont?: string | null;
   monoFont?: string | null;
 }
@@ -33,6 +41,8 @@ export class ThemeStore {
   readonly windowGlass = signal<boolean>(true);
   readonly fontScalePref = signal<number>(1);
   readonly turnFoldMode = signal<TurnFoldMode>("compact");
+  readonly orbStyle = signal<OrbPreference>("auto");
+  readonly borderBeam = signal<BorderBeamPreference>("off");
   private hydrated = false;
   private userModified = false;
   private displayPrefsHydrated = false;
@@ -155,6 +165,12 @@ export class ThemeStore {
       if (parsed.turnFoldMode === "compact" || parsed.turnFoldMode === "timeline") {
         this.turnFoldMode.set(parsed.turnFoldMode);
       }
+      if (isOrbPreference(parsed.orbStyle)) {
+        this.orbStyle.set(parsed.orbStyle);
+      }
+      if (isBorderBeamPreference(parsed.borderBeam)) {
+        this.borderBeam.set(parsed.borderBeam);
+      }
       if (parsed.uiFont !== undefined || parsed.monoFont !== undefined) {
         this.fonts.set({
           ui: typeof parsed.uiFont === "string" ? parsed.uiFont.trim() || null : null,
@@ -182,6 +198,16 @@ export class ThemeStore {
 
   setTurnFoldMode(mode: TurnFoldMode): void {
     this.turnFoldMode.set(mode);
+    this.persistDisplayPrefs();
+  }
+
+  setOrbStyle(style: OrbPreference): void {
+    this.orbStyle.set(style);
+    this.persistDisplayPrefs();
+  }
+
+  setBorderBeam(beam: BorderBeamPreference): void {
+    this.borderBeam.set(beam);
     this.persistDisplayPrefs();
   }
 
@@ -214,6 +240,8 @@ export class ThemeStore {
       windowGlass: this.windowGlass(),
       fontScale: this.fontScalePref(),
       turnFoldMode: this.turnFoldMode(),
+      orbStyle: this.orbStyle(),
+      borderBeam: this.borderBeam(),
       uiFont: fonts.ui ?? null,
       monoFont: fonts.mono ?? null,
     };

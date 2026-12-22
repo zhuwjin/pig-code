@@ -614,6 +614,35 @@
         "turn_fold_compact": "收进总折叠",
         "turn_fold_timeline": "保留每段正文"
       },
+      "activity_motion": {
+        "title": "运行动效",
+        "description": "自定义 Agent 思考与执行工具时的点阵光球样式，以及运行中输入框的边框流光效果。",
+        "preview_status": "正在思考与执行任务…",
+        "preview_auto_hint": "随思考、检索、执行、写作等阶段自动切换光球形态。",
+        "orb_label": "思考光球样式",
+        "beam_label": "运行中输入框流光边框",
+        "orb": {
+          "auto": "智能匹配",
+          "auto_description": "按思考、搜索、执行、写作和多 Agent 阶段自动切换。",
+          "solving": "解构重组",
+          "searching": "经线扫描",
+          "working": "轨道粒子",
+          "composing": "波浪丝带",
+          "weaving": "交织流光",
+          "connecting": "星图脉冲",
+          "breathing": "呼吸光环",
+          "listening": "双波球环",
+          "shaping": "几何变形",
+          "classic": "经典转圈"
+        },
+        "beam": {
+          "off": "关闭",
+          "ocean": "海洋蓝",
+          "colorful": "流彩",
+          "sunset": "日落橙",
+          "mono": "极简白"
+        }
+      },
       "shortcuts": {
         "title": "全局快捷键",
         "search": "打开全局搜索",
