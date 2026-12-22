@@ -19,7 +19,8 @@ static NEXT_INSTALL: AtomicU64 = AtomicU64::new(1);
 
 pub async fn fetch_catalog(index_url: &str) -> Result<PluginMarketplaceCatalog, CoreError> {
     let client = client()?;
-    let bytes = download(&client, index_url, MAX_CATALOG_BYTES).await?;
+    let request_url = cache_bust_catalog_url(index_url)?;
+    let bytes = download(&client, &request_url, MAX_CATALOG_BYTES).await?;
     let catalog: PluginMarketplaceCatalog = serde_json::from_slice(&bytes)
         .map_err(|error| transport(format!("invalid marketplace index: {error}")))?;
     validate_catalog(&catalog)?;
@@ -190,6 +191,8 @@ async fn download(client: &reqwest::Client, url: &str, limit: usize) -> Result<V
     let url = parse_url(url)?;
     let response = client
         .get(url)
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .header(reqwest::header::PRAGMA, "no-cache")
         .send()
         .await
         .map_err(|error| transport(error.to_string()))?
@@ -221,6 +224,22 @@ fn file_url(index_url: &str, path: &str) -> Result<String, CoreError> {
     base.join(path)
         .map(|url| url.to_string())
         .map_err(|error| manifest(format!("invalid marketplace file URL: {error}")))
+}
+
+fn cache_bust_catalog_url(index_url: &str) -> Result<String, CoreError> {
+    let mut url = parse_url(index_url)?;
+    let is_loopback = matches!(
+        url.host_str(),
+        Some("localhost") | Some("127.0.0.1") | Some("::1") | Some("[::1]")
+    );
+    if url.scheme() == "https" && !is_loopback && url.query().is_none() {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        url.query_pairs_mut().append_pair("_cb", &millis.to_string());
+    }
+    Ok(url.to_string())
 }
 
 fn parse_url(url: &str) -> Result<reqwest::Url, CoreError> {
@@ -331,6 +350,18 @@ mod tests {
             }
         });
         (format!("http://{address}/index.json"), handle)
+    }
+
+    #[test]
+    fn cache_busts_remote_https_catalog_urls_without_mutating_loopback_mocks() {
+        let remote = cache_bust_catalog_url(DEFAULT_MARKETPLACE_INDEX_URL)
+            .expect("cache bust remote catalog url");
+        assert!(remote.starts_with(DEFAULT_MARKETPLACE_INDEX_URL));
+        assert!(remote.contains("?_cb="));
+
+        let local = cache_bust_catalog_url("http://127.0.0.1:8080/index.json")
+            .expect("leave loopback catalog url untouched");
+        assert_eq!(local, "http://127.0.0.1:8080/index.json");
     }
 
     #[tokio::test]
