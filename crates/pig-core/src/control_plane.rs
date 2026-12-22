@@ -712,11 +712,18 @@ impl Tool for ControlPlaneBotUpsert {
                         "provider_id": { "type": "string", "description": "Optional default provider ID." },
                         "model_id": { "type": "string", "description": "Optional default model ID." },
                         "reasoning_level": { "type": "string", "description": "Optional default reasoning level." },
+                        "allowed_folders": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Optional exclusive workspace allowlist. Empty allows dispatching to any workspace; non-empty restricts this Bot to those folders."
+                        },
+                        "session_dispatch": { "type": "boolean", "description": "Allow cross-session task dispatch to workspace coding sessions (default true)." },
                         "control_plane": { "type": "boolean", "description": "Allow ControlPlane* orchestration tools (default false)." },
                         "mcp": { "type": "boolean", "description": "Allow MCP tools (default true)." },
                         "skills": { "type": "boolean", "description": "Allow Skill tool (default true)." },
                         "network": { "type": "boolean", "description": "Allow FetchURL tool (default true)." },
                         "browser": { "type": "boolean", "description": "Allow interactive headless CDP Browser tool (default true)." },
+                        "desktop": { "type": "boolean", "description": "Allow desktop automation tools (default false)." },
                         "subagents": { "type": "boolean", "description": "Allow Agent/AgentSwarm subagents (default true)." }
                     },
                     "required": ["name"],

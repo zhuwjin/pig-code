@@ -276,14 +276,19 @@ pub async fn invoke_project_expert(
 
     // Subscribe BEFORE sending Op::SendMessage so fast completions are never missed.
     let mut rx = ctx.control_plane.subscribe_events();
-    (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
-        session_id: session_id.clone(),
-        bot_id: bot.bot_id.clone(),
-        bot_name: bot.name.clone(),
-        model: model_label.clone(),
-        running: true,
-        text: String::new(),
-    }));
+    let emit_stream = |running: bool, text: String, model: Option<String>, tool_status: Option<String>| {
+        (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
+            session_id: session_id.clone(),
+            bot_id: bot.bot_id.clone(),
+            bot_name: bot.name.clone(),
+            model,
+            running,
+            text,
+            expert_session_id: Some(expert_session_id.clone()),
+            tool_status,
+        }));
+    };
+    emit_stream(true, String::new(), model_label.clone(), None);
 
     if let Err(error) = ctx
         .agent_ops
@@ -298,14 +303,7 @@ pub async fn invoke_project_expert(
         })
         .await
     {
-        (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
-            session_id: session_id.clone(),
-            bot_id: bot.bot_id.clone(),
-            bot_name: bot.name.clone(),
-            model: model_label.clone(),
-            running: false,
-            text: String::new(),
-        }));
+        emit_stream(false, String::new(), model_label.clone(), None);
         return Err(error.to_string());
     }
 
@@ -314,6 +312,7 @@ pub async fn invoke_project_expert(
     let mut final_text = String::new();
     let mut last_broadcast = Instant::now() - STREAM_THROTTLE;
     let mut resolved_model = model_label.clone();
+    let mut active_tool_status: Option<String> = None;
 
     let turn_result: Result<String, String> = loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -330,6 +329,65 @@ pub async fn invoke_project_expert(
                     resolved_model = Some(model);
                 }
             }
+            Ok(Ok(Event::ToolCallBegin {
+                session_id: sid,
+                tool,
+                ..
+            })) if sid == expert_session_id => {
+                active_tool_status = Some(format!("Running {tool}…"));
+                last_broadcast = Instant::now();
+                emit_stream(
+                    true,
+                    stream_text.clone(),
+                    resolved_model.clone(),
+                    active_tool_status.clone(),
+                );
+            }
+            Ok(Ok(Event::ToolCallEnd {
+                session_id: sid, ..
+            })) if sid == expert_session_id => {
+                if active_tool_status.is_some() {
+                    active_tool_status = None;
+                    last_broadcast = Instant::now();
+                    emit_stream(true, stream_text.clone(), resolved_model.clone(), None);
+                }
+            }
+            Ok(Ok(Event::ApprovalRequested {
+                session_id: sid,
+                tool,
+                ..
+            })) if sid == expert_session_id => {
+                active_tool_status = Some(format!("Waiting for approval ({tool}) in Needs You"));
+                last_broadcast = Instant::now();
+                emit_stream(
+                    true,
+                    stream_text.clone(),
+                    resolved_model.clone(),
+                    active_tool_status.clone(),
+                );
+            }
+            Ok(Ok(Event::QuestionRequested {
+                session_id: sid, ..
+            })) if sid == expert_session_id => {
+                active_tool_status = Some("Waiting for answer in Needs You".to_string());
+                last_broadcast = Instant::now();
+                emit_stream(
+                    true,
+                    stream_text.clone(),
+                    resolved_model.clone(),
+                    active_tool_status.clone(),
+                );
+            }
+            Ok(Ok(Event::ApprovalResolved {
+                session_id: sid, ..
+            }))
+            | Ok(Ok(Event::QuestionResolved {
+                session_id: sid, ..
+            })) if sid == expert_session_id => {
+                active_tool_status = None;
+                last_broadcast = Instant::now();
+                emit_stream(true, stream_text.clone(), resolved_model.clone(), None);
+            }
             Ok(Ok(Event::TextDelta {
                 session_id: sid,
                 delta,
@@ -338,14 +396,12 @@ pub async fn invoke_project_expert(
                 stream_text.push_str(&delta);
                 if last_broadcast.elapsed() >= STREAM_THROTTLE {
                     last_broadcast = Instant::now();
-                    (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
-                        session_id: session_id.clone(),
-                        bot_id: bot.bot_id.clone(),
-                        bot_name: bot.name.clone(),
-                        model: resolved_model.clone(),
-                        running: true,
-                        text: stream_text.clone(),
-                    }));
+                    emit_stream(
+                        true,
+                        stream_text.clone(),
+                        resolved_model.clone(),
+                        active_tool_status.clone(),
+                    );
                 }
             }
             Ok(Ok(Event::TextDone {
@@ -359,14 +415,12 @@ pub async fn invoke_project_expert(
                 final_text.push_str(&full_text);
                 stream_text = final_text.clone();
                 last_broadcast = Instant::now();
-                (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
-                    session_id: session_id.clone(),
-                    bot_id: bot.bot_id.clone(),
-                    bot_name: bot.name.clone(),
-                    model: resolved_model.clone(),
-                    running: true,
-                    text: stream_text.clone(),
-                }));
+                emit_stream(
+                    true,
+                    stream_text.clone(),
+                    resolved_model.clone(),
+                    active_tool_status.clone(),
+                );
             }
             Ok(Ok(Event::TurnComplete {
                 session_id: sid, ..
@@ -398,14 +452,7 @@ pub async fn invoke_project_expert(
         }
     };
 
-    (ctx.broadcast)(DaemonMessage::ExpertStream(ExpertStreamUpdate {
-        session_id: session_id.clone(),
-        bot_id: bot.bot_id.clone(),
-        bot_name: bot.name.clone(),
-        model: resolved_model.clone(),
-        running: false,
-        text: String::new(),
-    }));
+    emit_stream(false, String::new(), resolved_model.clone(), None);
 
     let reply_text = turn_result?;
 

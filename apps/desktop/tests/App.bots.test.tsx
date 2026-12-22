@@ -255,7 +255,7 @@ test("configures bot default workspace and mounted folders in Bot Inspector", as
   expect(app.count("id:hero-worktree-toggle")).toBe(0);
   await app.press("id:right-panel-toggle");
   await app.waitFor("id:inspector-bot-workspace-section", { timeout: 10000 });
-  expect(app.texts()).toContain("工作区与挂载目录");
+  expect(app.texts()).toContain("工作区与派发白名单");
 
   await app.type("id:inspector-bot-folder-input", "~/Projects/shared-docs");
   await app.press("id:inspector-bot-folder-add");

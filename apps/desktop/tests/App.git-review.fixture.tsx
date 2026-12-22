@@ -80,26 +80,26 @@ mockAgent.worktreePrune = async () => {
   return {
     removed_ids: ["wt-merged"],
     reclaimed_bytes: 2 * 1024 * 1024,
-    skipped_dirty: 1,
-    skipped_unmerged: 0,
+    skipped_dirty_ids: ["wt-active"],
+    skipped_unmerged_ids: [],
+    skipped_active_ids: [],
     skipped_errors: [],
   };
 };
 mockAgent.worktreeList = async () => remainingWorktrees;
 mockAgent.gitPrFailedLogs = async () => ({
-  number: 34,
-  title: "feat: inline diff review",
-  url: "https://github.com/example/repo/pull/34",
+  prNumber: 34,
+  prTitle: "feat: inline diff review",
+  prUrl: "https://github.com/example/repo/pull/34",
   failedChecks: [
     {
       name: "rust-ci (ubuntu-latest)",
       workflow: "CI",
       state: "FAILURE",
       link: "https://github.com/example/repo/actions/runs/9001/job/4002",
-      runId: 9001,
-      jobId: 4002,
+      runId: "9001",
+      jobId: "4002",
       logTail: "error[E0308]: mismatched types in crates/pig-core/src/git.rs:42",
-      logError: null,
     },
   ],
   truncated: false,

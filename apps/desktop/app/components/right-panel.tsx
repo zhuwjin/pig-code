@@ -5,7 +5,7 @@ import { FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps }
 import { appLocale, t } from "../i18n";
 import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
-import { formatDiskBytes } from "../store";
+import { formatDiskBytes, type AgentStore } from "../store";
 import { type UiContext } from "../ui-context";
 import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { ConfirmDialog } from "../ui/dialog";
@@ -79,11 +79,31 @@ function tabIcon(
   }
 }
 
+function createPersistedChangesDrafts() {
+  return {
+    reviewNotesByScope: signal<Record<string, DiffReviewNote[]>>({}),
+    commitMessageByScope: signal<Record<string, string>>({}),
+  };
+}
+
+type PersistedChangesDrafts = ReturnType<typeof createPersistedChangesDrafts>;
+
+const persistedChangesDraftsByStore = new WeakMap<AgentStore, PersistedChangesDrafts>();
+
+function getPersistedChangesDrafts(store: AgentStore): PersistedChangesDrafts {
+  let entry = persistedChangesDraftsByStore.get(store);
+  if (!entry) {
+    entry = createPersistedChangesDrafts();
+    persistedChangesDraftsByStore.set(store, entry);
+  }
+  return entry;
+}
+
 function ChangeSection(props: UiContext & {
   title: string;
   changes: GitFileChange[];
   staged: boolean;
-  noteCountByPath: (path: string) => number;
+  noteCountByPath: (path: string, staged: boolean) => number;
   onDiscardRequest: (path: string) => void;
 }) {
   const { store } = props;
@@ -115,7 +135,7 @@ function ChangeSection(props: UiContext & {
       </View>
       <Each of={props.changes} key={(change) => `${props.staged}:${change.path}`}>
         {(change) => {
-          const noteCount = () => props.noteCountByPath(change().path);
+          const noteCount = () => props.noteCountByPath(change().path, props.staged);
           return (
             <View class="flex-row items-center gap-1 rounded-(--radius) pr-1 hover:bg-accent/50">
               <Button
@@ -175,11 +195,27 @@ function ChangeSection(props: UiContext & {
 function ChangesContent(props: UiContext) {
   const { store, themeStore } = props;
   const layout = signal<"unified" | "split">("unified");
+  const softWrap = signal(true);
+  const notesTrayOpen = signal(false);
+  const editingNoteId = signal<string | null>(null);
+  const expandedWorktreeId = signal<string | null>(null);
+  const worktreeConfirm = signal<{ kind: "merge" | "discard"; id: string; branch: string; baseBranch: string } | null>(null);
   const scopeKey = computed(() => `${store.cwd()}|${store.remoteDeviceId() ?? ""}|${store.workMode()}`);
-  const reviewNotes = linkedSignal<DiffReviewNote[]>(() => {
-    void scopeKey();
-    return [];
-  });
+  const persisted = getPersistedChangesDrafts(store);
+  const reviewNotes = () => persisted.reviewNotesByScope()[scopeKey()] ?? [];
+  const setReviewNotes = (next: DiffReviewNote[]) => {
+    const key = scopeKey();
+    persisted.reviewNotesByScope.update((all) => ({ ...all, [key]: next }));
+  };
+  const updateReviewNotes = (fn: (prev: DiffReviewNote[]) => DiffReviewNote[]) => {
+    const key = scopeKey();
+    persisted.reviewNotesByScope.update((all) => ({ ...all, [key]: fn(all[key] ?? []) }));
+  };
+  const commitMessage = () => persisted.commitMessageByScope()[scopeKey()] ?? "";
+  const setCommitMessage = (next: string) => {
+    const key = scopeKey();
+    persisted.commitMessageByScope.update((all) => ({ ...all, [key]: next }));
+  };
   const draftTarget = linkedSignal<DiffDraftTarget | null>(() => {
     void scopeKey();
     return null;
@@ -188,11 +224,7 @@ function ChangesContent(props: UiContext) {
     void scopeKey();
     return "";
   });
-  const commitMessage = linkedSignal(() => {
-    void scopeKey();
-    return "";
-  });
-  const discardPendingPath = linkedSignal<string | null>(() => {
+  const discardPending = linkedSignal<{ path: string; untracked: boolean } | null>(() => {
     void scopeKey();
     return null;
   });
@@ -217,14 +249,41 @@ function ChangesContent(props: UiContext) {
     store.worktrees().length > 0 || store.worktreeNotice().length > 0 || store.worktreeError().length > 0;
   const stagedCount = () => status()?.staged.length ?? 0;
 
-  const noteCountByPath = (path: string) =>
-    reviewNotes().filter((note) => note.path === path).length;
+  const allDiffTargets = (): { path: string; staged: boolean; status: string }[] => {
+    const st = status();
+    if (!st) return [];
+    return [
+      ...st.unstaged.map((c) => ({ path: c.path, staged: false, status: c.status })),
+      ...st.staged.map((c) => ({ path: c.path, staged: true, status: c.status })),
+    ];
+  };
+
+  const stepDiffFile = (delta: -1 | 1) => {
+    const active = diff();
+    const list = allDiffTargets();
+    if (!active || list.length <= 1) return;
+    const idx = list.findIndex((item) => item.path === active.path && item.staged === active.staged);
+    if (idx < 0) return;
+    const next = list[(idx + delta + list.length) % list.length];
+    if (next) store.openGitDiff(next.path, next.staged);
+  };
+
+  const requestDiscard = (path: string) => {
+    const unstagedEntry = status()?.unstaged.find((c) => c.path === path);
+    discardPending.set({ path, untracked: unstagedEntry?.status === "?" });
+  };
+
+  const noteMatchesSide = (note: DiffReviewNote, path: string, staged: boolean) =>
+    note.path === path && (note.staged === undefined || note.staged === staged);
+
+  const noteCountByPath = (path: string, staged: boolean) =>
+    reviewNotes().filter((note) => noteMatchesSide(note, path, staged)).length;
 
   const activeAnnotations = (): DiffAnnotation[] => {
     const active = diff();
     if (!active) return [];
     return reviewNotes()
-      .filter((note) => note.path === active.path && note.side !== "file" && note.endLine !== undefined)
+      .filter((note) => noteMatchesSide(note, active.path, active.staged) && note.side !== "file" && note.endLine !== undefined)
       .map((note) => ({
         id: note.id,
         side: note.side as "old" | "new",
@@ -235,15 +294,17 @@ function ChangesContent(props: UiContext) {
   const activeFileNotes = () => {
     const active = diff();
     if (!active) return [];
-    return reviewNotes().filter((note) => note.path === active.path && note.side === "file");
+    return reviewNotes().filter((note) => noteMatchesSide(note, active.path, active.staged) && note.side === "file");
   };
 
   const openLineDraft = (range: DiffLineRange) => {
     const active = diff();
     if (!active) return;
     const snippet = extractSnippet(active, range.side, range.start, range.end);
+    editingNoteId.set(null);
     draftTarget.set({
       path: active.path,
+      staged: active.staged,
       side: range.side,
       startLine: range.start,
       endLine: range.end,
@@ -255,7 +316,27 @@ function ChangesContent(props: UiContext) {
   const openFileDraft = () => {
     const active = diff();
     if (!active) return;
-    draftTarget.set({ path: active.path, side: "file" });
+    editingNoteId.set(null);
+    draftTarget.set({ path: active.path, staged: active.staged, side: "file" });
+    draftBody.set("");
+  };
+
+  const startEditNote = (note: DiffReviewNote) => {
+    editingNoteId.set(note.id);
+    draftTarget.set({
+      path: note.path,
+      staged: note.staged,
+      side: note.side,
+      startLine: note.startLine,
+      endLine: note.endLine,
+      snippet: note.snippet,
+    });
+    draftBody.set(note.body);
+  };
+
+  const cancelDraft = () => {
+    editingNoteId.set(null);
+    draftTarget.set(null);
     draftBody.set("");
   };
 
@@ -263,26 +344,36 @@ function ChangesContent(props: UiContext) {
     const target = draftTarget();
     const body = draftBody().trim();
     if (!target || !body) return;
-    noteSeq += 1;
-    reviewNotes.update((all) => [
-      ...all,
-      {
-        id: `rp-note-${Date.now()}-${noteSeq}`,
-        path: target.path,
-        side: target.side,
-        startLine: target.startLine,
-        endLine: target.endLine,
-        snippet: target.snippet,
-        body,
-      },
-    ]);
+    const editId = editingNoteId();
+    if (editId) {
+      updateReviewNotes((all) =>
+        all.map((note) => (note.id === editId ? { ...note, body } : note)),
+      );
+    } else {
+      noteSeq += 1;
+      updateReviewNotes((all) => [
+        ...all,
+        {
+          id: `rp-note-${Date.now()}-${noteSeq}`,
+          path: target.path,
+          staged: target.staged,
+          side: target.side,
+          startLine: target.startLine,
+          endLine: target.endLine,
+          snippet: target.snippet,
+          body,
+        },
+      ]);
+    }
+    editingNoteId.set(null);
     draftTarget.set(null);
     draftBody.set("");
     diffRef?.setSelectedLines(null);
   };
 
   const removeNote = (id: string) => {
-    reviewNotes.update((all) => all.filter((note) => note.id !== id));
+    if (editingNoteId() === id) cancelDraft();
+    updateReviewNotes((all) => all.filter((note) => note.id !== id));
   };
 
   const sendAllReviewNotes = () => {
@@ -290,22 +381,37 @@ function ChangesContent(props: UiContext) {
     if (notes.length === 0) return;
     const markdown = formatReviewFeedbackMarkdown(notes);
     if (store.sendReviewFeedbackToCurrentSession(markdown)) {
-      reviewNotes.set([]);
-      draftTarget.set(null);
-      draftBody.set("");
+      setReviewNotes([]);
+      cancelDraft();
+    }
+  };
+
+  const insertAllReviewNotesToComposer = () => {
+    const notes = reviewNotes();
+    if (notes.length === 0) return;
+    const markdown = formatReviewFeedbackMarkdown(notes);
+    if (store.insertReviewFeedbackIntoComposer(markdown)) {
+      setReviewNotes([]);
+      cancelDraft();
     }
   };
 
   const draftCommit = async () => {
     const msg = await store.gitDraftCommitMessage();
-    if (msg) commitMessage.set(msg);
+    if (msg) setCommitMessage(msg);
   };
 
   const submitCommit = async () => {
     const msg = commitMessage().trim();
     if (!msg || stagedCount() === 0) return;
+    const committedPaths = new Set((status()?.staged ?? []).map((c) => c.path));
     const created = await store.gitCommit(msg);
-    if (created) commitMessage.set("");
+    if (created) {
+      setCommitMessage("");
+      updateReviewNotes((all) =>
+        all.filter((note) => !(note.staged === true && committedPaths.has(note.path))),
+      );
+    }
   };
 
   return (
@@ -316,7 +422,49 @@ function ChangesContent(props: UiContext) {
         </Text>
         <If when={diff()}>
           {(active) => (
-            <View class="shrink-0 flex-row items-center gap-1">
+            <View class="shrink-0 flex-row items-center gap-0.5">
+              <If when={allDiffTargets().length > 1}>
+                <Button
+                  testID="git-diff-prev-file"
+                  accessibilityLabel={t("right_panel.review.prev_file")}
+                  class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                  onPress={() => stepDiffFile(-1)}
+                >
+                  <Icon name="chevron-left" size={12} color={token("muted-foreground")} />
+                </Button>
+                <Button
+                  testID="git-diff-next-file"
+                  accessibilityLabel={t("right_panel.review.next_file")}
+                  class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                  onPress={() => stepDiffFile(1)}
+                >
+                  <Icon name="chevron-right" size={12} color={token("muted-foreground")} />
+                </Button>
+              </If>
+              <Button
+                testID="git-diff-prev-hunk"
+                accessibilityLabel={t("right_panel.review.prev_hunk")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                onPress={() => diffRef?.previousHunk()}
+              >
+                <Icon name="arrow-up" size={11} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="git-diff-next-hunk"
+                accessibilityLabel={t("right_panel.review.next_hunk")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                onPress={() => diffRef?.nextHunk()}
+              >
+                <Icon name="arrow-down" size={11} color={token("muted-foreground")} />
+              </Button>
+              <Button
+                testID="git-diff-wrap"
+                accessibilityLabel={t("right_panel.review.soft_wrap")}
+                class={`h-6 w-6 items-center justify-center rounded hover:bg-accent ${softWrap() ? "bg-accent/60" : ""}`}
+                onPress={() => softWrap.update((w) => !w)}
+              >
+                <Icon name="text-wrap" size={11} color={softWrap() ? token("foreground") : token("muted-foreground")} />
+              </Button>
               <Button
                 testID="git-diff-layout"
                 class="rounded px-1.5 py-1 hover:bg-accent"
@@ -335,6 +483,14 @@ function ChangesContent(props: UiContext) {
                 <Icon name="message-square-plus" size={12} color={token("muted-foreground")} />
               </Button>
               <Button
+                testID="git-diff-open-file"
+                accessibilityLabel={t("right_panel.review.open_file")}
+                class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+                onPress={() => store.openFile(active().path)}
+              >
+                <Icon name="file-text" size={12} color={token("muted-foreground")} />
+              </Button>
+              <Button
                 testID="git-diff-toggle-stage"
                 disabled={busy()}
                 accessibilityLabel={t(active().staged ? "right_panel.git.unstage" : "right_panel.git.stage")}
@@ -349,11 +505,22 @@ function ChangesContent(props: UiContext) {
               >
                 <Icon name={active().staged ? "minus" : "plus"} size={12} color={token("muted-foreground")} />
               </Button>
+              <If when={!active().staged}>
+                <Button
+                  testID="git-diff-discard"
+                  disabled={busy()}
+                  accessibilityLabel={t("right_panel.git.discard")}
+                  class="h-6 w-6 items-center justify-center rounded hover:bg-destructive/15 disabled:opacity-40"
+                  onPress={() => requestDiscard(active().path)}
+                >
+                  <Icon name="undo-2" size={12} color={token("muted-foreground")} />
+                </Button>
+              </If>
               <Button
                 testID="git-diff-back"
                 class="rounded px-2 py-1 hover:bg-accent"
                 onPress={() => {
-                  draftTarget.set(null);
+                  cancelDraft();
                   store.closeGitDiff();
                 }}
               >
@@ -415,14 +582,24 @@ function ChangesContent(props: UiContext) {
                           <Text class="font-mono text-[10px] font-semibold text-warning">{note().path}</Text>
                           <Text style={{ userSelect: "text" }} class="text-xs text-foreground">{note().body}</Text>
                         </View>
-                        <Button
-                          testID={`git-note-remove-${note().id}`}
-                          accessibilityLabel={t("common.remove")}
-                          class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                          onPress={() => removeNote(note().id)}
-                        >
-                          <Icon name="x" size={10} color={token("muted-foreground")} />
-                        </Button>
+                        <View class="shrink-0 flex-row items-center gap-0.5">
+                          <Button
+                            testID={`git-note-edit-${note().id}`}
+                            accessibilityLabel={t("right_panel.review.edit_note")}
+                            class="h-5 w-5 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => startEditNote(note())}
+                          >
+                            <Icon name="pencil" size={10} color={token("muted-foreground")} />
+                          </Button>
+                          <Button
+                            testID={`git-note-remove-${note().id}`}
+                            accessibilityLabel={t("common.remove")}
+                            class="h-5 w-5 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => removeNote(note().id)}
+                          >
+                            <Icon name="x" size={10} color={token("muted-foreground")} />
+                          </Button>
+                        </View>
                       </View>
                     )}
                   </Each>
@@ -436,7 +613,7 @@ function ChangesContent(props: UiContext) {
                     newValue={value().new_content ?? ""}
                     language={value().path}
                     layout={layout()}
-                    softWrap
+                    softWrap={softWrap()}
                     fontSize={12}
                     lineHeight={19}
                     classes={diffViewClasses(themeStore)}
@@ -459,14 +636,27 @@ function ChangesContent(props: UiContext) {
                               {item()?.body ?? ""}
                             </Text>
                           </View>
-                          <Button
-                            testID={`git-note-remove-${annotation.id}`}
-                            accessibilityLabel={t("common.remove")}
-                            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                            onPress={() => removeNote(annotation.id)}
-                          >
-                            <Icon name="x" size={10} color={token("muted-foreground")} />
-                          </Button>
+                          <View class="shrink-0 flex-row items-center gap-0.5">
+                            <Button
+                              testID={`git-note-edit-${annotation.id}`}
+                              accessibilityLabel={t("right_panel.review.edit_note")}
+                              class="h-5 w-5 items-center justify-center rounded hover:bg-muted"
+                              onPress={() => {
+                                const found = item();
+                                if (found) startEditNote(found);
+                              }}
+                            >
+                              <Icon name="pencil" size={10} color={token("muted-foreground")} />
+                            </Button>
+                            <Button
+                              testID={`git-note-remove-${annotation.id}`}
+                              accessibilityLabel={t("common.remove")}
+                              class="h-5 w-5 items-center justify-center rounded hover:bg-muted"
+                              onPress={() => removeNote(annotation.id)}
+                            >
+                              <Icon name="x" size={10} color={token("muted-foreground")} />
+                            </Button>
+                          </View>
                         </View>
                       );
                     }}
@@ -483,25 +673,40 @@ function ChangesContent(props: UiContext) {
                     class="min-h-0 flex-1"
                   />
                 </If>
-                <If when={!hasTextSides()}>
+                <If when={!hasTextSides() && value().note !== "Binary" && value().note !== "TooLarge"}>
                   <DiffView
                     ref={(r) => { diffRef = r; }}
                     patch={value().diff}
                     language={value().path}
                     layout={layout()}
-                    softWrap
+                    softWrap={softWrap()}
+                    fontSize={12}
+                    lineHeight={19}
                     classes={diffViewClasses(themeStore)}
                     class="min-h-0 flex-1"
                   />
                 </If>
               </View>
+              <If when={hasTextSides() && draftTarget() === null && reviewNotes().length === 0}>
+                <Text class="shrink-0 border-t border-border/60 bg-muted/20 px-3 py-1 text-[10px] text-muted-foreground">
+                  {t("right_panel.review.gutter_hint")}
+                </Text>
+              </If>
               <If when={draftTarget() !== null}>
                 <View testID="git-review-draft-box" class="shrink-0 gap-1.5 border-t border-warning/45 bg-warning/10 p-2.5">
                   <Text class="font-mono text-[11px] font-semibold text-foreground">
                     {t("right_panel.review.draft_title", { location: formatLineLocation(draftTarget()!) })}
                   </Text>
+                  <If when={Boolean(draftTarget()!.snippet)}>
+                    <View class="rounded border border-border/60 bg-background/80 px-2 py-1">
+                      <Text style={{ numberOfLines: 3 }} class="font-mono text-[10px] leading-4 text-muted-foreground">
+                        {draftTarget()!.snippet!}
+                      </Text>
+                    </View>
+                  </If>
                   <Input
                     testID="git-review-draft-input"
+                    autoFocus
                     value={draftBody()}
                     placeholder={t("right_panel.review.draft_placeholder")}
                     onChange={({ value: text }) => draftBody.set(text)}
@@ -512,7 +717,7 @@ function ChangesContent(props: UiContext) {
                     <Button
                       testID="git-review-draft-cancel"
                       class="rounded px-2 py-1 hover:bg-accent"
-                      onPress={() => draftTarget.set(null)}
+                      onPress={cancelDraft}
                     >
                       <Text class="text-xs text-muted-foreground">{t("common.cancel")}</Text>
                     </Button>
@@ -522,7 +727,9 @@ function ChangesContent(props: UiContext) {
                       class="rounded bg-primary px-2.5 py-1 disabled:opacity-40"
                       onPress={saveDraftNote}
                     >
-                      <Text class="text-xs font-medium text-primary-foreground">{t("right_panel.review.save_note")}</Text>
+                      <Text class="text-xs font-medium text-primary-foreground">
+                        {t(editingNoteId() ? "right_panel.review.save_edit" : "right_panel.review.save_note")}
+                      </Text>
                     </Button>
                   </View>
                 </View>
@@ -631,6 +838,84 @@ function ChangesContent(props: UiContext) {
                       <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] text-muted-foreground/80">
                         {wt().worktree_path}
                       </Text>
+                      <View class="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+                        <If when={Boolean(wt().session_id)}>
+                          <Button
+                            testID={`worktree-open-${wt().id}`}
+                            class="rounded border border-border bg-muted/40 px-2 py-0.5 hover:bg-accent"
+                            onPress={() => store.openSession(wt().session_id!)}
+                          >
+                            <Text class="text-[11px] text-foreground">{t("right_panel.worktree.open_session")}</Text>
+                          </Button>
+                        </If>
+                        <If when={entry().exists && entry().diff_files.length > 0}>
+                          <Button
+                            testID={`worktree-files-${wt().id}`}
+                            class="rounded border border-border bg-muted/40 px-2 py-0.5 hover:bg-accent"
+                            onPress={() =>
+                              expandedWorktreeId.update((prev) => (prev === wt().id ? null : wt().id))
+                            }
+                          >
+                            <Text class="text-[11px] text-foreground">
+                              {t("right_panel.worktree.diff_files", { count: entry().diff_files.length })}
+                            </Text>
+                          </Button>
+                        </If>
+                        <If when={entry().exists && (entry().commits_ahead > 0 || entry().dirty_files > 0)}>
+                          <Button
+                            testID={`worktree-merge-${wt().id}`}
+                            disabled={store.worktreeBusy() === wt().id}
+                            class="rounded border border-primary/40 bg-primary/10 px-2 py-0.5 hover:bg-primary/20 disabled:opacity-40"
+                            onPress={() =>
+                              worktreeConfirm.set({
+                                kind: "merge",
+                                id: wt().id,
+                                branch: wt().branch,
+                                baseBranch: wt().base_branch,
+                              })
+                            }
+                          >
+                            <Text class="text-[11px] font-medium text-primary">{t("right_panel.worktree.merge")}</Text>
+                          </Button>
+                        </If>
+                        <Button
+                          testID={`worktree-discard-${wt().id}`}
+                          disabled={store.worktreeBusy() === wt().id}
+                          class="rounded border border-destructive/30 px-2 py-0.5 hover:bg-destructive/10 disabled:opacity-40"
+                          onPress={() =>
+                            worktreeConfirm.set({
+                              kind: "discard",
+                              id: wt().id,
+                              branch: wt().branch,
+                              baseBranch: wt().base_branch,
+                            })
+                          }
+                        >
+                          <Text class="text-[11px] text-destructive">{t("right_panel.worktree.discard")}</Text>
+                        </Button>
+                      </View>
+                      <If when={expandedWorktreeId() === wt().id && entry().diff_files.length > 0}>
+                        <View class="mt-1 gap-0.5 border-t border-border/60 pt-1.5">
+                          <Each of={entry().diff_files} key={(file) => file.path}>
+                            {(file) => (
+                              <Button
+                                testID={`worktree-diff-file-${wt().id}-${file().path}`}
+                                class="flex-row items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent"
+                                onPress={() => void store.openWorktreeFileDiff(wt().id, file().path)}
+                              >
+                                <Text class="w-3.5 shrink-0 font-mono text-[10px] text-muted-foreground">
+                                  {file().status}
+                                </Text>
+                                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-[11px] text-foreground">
+                                  {file().path}
+                                </Text>
+                                <Text class="shrink-0 text-[10px] text-success">+{file().additions}</Text>
+                                <Text class="shrink-0 text-[10px] text-destructive">-{file().deletions}</Text>
+                              </Button>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
                     </View>
                   );
                 }}
@@ -644,7 +929,7 @@ function ChangesContent(props: UiContext) {
               changes={status()!.unstaged}
               staged={false}
               noteCountByPath={noteCountByPath}
-              onDiscardRequest={(path) => discardPendingPath.set(path)}
+              onDiscardRequest={requestDiscard}
             />
             <ChangeSection
               {...props}
@@ -652,7 +937,7 @@ function ChangesContent(props: UiContext) {
               changes={status()!.staged}
               staged
               noteCountByPath={noteCountByPath}
-              onDiscardRequest={(path) => discardPendingPath.set(path)}
+              onDiscardRequest={requestDiscard}
             />
             <If when={status()!.unstaged.length + status()!.staged.length === 0}>
               <Text class="px-3 py-8 text-center text-sm text-muted-foreground">{t("right_panel.no_changes")}</Text>
@@ -662,39 +947,96 @@ function ChangesContent(props: UiContext) {
       </If>
 
       {/* Review feedback batch bar + Git commit/push/PR delivery bar */}
-      <If when={reviewNotes().length > 0 || Boolean(status()?.is_git)}>
+      <If when={reviewNotes().length > 0 || (!diff() && Boolean(status()?.is_git))}>
         <View class="shrink-0 gap-2 border-t border-border bg-tool-surface px-3 py-2.5">
           <If when={reviewNotes().length > 0}>
-            <View class="flex-row items-center gap-1.5">
+            <View class="gap-1.5">
               <Button
-                testID="git-review-send"
-                class="min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-warning/50 bg-warning/15 px-2.5 py-1.5 hover:bg-warning/20"
-                onPress={sendAllReviewNotes}
+                testID="git-review-tray-toggle"
+                class="flex-row items-center justify-between rounded px-1 py-0.5 hover:bg-accent/60"
+                onPress={() => notesTrayOpen.update((open) => !open)}
               >
-                <Icon name="send" size={12} color={token("warning")} />
-                <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
-                  {t("right_panel.review.send_to_session", { count: reviewNotes().length })}
+                <Text class="text-[11px] font-medium text-warning">
+                  {t("right_panel.review.queued_notes", { count: reviewNotes().length })}
                 </Text>
+                <Icon
+                  name={notesTrayOpen() ? "chevron-down" : "chevron-up"}
+                  size={12}
+                  color={token("muted-foreground")}
+                />
               </Button>
-              <Button
-                testID="git-review-clear"
-                accessibilityLabel={t("right_panel.review.clear_notes")}
-                class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-background hover:bg-accent"
-                onPress={() => reviewNotes.set([])}
-              >
-                <Icon name="trash" size={12} color={token("muted-foreground")} />
-              </Button>
+              <If when={notesTrayOpen()}>
+                <Scroll class="max-h-36">
+                  <View class="gap-1">
+                    <Each of={reviewNotes()} key={(n) => n.id}>
+                      {(note) => (
+                        <View class="flex-row items-center gap-1.5 rounded border border-border bg-background px-2 py-1">
+                          <Button
+                            class="min-w-0 flex-1 items-start"
+                            onPress={() => {
+                              store.openGitDiff(note().path, Boolean(note().staged));
+                              startEditNote(note());
+                            }}
+                          >
+                            <Text style={{ numberOfLines: 1 }} class="font-mono text-[10px] font-semibold text-warning">
+                              {formatLineLocation(note())}
+                            </Text>
+                            <Text style={{ numberOfLines: 1 }} class="text-[11px] text-foreground">
+                              {note().body}
+                            </Text>
+                          </Button>
+                          <Button
+                            accessibilityLabel={t("common.remove")}
+                            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                            onPress={() => removeNote(note().id)}
+                          >
+                            <Icon name="x" size={10} color={token("muted-foreground")} />
+                          </Button>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </Scroll>
+              </If>
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  testID="git-review-send"
+                  class="min-w-0 flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius) border border-warning/50 bg-warning/15 px-2.5 py-1.5 hover:bg-warning/20"
+                  onPress={sendAllReviewNotes}
+                >
+                  <Icon name="send" size={12} color={token("warning")} />
+                  <Text style={{ numberOfLines: 1 }} class="text-xs font-semibold text-foreground">
+                    {t("right_panel.review.send_to_session", { count: reviewNotes().length })}
+                  </Text>
+                </Button>
+                <Button
+                  testID="git-review-insert"
+                  accessibilityLabel={t("right_panel.review.insert_to_composer")}
+                  class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-background hover:bg-accent"
+                  onPress={insertAllReviewNotesToComposer}
+                >
+                  <Icon name="corner-up-left" size={12} color={token("muted-foreground")} />
+                </Button>
+                <Button
+                  testID="git-review-clear"
+                  accessibilityLabel={t("right_panel.review.clear_notes")}
+                  class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-background hover:bg-accent"
+                  onPress={() => setReviewNotes([])}
+                >
+                  <Icon name="trash" size={12} color={token("muted-foreground")} />
+                </Button>
+              </View>
             </View>
           </If>
 
-          <If when={Boolean(status()?.is_git)}>
+          <If when={!diff() && Boolean(status()?.is_git)}>
             <View class="gap-1.5">
               <View class="flex-row items-center gap-1.5">
                 <Input
                   testID="git-commit-input"
                   value={commitMessage()}
                   placeholder={t("right_panel.git.commit_placeholder")}
-                  onChange={({ value: text }) => commitMessage.set(text)}
+                  onChange={({ value: text }) => setCommitMessage(text)}
                   onSubmit={() => void submitCommit()}
                   class="min-w-0 flex-1 rounded-(--radius) border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                 />
@@ -708,7 +1050,7 @@ function ChangesContent(props: UiContext) {
                   <Icon name="sparkles" size={12} color={token("muted-foreground")} />
                 </Button>
               </View>
-              <View class="flex-row items-center gap-1.5">
+              <View class="flex-row flex-wrap items-center gap-1.5">
                 <Button
                   testID="git-commit-submit"
                   disabled={busy() || stagedCount() === 0 || !commitMessage().trim()}
@@ -731,26 +1073,41 @@ function ChangesContent(props: UiContext) {
                 </Button>
                 <If when={pr()}>
                   {(activePr) => {
+                    const stateUpper = () => (activePr().state || "").toUpperCase();
                     const prTone = () =>
-                      activePr().checksFailed > 0
-                        ? "border-destructive/40 bg-destructive/10 text-destructive"
-                        : activePr().checksPending > 0
-                          ? "border-warning/40 bg-warning/10 text-warning"
-                          : "border-success/40 bg-success/10 text-success";
+                      stateUpper() === "MERGED"
+                        ? "border-primary/40 bg-primary/10 text-primary"
+                        : stateUpper() === "CLOSED" || activePr().isDraft
+                          ? "border-border bg-muted/50 text-muted-foreground"
+                          : activePr().checksFailed > 0
+                            ? "border-destructive/40 bg-destructive/10 text-destructive"
+                            : activePr().checksPending > 0
+                              ? "border-warning/40 bg-warning/10 text-warning"
+                              : "border-success/40 bg-success/10 text-success";
                     const prColor = () =>
-                      activePr().checksFailed > 0
-                        ? token("destructive")
-                        : activePr().checksPending > 0
-                          ? token("warning")
-                          : token("success");
-                    const label = () =>
-                      activePr().checksTotal > 0
-                        ? t("right_panel.git.pr_checks", {
-                            number: activePr().number,
-                            passed: activePr().checksPassed,
-                            total: activePr().checksTotal,
-                          })
-                        : t("right_panel.git.pr_badge", { number: activePr().number });
+                      stateUpper() === "MERGED"
+                        ? token("primary")
+                        : stateUpper() === "CLOSED" || activePr().isDraft
+                          ? token("muted-foreground")
+                          : activePr().checksFailed > 0
+                            ? token("destructive")
+                            : activePr().checksPending > 0
+                              ? token("warning")
+                              : token("success");
+                    const label = () => {
+                      const base =
+                        activePr().checksTotal > 0
+                          ? t("right_panel.git.pr_checks", {
+                              number: activePr().number,
+                              passed: activePr().checksPassed,
+                              total: activePr().checksTotal,
+                            })
+                          : t("right_panel.git.pr_badge", { number: activePr().number });
+                      if (stateUpper() === "MERGED") return `${base} · ${t("right_panel.git.pr_merged")}`;
+                      if (stateUpper() === "CLOSED") return `${base} · ${t("right_panel.git.pr_closed")}`;
+                      if (activePr().isDraft) return `${base} · ${t("right_panel.git.pr_draft")}`;
+                      return base;
+                    };
                     return (
                       <Button
                         testID="git-pr-open"
@@ -783,18 +1140,63 @@ function ChangesContent(props: UiContext) {
         </View>
       </If>
 
-      <If when={discardPendingPath() !== null}>
+      <If when={discardPending() !== null}>
         <ConfirmDialog
           testID="git-discard-dialog"
-          title={t("right_panel.git.discard_title")}
-          description={t("right_panel.git.discard_description", { path: discardPendingPath()! })}
+          title={t(discardPending()!.untracked ? "right_panel.git.discard_untracked_title" : "right_panel.git.discard_title")}
+          description={t(
+            discardPending()!.untracked
+              ? "right_panel.git.discard_untracked_description"
+              : "right_panel.git.discard_description",
+            { path: discardPending()!.path },
+          )}
           cancelLabel={t("common.cancel")}
-          confirmLabel={t("right_panel.git.discard_confirm")}
-          onCancel={() => discardPendingPath.set(null)}
+          confirmLabel={t(discardPending()!.untracked ? "right_panel.git.discard_untracked_confirm" : "right_panel.git.discard_confirm")}
+          onCancel={() => discardPending.set(null)}
           onConfirm={() => {
-            const target = discardPendingPath();
-            discardPendingPath.set(null);
-            if (target) void store.gitDiscard([target]);
+            const target = discardPending();
+            discardPending.set(null);
+            if (target) {
+              updateReviewNotes((all) =>
+                all.filter((note) => !(note.path === target.path && !note.staged)),
+              );
+              void store.gitDiscard([target.path]);
+            }
+          }}
+        />
+      </If>
+
+      <If when={worktreeConfirm() !== null}>
+        <ConfirmDialog
+          testID="worktree-confirm-dialog"
+          title={t(
+            worktreeConfirm()!.kind === "merge"
+              ? "right_panel.worktree.merge_confirm_title"
+              : "right_panel.worktree.discard_confirm_title",
+            { branch: worktreeConfirm()!.branch, target: worktreeConfirm()!.baseBranch },
+          )}
+          description={t(
+            worktreeConfirm()!.kind === "merge"
+              ? "right_panel.worktree.merge_confirm_desc"
+              : "right_panel.worktree.discard_confirm_desc",
+            { branch: worktreeConfirm()!.branch, target: worktreeConfirm()!.baseBranch },
+          )}
+          cancelLabel={t("common.cancel")}
+          confirmLabel={t(
+            worktreeConfirm()!.kind === "merge"
+              ? "right_panel.worktree.merge"
+              : "right_panel.worktree.discard",
+          )}
+          onCancel={() => worktreeConfirm.set(null)}
+          onConfirm={() => {
+            const action = worktreeConfirm();
+            worktreeConfirm.set(null);
+            if (!action) return;
+            if (action.kind === "merge") {
+              void store.mergeWorktree(action.id);
+            } else {
+              void store.discardWorktree(action.id);
+            }
           }}
         />
       </If>

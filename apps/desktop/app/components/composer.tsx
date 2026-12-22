@@ -800,7 +800,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
               <PermissionPicker {...props} />
               <View class="flex-1" />
               <ModelPicker {...props} />
-              <If when={running()}>
+              <If when={running() || Boolean(store.expertStreams()[store.current() ?? ""]?.running)}>
                 <Button
                   testID="stop-button"
                   accessibilityLabel={t("composer.stop")}

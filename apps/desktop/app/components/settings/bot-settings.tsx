@@ -89,7 +89,7 @@ function slugifyBotId(input: string): string {
     .slice(0, 48);
 }
 
-export function BotSettings(props: UiContext) {
+export function BotSettings(props: UiContext & { onCloseSettings?: () => void }) {
   const { store } = props;
   const editing = signal(false);
   const editingExisting = signal(false);
@@ -142,6 +142,9 @@ export function BotSettings(props: UiContext) {
           provider_id: raw.provider_id ?? null,
           model_id: raw.model_id ?? null,
           reasoning_level: raw.reasoning_level ?? null,
+          allowed_folders: Array.isArray(raw.allowed_folders)
+            ? raw.allowed_folders.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            : (existing?.allowed_folders ?? []),
           capabilities: {
             ...DEFAULT_CAPABILITIES,
             ...(raw.capabilities ?? {}),
@@ -477,6 +480,7 @@ export function BotSettings(props: UiContext) {
                         onPress={() => {
                           store.openBotContact(bot().bot_id);
                           store.openBotInspector(bot().bot_id);
+                          props.onCloseSettings?.();
                         }}
                       >
                         <Text class="text-xs text-foreground">{t("bot.inspector.open")}</Text>
@@ -500,6 +504,11 @@ export function BotSettings(props: UiContext) {
                     </View>
                   </View>
                   <View class="flex-row flex-wrap gap-1.5">
+                    <If when={bot().capabilities.session_dispatch}>
+                      <View class="rounded-full border border-border px-2 py-0.5">
+                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.session_dispatch")}</Text>
+                      </View>
+                    </If>
                     <If when={bot().capabilities.mcp}>
                       <View class="rounded-full border border-border px-2 py-0.5">
                         <Text class="text-[11px] text-muted-foreground">
@@ -523,6 +532,11 @@ export function BotSettings(props: UiContext) {
                     <If when={bot().capabilities.network}>
                       <View class="rounded-full border border-border px-2 py-0.5">
                         <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.network")}</Text>
+                      </View>
+                    </If>
+                    <If when={bot().capabilities.browser}>
+                      <View class="rounded-full border border-border px-2 py-0.5">
+                        <Text class="text-[11px] text-muted-foreground">{t("settings.bots.cap.browser")}</Text>
                       </View>
                     </If>
                     <If when={bot().capabilities.desktop}>

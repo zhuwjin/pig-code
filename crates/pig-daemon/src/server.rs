@@ -699,6 +699,89 @@ impl SharedState {
                     }
                 }
             }
+            // Hydrate pre-existing active dispatches and pending Needs You items
+            // (approvals & questions) so freshly connected or reconnected clients
+            // see attention items across sessions without opening each session first.
+            if delivered && !self.dispatches.is_empty() {
+                let mut dispatch_sids: Vec<String> = self
+                    .dispatches
+                    .keys()
+                    .filter(|sid| {
+                        session_filter
+                            .as_ref()
+                            .is_none_or(|allowed| allowed.contains(*sid))
+                    })
+                    .cloned()
+                    .collect();
+                dispatch_sids.sort();
+                for sid in dispatch_sids {
+                    if let Some(dispatch) = self.dispatches.get(&sid) {
+                        if sender
+                            .try_send(DaemonMessage::DispatchState(dispatch.to_wire(&sid)))
+                            .is_err()
+                        {
+                            delivered = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if delivered {
+                let mut pending_sids: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|(sid, overlay)| {
+                        (!overlay.approvals.is_empty() || !overlay.questions.is_empty())
+                            && session_filter
+                                .as_ref()
+                                .is_none_or(|allowed| allowed.contains(*sid))
+                    })
+                    .map(|(sid, _)| sid.clone())
+                    .collect();
+                pending_sids.sort();
+                for sid in pending_sids {
+                    let Some(overlay) = self.sessions.get(&sid) else {
+                        continue;
+                    };
+                    let mut events =
+                        Vec::with_capacity(overlay.approvals.len() + overlay.questions.len());
+                    let mut approvals: Vec<_> = overlay.approvals.values().collect();
+                    approvals.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+                    for approval in approvals {
+                        events.push(Event::ApprovalRequested {
+                            session_id: sid.clone(),
+                            request_id: approval.request_id.clone(),
+                            tool: approval.tool.clone(),
+                            detail: approval.detail.clone(),
+                            danger_key: approval.danger_key.clone(),
+                            requested_write_roots: approval.requested_write_roots.clone(),
+                            available_decisions: approval.available_decisions.clone(),
+                        });
+                    }
+                    let mut questions: Vec<_> = overlay.questions.values().collect();
+                    questions.sort_by(|a, b| a.request_id.cmp(&b.request_id));
+                    for question in questions {
+                        events.push(Event::QuestionRequested {
+                            session_id: sid.clone(),
+                            request_id: question.request_id.clone(),
+                            questions: question.questions.clone(),
+                        });
+                    }
+                    if !events.is_empty()
+                        && sender
+                            .try_send(DaemonMessage::Batch(ProjectedEventBatch {
+                                epoch: start.epoch.clone(),
+                                sequence: start.sequence,
+                                session_id: Some(sid),
+                                events,
+                            }))
+                            .is_err()
+                    {
+                        delivered = false;
+                        break;
+                    }
+                }
+            }
         }
         if delivered {
             for batch in replay {
@@ -810,7 +893,20 @@ impl SharedState {
                             .then(|| sid.clone())
                     });
                 if let Some(sid) = target_sid {
-                    self.mark_human_takeover(&sid);
+                    let is_escalated = self.dispatches.get(&sid).is_some_and(|dispatch| {
+                        dispatch.escalated_question_id.as_deref() == Some(request_id.as_str())
+                            && !dispatch.awaiting_question_ids.contains(request_id)
+                    });
+                    if is_escalated {
+                        if let Some(dispatch) = self.dispatches.get_mut(&sid) {
+                            dispatch.escalated_question_id = None;
+                            dispatch.escalated_reason = None;
+                            let wire = dispatch.to_wire(&sid);
+                            self.broadcast_message(DaemonMessage::DispatchState(wire));
+                        }
+                    } else {
+                        self.mark_human_takeover(&sid);
+                    }
                 }
             }
             Op::DeleteSession { session_id } => {
@@ -2198,6 +2294,16 @@ mod tests {
             second_receiver.try_recv(),
             Ok(DaemonMessage::Subscription { .. })
         ));
+        match second_receiver.try_recv() {
+            Ok(DaemonMessage::Batch(batch)) => {
+                assert_eq!(batch.session_id.as_deref(), Some("s1"));
+                assert!(matches!(
+                    batch.events.as_slice(),
+                    [Event::ApprovalRequested { request_id, .. }] if request_id == "approval-1"
+                ));
+            }
+            other => panic!("expected hydrated pending approval batch before attach snapshot, got {other:?}"),
+        }
         let Ok(DaemonMessage::Snapshot(second_snapshot)) = second_receiver.try_recv() else {
             panic!("ready sessions attach directly from a snapshot");
         };
@@ -2692,6 +2798,159 @@ mod tests {
         match rx.try_recv() {
             Ok(DaemonMessage::PluginEvent { payload }) => assert_eq!(payload, runtime_payload),
             other => panic!("expected cached PluginEvent runtime payload, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn answering_escalated_question_preserves_bot_supervision_while_preemption_triggers_takeover() {
+        let mut state = SharedState::new("epoch-1".to_string());
+        let provenance = pig_protocol::DispatchProvenance {
+            assignment_id: "asg-1".to_string(),
+            origin_session_id: "origin-1".to_string(),
+            origin_bot_id: Some("orchestrator".to_string()),
+            origin_bot_name: Some("Orchestrator".to_string()),
+            task_summary: "Run schema migration".to_string(),
+        };
+        state.register_dispatch("worker-1".to_string(), provenance);
+
+        // 1. Dispatched worker asks a question -> initially routed to dispatcher.
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    1,
+                    Event::QuestionRequested {
+                        session_id: "worker-1".to_string(),
+                        request_id: "q-esc".to_string(),
+                        questions: vec![pig_protocol::QuestionItem {
+                            header: Some("Confirm".to_string()),
+                            question: "Proceed with schema drop?".to_string(),
+                            options: vec![],
+                            multi_select: false,
+                        }],
+                    },
+                ))
+                .is_none()
+        );
+        // Bot explicitly escalates q-esc to the human.
+        assert!(state.escalate_dispatched_question(
+            "worker-1",
+            "q-esc",
+            Some("Needs human confirmation".to_string()),
+        ));
+        // Human replies to the escalated question -> Bot supervision must remain intact!
+        state.note_op(&Op::QuestionReply {
+            request_id: "q-esc".to_string(),
+            answers: Some(vec![vec!["Yes".to_string()]]),
+        });
+        assert!(
+            !state.is_human_taken_over("worker-1"),
+            "answering an escalated question must not sever Bot supervision"
+        );
+
+        // 2. Worker asks a second question still awaiting dispatcher; human preempts it -> takeover!
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    2,
+                    Event::QuestionRequested {
+                        session_id: "worker-1".to_string(),
+                        request_id: "q-preempt".to_string(),
+                        questions: vec![pig_protocol::QuestionItem {
+                            header: Some("Choice".to_string()),
+                            question: "Use A or B?".to_string(),
+                            options: vec![],
+                            multi_select: false,
+                        }],
+                    },
+                ))
+                .is_none()
+        );
+        state.note_op(&Op::QuestionReply {
+            request_id: "q-preempt".to_string(),
+            answers: Some(vec![vec!["A".to_string()]]),
+        });
+        assert!(
+            state.is_human_taken_over("worker-1"),
+            "preempting a bot-triaged question must mark human takeover"
+        );
+    }
+
+    #[test]
+    fn new_subscriber_hydrates_preexisting_dispatches_approvals_and_questions() {
+        let mut state = SharedState::new("epoch-1".to_string());
+        let provenance = pig_protocol::DispatchProvenance {
+            assignment_id: "asg-1".to_string(),
+            origin_session_id: "origin-1".to_string(),
+            origin_bot_id: Some("orchestrator".to_string()),
+            origin_bot_name: Some("Orchestrator".to_string()),
+            task_summary: "Verify CI".to_string(),
+        };
+        state.register_dispatch("worker-1".to_string(), provenance);
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    1,
+                    Event::ApprovalRequested {
+                        session_id: "worker-1".to_string(),
+                        request_id: "apr-1".to_string(),
+                        tool: "Bash".to_string(),
+                        detail: "cargo test".to_string(),
+                        danger_key: Some("danger.shell".to_string()),
+                        requested_write_roots: vec![],
+                        available_decisions: vec![
+                            pig_protocol::ApprovalDecision::Allow,
+                            pig_protocol::ApprovalDecision::Reject,
+                        ],
+                    },
+                ))
+                .is_none()
+        );
+        assert!(
+            state
+                .publish_envelope(&envelope(
+                    2,
+                    Event::QuestionRequested {
+                        session_id: "worker-1".to_string(),
+                        request_id: "q-1".to_string(),
+                        questions: vec![pig_protocol::QuestionItem {
+                            header: Some("Confirm".to_string()),
+                            question: "Ship it?".to_string(),
+                            options: vec![],
+                            multi_select: false,
+                        }],
+                    },
+                ))
+                .is_none()
+        );
+
+        let (tx, rx) = async_channel::bounded(16);
+        let _sub = state.subscribe(None, None, tx);
+
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(DaemonMessage::Subscription { .. })
+        ));
+        match rx.try_recv() {
+            Ok(DaemonMessage::DispatchState(ds)) => {
+                assert_eq!(ds.session_id, "worker-1");
+                assert!(ds.provenance.is_some());
+            }
+            other => panic!("expected hydrated DispatchState, got {other:?}"),
+        }
+        match rx.try_recv() {
+            Ok(DaemonMessage::Batch(batch)) => {
+                assert_eq!(batch.session_id.as_deref(), Some("worker-1"));
+                assert_eq!(batch.events.len(), 2);
+                assert!(matches!(
+                    &batch.events[0],
+                    Event::ApprovalRequested { request_id, .. } if request_id == "apr-1"
+                ));
+                assert!(matches!(
+                    &batch.events[1],
+                    Event::QuestionRequested { request_id, .. } if request_id == "q-1"
+                ));
+            }
+            other => panic!("expected hydrated attention batch, got {other:?}"),
         }
     }
 }

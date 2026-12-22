@@ -782,7 +782,9 @@ export class MobileAppController {
 
   inboxCount(): number {
     const approvals = Object.values(this.store.approvals()).reduce((sum, list) => sum + list.length, 0);
-    const questions = Object.values(this.store.questions()).filter((item) => item !== null).length;
+    const questions = Object.values(this.store.questions()).filter(
+      (item) => item !== null && !item.awaitingDispatcher,
+    ).length;
     return approvals + questions;
   }
 }

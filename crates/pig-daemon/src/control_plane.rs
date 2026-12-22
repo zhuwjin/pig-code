@@ -262,6 +262,13 @@ impl ControlPlaneService {
         .map_err(|error| error.to_string())?
     }
 
+    pub fn mark_human_takeover(&self, session_id: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .mark_human_takeover(session_id)
+    }
+
     pub async fn worktrees_list_json(&self, repo_root: Option<String>) -> Result<Value, String> {
         let data_dir = self.data_dir.clone();
         let state = self.state.clone();
@@ -1833,6 +1840,9 @@ impl ControlPlaneService {
                 .filter_map(Value::as_str)
                 .map(str::to_string)
                 .collect();
+        }
+        if let Some(flag) = obj.get("session_dispatch").and_then(Value::as_bool) {
+            bot.capabilities.session_dispatch = flag;
         }
         if let Some(flag) = obj.get("control_plane").and_then(Value::as_bool) {
             bot.capabilities.control_plane = flag;

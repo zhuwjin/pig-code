@@ -93,6 +93,21 @@ pub async fn handle_rpc(
                 .unwrap_or_default();
             crate::expert::invoke_project_expert(&ctx, session_id, bot_id, prompt, files).await
         }
+        "session.cancel_expert" => {
+            let expert_session_id = required_str(&params, "expert_session_id")?.to_string();
+            ctx.agent_ops
+                .send(pig_protocol::Op::Interrupt {
+                    session_id: expert_session_id,
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Value::Bool(true))
+        }
+        "dispatch.take_over" => {
+            let session_id = required_str(&params, "session_id")?.to_string();
+            let changed = ctx.control_plane.mark_human_takeover(&session_id);
+            Ok(Value::Bool(changed))
+        }
         "bot.participations" => {
             let bot_id = required_str(&params, "bot_id")?.to_string();
             let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
@@ -1459,6 +1474,23 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
+        "worktree.diff" => {
+            let data_dir = ctx.data_dir.clone();
+            let id = required_str(&params, "id")?.to_string();
+            let path = required_str(&params, "path")?.to_string();
+            let diff = tokio::task::spawn_blocking(
+                move || -> Result<pig_protocol::WorktreeFileDiff, String> {
+                    let store = pig_core::store::Store::open(&data_dir)?;
+                    let wt = store
+                        .get_worktree(&id)
+                        .ok_or_else(|| format!("managed worktree `{id}` not found"))?;
+                    pig_core::worktree::read_worktree_file_diff(&wt, &path)
+                },
+            )
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(diff).map_err(|error| error.to_string())
+        }
         "worktree.merge" => {
             let data_dir = ctx.data_dir.clone();
             let id = required_str(&params, "id")?.to_string();
@@ -1525,7 +1557,17 @@ pub async fn handle_rpc(
                         None => None,
                     };
                     let worktrees = store.list_worktrees(repo_filter.as_deref());
-                    let pruned = pig_core::worktree::prune_worktrees(&worktrees, delete_branches);
+                    let active_session_ids: std::collections::HashSet<String> = store
+                        .sorted_sessions()
+                        .into_iter()
+                        .filter(|meta| !meta.archived)
+                        .map(|meta| meta.id)
+                        .collect();
+                    let pruned = pig_core::worktree::prune_worktrees_excluding(
+                        &worktrees,
+                        delete_branches,
+                        &active_session_ids,
+                    );
                     for id in &pruned.removed_ids {
                         let _ = store.delete_worktree(id);
                     }

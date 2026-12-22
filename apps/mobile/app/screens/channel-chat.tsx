@@ -15,10 +15,10 @@ export function ChannelChatScreen(props: {
 
   const channel = () => store.teamChannels().find((c) => c.channel_id === channelId);
   const messages = () => store.teamMessages()[channelId] ?? [];
-  const streams = () => {
-    const map = store.teamStreams()[channelId] ?? {};
-    return Object.values(map).filter((s) => s.running);
-  };
+  const streams = () =>
+    Object.values(store.teamStreams()).filter(
+      (s) => s.channel_id === channelId && !s.thread_id && s.running,
+    );
 
   const handleSend = () => {
     const text = draft().trim();

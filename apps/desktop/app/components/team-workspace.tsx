@@ -3187,6 +3187,40 @@ export function TeamCreateDialog(props: UiContext & {
             </View>
           </View>
 
+          <View class="gap-1.5">
+            <View class="flex-row items-center justify-between">
+              <Text class="text-xs font-medium text-foreground">{t("team.workspace.label")}</Text>
+              <Button
+                testID="team-create-add-workspace"
+                class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-muted"
+                onPress={() => pickerOpen.set(true)}
+              >
+                <Icon name="folder-plus" size={12} color={token("foreground")} />
+                <Text class="text-[11px] text-foreground">{t("team.workspace.add")}</Text>
+              </Button>
+            </View>
+            <If when={workspaces().length === 0}>
+              <Text class="text-[11px] text-muted-foreground">{t("team.workspace.empty")}</Text>
+            </If>
+            <Each of={workspaces()} key={(ws) => `${ws.device_id ?? "local"}:${ws.cwd}`}>
+              {(ws) => (
+                <View class="flex-row items-center gap-2 rounded-(--radius) border border-border/80 bg-background px-2.5 py-1.5">
+                  <Icon name="folder-open" size={13} color={token("muted-foreground")} />
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                    {ws().cwd}
+                  </Text>
+                  <Button
+                    accessibilityLabel={t("common.remove")}
+                    class="h-6 w-6 items-center justify-center rounded hover:bg-muted"
+                    onPress={() => removeWorkspace(ws())}
+                  >
+                    <Icon name="x" size={12} color={token("muted-foreground")} />
+                  </Button>
+                </View>
+              )}
+            </Each>
+          </View>
+
           <View class="flex-row items-center justify-between gap-2">
             <Text class="text-xs font-medium text-foreground">{t("team.create.max_hops")}</Text>
             <Input

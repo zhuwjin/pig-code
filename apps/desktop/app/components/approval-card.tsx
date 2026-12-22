@@ -1,25 +1,9 @@
 import { computed, effect, keymap, linkedSignal, Scroll, Text, View } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
 import { t } from "../i18n";
-import type { MessageKey } from "../i18n";
 import type { PendingApproval } from "../protocol";
+import { formatApprovalDangerWarning } from "../store";
 import type { UiContext } from "../ui-context";
-
-function dangerText(key?: string | null): string | null {
-  const reasons: Record<string, MessageKey> = {
-    fork_bomb: "approval.danger.fork_bomb",
-    rm_rf_root: "approval.danger.rm_rf_root",
-    disk_format: "approval.danger.disk_format",
-    dd_block: "approval.danger.dd_block",
-    shutdown: "approval.danger.shutdown",
-    chmod_root: "approval.danger.chmod_root",
-    chmod_world_writable: "approval.danger.chmod_world_writable",
-    pipe_to_shell: "approval.danger.pipe_to_shell",
-    git_force_push: "approval.danger.git_force_push",
-    dynamic_command: "approval.danger.dynamic_command",
-  };
-  return key && reasons[key] ? t("approval.danger.prefix", { reason: t(reasons[key]) }) : null;
-}
 
 export function ApprovalCard(props: UiContext & {
   approval: PendingApproval;
@@ -37,16 +21,21 @@ export function ApprovalCard(props: UiContext & {
   });
   const answer = (decision: Parameters<UiContext["store"]["answerApproval"]>[0], text?: string) => {
     if (props.sessionId) {
-      props.store.answerApprovalForSession(props.sessionId, decision, text);
+      props.store.answerApprovalForSession(props.sessionId, decision, text, props.approval.requestId);
     } else {
-      props.store.answerApproval(decision, text);
+      const currentSid = props.store.current();
+      if (currentSid) {
+        props.store.answerApprovalForSession(currentSid, decision, text, props.approval.requestId);
+      } else {
+        props.store.answerApproval(decision, text);
+      }
     }
   };
   const plan = () => props.approval.tool === "ExitPlanMode";
   const networkEgress = () => props.approval.tool === "NetworkEgress";
   const offersSession = () => props.approval.availableDecisions.includes("ApprovedForSession");
   const offersProject = () => props.approval.availableDecisions.includes("approved_for_project");
-  const warning = () => dangerText(props.approval.dangerKey);
+  const warning = () => formatApprovalDangerWarning(props.approval.dangerKey);
   const submitRevision = () => {
     const text = feedback().trim();
     if (text) answer("Reject", text);
@@ -112,7 +101,15 @@ export function ApprovalCard(props: UiContext & {
         </View>
       </If>
       <If when={!plan() && !networkEgress()}>
-        <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">{t("approval.cwd", { cwd: props.store.cwd() })}</Text>
+        <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">
+          {t("approval.cwd", {
+            cwd:
+              (props.sessionId
+                ? props.store.sessions().find((s) => s.id === props.sessionId)?.cwd
+                : null)
+              || props.store.cwd(),
+          })}
+        </Text>
       </If>
       <If when={revise()}>
         <Input

@@ -54,6 +54,10 @@ pub struct WorktreePruneResult {
     pub removed_ids: Vec<String>,
     pub skipped_unmerged_ids: Vec<String>,
     pub skipped_dirty_ids: Vec<String>,
+    #[serde(default)]
+    pub skipped_active_ids: Vec<String>,
+    #[serde(default)]
+    pub skipped_errors: Vec<String>,
     pub reclaimed_bytes: u64,
 }
 

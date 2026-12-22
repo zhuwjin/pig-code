@@ -2,10 +2,11 @@ import { Scroll, signal, Text, token, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "../i18n";
 import type { MessageKey } from "../i18n";
-import type { NeedsYouItem } from "../store";
+import { formatApprovalDangerWarning, type NeedsYouItem } from "../store";
 import type { UiContext } from "../ui-context";
 import { workspaceName } from "../ui-context";
 import { Icon } from "./icon";
+import { QuestionCard } from "./question-card";
 import { taskRefLabel, taskStatusClass, taskStatusLabelKey } from "./task-dialog";
 
 type InboxFilter = "all" | "approval" | "question" | "task" | "routine";
@@ -31,7 +32,9 @@ export function NeedsYouWorkspace(props: UiContext) {
   };
 
   const openSessionTarget = (sessionId: string, channelId: string | null) => {
-    if (channelId) {
+    if (channelId?.startsWith("__expert__:")) {
+      store.openSession(channelId.slice("__expert__:".length));
+    } else if (channelId) {
       void store.openTeamChannel(channelId);
     } else {
       store.openSession(sessionId);
@@ -45,6 +48,7 @@ export function NeedsYouWorkspace(props: UiContext) {
       const isEgress = approval.tool === "NetworkEgress";
       const isPlan = approval.tool === "ExitPlanMode";
       const offersSession = approval.availableDecisions.includes("ApprovedForSession");
+      const dangerWarning = formatApprovalDangerWarning(approval.dangerKey);
       return (
         <View
           testID={`inbox-card-${current.id}`}
@@ -70,9 +74,10 @@ export function NeedsYouWorkspace(props: UiContext) {
             </If>
           </View>
           <If when={Boolean(current.dispatchProvenance)}>
-            <View
+            <Button
               testID={`inbox-provenance-${current.id}`}
-              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5"
+              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5 hover:bg-accent"
+              onPress={() => store.openSession(current.dispatchProvenance!.origin_session_id)}
             >
               <Icon name="waypoints" size={12} color={token("primary")} />
               <Text class="text-xs font-medium text-foreground">
@@ -84,11 +89,11 @@ export function NeedsYouWorkspace(props: UiContext) {
                 })}
               </Text>
               <If when={Boolean(current.dispatchProvenance!.task_summary)}>
-                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
                   {`· ${current.dispatchProvenance!.task_summary}`}
                 </Text>
               </If>
-            </View>
+            </Button>
           </If>
           <Text class="text-sm font-medium text-foreground">
             {isPlan
@@ -102,6 +107,26 @@ export function NeedsYouWorkspace(props: UiContext) {
               {approval.tool === "ExecCommand" ? `$ ${approval.detail}` : approval.detail}
             </Text>
           </View>
+          <If when={Boolean(dangerWarning)}>
+            <View
+              testID={`inbox-danger-${approval.requestId}`}
+              class="rounded-(--radius) border border-destructive/40 bg-destructive/10 px-2.5 py-1.5"
+            >
+              <Text class="text-xs font-medium text-destructive">{dangerWarning!}</Text>
+            </View>
+          </If>
+          <If when={approval.requestedWriteRoots.length > 0}>
+            <View testID={`inbox-write-roots-${approval.requestId}`} class="gap-1">
+              <Text class="text-xs font-medium text-foreground">{t("approval.write_dirs")}</Text>
+              <Each of={approval.requestedWriteRoots} key={(root) => root}>
+                {(root) => (
+                  <Text style={{ userSelect: "text" }} class="font-mono text-xs text-muted-foreground">
+                    {root()}
+                  </Text>
+                )}
+              </Each>
+            </View>
+          </If>
           <View class="flex-row flex-wrap items-center justify-end gap-2">
             <Button
               testID={`inbox-open-${current.id}`}
@@ -114,7 +139,7 @@ export function NeedsYouWorkspace(props: UiContext) {
               <Button
                 testID={`inbox-approve-session-${approval.requestId}`}
                 class="rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
-                onPress={() => store.answerApprovalForSession(current.sessionId, "ApprovedForSession")}
+                onPress={() => store.answerApprovalForSession(current.sessionId, "ApprovedForSession", undefined, approval.requestId)}
               >
                 <Text class="text-xs text-foreground">
                   {t(isEgress ? "approval.allow_domain_session" : "approval.allow_session")}
@@ -124,14 +149,14 @@ export function NeedsYouWorkspace(props: UiContext) {
             <Button
               testID={`inbox-deny-${approval.requestId}`}
               class="rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-destructive/10"
-              onPress={() => store.answerApprovalForSession(current.sessionId, "Reject")}
+              onPress={() => store.answerApprovalForSession(current.sessionId, "Reject", undefined, approval.requestId)}
             >
               <Text class="text-xs text-destructive">{t("approval.deny")}</Text>
             </Button>
             <Button
               testID={`inbox-approve-${approval.requestId}`}
               class="rounded-(--radius) bg-primary px-3 py-1.5"
-              onPress={() => store.answerApprovalForSession(current.sessionId, "Allow")}
+              onPress={() => store.answerApprovalForSession(current.sessionId, "Allow", undefined, approval.requestId)}
             >
               <Text class="text-xs font-medium text-primary-foreground">
                 {t(isPlan ? "approval.approve_plan" : "approval.allow")}
@@ -143,7 +168,6 @@ export function NeedsYouWorkspace(props: UiContext) {
     }
 
     if (current.kind === "question") {
-      const firstQ = current.question.questions[0];
       return (
         <View
           testID={`inbox-card-${current.id}`}
@@ -158,9 +182,10 @@ export function NeedsYouWorkspace(props: UiContext) {
             </Text>
           </View>
           <If when={Boolean(current.dispatchProvenance)}>
-            <View
+            <Button
               testID={`inbox-provenance-${current.id}`}
-              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5"
+              class="flex-row flex-wrap items-center gap-1.5 rounded-(--radius) bg-muted/60 px-2.5 py-1.5 hover:bg-accent"
+              onPress={() => store.openSession(current.dispatchProvenance!.origin_session_id)}
             >
               <Icon name="waypoints" size={12} color={token("primary")} />
               <Text class="text-xs font-medium text-foreground">
@@ -172,22 +197,25 @@ export function NeedsYouWorkspace(props: UiContext) {
                 })}
               </Text>
               <If when={Boolean(current.question.escalatedReason || current.dispatchProvenance!.task_summary)}>
-                <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
+                <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
                   {`· ${current.question.escalatedReason ?? current.dispatchProvenance!.task_summary}`}
                 </Text>
               </If>
-            </View>
+            </Button>
           </If>
-          <If when={Boolean(firstQ)}>
-            <Text class="text-sm text-foreground">{firstQ!.question}</Text>
-          </If>
+          <QuestionCard
+            {...props}
+            question={current.question}
+            sessionId={current.sessionId}
+            botName={current.botName ?? undefined}
+          />
           <View class="flex-row items-center justify-end gap-2">
             <Button
               testID={`inbox-open-${current.id}`}
-              class="rounded-(--radius) bg-primary px-3 py-1.5"
+              class="rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
               onPress={() => openSessionTarget(current.sessionId, current.channelId)}
             >
-              <Text class="text-xs font-medium text-primary-foreground">{t("needs_you.action.answer")}</Text>
+              <Text class="text-xs text-foreground">{t("needs_you.action.open_session")}</Text>
             </Button>
           </View>
         </View>

@@ -5,6 +5,7 @@
 //! background agents can edit, build, and test a repository without mutating the
 //! user's primary checkout until reviewed and merged.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,22 +85,31 @@ fn create_zero_copy_link(src: &Path, dst: &Path, is_dir: bool) -> Result<(), Str
     {
         if is_dir {
             // Directory junctions on Windows do not require admin privileges or Developer Mode.
-            let out = Command::new("cmd")
-                .no_console()
-                .args(["/C", "mklink", "/J"])
-                .arg(dst)
-                .arg(src)
-                .output()
-                .map_err(|e| format!("failed to invoke mklink /J: {e}"))?;
-            if out.status.success() {
-                return Ok(());
+            // Reject paths with cmd.exe metacharacters before invoking `cmd /C mklink /J`.
+            let dst_str = dst.to_string_lossy();
+            let src_str = src.to_string_lossy();
+            let has_cmd_meta = |s: &str| {
+                s.chars()
+                    .any(|c| matches!(c, '&' | '%' | '^' | '|' | '<' | '>' | '"' | '\r' | '\n'))
+            };
+            if !has_cmd_meta(&dst_str) && !has_cmd_meta(&src_str) {
+                if let Ok(out) = Command::new("cmd")
+                    .no_console()
+                    .args(["/C", "mklink", "/J"])
+                    .arg(dst)
+                    .arg(src)
+                    .output()
+                {
+                    if out.status.success() {
+                        return Ok(());
+                    }
+                }
             }
             std::os::windows::fs::symlink_dir(src, dst).map_err(|e| {
                 format!(
-                    "junction/symlink_dir {} -> {} failed: {e} ({})",
+                    "junction/symlink_dir {} -> {} failed: {e}",
                     dst.display(),
                     src.display(),
-                    String::from_utf8_lossy(&out.stderr).trim()
                 )
             })
         } else {
@@ -124,6 +134,7 @@ fn copy_entry_bounded(
     report: &mut WorktreeIncludeReport,
 ) {
     let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    let mut byte_budget_warned = false;
     while let Some((cur_src, cur_dst)) = stack.pop() {
         let Ok(meta) = std::fs::symlink_metadata(&cur_src) else {
             continue;
@@ -170,10 +181,13 @@ fn copy_entry_bounded(
             return;
         }
         if report.copied_bytes.saturating_add(file_len) > max_bytes {
-            report.warnings.push(format!(
-                "Reached {WORKTREE_INCLUDE_FILE} byte budget ({max_bytes} B); skipped `{}`.",
-                cur_src.display()
-            ));
+            if !byte_budget_warned {
+                byte_budget_warned = true;
+                report.warnings.push(format!(
+                    "Reached {WORKTREE_INCLUDE_FILE} byte budget ({max_bytes} B); skipped `{}` and any larger remaining files.",
+                    cur_src.display()
+                ));
+            }
             continue;
         }
         if let Some(parent) = cur_dst.parent()
@@ -220,6 +234,7 @@ pub fn apply_worktree_include(
         return report;
     };
 
+    let mut applied_paths: Vec<PathBuf> = Vec::new();
     for raw_line in raw.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -257,14 +272,111 @@ pub fn apply_worktree_include(
         if is_link {
             let target_is_dir = std::fs::metadata(&src).map(|m| m.is_dir()).unwrap_or(meta.is_dir());
             match create_zero_copy_link(&src, &dst, target_is_dir) {
-                Ok(()) => report.linked_entries += 1,
-                Err(err) => report.warnings.push(err),
+                Ok(()) => {
+                    report.linked_entries += 1;
+                    applied_paths.push(rel);
+                }
+                Err(err) => {
+                    // On Windows cross-drive files (or without Developer Mode), fall back
+                    // cleanly to a bounded copy instead of failing to materialize the entry.
+                    if !target_is_dir {
+                        let before_files = report.copied_files;
+                        copy_entry_bounded(&src, &dst, max_copy_bytes, max_copy_files, &mut report);
+                        if report.copied_files > before_files || dst.exists() {
+                            applied_paths.push(rel);
+                        } else {
+                            report.warnings.push(err);
+                        }
+                    } else {
+                        report.warnings.push(err);
+                    }
+                }
             }
         } else {
+            let before_files = report.copied_files;
             copy_entry_bounded(&src, &dst, max_copy_bytes, max_copy_files, &mut report);
+            if report.copied_files > before_files || dst.exists() {
+                applied_paths.push(rel);
+            }
         }
     }
+    exclude_included_paths_from_git(worktree_path, &applied_paths);
     report
+}
+
+/// Ensure untracked, non-ignored paths copied or linked via `.worktreeinclude`
+/// (such as `.env.local`) are excluded from Git so `git add -A` during worktree
+/// merge never accidentally commits local secrets or build caches.
+fn exclude_included_paths_from_git(worktree_path: &Path, applied_paths: &[PathBuf]) {
+    if applied_paths.is_empty() || !worktree_path.join(".git").exists() {
+        return;
+    }
+    let Ok(exclude_raw) = run_git_read(worktree_path, &["rev-parse", "--git-path", "info/exclude"])
+    else {
+        return;
+    };
+    let trimmed = exclude_raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let exclude_path = {
+        let p = PathBuf::from(trimmed);
+        if p.is_absolute() {
+            p
+        } else {
+            worktree_path.join(p)
+        }
+    };
+    let existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    let mut existing_lines: HashSet<String> = existing
+        .lines()
+        .map(|line| line.trim().to_string())
+        .collect();
+    let mut additions = Vec::new();
+    for rel in applied_paths {
+        let posix = rel.to_string_lossy().replace('\\', "/");
+        if posix.is_empty() {
+            continue;
+        }
+        let tracked = git_cmd(worktree_path, true)
+            .args(["ls-files", "--error-unmatch", "--", &posix])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if tracked {
+            continue;
+        }
+        let ignored = git_cmd(worktree_path, true)
+            .args(["check-ignore", "-q", "--", &posix])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if ignored {
+            continue;
+        }
+        let pattern = format!("/{posix}");
+        if existing_lines.insert(pattern.clone()) {
+            additions.push(pattern);
+        }
+    }
+    if additions.is_empty() {
+        return;
+    }
+    if let Some(parent) = exclude_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.contains("# pig-code .worktreeinclude") {
+        updated.push_str("# pig-code .worktreeinclude\n");
+    }
+    for pattern in additions {
+        updated.push_str(&pattern);
+        updated.push('\n');
+    }
+    let _ = std::fs::write(&exclude_path, updated);
 }
 
 /// Compute approximate disk usage of a worktree directory in bytes without
@@ -320,17 +432,39 @@ fn is_merged_into_base(wt: &ManagedWorktree, commits_ahead: usize) -> bool {
 
 /// Safely prune managed worktrees that are either already missing on disk or
 /// cleanly merged back into their base branch (`dirty_files == 0 && merged_into_base`).
-/// Unmerged or dirty worktrees are never deleted and are reported separately.
+/// Worktrees owned by active (non-archived) sessions, unmerged worktrees, and dirty
+/// worktrees are never deleted and are reported separately.
 pub fn prune_worktrees(
     worktrees: &[ManagedWorktree],
     delete_branches: bool,
+) -> WorktreePruneResult {
+    prune_worktrees_excluding(worktrees, delete_branches, &HashSet::new())
+}
+
+/// Like [`prune_worktrees`], but protects any existing worktree whose `session_id`
+/// appears in `active_session_ids` (for example, a freshly created isolated session
+/// that has 0 commits ahead and 0 dirty files so far).
+pub fn prune_worktrees_excluding(
+    worktrees: &[ManagedWorktree],
+    delete_branches: bool,
+    active_session_ids: &HashSet<String>,
 ) -> WorktreePruneResult {
     let mut result = WorktreePruneResult::default();
     for wt in worktrees {
         let status = inspect_worktree(wt);
         if !status.exists {
-            let _ = discard_worktree(wt, delete_branches);
-            result.removed_ids.push(wt.id.clone());
+            match discard_worktree(wt, delete_branches) {
+                Ok(()) => result.removed_ids.push(wt.id.clone()),
+                Err(err) => result.skipped_errors.push(format!("{}: {err}", wt.branch)),
+            }
+            continue;
+        }
+        if wt
+            .session_id
+            .as_deref()
+            .is_some_and(|sid| active_session_ids.contains(sid))
+        {
+            result.skipped_active_ids.push(wt.id.clone());
             continue;
         }
         if status.dirty_files > 0 {
@@ -341,9 +475,14 @@ pub fn prune_worktrees(
             result.skipped_unmerged_ids.push(wt.id.clone());
             continue;
         }
-        if discard_worktree(wt, delete_branches).is_ok() {
-            result.reclaimed_bytes = result.reclaimed_bytes.saturating_add(status.disk_bytes);
-            result.removed_ids.push(wt.id.clone());
+        match discard_worktree(wt, delete_branches) {
+            Ok(()) => {
+                result.reclaimed_bytes = result.reclaimed_bytes.saturating_add(status.disk_bytes);
+                result.removed_ids.push(wt.id.clone());
+            }
+            Err(err) => {
+                result.skipped_errors.push(format!("{}: {err}", wt.branch));
+            }
         }
     }
     result
@@ -356,7 +495,7 @@ fn git_cmd(cwd: &Path, disable_hooks: bool) -> Command {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
-        .args(["-c", "core.fsmonitor=false"]);
+        .args(["-c", "core.fsmonitor=false", "-c", "core.longpaths=true"]);
     if disable_hooks {
         cmd.args([
             "-c",
@@ -750,7 +889,20 @@ pub fn merge_worktree(
 
     let target_branch = run_git_read(&wt.repo_root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| wt.base_branch.clone());
+        .map_err(|error| format!("Failed to inspect source repository branch: {error}"))?;
+    if target_branch == "HEAD" {
+        return Err(format!(
+            "Source repository is in detached HEAD state; check out `{}` before merging `{}`.",
+            wt.base_branch, wt.branch
+        ));
+    }
+    let expected_base = wt.base_branch.trim();
+    if !expected_base.is_empty() && expected_base != "HEAD" && target_branch != expected_base {
+        return Err(format!(
+            "Source repository is currently on branch `{target_branch}`, expected `{expected_base}`. Switch back to `{expected_base}` before merging `{}`.",
+            wt.branch
+        ));
+    }
 
     let has_name = run_git_read(&wt.repo_root, &["config", "--get", "user.name"])
         .map(|s| !s.trim().is_empty())
@@ -813,6 +965,26 @@ pub struct PreparedTaskWorktree {
     pub cwd: PathBuf,
     /// `true` when an existing worktree directory for this task was reused.
     pub reused: bool,
+}
+
+/// Resolve the effective working directory inside `worktree_path`, preserving
+/// any monorepo subdirectory offset of `requested_path` relative to `repo_root`.
+pub fn resolve_worktree_subdir_path(
+    repo_root: &Path,
+    requested_path: &Path,
+    worktree_path: &Path,
+) -> PathBuf {
+    let subdir = resolve_worktree_subdir(repo_root, requested_path);
+    if subdir.as_os_str().is_empty() {
+        worktree_path.to_path_buf()
+    } else {
+        let candidate = worktree_path.join(&subdir);
+        if candidate.is_dir() {
+            candidate
+        } else {
+            worktree_path.to_path_buf()
+        }
+    }
 }
 
 fn resolve_worktree_subdir(repo_root: &Path, requested_path: &Path) -> PathBuf {
@@ -1206,9 +1378,20 @@ pub fn cleanup_clean_worktree(wt: &ManagedWorktree) -> Result<bool, String> {
 pub fn discard_worktree(wt: &ManagedWorktree, delete_branch: bool) -> Result<(), String> {
     let wt_str = wt.worktree_path.to_string_lossy().to_string();
     if wt.repo_root.is_dir() {
-        let remove_res = run_git_write(&wt.repo_root, &["worktree", "remove", "--force", &wt_str]);
-        if remove_res.is_err() && wt.worktree_path.exists() {
-            let _ = std::fs::remove_dir_all(&wt.worktree_path);
+        let _ = run_git_write(&wt.repo_root, &["worktree", "remove", "--force", &wt_str]);
+        if wt.worktree_path.exists() {
+            std::fs::remove_dir_all(&wt.worktree_path).map_err(|fs_err| {
+                format!(
+                    "Failed to remove worktree directory `{}` (files may be locked by another process): {fs_err}",
+                    wt.worktree_path.display()
+                )
+            })?;
+        }
+        if wt.worktree_path.exists() {
+            return Err(format!(
+                "Worktree directory still exists after removal: {}",
+                wt.worktree_path.display()
+            ));
         }
         let _ = run_git_write(&wt.repo_root, &["worktree", "prune"]);
         if delete_branch && branch_exists(&wt.repo_root, &wt.branch) {
@@ -1597,6 +1780,58 @@ mod tests {
 
         let _ = discard_worktree(&wt_dirty, true);
         let _ = discard_worktree(&wt_unmerged, true);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_protects_active_sessions_and_merge_guards_branch_and_excludes_worktreeinclude() {
+        let (root, repo, data) = init_temp_repo("p0-guards");
+
+        // 1. Active session with 0 commits ahead must NOT be pruned.
+        let wt_active =
+            create_worktree(&data, &repo, Some("fresh-session"), None, Some("sess-live"), None)
+                .expect("create active");
+        let active_ids: HashSet<String> = ["sess-live".to_string()].into_iter().collect();
+        let pruned = prune_worktrees_excluding(&[wt_active.clone()], true, &active_ids);
+        assert!(pruned.removed_ids.is_empty());
+        assert_eq!(pruned.skipped_active_ids, vec![wt_active.id.clone()]);
+        assert!(wt_active.worktree_path.is_dir());
+
+        // 2. Unignored .worktreeinclude file must be excluded from git and never committed on merge.
+        std::fs::write(repo.join(".env.secret"), "TOKEN=do-not-commit\n").expect("write secret");
+        std::fs::write(repo.join(WORKTREE_INCLUDE_FILE), ".env.secret\n")
+            .expect("write .worktreeinclude");
+        let wt_inc =
+            create_worktree(&data, &repo, Some("inc-secret"), None, None, None).expect("create inc");
+        assert!(wt_inc.worktree_path.join(".env.secret").is_file());
+        let st_inc = inspect_worktree(&wt_inc);
+        assert_eq!(
+            st_inc.dirty_files, 0,
+            "excluded .worktreeinclude file should not mark worktree dirty"
+        );
+        std::fs::write(wt_inc.worktree_path.join("real.txt"), "safe change\n").expect("write real");
+
+        // 3. Merging while source repo is checked out on a different branch must fail cleanly.
+        run_git_write(&repo, &["checkout", "-b", "other-branch"]).expect("switch branch");
+        let wrong_branch_err = merge_worktree(&wt_inc, Some("merge test"), false)
+            .expect_err("must refuse merging into wrong branch");
+        assert!(
+            wrong_branch_err.contains("other-branch") && wrong_branch_err.contains("main"),
+            "unexpected branch guard error: {wrong_branch_err}"
+        );
+        run_git_write(&repo, &["checkout", "main"]).expect("switch back to main");
+
+        let merged = merge_worktree(&wt_inc, Some("merge safe"), true).expect("merge on main");
+        assert_eq!(merged.target_branch, "main");
+        assert!(repo.join("real.txt").is_file());
+        let committed_files =
+            run_git_read(&repo, &["ls-tree", "-r", "--name-only", "HEAD"]).expect("ls-tree");
+        assert!(
+            !committed_files.lines().any(|line| line == ".env.secret"),
+            ".env.secret must never be committed: {committed_files}"
+        );
+
+        let _ = discard_worktree(&wt_active, true);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

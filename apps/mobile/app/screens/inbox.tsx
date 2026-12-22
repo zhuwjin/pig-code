@@ -1,6 +1,7 @@
 import { Scroll, Text, View, token } from "nsh";
 import { Button } from "nsh/base";
 import {
+  formatApprovalDangerWarning,
   t,
   type PendingApproval,
   type PendingQuestion,
@@ -32,7 +33,7 @@ export function InboxScreen(props: {
   const questionEntries = (): { sessionId: string; question: PendingQuestion }[] => {
     const out: { sessionId: string; question: PendingQuestion }[] = [];
     for (const [sessionId, question] of Object.entries(store.questions())) {
-      if (question) out.push({ sessionId, question });
+      if (question && !question.awaitingDispatcher) out.push({ sessionId, question });
     }
     return out;
   };
@@ -64,70 +65,119 @@ export function InboxScreen(props: {
                 count={approvalEntries().length}
               />
               <Each of={approvalEntries()} key={(e) => e.approval.requestId}>
-                {(entry) => (
-                  <View
-                    testID={`mobile-inbox-approval-${entry().approval.requestId}`}
-                    class="gap-3 rounded-2xl border border-warning/40 bg-card p-4"
-                  >
-                    <View class="flex-row items-center justify-between gap-2">
-                      <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                        <View class="rounded-md bg-warning/15 px-2 py-0.5">
-                          <Text class="text-[11px] font-semibold text-warning">{entry().approval.tool}</Text>
+                {(entry) => {
+                  const dangerWarning = () => formatApprovalDangerWarning(entry().approval.dangerKey);
+                  const offersSession = () => entry().approval.availableDecisions.includes("ApprovedForSession");
+                  return (
+                    <View
+                      testID={`mobile-inbox-approval-${entry().approval.requestId}`}
+                      class="gap-3 rounded-2xl border border-warning/40 bg-card p-4"
+                    >
+                      <View class="flex-row items-center justify-between gap-2">
+                        <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                          <View class="rounded-md bg-warning/15 px-2 py-0.5">
+                            <Text class="text-[11px] font-semibold text-warning">{entry().approval.tool}</Text>
+                          </View>
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
+                            {sessionTitle(entry().sessionId)}
+                          </Text>
                         </View>
-                        <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-sm font-semibold text-foreground">
-                          {sessionTitle(entry().sessionId)}
+                        <Button
+                          class="rounded-full bg-muted px-2.5 py-1"
+                          onPress={() => {
+                            controller.hapticSelect();
+                            store.openSession(entry().sessionId);
+                            props.onOpenSession(entry().sessionId);
+                          }}
+                        >
+                          <Text class="text-[11px] font-medium text-foreground">{t("mobile.inbox.open_session")}</Text>
+                        </Button>
+                      </View>
+                      <If when={Boolean(entry().approval.dispatchProvenance)}>
+                        <Button
+                          class="flex-row flex-wrap items-center gap-1.5 rounded-xl bg-muted/60 px-2.5 py-1.5"
+                          onPress={() => {
+                            const originId = entry().approval.dispatchProvenance!.origin_session_id;
+                            controller.hapticSelect();
+                            store.openSession(originId);
+                            props.onOpenSession(originId);
+                          }}
+                        >
+                          <Icon name="waypoints" size={12} color={token("primary")} />
+                          <Text class="text-xs font-medium text-foreground">
+                            {t("needs_you.dispatched_by", {
+                              bot:
+                                entry().approval.dispatchProvenance!.origin_bot_name
+                                ?? entry().approval.dispatchProvenance!.origin_bot_id
+                                ?? t("notifications.default_session_name"),
+                            })}
+                          </Text>
+                          <If when={Boolean(entry().approval.dispatchProvenance!.task_summary)}>
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
+                              {`· ${entry().approval.dispatchProvenance!.task_summary}`}
+                            </Text>
+                          </If>
+                        </Button>
+                      </If>
+                      <View class="rounded-xl border border-border/60 bg-tool-surface px-3 py-2.5">
+                        <Text class="line-clamp-4 font-mono text-xs leading-5 text-foreground">
+                          {entry().approval.detail}
                         </Text>
                       </View>
-                      <Button
-                        class="rounded-full bg-muted px-2.5 py-1"
-                        onPress={() => {
-                          controller.hapticSelect();
-                          store.openSession(entry().sessionId);
-                          props.onOpenSession(entry().sessionId);
-                        }}
-                      >
-                        <Text class="text-[11px] font-medium text-foreground">{t("mobile.inbox.open_session")}</Text>
-                      </Button>
+                      <If when={Boolean(dangerWarning())}>
+                        <View class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2">
+                          <Text class="text-xs font-medium text-destructive">{dangerWarning()!}</Text>
+                        </View>
+                      </If>
+                      <If when={entry().approval.requestedWriteRoots.length > 0}>
+                        <View class="gap-1">
+                          <Text class="text-xs font-medium text-foreground">{t("approval.write_dirs")}</Text>
+                          <Each of={entry().approval.requestedWriteRoots} key={(root) => root}>
+                            {(root) => (
+                              <Text style={{ userSelect: "text" }} class="font-mono text-xs text-muted-foreground">
+                                {root()}
+                              </Text>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+                      <View class="flex-row gap-2">
+                        <Button
+                          testID={`inbox-allow-${entry().approval.requestId}`}
+                          class="flex-1 items-center rounded-xl bg-primary py-2.5"
+                          onPress={() => {
+                            controller.hapticNotify("success");
+                            store.answerApprovalForSession(entry().sessionId, "Allow", undefined, entry().approval.requestId);
+                          }}
+                        >
+                          <Text class="text-xs font-semibold text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
+                        </Button>
+                        <If when={offersSession()}>
+                          <Button
+                            testID={`inbox-allow-session-${entry().approval.requestId}`}
+                            class="flex-1 items-center rounded-xl border border-border bg-background py-2.5"
+                            onPress={() => {
+                              controller.hapticNotify("success");
+                              store.answerApprovalForSession(entry().sessionId, "ApprovedForSession", undefined, entry().approval.requestId);
+                            }}
+                          >
+                            <Text class="text-xs font-medium text-foreground">{t("mobile.inbox.allow_session")}</Text>
+                          </Button>
+                        </If>
+                        <Button
+                          testID={`inbox-deny-${entry().approval.requestId}`}
+                          class="items-center rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2.5"
+                          onPress={() => {
+                            controller.hapticNotify("warning");
+                            store.answerApprovalForSession(entry().sessionId, "Reject", undefined, entry().approval.requestId);
+                          }}
+                        >
+                          <Text class="text-xs font-medium text-destructive">{t("mobile.inbox.deny")}</Text>
+                        </Button>
+                      </View>
                     </View>
-                    <View class="rounded-xl border border-border/60 bg-tool-surface px-3 py-2.5">
-                      <Text class="line-clamp-4 font-mono text-xs leading-5 text-foreground">
-                        {entry().approval.detail}
-                      </Text>
-                    </View>
-                    <View class="flex-row gap-2">
-                      <Button
-                        testID={`inbox-allow-${entry().approval.requestId}`}
-                        class="flex-1 items-center rounded-xl bg-primary py-2.5"
-                        onPress={() => {
-                          controller.hapticNotify("success");
-                          store.answerApprovalForSession(entry().sessionId, "Allow");
-                        }}
-                      >
-                        <Text class="text-xs font-semibold text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
-                      </Button>
-                      <Button
-                        testID={`inbox-allow-session-${entry().approval.requestId}`}
-                        class="flex-1 items-center rounded-xl border border-border bg-background py-2.5"
-                        onPress={() => {
-                          controller.hapticNotify("success");
-                          store.answerApprovalForSession(entry().sessionId, "ApprovedForSession");
-                        }}
-                      >
-                        <Text class="text-xs font-medium text-foreground">{t("mobile.inbox.allow_session")}</Text>
-                      </Button>
-                      <Button
-                        testID={`inbox-deny-${entry().approval.requestId}`}
-                        class="items-center rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2.5"
-                        onPress={() => {
-                          controller.hapticNotify("warning");
-                          store.answerApprovalForSession(entry().sessionId, "Reject");
-                        }}
-                      >
-                        <Text class="text-xs font-medium text-destructive">{t("mobile.inbox.deny")}</Text>
-                      </Button>
-                    </View>
-                  </View>
-                )}
+                  );
+                }}
               </Each>
             </View>
           </If>
@@ -163,6 +213,32 @@ export function InboxScreen(props: {
                           <Text class="text-[11px] font-medium text-foreground">{t("mobile.inbox.open_session")}</Text>
                         </Button>
                       </View>
+                      <If when={Boolean(entry().question.dispatchProvenance)}>
+                        <Button
+                          class="flex-row flex-wrap items-center gap-1.5 rounded-xl bg-muted/60 px-2.5 py-1.5"
+                          onPress={() => {
+                            const originId = entry().question.dispatchProvenance!.origin_session_id;
+                            controller.hapticSelect();
+                            store.openSession(originId);
+                            props.onOpenSession(originId);
+                          }}
+                        >
+                          <Icon name="waypoints" size={12} color={token("primary")} />
+                          <Text class="text-xs font-medium text-foreground">
+                            {t("needs_you.dispatched_by", {
+                              bot:
+                                entry().question.dispatchProvenance!.origin_bot_name
+                                ?? entry().question.dispatchProvenance!.origin_bot_id
+                                ?? t("notifications.default_session_name"),
+                            })}
+                          </Text>
+                          <If when={Boolean(entry().question.escalatedReason || entry().question.dispatchProvenance!.task_summary)}>
+                            <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-left text-xs text-muted-foreground">
+                              {`· ${entry().question.escalatedReason ?? entry().question.dispatchProvenance!.task_summary}`}
+                            </Text>
+                          </If>
+                        </Button>
+                      </If>
                       <MobileQuestionCard
                         controller={controller}
                         sessionId={entry().sessionId}

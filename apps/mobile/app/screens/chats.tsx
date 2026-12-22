@@ -1,5 +1,5 @@
 import { List, Scroll, Text, View, effect, safeArea, signal, token } from "nsh";
-import { Button, Input, Sheet } from "nsh/base";
+import { Button, Input, Sheet, Switch } from "nsh/base";
 import {
   formatCompactDuration,
   sessionWorkspacePath,
@@ -64,6 +64,7 @@ export function ChatsScreen(props: {
   const newSheetOpen = signal(false);
   const deviceSheetOpen = signal(false);
   const selectedWorkspace = signal("");
+  const useWorktree = signal(false);
   const refreshing = signal(false);
   const collapsedGroups = signal<Record<string, boolean>>({});
   const showArchived = signal(false);
@@ -116,11 +117,12 @@ export function ChatsScreen(props: {
     collapsedGroups.update((all) => ({ ...all, [groupKey]: !all[groupKey] }));
   };
 
-  const triggerCreateSession = (workspacePath?: string) => {
+  const triggerCreateSession = (workspacePath?: string, worktree = false) => {
     controller.hapticImpact("light");
     newSheetOpen.set(false);
+    useWorktree.set(false);
     awaitingNewSession.set(store.current() ?? "");
-    store.createSession(workspacePath && workspacePath !== "." ? workspacePath : undefined);
+    store.createSession(workspacePath && workspacePath !== "." ? workspacePath : undefined, null, worktree);
   };
 
   const listRows = (): ChatListRow[] => {
@@ -242,7 +244,7 @@ export function ChatsScreen(props: {
 
   const startNewChat = () => {
     const ws = selectedWorkspace() || store.workspaces().find((w) => !w.hidden)?.path || store.cwd();
-    triggerCreateSession(ws);
+    triggerCreateSession(ws, useWorktree());
   };
 
   return (
@@ -691,6 +693,20 @@ export function ChatsScreen(props: {
                 </Each>
               </View>
             </Scroll>
+          </View>
+          <View class="mx-5 flex-row items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-xs font-medium text-foreground">{t("mobile.chats.worktree_toggle")}</Text>
+              <Text class="text-[11px] text-muted-foreground">{t("mobile.chats.worktree_desc")}</Text>
+            </View>
+            <Switch
+              testID="mobile-new-chat-worktree"
+              checked={useWorktree()}
+              onChange={({ checked }) => {
+                controller.hapticSelect();
+                useWorktree.set(checked);
+              }}
+            />
           </View>
           <View class="px-5">
             <Button

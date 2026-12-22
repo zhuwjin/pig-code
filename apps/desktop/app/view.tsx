@@ -479,6 +479,7 @@ function App(props: UiContext) {
                         hostsTab={hostsTab()}
                         onSelectExtensionsTab={(tab) => extensionsTab.set(tab)}
                         onSelectHostsTab={(tab) => hostsTab.set(tab)}
+                        onCloseSettings={() => settingsVisible.set(false)}
                       />
                     </If>
                   </View>

@@ -15,7 +15,7 @@ import {
   type RemoteDeviceRecord,
   type RemoteDiscoveryResult,
 } from "./daemon-client";
-import { t } from "./i18n";
+import { t, type MessageKey } from "./i18n";
 import {
   AppConfig,
   ApprovalDecision,
@@ -340,6 +340,7 @@ export class AgentStore {
   readonly config = signal<AppConfig | null>(null);
   readonly gitStatus = signal<GitStatusSnapshot | null>(null);
   readonly gitDiff = signal<GitDiffSnapshot | null>(null);
+  readonly gitBranches = signal<string[]>([]);
   readonly gitPrStatus = signal<GitPrStatus | null>(null);
   readonly prCiDiagnosing = signal(false);
   readonly gitActionBusy = signal(false);
@@ -424,6 +425,8 @@ export class AgentStore {
   private rateCharacters = 0;
   private rateRenderedAt = 0;
   private isSnapshotBatch = false;
+  private pendingOpenSessionId: string | null = null;
+  private pendingNewSessions: { botId: string | null }[] = [];
   private readonly notifiedRequests = new Set<string>();
   private pendingTextDeltas = new Map<
     string,
@@ -465,6 +468,8 @@ export class AgentStore {
 
   private clearSessionStateForSwitch(): void {
     this.configuredSessions.clear();
+    this.pendingOpenSessionId = null;
+    this.pendingNewSessions = [];
     this.imageSources.set({});
     this.imageSourcesPending.clear();
     batch(() => {
@@ -500,6 +505,12 @@ export class AgentStore {
       this.teamStreams.set({});
       this.gitStatus.set(null);
       this.gitDiff.set(null);
+      this.gitBranches.set([]);
+      this.gitPrStatusSeq += 1;
+      this.gitPrStatus.set(null);
+      this.gitActionError.set("");
+      this.gitActionNotice.set("");
+      this.worktrees.set([]);
       this.globalError.set("");
     });
   }
@@ -531,10 +542,12 @@ export class AgentStore {
     this.command({ Compact: { session_id: sessionId, instruction: null } }, sessionId);
   }
 
-  createSession(cwd?: string, botId?: string | null): void {
+  createSession(cwd?: string, botId?: string | null, worktree = false): void {
     const configuration = this.configuration();
     const targetCwd = cwd ?? (this.cwd() !== "." ? this.cwd() : "");
-    this.command({
+    const global = !targetCwd && !botId;
+    const useWorktree = worktree && !global && !botId && Boolean(targetCwd);
+    if (this.command({
       NewSession: {
         cwd: targetCwd,
         provider_id: configuration.providerId,
@@ -543,9 +556,12 @@ export class AgentStore {
         permissions: configuration.permissions,
         plan_enabled: configuration.planEnabled,
         bot_id: botId ?? null,
-        global: !targetCwd && !botId,
+        global,
+        ...(useWorktree ? { worktree: true } : {}),
       },
-    });
+    })) {
+      this.pendingNewSessions.push({ botId: botId ?? null });
+    }
   }
 
   async refreshLanStatus(): Promise<void> {
@@ -862,7 +878,7 @@ export class AgentStore {
     this.currentTitle.set(bot?.name ?? t("store.new_task"));
     this.currentModel.set("");
     this.pendingBotMainSession = botId;
-    if (!this.command({
+    if (this.command({
       NewSession: {
         cwd: "",
         provider_id: configuration.providerId,
@@ -874,6 +890,8 @@ export class AgentStore {
         global: false,
       },
     })) {
+      this.pendingNewSessions.push({ botId });
+    } else {
       this.pendingBotMainSession = null;
     }
   }
@@ -897,7 +915,7 @@ export class AgentStore {
     this.current.set(null);
     this.currentTitle.set(t("bot.side_thread.new_title"));
     this.currentModel.set("");
-    this.command({
+    if (this.command({
       NewSession: {
         cwd: "",
         provider_id: configuration.providerId,
@@ -908,7 +926,9 @@ export class AgentStore {
         bot_id: botId,
         global: false,
       },
-    });
+    })) {
+      this.pendingNewSessions.push({ botId });
+    }
   }
 
   closeBotSideThread(botId: string, sessionId: string): void {
@@ -1050,12 +1070,44 @@ export class AgentStore {
     botId: string,
     prompt: string,
     files: string[] = [],
+    fallbackDraft?: string,
+    fallbackFiles?: string[],
   ): Promise<void> {
     try {
       await this.agent.invokeProjectExpert(sessionId, botId, prompt, files);
       void this.loadBotParticipations(botId);
     } catch (error) {
       this.globalError.set(error instanceof Error ? error.message : String(error));
+      if (this.current() === sessionId && !this.draft().trim()) {
+        this.draft.set(fallbackDraft ?? prompt);
+        this.draftExpertBotId.set(botId);
+        if (fallbackFiles && fallbackFiles.length > 0 && this.draftFiles().length === 0) {
+          this.draftFiles.set(fallbackFiles);
+        }
+      }
+    }
+  }
+
+  async cancelProjectExpert(sessionId?: string | null): Promise<boolean> {
+    const sid = sessionId ?? this.current();
+    if (!sid) return false;
+    const active = this.expertStreams()[sid];
+    if (!active?.running || !active.expert_session_id) return false;
+    try {
+      return await this.agent.cancelProjectExpert(active.expert_session_id);
+    } catch {
+      return false;
+    }
+  }
+
+  async takeOverDispatch(sessionId?: string | null): Promise<boolean> {
+    const sid = sessionId ?? this.current();
+    if (!sid) return false;
+    try {
+      return await this.agent.takeOverDispatch(sid);
+    } catch (error) {
+      this.globalError.set(errorMessage(error));
+      return false;
     }
   }
 
@@ -1646,7 +1698,12 @@ export class AgentStore {
     const knownSessions = new Set<string>();
     for (const session of this.sessions()) {
       knownSessions.add(session.id);
-      if (session.channel_id) continue;
+      if (session.channel_id) {
+        if (!isBot && session.channel_id.startsWith("__expert__:")) {
+          pending += this.sessionPendingAttention(session.id);
+        }
+        continue;
+      }
       if (Boolean(session.bot_id) !== isBot) continue;
       pending += this.sessionPendingAttention(session.id);
       unread += this.sessionUnreadCount(session.id);
@@ -1665,7 +1722,8 @@ export class AgentStore {
       ]);
       for (const sessionId of unlisted) {
         if (knownSessions.has(sessionId)) continue;
-        if (this.sessionChannelId(sessionId)) continue;
+        const chId = this.sessionChannelId(sessionId);
+        if (chId && !chId.startsWith("__expert__:")) continue;
         pending += this.sessionPendingAttention(sessionId);
         unread += this.sessionUnreadCount(sessionId);
       }
@@ -2738,6 +2796,7 @@ export class AgentStore {
 
   newTask(): void {
     this.autoOpen = false;
+    this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
@@ -2759,6 +2818,7 @@ export class AgentStore {
 
   newTaskForBot(botId: string): void {
     this.autoOpen = false;
+    this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
@@ -2768,7 +2828,7 @@ export class AgentStore {
     this.current.set(null);
     this.heroBotId.set(botId);
     this.heroCwd.set(null);
-    this.heroGlobal.set(true);
+    this.heroGlobal.set(false);
     this.heroModelDirty = false;
     this.currentTitle.set(t("store.new_task"));
     this.currentModel.set("");
@@ -2778,6 +2838,7 @@ export class AgentStore {
 
   newGlobalTask(botId?: string | null): void {
     this.autoOpen = false;
+    this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
     this.current.set(null);
     this.heroCwd.set(null);
@@ -2919,6 +2980,8 @@ export class AgentStore {
         ? null
         : (this.cwd() && this.cwd() !== "." ? this.cwd() : null);
       void this.refreshWorktrees(repoFilter);
+    } else {
+      this.worktrees.set([]);
     }
     void this.refreshGitPrStatus();
     return this.command({
@@ -3078,23 +3141,33 @@ export class AgentStore {
     this.prCiDiagnosing.set(true);
     this.clearGitFeedback();
     try {
-      const report = (await this.agent.gitPrFailedLogs(cwd, remoteDeviceId)) as GitPrFailedLogs | null;
-      if (!report || typeof report.number !== "number") {
+      const raw = (await this.agent.gitPrFailedLogs(cwd, remoteDeviceId)) as
+        | (GitPrFailedLogs & { number?: number; title?: string; url?: string })
+        | null;
+      const prNumber = typeof raw?.prNumber === "number" ? raw.prNumber : raw?.number;
+      if (!raw || typeof prNumber !== "number") {
         this.gitActionError.set(t("right_panel.git.ci_diagnose_no_pr"));
         return false;
       }
-      const failedChecks = Array.isArray(report.failedChecks) ? report.failedChecks : [];
+      const report: GitPrFailedLogs = {
+        prNumber,
+        prTitle: raw.prTitle ?? raw.title ?? "",
+        prUrl: raw.prUrl ?? raw.url ?? "",
+        failedChecks: Array.isArray(raw.failedChecks) ? raw.failedChecks : [],
+        truncated: Boolean(raw.truncated),
+      };
+      const failedChecks = report.failedChecks;
       if (failedChecks.length === 0) {
-        this.gitActionNotice.set(t("right_panel.git.ci_diagnose_empty", { number: report.number }));
+        this.gitActionNotice.set(t("right_panel.git.ci_diagnose_empty", { number: report.prNumber }));
         return false;
       }
-      const markdown = formatPrCiFailureMarkdown({ ...report, failedChecks });
+      const markdown = formatPrCiFailureMarkdown(report);
       const sent = this.sendReviewFeedbackToCurrentSession(markdown);
       if (sent) {
         this.gitActionNotice.set(
           t("right_panel.git.ci_diagnose_sent", {
             count: failedChecks.length,
-            number: report.number,
+            number: report.prNumber,
           }),
         );
       }
@@ -3146,6 +3219,61 @@ export class AgentStore {
       return this.worktrees();
     } catch {
       return this.worktrees();
+    }
+  }
+
+  refreshGitInfo(): boolean {
+    const cwd = this.cwd();
+    if (!cwd || cwd === ".") return false;
+    const remoteDeviceId = this.remoteDeviceId();
+    return this.command({
+      GitInfo: {
+        cwd,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
+  }
+
+  checkoutBranch(branch: string): boolean {
+    const trimmed = branch.trim();
+    const cwd = this.cwd();
+    if (!trimmed || !cwd || cwd === ".") return false;
+    const remoteDeviceId = this.remoteDeviceId();
+    this.clearGitFeedback();
+    return this.command({
+      CheckoutBranch: {
+        cwd,
+        branch: trimmed,
+        ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+      },
+    });
+  }
+
+  insertReviewFeedbackIntoComposer(markdown: string): boolean {
+    const content = markdown.trim();
+    if (!content) return false;
+    const existing = this.draft().trim();
+    this.draft.set(existing ? `${existing}\n\n${content}` : content);
+    return true;
+  }
+
+  async openWorktreeFileDiff(id: string, path: string): Promise<boolean> {
+    this.worktreeError.set("");
+    try {
+      const res = (await this.agent.worktreeDiff(id, path)) as WorktreeFileDiff;
+      this.gitDiff.set({
+        cwd: this.cwd(),
+        path: res.path || path,
+        staged: false,
+        diff: res.diff ?? "",
+        note: res.note ?? null,
+        old_content: res.old_content ?? null,
+        new_content: res.new_content ?? null,
+      });
+      return true;
+    } catch (error) {
+      this.worktreeError.set(errorMessage(error));
+      return false;
     }
   }
 
@@ -3202,7 +3330,10 @@ export class AgentStore {
       const res = (await this.agent.worktreePrune(repoFilter, deleteBranches)) as WorktreePruneResult;
       const removed = Array.isArray(res?.removed_ids) ? res.removed_ids.length : 0;
       const reclaimed = formatDiskBytes(typeof res?.reclaimed_bytes === "number" ? res.reclaimed_bytes : 0);
-      const skipped = (res?.skipped_dirty ?? 0) + (res?.skipped_unmerged ?? 0);
+      const skipped =
+        (Array.isArray(res?.skipped_dirty_ids) ? res.skipped_dirty_ids.length : 0) +
+        (Array.isArray(res?.skipped_unmerged_ids) ? res.skipped_unmerged_ids.length : 0) +
+        (Array.isArray(res?.skipped_active_ids) ? res.skipped_active_ids.length : 0);
       if (removed === 0) {
         this.worktreeNotice.set(t("right_panel.worktree.prune_nothing"));
       } else if (skipped > 0) {
@@ -3294,9 +3425,11 @@ export class AgentStore {
       }
     }
     this.markSessionRead(sessionId);
+    this.pendingOpenSessionId = sessionId;
     try {
       this.agent.openSession(sessionId);
     } catch (error) {
+      if (this.pendingOpenSessionId === sessionId) this.pendingOpenSessionId = null;
       this.globalError.set(errorMessage(error));
     }
   }
@@ -3546,7 +3679,21 @@ export class AgentStore {
     }
     const configuration = this.configuration();
     const requestedDelivery = delivery ?? this.config()?.default_delivery ?? "queue";
-    const expertBotId = this.draftExpertBotId();
+    let expertBotId = this.draftExpertBotId();
+    // Plain-text fallback: if the user typed or pasted `@BotName ...` in a Project
+    // session without clicking the mention popup, still route to that @Expert Bot.
+    if (!expertBotId && sessionId && !this.activeBot()) {
+      const leadingMention = text.match(/^@([^\s@]+)/);
+      if (leadingMention) {
+        const handle = leadingMention[1]!.toLowerCase();
+        const matched = this.bots().find(
+          (b) => b.bot_id.toLowerCase() === handle || b.name.toLowerCase() === handle,
+        );
+        if (matched) {
+          expertBotId = matched.bot_id;
+        }
+      }
+    }
     if (sessionId && expertBotId && !this.activeBot()) {
       const bot = this.botById(expertBotId);
       const escapedId = expertBotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -3556,9 +3703,11 @@ export class AgentStore {
         cleanedPrompt = cleanedPrompt.replace(new RegExp(`@${escapedName}\\b`, "gi"), "").trim();
       }
       if (!cleanedPrompt) cleanedPrompt = text;
+      const savedDraft = this.draft();
+      const savedFiles = [...files];
       this.clearDraft();
       this.globalError.set("");
-      void this.invokeProjectExpert(sessionId, expertBotId, cleanedPrompt, files);
+      void this.invokeProjectExpert(sessionId, expertBotId, cleanedPrompt, files, savedDraft, savedFiles);
       return;
     }
     if (sessionId) {
@@ -3605,6 +3754,7 @@ export class AgentStore {
         ...(useWorktree ? { worktree: true } : {}),
       },
     })) {
+      this.pendingNewSessions.push({ botId: resolvedBotId });
       this.heroWorktree.set(false);
       this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
       this.clearDraft();
@@ -3689,7 +3839,13 @@ export class AgentStore {
 
   stop(): void {
     const sessionId = this.current();
-    if (sessionId) this.command({ Interrupt: { session_id: sessionId } }, sessionId);
+    if (!sessionId) return;
+    if (this.expertStreams()[sessionId]?.running) {
+      void this.cancelProjectExpert(sessionId);
+    }
+    if (this.running()[sessionId]) {
+      this.command({ Interrupt: { session_id: sessionId } }, sessionId);
+    }
   }
 
   sendWithOppositeDelivery(): void {
@@ -3731,8 +3887,16 @@ export class AgentStore {
     this.answerApprovalForSession(sessionId, decision, feedback);
   }
 
-  answerApprovalForSession(sessionId: string, decision: ApprovalDecision, feedback?: string): void {
-    const approval = (this.approvals()[sessionId] ?? [])[0];
+  answerApprovalForSession(
+    sessionId: string,
+    decision: ApprovalDecision,
+    feedback?: string,
+    requestId?: string,
+  ): void {
+    const list = this.approvals()[sessionId] ?? [];
+    const approval = requestId
+      ? list.find((item) => item.requestId === requestId)
+      : list[0];
     if (!approval) return;
     if (this.command({
       ApprovalReply: { request_id: approval.requestId, decision, feedback: feedback ?? null },
@@ -3741,9 +3905,12 @@ export class AgentStore {
         ...all,
         [sessionId]: (all[sessionId] ?? []).filter((item) => item.requestId !== approval.requestId),
       }));
-      this.updateItems(sessionId, (items) => items.map((item) =>
-        item.kind === "tool" && item.approvalPending ? { ...item, approvalPending: false } : item
-      ));
+      const remaining = (this.approvals()[sessionId] ?? []).length;
+      if (remaining === 0) {
+        this.updateItems(sessionId, (items) => items.map((item) =>
+          item.kind === "tool" && item.approvalPending ? { ...item, approvalPending: false } : item
+        ));
+      }
     }
   }
 
@@ -5067,6 +5234,7 @@ export class AgentStore {
           const wantBot = this.workMode() === "bot";
           const initial = sessions.find((item) => !item.channel_id && Boolean(item.bot_id) === wantBot);
           if (initial) {
+            this.pendingOpenSessionId = initial.id;
             this.agent.openSession(initial.id);
           }
         }
@@ -5254,6 +5422,25 @@ export class AgentStore {
             this.botMainSessions.update((map) => ({ ...map, [configuredBotId]: sessionId! }));
           }
         }
+        // Only switch focus when this SessionConfigured corresponds to a
+        // client-initiated open/create (or warm reconfiguration of the active
+        // session), so background Bot dispatches, @Orchestrator expert turns,
+        // routines, or other connected devices never hijack the user's focus.
+        const isCurrentSession = this.current() === sessionId;
+        const isPendingOpen = this.pendingOpenSessionId === sessionId;
+        if (isPendingOpen) {
+          this.pendingOpenSessionId = null;
+        }
+        const pendingNewIdx = this.pendingNewSessions.findIndex(
+          (entry) => (entry.botId ?? null) === configuredBotId,
+        );
+        const isPendingNew = pendingNewIdx >= 0;
+        if (isPendingNew) {
+          this.pendingNewSessions.splice(pendingNewIdx, 1);
+        }
+        const isInitialSnapshot = this.isSnapshotBatch && this.current() === null;
+        const clientInitiated = isCurrentSession || isPendingOpen || isPendingNew || isInitialSnapshot;
+
         // Ignore stale in-flight SessionConfigured responses from a Bot the user
         // already navigated away from so rapid contact switching never hijacks focus.
         const staleBotSwitch = Boolean(
@@ -5262,10 +5449,11 @@ export class AgentStore {
           && this.desiredBotId
           && this.desiredBotId !== configuredBotId,
         );
+        const shouldFocus = clientInitiated && !staleBotSwitch;
         const configuredRemote = typeof data.remote_device_id === "string" && data.remote_device_id.length > 0
           ? data.remote_device_id
           : (data.global ? null : (this.sessions().find((s) => s.id === sessionId)?.remote_device_id ?? null));
-        if (!staleBotSwitch) {
+        if (shouldFocus) {
           const configuredCwd = typeof data.cwd === "string" ? data.cwd : "";
           const isPrivateBotWs = !configuredRemote && AgentStore.isPrivateBotWorkspace(configuredCwd, configuredBotId);
           this.current.set(sessionId);
@@ -5286,6 +5474,11 @@ export class AgentStore {
             }
           }
           if (!data.global && configuredCwd.length > 0 && !isPrivateBotWs) {
+            const cwdChanged = configuredCwd !== this.cwd() || configuredRemote !== this.remoteDeviceId();
+            if (cwdChanged) {
+              this.closeGitDiff();
+              this.gitBranches.set([]);
+            }
             this.cwd.set(configuredCwd);
             this.remoteDeviceId.set(configuredRemote);
             this.refreshGitStatus();
@@ -5315,7 +5508,7 @@ export class AgentStore {
             remoteDeviceId: configuredRemote,
           },
         }));
-        if (staleBotSwitch) break;
+        if (!shouldFocus) break;
         this.syncCurrentModelName(data.model || "");
         this.currentTitle.set(
           this.sessions().find((item) => item.id === sessionId)?.title ?? t("store.current_session"),
@@ -5361,22 +5554,43 @@ export class AgentStore {
         );
         if (this.current() === sessionId) this.currentTitle.set(data.title);
         break;
-      case "GitStatus":
-        this.gitStatus.set(data as GitStatusSnapshot);
+      case "GitInfo": {
+        if (typeof data.cwd === "string" && data.cwd === this.cwd()) {
+          const list = Array.isArray(data.branches) ? (data.branches as string[]) : [];
+          this.gitBranches.set(list);
+          if (typeof data.current_branch === "string" && data.current_branch.length > 0) {
+            this.gitStatus.update((prev) =>
+              prev ? { ...prev, is_git: true, branch: data.current_branch } : prev,
+            );
+          }
+        }
         break;
+      }
+      case "GitStatus": {
+        const snapshot = data as GitStatusSnapshot;
+        if (snapshot.cwd === this.cwd()) {
+          this.gitStatus.set(snapshot);
+        }
+        break;
+      }
       case "BranchChanged":
         if (typeof data.cwd === "string" && data.cwd === this.cwd()) {
+          this.closeGitDiff();
           this.gitStatus.update((prev) =>
             prev
               ? { ...prev, is_git: true, branch: data.branch ?? null }
               : { cwd: data.cwd, is_git: true, branch: data.branch ?? null, unstaged: [], staged: [] },
           );
-          void this.refreshGitPrStatus();
+          this.refreshGitStatus();
         }
         break;
-      case "GitDiff":
-        this.gitDiff.set(data as GitDiffSnapshot);
+      case "GitDiff": {
+        const snapshot = data as GitDiffSnapshot;
+        if (snapshot.cwd === this.cwd()) {
+          this.gitDiff.set(snapshot);
+        }
         break;
+      }
       case "PluginSnapshot": {
         const generation = data.snapshot.generation as number;
         if (generation < this.pluginGeneration) break;
@@ -5611,6 +5825,9 @@ export class AgentStore {
       case "TurnComplete": {
         const wasRunning = this.running()[sessionId!] === true || this.currentTurn(sessionId!)?.status === "running";
         this.finishTurn(sessionId!, "done", data.duration_ms, data.stats, data.finish_reason);
+        if (!this.isSnapshotBatch && sessionId === this.current() && this.gitStatus() !== null) {
+          this.refreshGitStatus();
+        }
         if (!this.isSnapshotBatch && wasRunning && !this.sessionChannelId(sessionId!)) {
           if (!this.isActivelyViewingSession(sessionId!)) {
             this.markSessionUnread(sessionId!);
@@ -5634,6 +5851,9 @@ export class AgentStore {
         break;
       case "TurnFileChanges":
         this.updateTurn(sessionId!, { changes: data.files ?? [] });
+        if (!this.isSnapshotBatch && sessionId === this.current() && this.gitStatus() !== null) {
+          this.refreshGitStatus();
+        }
         break;
       case "ContextUsage":
         this.clearRetry(sessionId!);
@@ -6216,6 +6436,8 @@ export class AgentStore {
       batch(() => {
         this.autoOpen = true;
         this.pendingSubmission = null;
+        this.pendingOpenSessionId = null;
+        this.pendingNewSessions = [];
         this.activeTurns.clear();
         this.configuredSessions.clear();
         this.current.set(null);
@@ -6248,6 +6470,12 @@ export class AgentStore {
         this.subagents.set({});
         this.gitStatus.set(null);
         this.gitDiff.set(null);
+        this.gitBranches.set([]);
+        this.gitPrStatusSeq += 1;
+        this.gitPrStatus.set(null);
+        this.gitActionError.set("");
+        this.gitActionNotice.set("");
+        this.worktrees.set([]);
         this.pluginGeneration = 0;
         this.pluginPackages.set([]);
         this.pluginConflicts.set([]);
@@ -6386,6 +6614,24 @@ export class AgentStore {
   }
 }
 
+export function formatApprovalDangerWarning(dangerKey?: string | null): string | null {
+  const reasons: Record<string, MessageKey> = {
+    fork_bomb: "approval.danger.fork_bomb",
+    rm_rf_root: "approval.danger.rm_rf_root",
+    disk_format: "approval.danger.disk_format",
+    dd_block: "approval.danger.dd_block",
+    shutdown: "approval.danger.shutdown",
+    chmod_root: "approval.danger.chmod_root",
+    chmod_world_writable: "approval.danger.chmod_world_writable",
+    pipe_to_shell: "approval.danger.pipe_to_shell",
+    git_force_push: "approval.danger.git_force_push",
+    dynamic_command: "approval.danger.dynamic_command",
+  };
+  return dangerKey && reasons[dangerKey]
+    ? t("approval.danger.prefix", { reason: t(reasons[dangerKey]) })
+    : null;
+}
+
 export function formatDiskBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -6401,8 +6647,8 @@ export function formatDiskBytes(bytes: number): string {
 
 export function formatPrCiFailureMarkdown(report: GitPrFailedLogs): string {
   const lines: string[] = [
-    `### GitHub PR #${report.number} CI Failure Report`,
-    `PR: ${report.title || `#${report.number}`}${report.url ? ` (${report.url})` : ""}`,
+    `### GitHub PR #${report.prNumber} CI Failure Report`,
+    `PR: ${report.prTitle || `#${report.prNumber}`}${report.prUrl ? ` (${report.prUrl})` : ""}`,
     "",
     "Please diagnose the failing CI checks below, fix the root cause in this branch, and verify locally:",
     "",

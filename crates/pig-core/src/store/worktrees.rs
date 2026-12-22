@@ -138,6 +138,28 @@ impl Store {
         })
     }
 
+    pub fn list_worktrees_for_session(&self, session_id: &str) -> Vec<ManagedWorktree> {
+        let Ok(mut stmt) = self.conn.prepare(&format!(
+            "SELECT {WORKTREE_COLUMNS} FROM worktrees WHERE session_id = ?1 ORDER BY created_at_ms DESC"
+        )) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![session_id], worktree_from_row) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub fn detach_worktree_session(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE worktrees SET session_id = NULL WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn delete_worktree(&self, id: &str) -> Result<bool, String> {
         let rows = self
             .conn

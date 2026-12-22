@@ -1253,6 +1253,18 @@ export class DaemonAgent {
     });
   }
 
+  cancelProjectExpert(expertSessionId: string): Promise<boolean> {
+    return this.rpc<boolean>("session.cancel_expert", {
+      expert_session_id: expertSessionId,
+    });
+  }
+
+  takeOverDispatch(sessionId: string): Promise<boolean> {
+    return this.rpc<boolean>("dispatch.take_over", {
+      session_id: sessionId,
+    });
+  }
+
   listRoutines(params: {
     bot_id?: string | null;
     cwd?: string | null;
@@ -1507,6 +1519,10 @@ export class DaemonAgent {
 
   worktreeDiscard(id: string, deleteBranch = true): Promise<boolean> {
     return this.rpc<boolean>("worktree.discard", { id, delete_branch: deleteBranch });
+  }
+
+  worktreeDiff(id: string, path: string): Promise<unknown> {
+    return this.rpc<unknown>("worktree.diff", { id, path });
   }
 
   worktreePrune(repoRoot?: string | null, deleteBranches = true): Promise<unknown> {

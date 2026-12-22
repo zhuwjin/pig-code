@@ -230,16 +230,16 @@ export interface GitPrFailedCheck {
   workflow?: string | null;
   state: string;
   link?: string | null;
-  runId?: number | null;
-  jobId?: number | null;
+  runId?: string | number | null;
+  jobId?: string | number | null;
   logTail?: string | null;
   logError?: string | null;
 }
 
 export interface GitPrFailedLogs {
-  number: number;
-  title: string;
-  url: string;
+  prNumber: number;
+  prTitle: string;
+  prUrl: string;
   failedChecks: GitPrFailedCheck[];
   truncated: boolean;
 }
@@ -270,9 +270,10 @@ export interface WorktreeStatus {
 export interface WorktreePruneResult {
   removed_ids: string[];
   reclaimed_bytes: number;
-  skipped_dirty: number;
-  skipped_unmerged: number;
-  skipped_errors: string[];
+  skipped_dirty_ids: string[];
+  skipped_unmerged_ids: string[];
+  skipped_active_ids?: string[];
+  skipped_errors?: string[];
 }
 
 export interface WorktreeMergeResult {
@@ -501,6 +502,8 @@ export interface ExpertStreamUpdate {
   model?: string | null;
   running: boolean;
   text: string;
+  expert_session_id?: string | null;
+  tool_status?: string | null;
 }
 
 export interface TurnState {

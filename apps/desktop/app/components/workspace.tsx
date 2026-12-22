@@ -32,6 +32,12 @@ export function Workspace(props: UiContext) {
     const activeBot = store.activeBot();
     return activeBot?.bot_id === banner.botId ? banner : null;
   };
+  const dispatchState = () => {
+    const id = store.current();
+    if (!id) return null;
+    const state = store.dispatchStates()[id];
+    return state?.provenance ? state : null;
+  };
   const hero = () => {
     const id = store.current();
     return items().length === 0 && !(id && store.running()[id]);
@@ -55,6 +61,58 @@ export function Workspace(props: UiContext) {
         <TeamWorkspace {...props} channel={activeChannel()!} />
       </If>
       <If when={!needsYouOpen() && !tasksOpen() && !routinesOpen() && activeChannel() === null}>
+      <If when={dispatchState() !== null}>
+        <View class="shrink-0 px-4 pt-2">
+          <View
+            testID="dispatch-supervision-banner"
+            class={`mx-auto w-full max-w-3xl flex-row items-center gap-2 rounded-lg border px-3 py-1.5 ${
+              dispatchState()!.human_taken_over
+                ? "border-border bg-muted/50"
+                : "border-primary/30 bg-primary/10"
+            }`}
+          >
+            <Icon
+              name="waypoints"
+              size={13}
+              color={token(dispatchState()!.human_taken_over ? "muted-foreground" : "primary")}
+            />
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">
+              {t(
+                dispatchState()!.human_taken_over
+                  ? "needs_you.supervision.taken_over"
+                  : "needs_you.supervision.active",
+                {
+                  bot:
+                    dispatchState()!.provenance!.origin_bot_name
+                    ?? dispatchState()!.provenance!.origin_bot_id
+                    ?? t("notifications.default_session_name"),
+                },
+              )}
+              {dispatchState()!.provenance!.task_summary
+                ? ` · ${dispatchState()!.provenance!.task_summary}`
+                : ""}
+            </Text>
+            <Button
+              testID="dispatch-open-parent"
+              class="shrink-0 rounded-(--radius) border border-border bg-background px-2 py-0.5 hover:bg-accent"
+              onPress={() => store.openSession(dispatchState()!.provenance!.origin_session_id)}
+            >
+              <Text class="text-[11px] text-foreground">{t("needs_you.supervision.open_parent")}</Text>
+            </Button>
+            <If when={!dispatchState()!.human_taken_over}>
+              <Button
+                testID="dispatch-take-over"
+                class="shrink-0 rounded-(--radius) bg-primary px-2 py-0.5 hover:opacity-90"
+                onPress={() => void store.takeOverDispatch(store.current())}
+              >
+                <Text class="text-[11px] font-medium text-primary-foreground">
+                  {t("needs_you.supervision.take_over")}
+                </Text>
+              </Button>
+            </If>
+          </View>
+        </View>
+      </If>
       <If when={setupBanner() !== null}>
         <View class="shrink-0 px-4 pt-2">
           <View

@@ -253,6 +253,10 @@ pub struct ExpertStreamUpdate {
     pub running: bool,
     #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_status: Option<String>,
 }
 
 /// Tombstone entry for deleted custom bots during multi-device account sync.

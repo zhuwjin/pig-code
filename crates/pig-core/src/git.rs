@@ -74,6 +74,8 @@ pub struct GitPrFailedCheck {
     pub job_id: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log_tail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_error: Option<String>,
 }
 
 /// Bounded bundle of failed CI checks and failure log tails for the current PR.
@@ -444,6 +446,50 @@ pub fn git_diff(cwd: &Path, path: &str, staged: bool) -> (String, Option<GitDiff
     git_diff_with_env(&crate::job::ExecutionEnvironment::local(), cwd, path, staged)
 }
 
+fn is_binary_git_diff(diff: &str) -> bool {
+    if diff.contains("\n@@ ") || diff.starts_with("@@ ") {
+        return false;
+    }
+    diff.lines().any(|line| {
+        (line.starts_with("Binary files ") && line.ends_with(" differ"))
+            || line == "GIT binary patch"
+    })
+}
+
+fn staged_rename_old_path(
+    env: &crate::job::ExecutionEnvironment,
+    root: &Path,
+    path: &str,
+) -> Option<String> {
+    let out = run_git_with_env(
+        env,
+        root,
+        &["diff", "--cached", "--name-status", "-z", "--find-renames"],
+    )?;
+    let mut fields = out.split('\0');
+    while let Some(status) = fields.next() {
+        if status.is_empty() {
+            break;
+        }
+        if status.starts_with('R') || status.starts_with('C') {
+            let old_path = fields.next()?;
+            let new_path = fields.next()?;
+            if new_path == path {
+                return Some(old_path.to_string());
+            }
+        } else {
+            fields.next()?;
+        }
+    }
+    None
+}
+
+fn is_unmerged_path(env: &crate::job::ExecutionEnvironment, root: &Path, path: &str) -> bool {
+    run_git_with_env(env, root, &["ls-files", "-u", "--", path])
+        .map(|out| !out.trim().is_empty())
+        .unwrap_or(false)
+}
+
 /// Environment-aware version of [`git_diff`].
 pub fn git_diff_with_env(
     env: &crate::job::ExecutionEnvironment,
@@ -451,26 +497,52 @@ pub fn git_diff_with_env(
     path: &str,
     staged: bool,
 ) -> (String, Option<GitDiffNote>) {
+    let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
+        .map(|s| Path::new(s.trim()).to_path_buf())
+        .unwrap_or_else(|| cwd.to_path_buf());
     if staged {
-        return run_git_with_env(
-            env,
-            cwd,
-            &[
-                "diff",
-                "--cached",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--",
-                path,
-            ],
-        )
-        .map(truncate_diff)
+        let renamed_from = staged_rename_old_path(env, &root, path);
+        let out = if let Some(ref old_path) = renamed_from {
+            run_git_with_env(
+                env,
+                &root,
+                &[
+                    "diff",
+                    "--cached",
+                    "--find-renames",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                    old_path.as_str(),
+                    path,
+                ],
+            )
+        } else {
+            run_git_with_env(
+                env,
+                &root,
+                &[
+                    "diff",
+                    "--cached",
+                    "--find-renames",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                    path,
+                ],
+            )
+        }
         .unwrap_or_default();
+        if is_binary_git_diff(&out) {
+            return (String::new(), Some(GitDiffNote::Binary));
+        }
+        return truncate_diff(out);
     }
     let out = run_git_with_env(
         env,
-        cwd,
+        &root,
         &[
             "diff",
             "--no-color",
@@ -481,11 +553,14 @@ pub fn git_diff_with_env(
         ],
     )
     .unwrap_or_default();
+    if is_binary_git_diff(&out) {
+        return (String::new(), Some(GitDiffNote::Binary));
+    }
     if !out.trim().is_empty() {
         return truncate_diff(out);
     }
     // Empty git diff output = untracked file (or unchanged): build it as /dev/null -> all-added
-    untracked_diff_with_env(env, cwd, path).unwrap_or_default()
+    untracked_diff_at_with_env(env, &root, &join_env_path(env, &root, path)).unwrap_or_default()
 }
 
 /// Environment-aware detailed diff returning both the unified diff and optional
@@ -510,7 +585,13 @@ pub fn git_diff_detailed_with_env(
     let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
         .map(|s| std::path::PathBuf::from(s.trim()))
         .unwrap_or_else(|| cwd.to_path_buf());
-    let read_git_object = |spec: &str| -> Option<Option<String>> {
+    enum ObjectRead {
+        Text(String),
+        Binary,
+        TooLarge,
+        Error,
+    }
+    let read_git_object = |spec: &str| -> ObjectRead {
         let hooks_null = match env.capabilities().path_style {
             crate::job::PathStyle::Windows => "core.hooksPath=NUL",
             crate::job::PathStyle::Posix => "core.hooksPath=/dev/null",
@@ -520,56 +601,72 @@ pub fn git_diff_detailed_with_env(
             ("GIT_TERMINAL_PROMPT", "0"),
             ("GIT_PAGER", "cat"),
         ];
-        let out = env
-            .process
-            .run_captured(
-                &root,
-                "git",
-                &["-c", hooks_null, "-c", "core.fsmonitor=false", "show", spec],
-                &git_env,
-                std::time::Duration::from_secs(10),
-            )
-            .ok()?;
+        let Ok(out) = env.process.run_captured(
+            &root,
+            "git",
+            &["-c", hooks_null, "-c", "core.fsmonitor=false", "show", spec],
+            &git_env,
+            std::time::Duration::from_secs(10),
+        ) else {
+            return ObjectRead::Error;
+        };
         if !out.success() {
             // Missing blob in HEAD or index means added/untracked/deleted side.
-            return Some(Some(String::new()));
+            return ObjectRead::Text(String::new());
         }
-        if out.stdout.len() > DIFF_MAX_BYTES || out.stdout.contains(&0) {
-            return Some(None);
+        if out.stdout.contains(&0) {
+            return ObjectRead::Binary;
         }
-        Some(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+        if out.stdout.len() > DIFF_MAX_BYTES {
+            return ObjectRead::TooLarge;
+        }
+        ObjectRead::Text(String::from_utf8_lossy(&out.stdout).into_owned())
     };
 
     if staged {
-        let old_spec = format!("HEAD:{path}");
+        let old_path = staged_rename_old_path(env, &root, path).unwrap_or_else(|| path.to_string());
+        let old_spec = format!("HEAD:{old_path}");
         let new_spec = format!(":{path}");
-        if let (Some(Some(old_text)), Some(Some(new_text))) =
-            (read_git_object(&old_spec), read_git_object(&new_spec))
-        {
-            detail.old_content = Some(old_text);
-            detail.new_content = Some(new_text);
+        match (read_git_object(&old_spec), read_git_object(&new_spec)) {
+            (ObjectRead::Binary, _) | (_, ObjectRead::Binary) => {
+                detail.diff.clear();
+                detail.note = Some(GitDiffNote::Binary);
+            }
+            (ObjectRead::Text(old_text), ObjectRead::Text(new_text)) => {
+                detail.old_content = Some(old_text);
+                detail.new_content = Some(new_text);
+            }
+            _ => {}
         }
     } else {
+        // Conflicted files have no stage-0 index entry; keep unified conflict diff
+        // instead of synthesizing an all-added diff against an empty old_content.
+        if is_unmerged_path(env, &root, path) {
+            return detail;
+        }
         let index_spec = format!(":{path}");
-        let old_text = match read_git_object(&index_spec) {
-            Some(Some(text)) => Some(text),
-            _ => None,
-        };
+        let old_read = read_git_object(&index_spec);
         let full = join_env_path(env, &root, path);
-        let new_text = match env.fs.metadata(&full) {
-            Ok(meta) if meta.len > DIFF_MAX_BYTES as u64 => None,
-            Ok(_) => env.fs.read_all(&full).ok().and_then(|bytes| {
-                if bytes.len() > DIFF_MAX_BYTES || bytes.contains(&0) {
-                    None
-                } else {
-                    Some(String::from_utf8_lossy(&bytes).into_owned())
-                }
-            }),
-            Err(_) => Some(String::new()),
+        let new_read = match env.fs.metadata(&full) {
+            Ok(meta) if meta.len > DIFF_MAX_BYTES as u64 => ObjectRead::TooLarge,
+            Ok(_) => match env.fs.read_all(&full) {
+                Ok(bytes) if bytes.contains(&0) => ObjectRead::Binary,
+                Ok(bytes) if bytes.len() > DIFF_MAX_BYTES => ObjectRead::TooLarge,
+                Ok(bytes) => ObjectRead::Text(String::from_utf8_lossy(&bytes).into_owned()),
+                Err(_) => ObjectRead::Error,
+            },
+            Err(_) => ObjectRead::Text(String::new()),
         };
-        if let (Some(old_text), Some(new_text)) = (old_text, new_text) {
-            detail.old_content = Some(old_text);
-            detail.new_content = Some(new_text);
+        match (old_read, new_read) {
+            (ObjectRead::Binary, _) | (_, ObjectRead::Binary) => {
+                detail.diff.clear();
+                detail.note = Some(GitDiffNote::Binary);
+            }
+            (ObjectRead::Text(old_text), ObjectRead::Text(new_text)) => {
+                detail.old_content = Some(old_text);
+                detail.new_content = Some(new_text);
+            }
+            _ => {}
         }
     }
     detail
@@ -807,8 +904,23 @@ pub fn git_push_with_env(
         let out = run_git_write_with_env(env, &root, &["push"], timeout)?;
         (upstream, out.trim().to_string())
     } else {
-        let out = run_git_write_with_env(env, &root, &["push", "-u", "origin", &branch], timeout)?;
-        (format!("origin/{branch}"), out.trim().to_string())
+        let remotes: Vec<String> = run_git_with_env(env, &root, &["remote"])
+            .unwrap_or_default()
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect();
+        let remote = if remotes.iter().any(|r| r == "origin") {
+            "origin".to_string()
+        } else if let Some(first) = remotes.into_iter().next() {
+            first
+        } else {
+            return Err(CoreError::PluginInvalidInput {
+                detail: "no Git remote is configured for this repository".into(),
+            });
+        };
+        let out = run_git_write_with_env(env, &root, &["push", "-u", &remote, &branch], timeout)?;
+        (format!("{remote}/{branch}"), out.trim().to_string())
     };
     Ok(GitPushResult {
         branch,
@@ -1138,6 +1250,7 @@ fn parse_gh_failed_checks_from_pr_view(stdout: &[u8]) -> Option<(u64, String, St
                 run_id,
                 job_id,
                 log_tail: String::new(),
+                log_error: None,
             });
         }
     }
@@ -1145,10 +1258,11 @@ fn parse_gh_failed_checks_from_pr_view(stdout: &[u8]) -> Option<(u64, String, St
 }
 
 fn parse_github_owner_repo(pr_url: &str) -> Option<String> {
-    let rest = pr_url
-        .strip_prefix("https://github.com/")
-        .or_else(|| pr_url.strip_prefix("http://github.com/"))?;
-    let mut parts = rest.split('/');
+    let without_scheme = pr_url
+        .strip_prefix("https://")
+        .or_else(|| pr_url.strip_prefix("http://"))?;
+    let (_host, path) = without_scheme.split_once('/')?;
+    let mut parts = path.split('/');
     let owner = parts.next()?.trim();
     let repo = parts.next()?.trim();
     if owner.is_empty() || repo.is_empty() {
@@ -1199,6 +1313,7 @@ pub fn git_pr_failed_logs_with_env(
             break;
         }
         let Some(run_id) = check.run_id.as_deref() else {
+            check.log_error = Some("External or non-Actions check (no GitHub Actions run ID).".to_string());
             continue;
         };
         let mut raw_log: Option<String> = None;
@@ -1248,6 +1363,8 @@ pub fn git_pr_failed_logs_with_env(
             }
             total_bytes = total_bytes.saturating_add(excerpt.len());
             check.log_tail = excerpt;
+        } else {
+            check.log_error = Some("Unable to fetch failed job log from GitHub Actions.".to_string());
         }
     }
 
@@ -1269,20 +1386,6 @@ fn truncate_diff(diff: String) -> (String, Option<GitDiffNote>) {
         end -= 1;
     }
     (diff[..end].to_string(), Some(GitDiffNote::Truncated))
-}
-
-/// Synthesized diff for untracked files (same idea as ZCode's buildUntrackedTextDiffResult):
-/// empty -> full text. Binary/over-1MB yields no text diff (note placeholder).
-fn untracked_diff_with_env(
-    env: &crate::job::ExecutionEnvironment,
-    cwd: &Path,
-    path: &str,
-) -> Option<(String, Option<GitDiffNote>)> {
-    let root = run_git_with_env(env, cwd, &["rev-parse", "--show-toplevel"])
-        .map(|s| Path::new(s.trim()).to_path_buf())
-        .unwrap_or_else(|| cwd.to_path_buf());
-    let full = join_env_path(env, &root, path);
-    untracked_diff_at_with_env(env, &root, &full)
 }
 
 fn untracked_diff_at(base: &Path, full: &Path) -> Option<(String, Option<GitDiffNote>)> {
@@ -1840,7 +1943,71 @@ mod tests {
         let second = git_commit_with_env(&env, &dir, &draft).expect("commit after removing hook");
         assert_eq!(second.subject, draft);
 
+        // Subdirectory workspace: repo-root-relative path must resolve correctly for both unstaged and staged diffs
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        let initial_sub = "alpha\nbeta\ngamma\ndelta\n";
+        std::fs::write(sub.join("sub.txt"), initial_sub).unwrap();
+        git_stage_with_env(&env, &sub, &["nested/sub.txt".to_string()]).expect("stage sub");
+        let sub_staged = git_diff_detailed_with_env(&env, &sub, "nested/sub.txt", true);
+        assert!(sub_staged.diff.contains("+alpha"), "staged subdir diff: {}", sub_staged.diff);
+        assert_eq!(sub_staged.new_content.as_deref(), Some(initial_sub));
+        git_commit_with_env(&env, &sub, "add sub").expect("commit sub");
+        std::fs::write(sub.join("sub.txt"), format!("{initial_sub}two\n")).unwrap();
+        let sub_unstaged = git_diff_detailed_with_env(&env, &sub, "nested/sub.txt", false);
+        assert!(sub_unstaged.diff.contains("+two"), "unstaged subdir diff: {}", sub_unstaged.diff);
+        assert_eq!(sub_unstaged.old_content.as_deref(), Some(initial_sub));
+        assert_eq!(sub_unstaged.new_content.as_deref(), Some("alpha\nbeta\ngamma\ndelta\ntwo\n"));
+        git_discard_with_env(&env, &sub, &["nested/sub.txt".to_string()]).expect("discard sub");
+
+        // Tracked binary file returns GitDiffNote::Binary with empty patch
+        std::fs::write(dir.join("img.bin"), [0u8, 1, 2, 3, 255]).unwrap();
+        git_stage_with_env(&env, &dir, &["img.bin".to_string()]).expect("stage bin");
+        git_commit_with_env(&env, &dir, "add bin").expect("commit bin");
+        std::fs::write(dir.join("img.bin"), [0u8, 9, 8, 7, 255]).unwrap();
+        let bin_detail = git_diff_detailed_with_env(&env, &dir, "img.bin", false);
+        assert_eq!(bin_detail.note, Some(GitDiffNote::Binary));
+        assert!(bin_detail.diff.is_empty());
+        assert!(bin_detail.old_content.is_none());
+        git_discard_with_env(&env, &dir, &["img.bin".to_string()]).expect("discard bin");
+
+        // Staged rename resolves old_content from HEAD:{old_path} instead of empty string
+        run(&["mv", "nested/sub.txt", "nested/renamed.txt"]);
+        let renamed_sub = format!("{initial_sub}renamed\n");
+        std::fs::write(sub.join("renamed.txt"), &renamed_sub).unwrap();
+        git_stage_with_env(&env, &dir, &["nested/renamed.txt".to_string()]).expect("stage rename");
+        let rename_detail = git_diff_detailed_with_env(&env, &dir, "nested/renamed.txt", true);
+        assert_eq!(rename_detail.old_content.as_deref(), Some(initial_sub));
+        assert_eq!(rename_detail.new_content.as_deref(), Some(renamed_sub.as_str()));
+
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn git_pr_failed_logs_serializes_expected_camel_case_keys() {
+        let payload = GitPrFailedLogs {
+            pr_number: 34,
+            pr_title: "feat: review".to_string(),
+            pr_url: "https://github.com/example/repo/pull/34".to_string(),
+            failed_checks: vec![GitPrFailedCheck {
+                name: "ci".to_string(),
+                state: "FAILURE".to_string(),
+                workflow: Some("CI".to_string()),
+                link: None,
+                run_id: Some("100".to_string()),
+                job_id: Some("200".to_string()),
+                log_tail: "boom".to_string(),
+                log_error: None,
+            }],
+            truncated: false,
+        };
+        let value = serde_json::to_value(&payload).expect("serialize");
+        assert_eq!(value["prNumber"], 34);
+        assert_eq!(value["prTitle"], "feat: review");
+        assert_eq!(value["prUrl"], "https://github.com/example/repo/pull/34");
+        assert_eq!(value["failedChecks"][0]["runId"], "100");
+        assert_eq!(value["failedChecks"][0]["jobId"], "200");
+        assert_eq!(value["failedChecks"][0]["logTail"], "boom");
     }
 
     #[test]

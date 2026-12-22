@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal, token } from "nsh";
+import { Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button } from "nsh/base";
 import { t, type BotProfile, type TeamChannel } from "../../../../packages/client-core";
 import { Icon } from "../components/icon";
@@ -13,6 +13,19 @@ export function BotsScreen(props: {
   const { controller } = props;
   const { store } = controller;
   const segment = signal<"bots" | "channels">("bots");
+  const awaitingNewBotSession = signal<string | null>(null);
+
+  effect(() => {
+    const waitingPrev = awaitingNewBotSession();
+    const cur = store.current();
+    if (waitingPrev !== null && cur && cur !== waitingPrev) {
+      queueMicrotask(() => {
+        if (awaitingNewBotSession() !== waitingPrev) return;
+        awaitingNewBotSession.set(null);
+        props.onOpenSession(cur);
+      });
+    }
+  });
 
   const startBotChat = (bot: BotProfile) => {
     controller.hapticSelect();
@@ -23,6 +36,7 @@ export function BotsScreen(props: {
       props.onOpenSession(existing.id);
       return;
     }
+    awaitingNewBotSession.set(store.current() ?? "");
     store.createSession("", bot.bot_id);
   };
 

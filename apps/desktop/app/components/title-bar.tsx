@@ -1,9 +1,10 @@
 import { View, Text, Scroll, type ScrollRef, computed, effect, openUrl, platform, signal, token, type JSX } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Menu, MenuItem } from "nsh/base";
 import { titleBar } from "nsh/desktop";
+import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
-import { workspaceName } from "../ui-context";
+import { sessionWorkspacePath, workspaceName } from "../ui-context";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { Icon } from "./icon";
 import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
@@ -139,6 +140,7 @@ export function TitleBar(props: UiContext & {
   onToggleTerminal: () => void;
 }) {
   const { store, themeStore } = props;
+  const branchMenuOpen = signal(false);
   const tasksOpen = () => store.tasksWorkspaceOpen();
   const routinesOpen = () => store.routinesWorkspaceOpen();
   const needsYouOpen = () => store.needsYouOpen();
@@ -423,46 +425,128 @@ export function TitleBar(props: UiContext & {
             </If>
             <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-foreground">
               {store.current()
-                ? `${workspaceName(store.cwd())} / ${store.currentTitle()}`
+                ? `${workspaceName(currentSessionMeta() ? sessionWorkspacePath(currentSessionMeta()!) : store.cwd())} / ${store.currentTitle()}`
                 : "Pig Code v0.1.0"}
             </Text>
             <If when={store.current() !== null && activeBranch() !== null}>
-              <View
-                testID="title-branch-badge"
-                class="shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5"
+              <Menu
+                open={branchMenuOpen()}
+                onOpenChange={({ open }) => {
+                  branchMenuOpen.set(open);
+                  if (open) store.refreshGitInfo();
+                }}
+                placement="bottom"
+                align="start"
+                {...popupGlassProps("menu")}
+                popupClass={`w-60 overflow-hidden rounded-xl border border-border/80 bg-popover p-1 shadow-lg ${POPUP_MOTION_CLASS}`}
+                trigger={
+                  <View
+                    role="button"
+                    testID="title-branch-badge"
+                    accessibilityLabel={t("right_panel.git.switch_branch")}
+                    class={`shrink-0 flex-row items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent ${
+                      activeWorktreeBranch()
+                        ? "border-primary/35 bg-primary/10"
+                        : "border-border bg-muted/40"
+                    }`}
+                  >
+                    <Icon
+                      size={11}
+                      color={activeWorktreeBranch() ? token("primary") : token("muted-foreground")}
+                      name="git-branch"
+                    />
+                    <If when={Boolean(activeWorktreeBranch())}>
+                      <Text class="text-[10px] font-semibold text-primary">
+                        {t("right_panel.worktree.badge_short")}
+                      </Text>
+                    </If>
+                    <Text
+                      style={{ numberOfLines: 1 }}
+                      class={`max-w-44 font-mono text-[11px] ${
+                        activeWorktreeBranch() ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    >
+                      {activeBranch()!}
+                    </Text>
+                    <Icon size={10} color={token("muted-foreground")} name="chevron-down" />
+                  </View>
+                }
               >
-                <Icon
-                  size={11}
-                  color={activeWorktreeBranch() ? token("primary") : token("muted-foreground")}
-                  name="git-branch"
-                />
-                <Text style={{ numberOfLines: 1 }} class="max-w-44 font-mono text-[11px] text-muted-foreground">
-                  {activeBranch()!}
+                <Text class="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                  {t("right_panel.git.switch_branch")}
                 </Text>
-              </View>
+                <If when={store.gitBranches().length === 0}>
+                  <Text class="px-2 py-1.5 text-xs text-muted-foreground">
+                    {t("right_panel.git.no_branches")}
+                  </Text>
+                </If>
+                <Scroll class="max-h-60">
+                  <Each of={store.gitBranches()} key={(branch) => branch}>
+                    {(branch) => {
+                      const isCurrent = () => branch() === activeBranch();
+                      return (
+                        <MenuItem
+                          testID={`title-branch-option-${branch()}`}
+                          onSelect={() => {
+                            branchMenuOpen.set(false);
+                            if (!isCurrent()) store.checkoutBranch(branch());
+                          }}
+                          class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1.5 hover:bg-accent"
+                        >
+                          <Icon
+                            size={11}
+                            color={isCurrent() ? token("primary") : token("muted-foreground")}
+                            name={isCurrent() ? "check" : "git-branch"}
+                          />
+                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                            {branch()}
+                          </Text>
+                        </MenuItem>
+                      );
+                    }}
+                  </Each>
+                </Scroll>
+              </Menu>
             </If>
             <If when={store.gitPrStatus()}>
               {(activePr) => {
+                const stateUpper = () => (activePr().state || "").toUpperCase();
                 const prTone = () =>
-                  activePr().checksFailed > 0
-                    ? "border-destructive/35 bg-destructive/10 text-destructive"
-                    : activePr().checksPending > 0
-                      ? "border-warning/35 bg-warning/10 text-warning"
-                      : "border-success/35 bg-success/10 text-success";
+                  stateUpper() === "MERGED"
+                    ? "border-primary/35 bg-primary/10 text-primary"
+                    : stateUpper() === "CLOSED"
+                      ? "border-border bg-muted/60 text-muted-foreground"
+                      : activePr().isDraft
+                        ? "border-border bg-muted/40 text-muted-foreground"
+                        : activePr().checksFailed > 0
+                          ? "border-destructive/35 bg-destructive/10 text-destructive"
+                          : activePr().checksPending > 0
+                            ? "border-warning/35 bg-warning/10 text-warning"
+                            : "border-success/35 bg-success/10 text-success";
                 const prColor = () =>
-                  activePr().checksFailed > 0
-                    ? token("destructive")
-                    : activePr().checksPending > 0
-                      ? token("warning")
-                      : token("success");
-                const prLabel = () =>
-                  activePr().checksTotal > 0
-                    ? t("right_panel.git.pr_checks", {
-                        number: activePr().number,
-                        passed: activePr().checksPassed,
-                        total: activePr().checksTotal,
-                      })
-                    : t("right_panel.git.pr_badge", { number: activePr().number });
+                  stateUpper() === "MERGED"
+                    ? token("primary")
+                    : stateUpper() === "CLOSED" || activePr().isDraft
+                      ? token("muted-foreground")
+                      : activePr().checksFailed > 0
+                        ? token("destructive")
+                        : activePr().checksPending > 0
+                          ? token("warning")
+                          : token("success");
+                const prLabel = () => {
+                  const base =
+                    activePr().checksTotal > 0
+                      ? t("right_panel.git.pr_checks", {
+                          number: activePr().number,
+                          passed: activePr().checksPassed,
+                          total: activePr().checksTotal,
+                        })
+                      : t("right_panel.git.pr_badge", { number: activePr().number });
+                  if (stateUpper() === "MERGED") return `${base} · ${t("right_panel.git.pr_merged")}`;
+                  if (stateUpper() === "CLOSED") return `${base} · ${t("right_panel.git.pr_closed")}`;
+                  if (activePr().isDraft) return `${base} · ${t("right_panel.git.pr_draft")}`;
+                  return base;
+                };
                 return (
                   <Button
                     testID="title-pr-badge"

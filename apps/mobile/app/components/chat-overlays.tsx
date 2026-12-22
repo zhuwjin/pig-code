@@ -341,11 +341,23 @@ export function MobileAuxStrip(props: {
                         <View class="h-64 border-t border-border bg-tool-surface">
                           <DiffView
                             patch={file().unified_diff}
+                            language={file().path}
                             layout="unified"
                             softWrap
                             lineNumbers
                             fontSize={12}
                             lineHeight={18}
+                            classes={{
+                              gutter: "bg-tool-surface",
+                              lineAdded: "bg-diff-added",
+                              lineDeleted: "bg-diff-deleted",
+                              wordAdded: "bg-diff-added-word",
+                              wordDeleted: "bg-diff-deleted-word",
+                              indicatorAdded: "bg-success",
+                              indicatorDeleted: "bg-destructive",
+                              separator: "bg-muted text-muted-foreground",
+                              fileHeader: "bg-secondary text-secondary-foreground",
+                            }}
                             class="h-full w-full"
                           />
                         </View>
@@ -427,12 +439,13 @@ export function MobileAttachSheet(props: {
   onPickPhoto: () => void;
   onSelectSkill: (name: string) => void;
   onSelectFile: (path: string) => void;
+  onSelectExpert?: (botId: string) => void;
   onCompact: () => void;
 }) {
   const { controller, sessionId } = props;
   const { store } = controller;
 
-  const mode = signal<"menu" | "skills" | "files">("menu");
+  const mode = signal<"menu" | "skills" | "files" | "experts">("menu");
   const skillQuery = signal("");
   const fileQuery = signal("");
   let fileTimer: ReturnType<typeof setTimeout> | undefined;
@@ -558,6 +571,26 @@ export function MobileAttachSheet(props: {
               <Icon name="chevron-right" size={15} color={token("muted-foreground")} />
             </Button>
 
+            <If when={Boolean(props.onSelectExpert) && !sessionMeta()?.bot_id && store.bots().length > 0}>
+              <Button
+                testID="mobile-attach-pick-expert"
+                class="flex-row items-center gap-3 rounded-2xl border border-border bg-background px-3.5 py-3"
+                onPress={() => {
+                  controller.hapticSelect();
+                  mode.set("experts");
+                }}
+              >
+                <View class="h-9 w-9 items-center justify-center rounded-xl bg-muted">
+                  <Icon name="bot" size={18} color={token("primary")} />
+                </View>
+                <View class="min-w-0 flex-1">
+                  <Text class="text-sm font-medium text-foreground">{t("mobile.chat.attach_expert")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("mobile.chat.attach_expert_desc")}</Text>
+                </View>
+                <Icon name="chevron-right" size={15} color={token("muted-foreground")} />
+              </Button>
+            </If>
+
             <Button
               testID="mobile-attach-compact"
               class="flex-row items-center gap-3 rounded-2xl border border-border bg-background px-3.5 py-3"
@@ -674,6 +707,51 @@ export function MobileAttachSheet(props: {
                     <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
                       {path()}
                     </Text>
+                  </Button>
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </View>
+      </If>
+
+      {/* Expert Bot Picker Sub-view */}
+      <If when={mode() === "experts"}>
+        <View class="h-[340px] gap-2.5">
+          <View class="flex-row items-center gap-2 px-5">
+            <Button
+              class="h-8 w-8 items-center justify-center rounded-full bg-muted"
+              onPress={() => mode.set("menu")}
+            >
+              <Icon name="chevron-left" size={15} color={token("foreground")} />
+            </Button>
+            <Text class="flex-1 text-base font-semibold text-foreground">{t("mobile.chat.attach_expert")}</Text>
+          </View>
+          <Scroll class="flex-1" fadingEdgeLength={{ start: 8, end: 16 }}>
+            <View class="gap-1.5 px-5 pb-8">
+              <Each of={store.bots()} key={(b) => b.bot_id}>
+                {(bot) => (
+                  <Button
+                    testID={`mobile-expert-item-${bot().bot_id}`}
+                    class="flex-row items-center gap-2.5 rounded-xl border border-border bg-background px-3 py-2.5"
+                    onPress={() => {
+                      controller.hapticSelect();
+                      const picked = bot().bot_id;
+                      close();
+                      props.onSelectExpert?.(picked);
+                    }}
+                  >
+                    <Icon name="bot" size={15} color={token("primary")} />
+                    <View class="min-w-0 flex-1">
+                      <Text style={{ numberOfLines: 1 }} class="text-sm font-medium text-foreground">
+                        {`@${bot().name}`}
+                      </Text>
+                      <If when={(bot().description || "").length > 0}>
+                        <Text style={{ numberOfLines: 1 }} class="text-xs text-muted-foreground">
+                          {bot().description}
+                        </Text>
+                      </If>
+                    </View>
                   </Button>
                 )}
               </Each>

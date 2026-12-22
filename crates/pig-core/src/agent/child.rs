@@ -406,11 +406,28 @@ fn prepare_child_cwd(ctx: &ChildPrepCtx<'_>, agent_id: &str) -> Result<PathBuf, 
             .ok_or("Child worktree has no parent directory")?;
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Failed to create child worktree parent: {error}"))?;
+        let hooks_null = if cfg!(windows) {
+            "core.hooksPath=NUL"
+        } else {
+            "core.hooksPath=/dev/null"
+        };
         let mut command = std::process::Command::new("git");
         command
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .arg("-C")
             .arg(ctx.cwd)
-            .args(["worktree", "add", "--detach"])
+            .args([
+                "-c",
+                "core.longpaths=true",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                hooks_null,
+                "worktree",
+                "add",
+                "--detach",
+            ])
             .arg(&path)
             .arg("HEAD");
         crate::NoConsoleExt::no_console(&mut command);
@@ -425,9 +442,11 @@ fn prepare_child_cwd(ctx: &ChildPrepCtx<'_>, agent_id: &str) -> Result<PathBuf, 
                 detail.trim().chars().take(1_000).collect::<String>()
             ));
         }
-        return path
-            .canonicalize()
-            .map_err(|error| format!("Failed to resolve child worktree: {error}"));
+        #[cfg(windows)]
+        let resolved = dunce::canonicalize(&path);
+        #[cfg(not(windows))]
+        let resolved = path.canonicalize();
+        return resolved.map_err(|error| format!("Failed to resolve child worktree: {error}"));
     }
     let Some(cwd) = &ctx.child_cwd else {
         return Ok(ctx.cwd.to_path_buf());
@@ -437,6 +456,10 @@ fn prepare_child_cwd(ctx: &ChildPrepCtx<'_>, agent_id: &str) -> Result<PathBuf, 
     } else {
         ctx.cwd.join(cwd)
     };
+    #[cfg(windows)]
+    let canonical = dunce::canonicalize(&candidate)
+        .map_err(|error| format!("Child cwd {} is unavailable: {error}", candidate.display()))?;
+    #[cfg(not(windows))]
     let canonical = candidate
         .canonicalize()
         .map_err(|error| format!("Child cwd {} is unavailable: {error}", candidate.display()))?;

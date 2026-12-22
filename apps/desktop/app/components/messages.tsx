@@ -779,6 +779,7 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
 function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
   const item = () => props.item();
   const bot = () => props.store.botById(item().botId);
+  const copied = signal(false);
   return (
     <View testID={`expert-reply-${item().id}`} class="w-full gap-2 rounded-2xl border border-border/80 bg-card/50 px-4 py-3">
       <View class="flex-row items-center gap-2">
@@ -790,6 +791,33 @@ function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
           </Text>
         </If>
         <View class="flex-1" />
+        <Button
+          testID={`expert-followup-${item().id}`}
+          accessibilityLabel={`@${item().botName}`}
+          class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+          onPress={() => {
+            props.store.draftExpertBotId.set(item().botId);
+            const cur = props.store.draft().trim();
+            if (!cur) {
+              props.store.draft.set(`@${item().botName} `);
+            }
+          }}
+        >
+          <Icon name="reply" size={11} color={token("muted-foreground")} />
+          <Text class="text-[11px] text-muted-foreground">{`@${item().botName}`}</Text>
+        </Button>
+        <Button
+          testID={`expert-copy-${item().id}`}
+          accessibilityLabel={t("common.copy")}
+          class="h-6 w-6 items-center justify-center rounded hover:bg-accent"
+          onPress={() => {
+            void Clipboard.writeText(item().text);
+            copied.set(true);
+            setTimeout(() => copied.set(false), 1500);
+          }}
+        >
+          <Icon name={copied() ? "check" : "copy"} size={11} color={token(copied() ? "success" : "muted-foreground")} />
+        </Button>
         <If when={item().sentAtMs > 0}>
           <Text class="text-[11px] text-muted-foreground">{formatClock(item().sentAtMs)}</Text>
         </If>
@@ -1062,6 +1090,24 @@ function TailRows(props: UiContext & { navEligible: boolean }) {
                     size={14}
                     themeStore={props.themeStore}
                   />
+                  <If when={Boolean(stream().tool_status)}>
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-[11px] text-muted-foreground">
+                      {stream().tool_status!}
+                    </Text>
+                  </If>
+                  <If when={!stream().tool_status}>
+                    <View class="flex-1" />
+                  </If>
+                  <If when={Boolean(stream().expert_session_id)}>
+                    <Button
+                      testID="expert-stream-stop"
+                      accessibilityLabel={t("composer.stop")}
+                      class="h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border hover:border-destructive/50 hover:bg-destructive/10"
+                      onPress={() => void props.store.cancelProjectExpert(id())}
+                    >
+                      <View class="h-2 w-2 rounded-[2px] bg-foreground" />
+                    </Button>
+                  </If>
                 </View>
                 <If when={stream().text.trim().length > 0}>
                   <TextView

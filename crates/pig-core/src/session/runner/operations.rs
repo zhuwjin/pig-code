@@ -93,7 +93,12 @@ impl Manager {
                 ) {
                     Ok(wt) => {
                         let _ = store.lock().expect("store lock").insert_worktree(&wt);
-                        (wt.worktree_path, Some(wt.repo_root), Some(wt.branch))
+                        let effective_cwd = crate::worktree::resolve_worktree_subdir_path(
+                            &wt.repo_root,
+                            &cwd,
+                            &wt.worktree_path,
+                        );
+                        (effective_cwd, Some(wt.repo_root), Some(wt.branch))
                     }
                     Err(detail) => {
                         emit(
@@ -1501,6 +1506,29 @@ impl Manager {
                 },
             );
             return;
+        }
+        let owned_worktrees = self
+            .store
+            .lock()
+            .expect("store lock")
+            .list_worktrees_for_session(&session_id);
+        for wt in owned_worktrees {
+            let status = crate::worktree::inspect_worktree(&wt);
+            if !status.exists || (status.dirty_files == 0 && status.merged_into_base) {
+                if crate::worktree::discard_worktree(&wt, true).is_ok() {
+                    let _ = self
+                        .store
+                        .lock()
+                        .expect("store lock")
+                        .delete_worktree(&wt.id);
+                    continue;
+                }
+            }
+            let _ = self
+                .store
+                .lock()
+                .expect("store lock")
+                .detach_worktree_session(&wt.id);
         }
         self.pending_deletions.remove(&session_id);
         emit(

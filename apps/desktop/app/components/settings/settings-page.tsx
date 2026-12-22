@@ -75,6 +75,7 @@ export function SettingsPage(props: UiContext & {
   hostsTab: HostsTabId;
   onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
   onSelectHostsTab: (tab: HostsTabId) => void;
+  onCloseSettings?: () => void;
 }) {
   effect(() => {
     void props.page;
@@ -123,7 +124,7 @@ export function SettingsPage(props: UiContext & {
             onSelectTab={props.onSelectExtensionsTab}
           />
         </If>
-        <If when={props.page === "bots"}><BotSettings {...props} /></If>
+        <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
         <If when={props.page === "hosts"}>
           <HostsSettings
             {...props}

@@ -3,6 +3,7 @@ import type { ThemeStore } from "../theme";
 export interface DiffReviewNote {
   id: string;
   path: string;
+  staged?: boolean;
   side: "old" | "new" | "file";
   startLine?: number;
   endLine?: number;
@@ -12,6 +13,7 @@ export interface DiffReviewNote {
 
 export interface DiffDraftTarget {
   path: string;
+  staged?: boolean;
   side: "old" | "new" | "file";
   startLine?: number;
   endLine?: number;

@@ -12,6 +12,7 @@ import type {
 } from "../protocol";
 import type { UiContext } from "../ui-context";
 import { BotAvatar, BotAvatarPickerDialog } from "./bot-avatar";
+import { DirectoryPicker } from "./directory-picker";
 import { Icon } from "./icon";
 import { RoutinesPanel } from "./routines-panel";
 import { Segmented } from "./segmented";
@@ -67,6 +68,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
   const reasoningLevel = signal<string | null>(null);
   const allowedFolders = signal<string[]>([]);
   const newFolder = signal("");
+  const folderPickerOpen = signal(false);
   const modelMenuOpen = signal(false);
   const reasoningMenuOpen = signal(false);
   const avatarPickerOpen = signal(false);
@@ -183,32 +185,47 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
     });
   });
 
-  const modelOptions = () => {
-    const providers = store.config()?.providers ?? [];
-    const options: Array<{ providerId: string; modelId: string; label: string }> = [];
-    for (const provider of providers) {
-      for (const model of provider.models) {
-        options.push({
-          providerId: provider.id,
-          modelId: model.id,
-          label: `${provider.name} / ${model.name || model.id}`,
-        });
-      }
-    }
-    return options;
+  const modelOptions = () =>
+    store.modelOptions().map(({ provider, model }) => ({
+      providerId: provider.id,
+      modelId: model.id,
+      label: `${provider.name} / ${model.name || model.id}`,
+      reasoningLevels: model.reasoning_levels ?? [],
+      reasoningLabels: model.reasoning_labels ?? {},
+    }));
+
+  const selectedModelOption = () => {
+    const pid = providerId();
+    const mid = modelId();
+    if (!pid || !mid) return null;
+    return modelOptions().find((o) => o.providerId === pid && o.modelId === mid) ?? null;
   };
 
   const selectedModelLabel = () => {
     const pid = providerId();
     const mid = modelId();
     if (!pid || !mid) return t("bot.inspector.default_option");
-    return modelOptions().find((o) => o.providerId === pid && o.modelId === mid)?.label ?? `${pid} / ${mid}`;
+    return selectedModelOption()?.label ?? `${pid} / ${mid}`;
+  };
+
+  const reasoningLevelOptions = (): Array<{ value: string | null; label: string }> => {
+    const selected = selectedModelOption();
+    if (selected && selected.reasoningLevels.length > 0) {
+      return [
+        { value: null, label: t("bot.inspector.default_option") },
+        ...selected.reasoningLevels.map((id) => ({
+          value: id,
+          label: selected.reasoningLabels[id] ?? id,
+        })),
+      ];
+    }
+    return REASONING_LEVELS.map((item) => ({ value: item.value, label: t(item.labelKey) }));
   };
 
   const selectedReasoningLabel = () => {
     const value = reasoningLevel();
-    const match = REASONING_LEVELS.find((item) => item.value === value);
-    return match ? t(match.labelKey) : (value ?? t("bot.inspector.default_option"));
+    const match = reasoningLevelOptions().find((item) => item.value === value);
+    return match ? match.label : (value ?? t("bot.inspector.default_option"));
   };
 
   const saveProfile = () => {
@@ -660,7 +677,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                   </View>
                 }
               >
-                <Each of={REASONING_LEVELS} key={(item) => item.value ?? "default"}>
+                <Each of={reasoningLevelOptions()} key={(item) => item.value ?? "default"}>
                   {(item) => (
                     <MenuItem
                       testID={`inspector-bot-reasoning-${item().value ?? "default"}`}
@@ -671,7 +688,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                         reasoningMenuOpen.set(false);
                       }}
                     >
-                      <Text class="flex-1 text-sm text-foreground">{t(item().labelKey)}</Text>
+                      <Text class="flex-1 text-sm text-foreground">{item().label}</Text>
                       <If when={reasoningLevel() === item().value}>
                         <Icon name="check" size={13} color={token("foreground")} />
                       </If>
@@ -719,6 +736,14 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                     class="min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
                   />
                   <Button
+                    testID="inspector-bot-folder-browse"
+                    accessibilityLabel={t("bot.inspector.workspace.add_folder")}
+                    class="h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) border border-border hover:bg-accent"
+                    onPress={() => folderPickerOpen.set(true)}
+                  >
+                    <Icon name="folder-open" size={12} color={token("muted-foreground")} />
+                  </Button>
+                  <Button
                     testID="inspector-bot-folder-add"
                     class="shrink-0 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
                     onPress={addAllowedFolder}
@@ -726,6 +751,21 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                     <Text class="text-xs font-medium text-foreground">{t("bot.inspector.workspace.add_folder")}</Text>
                   </Button>
                 </View>
+                <If when={folderPickerOpen()}>
+                  <DirectoryPicker
+                    {...props}
+                    onSelect={(path) => {
+                      folderPickerOpen.set(false);
+                      const trimmed = path.trim();
+                      if (!trimmed) return;
+                      if (!allowedFolders().includes(trimmed)) {
+                        profileDirty = true;
+                        allowedFolders.update((list) => [...list, trimmed]);
+                      }
+                    }}
+                    onClose={() => folderPickerOpen.set(false)}
+                  />
+                </If>
               </View>
             </View>
             <View class="flex-row items-center gap-2 pt-1">

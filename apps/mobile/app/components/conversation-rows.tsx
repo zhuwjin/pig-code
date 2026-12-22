@@ -1058,6 +1058,24 @@ export function MobileConversationTail(props: {
                   size={14}
                   controller={props.controller}
                 />
+                <If when={Boolean(stream.tool_status)}>
+                  <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-[11px] text-muted-foreground">
+                    {stream.tool_status!}
+                  </Text>
+                </If>
+                <If when={!stream.tool_status}>
+                  <View class="flex-1" />
+                </If>
+                <If when={Boolean(stream.expert_session_id)}>
+                  <Button
+                    testID="mobile-expert-stop"
+                    accessibilityLabel={t("mobile.chat.stop")}
+                    class="h-6 w-6 items-center justify-center rounded-full border border-border"
+                    onPress={() => void store.cancelProjectExpert(props.sessionId)}
+                  >
+                    <View class="h-2 w-2 rounded-[2px] bg-foreground" />
+                  </Button>
+                </If>
               </View>
               <If when={stream.text.trim().length > 0}>
                 <MarkdownView markdown={stream.text} streaming />

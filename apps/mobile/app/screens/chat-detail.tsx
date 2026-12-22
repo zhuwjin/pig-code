@@ -20,6 +20,7 @@ import {
   conversationRowsEqual,
   effectiveToolName,
   fileComposerImage,
+  formatApprovalDangerWarning,
   formatCompactDuration,
   formatTokens,
   modeForPermissions,
@@ -290,12 +291,61 @@ export function ChatDetailScreen(props: {
   };
 
   const hasDraftAttachments = () =>
-    store.draftImages().length > 0
+    Boolean(store.draftExpertBotId())
+    || store.draftImages().length > 0
     || store.draftSkills().length > 0
     || store.draftFiles().length > 0;
+  const dispatchState = () => {
+    const state = store.dispatchStates()[sessionId];
+    return state?.provenance ? state : null;
+  };
+  const isExpertRunning = () => Boolean(store.expertStreams()[sessionId]?.running);
 
   return (
     <View testID="mobile-chat-detail" class="flex-1 bg-background" style={{ paddingBottom: bottomInset() }}>
+      <If when={dispatchState() !== null}>
+        <View
+          testID="mobile-dispatch-banner"
+          class={`mx-3 mt-2 flex-row items-center gap-2 rounded-xl border px-3 py-2 ${
+            dispatchState()!.human_taken_over
+              ? "border-border bg-muted/50"
+              : "border-primary/30 bg-primary/10"
+          }`}
+        >
+          <Icon
+            name="waypoints"
+            size={13}
+            color={token(dispatchState()!.human_taken_over ? "muted-foreground" : "primary")}
+          />
+          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">
+            {t(
+              dispatchState()!.human_taken_over
+                ? "needs_you.supervision.taken_over"
+                : "needs_you.supervision.active",
+              {
+                bot:
+                  dispatchState()!.provenance!.origin_bot_name
+                  ?? dispatchState()!.provenance!.origin_bot_id
+                  ?? t("notifications.default_session_name"),
+              },
+            )}
+          </Text>
+          <If when={!dispatchState()!.human_taken_over}>
+            <Button
+              testID="mobile-dispatch-take-over"
+              class="shrink-0 rounded-lg bg-primary px-2.5 py-1"
+              onPress={() => {
+                controller.hapticSelect();
+                void store.takeOverDispatch(sessionId);
+              }}
+            >
+              <Text class="text-[11px] font-medium text-primary-foreground">
+                {t("needs_you.supervision.take_over")}
+              </Text>
+            </Button>
+          </If>
+        </View>
+      </If>
       {/* Grouped Conversation Timeline with Smart Follow-Bottom */}
       <View class="relative min-h-0 flex-1">
         <List<ConversationRow>
@@ -357,47 +407,69 @@ export function ChatDetailScreen(props: {
 
       {/* Pinned Inline Approvals for this session */}
       <If when={approvals().length > 0}>
-        <View testID="mobile-inline-approval" class="mx-3 mb-2 gap-2 rounded-2xl border border-warning/40 bg-card p-3.5 shadow-sm">
-          <View class="flex-row items-center gap-2">
-            <Icon name="shield-alert" size={14} color={token("warning")} />
-            <Text class="text-xs font-semibold text-warning">{toolLabel(approvals()[0].tool, false)}</Text>
-          </View>
-          <Text class="line-clamp-3 font-mono text-xs text-foreground">
-            {approvals()[0].detail}
-          </Text>
-          <View class="flex-row gap-2 pt-0.5">
-            <Button
-              testID="mobile-approve-once"
-              class="flex-1 items-center rounded-xl bg-primary py-2"
-              onPress={() => {
-                controller.hapticNotify("success");
-                store.answerApprovalForSession(sessionId, "Allow");
-              }}
-            >
-              <Text class="text-xs font-medium text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
-            </Button>
-            <Button
-              testID="mobile-approve-session"
-              class="flex-1 items-center rounded-xl border border-border bg-background py-2"
-              onPress={() => {
-                controller.hapticNotify("success");
-                store.answerApprovalForSession(sessionId, "ApprovedForSession");
-              }}
-            >
-              <Text class="text-xs font-medium text-foreground">{t("mobile.inbox.allow_session")}</Text>
-            </Button>
-            <Button
-              testID="mobile-approve-deny"
-              class="items-center rounded-xl border border-destructive/40 px-3 py-2"
-              onPress={() => {
-                controller.hapticNotify("warning");
-                store.answerApprovalForSession(sessionId, "Reject");
-              }}
-            >
-              <Text class="text-xs font-medium text-destructive">{t("mobile.inbox.deny")}</Text>
-            </Button>
-          </View>
-        </View>
+        {() => {
+          const activeApproval = () => approvals()[0]!;
+          const dangerWarning = () => formatApprovalDangerWarning(activeApproval().dangerKey);
+          const offersSession = () => activeApproval().availableDecisions.includes("ApprovedForSession");
+          return (
+            <View testID="mobile-inline-approval" class="mx-3 mb-2 gap-2 rounded-2xl border border-warning/40 bg-card p-3.5 shadow-sm">
+              <View class="flex-row items-center gap-2">
+                <Icon name="shield-alert" size={14} color={token("warning")} />
+                <Text class="text-xs font-semibold text-warning">{toolLabel(activeApproval().tool, false)}</Text>
+              </View>
+              <Text class="line-clamp-3 font-mono text-xs text-foreground">
+                {activeApproval().detail}
+              </Text>
+              <If when={Boolean(dangerWarning())}>
+                <View class="rounded-xl border border-destructive/40 bg-destructive/10 px-2.5 py-1.5">
+                  <Text class="text-xs font-medium text-destructive">{dangerWarning()!}</Text>
+                </View>
+              </If>
+              <If when={activeApproval().requestedWriteRoots.length > 0}>
+                <View class="gap-0.5">
+                  <Text class="text-[11px] font-medium text-foreground">{t("approval.write_dirs")}</Text>
+                  <Each of={activeApproval().requestedWriteRoots} key={(root) => root}>
+                    {(root) => <Text class="font-mono text-[11px] text-muted-foreground">{root()}</Text>}
+                  </Each>
+                </View>
+              </If>
+              <View class="flex-row gap-2 pt-0.5">
+                <Button
+                  testID="mobile-approve-once"
+                  class="flex-1 items-center rounded-xl bg-primary py-2"
+                  onPress={() => {
+                    controller.hapticNotify("success");
+                    store.answerApprovalForSession(sessionId, "Allow", undefined, activeApproval().requestId);
+                  }}
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">{t("mobile.inbox.allow_once")}</Text>
+                </Button>
+                <If when={offersSession()}>
+                  <Button
+                    testID="mobile-approve-session"
+                    class="flex-1 items-center rounded-xl border border-border bg-background py-2"
+                    onPress={() => {
+                      controller.hapticNotify("success");
+                      store.answerApprovalForSession(sessionId, "ApprovedForSession", undefined, activeApproval().requestId);
+                    }}
+                  >
+                    <Text class="text-xs font-medium text-foreground">{t("mobile.inbox.allow_session")}</Text>
+                  </Button>
+                </If>
+                <Button
+                  testID="mobile-approve-deny"
+                  class="items-center rounded-xl border border-destructive/40 px-3 py-2"
+                  onPress={() => {
+                    controller.hapticNotify("warning");
+                    store.answerApprovalForSession(sessionId, "Reject", undefined, activeApproval().requestId);
+                  }}
+                >
+                  <Text class="text-xs font-medium text-destructive">{t("mobile.inbox.deny")}</Text>
+                </Button>
+              </View>
+            </View>
+          );
+        }}
       </If>
 
       {/* Full Multi-Question Card (supports multi-page, multi-select, custom answer, and Skip) */}
@@ -428,6 +500,22 @@ export function ChatDetailScreen(props: {
         {/* Draft photo, skill, and file attachment chips */}
         <If when={hasDraftAttachments()}>
           <View class="mb-2 gap-2 px-1">
+            <If when={Boolean(store.draftExpertBotId())}>
+              <View class="flex-row items-center gap-1.5 self-start rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1">
+                <Icon name="bot" size={12} color={token("primary")} />
+                <Text class="text-xs font-medium text-primary">
+                  {`@${store.botById(store.draftExpertBotId()!)?.name ?? store.draftExpertBotId()!}`}
+                </Text>
+                <Button
+                  testID="mobile-clear-expert-chip"
+                  accessibilityLabel={t("common.remove")}
+                  class="h-4 w-4 items-center justify-center rounded-full"
+                  onPress={() => store.draftExpertBotId.set(null)}
+                >
+                  <Icon name="x" size={10} color={token("primary")} />
+                </Button>
+              </View>
+            </If>
             <If when={store.draftImages().length > 0}>
               <View class="flex-row flex-wrap gap-2">
                 <Each of={store.draftImages()} key={(img) => img.id}>
@@ -551,7 +639,7 @@ export function ChatDetailScreen(props: {
               </Button>
             </If>
 
-            <If when={isRunning() && !canSend()}>
+            <If when={(isRunning() || isExpertRunning()) && !canSend()}>
               <Button
                 testID="mobile-chat-stop"
                 accessibilityLabel={t("mobile.chat.stop")}
@@ -591,6 +679,7 @@ export function ChatDetailScreen(props: {
         onPickPhoto={() => void handlePickPhoto()}
         onSelectSkill={handleAddSkill}
         onSelectFile={handleAddFile}
+        onSelectExpert={(botId) => store.draftExpertBotId.set(botId)}
         onCompact={() => store.compactSession(sessionId)}
       />
 
