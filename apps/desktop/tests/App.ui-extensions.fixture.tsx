@@ -30,6 +30,7 @@ const store = new AgentStore(true, false);
 const themeStore = new ThemeStore();
 const registry = new UiExtensionRegistry("desktop");
 const activeView = signal<"right" | "tools" | "hero" | "status" | "plugins">("right");
+const streamPhase = signal<"input" | "running" | "done">("input");
 
 void registry.activate(createDesktopExtensionBindings(store, themeStore)).then(() =>
   registry.registerLocalExtension(
@@ -66,6 +67,32 @@ void registry.activate(createDesktopExtensionBindings(store, themeStore)).then((
         tools: "CrashingTool",
         render: () => {
           throw new Error("tool card boom");
+        },
+      });
+      api.registerToolRenderer({
+        id: "streaming-proxy-renderer",
+        tools: ["LiveUi", "CallTool"],
+        priority: 10,
+        render: ({ item }) => {
+          const current = item();
+          if (current.tool === "CallTool" && !current.detail.includes("LiveUi")) {
+            return null;
+          }
+          if (current.status === "running") {
+            return (
+              <View testID="streaming-ui-loading">
+                <Text>Streaming UI…</Text>
+              </View>
+            );
+          }
+          if (current.status === "done") {
+            return (
+              <View testID="streaming-ui-done">
+                <Text>{`Streaming Done: ${current.output}`}</Text>
+              </View>
+            );
+          }
+          return null;
         },
       });
       api.registerHero({
@@ -153,6 +180,50 @@ mount(() => (
           themeStore={themeStore}
           uiExtensions={registry}
           item={() => makeToolItem({ id: "tool-crash", tool: "CrashingTool", summary: "safe fallback" })}
+        />
+        <View class="flex-row gap-2">
+          <Button testID="stream-to-running" onPress={() => streamPhase.set("running")}>
+            <Text>Stream Running</Text>
+          </Button>
+          <Button testID="stream-to-done" onPress={() => streamPhase.set("done")}>
+            <Text>Stream Done</Text>
+          </Button>
+        </View>
+        <ToolRow
+          store={store}
+          themeStore={themeStore}
+          uiExtensions={registry}
+          item={() => {
+            const phase = streamPhase();
+            if (phase === "input") {
+              return makeToolItem({
+                id: "tool-stream-proxy",
+                tool: "CallTool",
+                summary: "",
+                detail: "",
+                output: "",
+                status: "input",
+              });
+            }
+            if (phase === "running") {
+              return makeToolItem({
+                id: "tool-stream-proxy",
+                tool: "CallTool",
+                summary: "LiveUi",
+                detail: "{\"name\":\"LiveUi\"}",
+                output: "",
+                status: "running",
+              });
+            }
+            return makeToolItem({
+              id: "tool-stream-proxy",
+              tool: "CallTool",
+              summary: "LiveUi",
+              detail: "{\"name\":\"LiveUi\"}",
+              output: "Canvas Ready",
+              status: "done",
+            });
+          }}
         />
       </View>
     </If>

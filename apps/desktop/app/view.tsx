@@ -29,6 +29,14 @@ import {
   Tree,
 } from "nsh/base";
 import { Arc, Area, Bar, Dot, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
+import {
+  Controller as NshFlowController,
+  NshFlowBackground,
+  NshFlowControls,
+  NshFlowHandle,
+  NshFlowMiniMap,
+  NshFlowView,
+} from "nsh-flow";
 import { currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
@@ -631,6 +639,12 @@ export const RETAINED_EXTENSION_RUNTIME_PARTS = {
   TimeField,
   Toggle,
   Tree,
+  NshFlowController,
+  NshFlowBackground,
+  NshFlowControls,
+  NshFlowHandle,
+  NshFlowMiniMap,
+  NshFlowView,
 };
 
 export function mountApp(selftest = false, selftestUntrusted = false): void {

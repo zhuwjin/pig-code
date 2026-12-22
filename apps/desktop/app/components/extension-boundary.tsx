@@ -73,17 +73,13 @@ export function ExtensionBoundary(props: {
 
   return (
     <ErrorBoundary fallback={renderFallback}>
-      <If when={outcome().ok}>
-        {() => (outcome() as { ok: true; element: JSX.Element | null }).element ?? <></>}
-      </If>
-      <If when={!outcome().ok}>
-        {() =>
-          renderFallback(
-            (outcome() as { ok: false; error: unknown }).error,
-            () => retryTick.update((n) => n + 1),
-          )
-        }
-      </If>
+      <Each of={[outcome()]}>
+        {(entry) => {
+          const current = entry();
+          if (current.ok) return current.element ?? <></>;
+          return renderFallback(current.error, () => retryTick.update((n) => n + 1));
+        }}
+      </Each>
     </ErrorBoundary>
   );
 }

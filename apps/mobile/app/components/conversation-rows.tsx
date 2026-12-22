@@ -403,12 +403,18 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
     return <PlanToolRow {...props} item={item} />;
   }
 
-  const customRenderer = () => {
-    const current = item();
-    const target = effectiveToolName(current);
-    return props.controller.uiExtensions.findToolRenderer(target)
-      ?? (target !== current.tool ? props.controller.uiExtensions.findToolRenderer(current.tool) : null);
-  };
+  const customRenderer = computed(
+    () => {
+      const current = item();
+      const target = effectiveToolName(current);
+      return props.controller.uiExtensions.findToolRenderer(target)
+        ?? (target !== current.tool ? props.controller.uiExtensions.findToolRenderer(current.tool) : null);
+    },
+    {
+      equals: (a, b) =>
+        a === b || (a !== null && b !== null && a.extensionId === b.extensionId && a.id === b.id),
+    },
+  );
   const renderDefaultRow = () => (
     <View class="w-full min-w-0">
       <Button
@@ -556,12 +562,12 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
           });
           return (
             <ErrorBoundary fallback={() => renderDefaultRow()}>
-              <If when={outcome().ok && outcome().element !== null}>
-                {() => outcome().element!}
-              </If>
-              <If when={!outcome().ok || outcome().element === null}>
-                {renderDefaultRow()}
-              </If>
+              <Each of={[outcome()]}>
+                {(entry) => {
+                  const current = entry();
+                  return current.ok && current.element !== null ? current.element : renderDefaultRow();
+                }}
+              </Each>
             </ErrorBoundary>
           );
         }}

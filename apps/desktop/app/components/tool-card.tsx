@@ -1,4 +1,4 @@
-import { Accessor, Clipboard, List, Text, token, View } from "nsh";
+import { Accessor, Clipboard, computed, List, Text, token, View } from "nsh";
 import { Button, ContextMenu, DiffView, MenuItem, TextView, Tooltip } from "nsh/base";
 import { openLocalPath, revealLocalPath } from "../desktop-paths";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
@@ -1037,16 +1037,21 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
     return collapsed.length > 200 ? `${collapsed.slice(0, 199).trimEnd()}…` : collapsed;
   };
   if (item().tool === "ExitPlanMode") return <PlanCard {...props} />;
-  const customRenderer = () => {
+  const customRenderer = computed(
+    () => {
+      if (!props.uiExtensions) return null;
+      const current = item();
+      const target = effectiveToolName(current);
+      return props.uiExtensions.findToolRenderer(target)
+        ?? (target !== current.tool ? props.uiExtensions.findToolRenderer(current.tool) : null);
+    },
+    {
+      equals: (a, b) =>
+        a === b || (a !== null && b !== null && a.extensionId === b.extensionId && a.id === b.id),
+    },
+  );
+  const renderCustomTool = (renderer: NonNullable<ReturnType<typeof customRenderer>>) => {
     if (!props.uiExtensions) return null;
-    const current = item();
-    const target = effectiveToolName(current);
-    return props.uiExtensions.findToolRenderer(target)
-      ?? (target !== current.tool ? props.uiExtensions.findToolRenderer(current.tool) : null);
-  };
-  const renderCustomTool = () => {
-    const renderer = customRenderer();
-    if (!renderer || !props.uiExtensions) return null;
     const rendered = renderer.render({
       api: props.uiExtensions.apiFor(renderer.extensionId),
       extensionId: renderer.extensionId,
@@ -1217,7 +1222,7 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
             extensionId={renderer().extensionId}
             slot={`tool:${renderer().id}`}
             fallback={renderDefaultCard}
-            render={() => renderCustomTool()?.element ?? renderDefaultCard()}
+            render={() => renderCustomTool(renderer())?.element ?? renderDefaultCard()}
           />
         )}
       </If>

@@ -45,6 +45,14 @@ import {
   createNavStack,
 } from "nsh/base";
 import { Arc, Area, Bar, Dot, Grid, Line, Pie, Plot, PlotAxis } from "nsh/base/plot";
+import {
+  Controller as NshFlowController,
+  NshFlowBackground,
+  NshFlowControls,
+  NshFlowHandle,
+  NshFlowMiniMap,
+  NshFlowView,
+} from "nsh-flow";
 import { Application } from "nsh/desktop";
 import { BackHandler, Icon as MobileTabIcon, TabBar, isAvailable as hasMobileTabBar } from "nsh/mobile";
 import { sessionWorkspacePath, t, workspaceName } from "../../../packages/client-core";
@@ -103,6 +111,12 @@ export const RETAINED_EXTENSION_RUNTIME_PARTS = {
   TimeField,
   Toggle,
   Tree,
+  NshFlowController,
+  NshFlowBackground,
+  NshFlowControls,
+  NshFlowHandle,
+  NshFlowMiniMap,
+  NshFlowView,
 };
 
 export function MobileApp(props: { controller?: MobileAppController }) {

@@ -99,6 +99,17 @@ test("UI extension slots render right panel tabs, custom tool cards, heroes, sta
   expect(app.texts()).toContain("Custom Diagram: architecture.mmd");
   expect(app.count("id:tool-tool-crash")).toBe(1);
 
+  // 2b. Streaming CallTool starts with default card (null from custom renderer), then transitions live to loading and done UI
+  expect(app.count("id:tool-tool-stream-proxy")).toBe(1);
+  await app.press("id:stream-to-running");
+  await app.waitFor("id:streaming-ui-loading");
+  expect(app.count("id:streaming-ui-loading")).toBe(1);
+  expect(app.count("id:tool-tool-stream-proxy")).toBe(0);
+  await app.press("id:stream-to-done");
+  await app.waitFor("id:streaming-ui-done");
+  expect(app.count("id:streaming-ui-done")).toBe(1);
+  expect(app.texts()).toContain("Streaming Done: Canvas Ready");
+
   // 3. Custom Hero override renders cleanly
   await app.press("id:show-hero");
   await app.waitFor("id:demo-custom-hero");
