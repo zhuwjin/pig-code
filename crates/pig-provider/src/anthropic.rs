@@ -7,7 +7,7 @@ use crate::chat::{
     merge_reasoning_params,
 };
 use crate::events::{CallControl, CallError, ProviderEvent};
-use crate::identity::apply_sdk_headers;
+use crate::identity::apply_client_headers;
 use crate::retry::{SendOutcome, http_client, send_with_retry};
 
 fn is_official_anthropic(base_url: &str) -> bool {
@@ -763,8 +763,8 @@ pub(crate) async fn stream_anthropic(
 
     let client = http_client();
     let response = match send_with_retry(
-        |retry| {
-            apply_sdk_headers(
+        || {
+            apply_client_headers(
                 client
                     .post(&url)
                     .header("x-api-key", &config.api_key)
@@ -772,7 +772,6 @@ pub(crate) async fn stream_anthropic(
                 true,
                 thinking,
                 pdf,
-                retry,
             )
             .json(&body)
         },

@@ -2970,7 +2970,6 @@ dependencies = [
  "base64 0.22.1",
  "encoding_rs",
  "futures-util",
- "libc",
  "pig-protocol",
  "reqwest",
  "rustls",
@@ -2981,7 +2980,6 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "tracing",
- "windows 0.57.0",
 ]
 
 [[package]]

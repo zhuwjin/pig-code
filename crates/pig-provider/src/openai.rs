@@ -5,7 +5,7 @@ use pig_protocol::CoreError;
 
 use crate::chat::{ChatDocument, ChatMsg, ResolvedModel};
 use crate::events::{CallControl, CallError, ProviderEvent};
-use crate::identity::apply_sdk_headers;
+use crate::identity::apply_client_headers;
 use crate::retry::{SendOutcome, http_client, send_with_retry};
 
 /// Internal ChatMsg list -> OpenAI messages array.
@@ -224,13 +224,12 @@ pub(crate) async fn stream_openai(
     api.request(&url, &body);
 
     let response = match send_with_retry(
-        |retry| {
-            apply_sdk_headers(
+        || {
+            apply_client_headers(
                 client.post(&url).bearer_auth(&config.api_key),
                 false,
                 false,
                 false,
-                retry,
             )
             .json(&body)
         },

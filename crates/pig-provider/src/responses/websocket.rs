@@ -155,6 +155,12 @@ async fn connect_ws(config: &ResolvedModel, control: &CallControl) -> Result<WsS
     })?;
     let headers = request.headers_mut();
     headers.insert(
+        "user-agent",
+        crate::identity::client_user_agent()
+            .parse()
+            .expect("valid user-agent"),
+    );
+    headers.insert(
         "openai-beta",
         RESPONSES_WS_BETA_HEADER
             .parse()

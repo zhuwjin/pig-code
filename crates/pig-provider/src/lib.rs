@@ -1,7 +1,7 @@
 //! Pig Code's model API layer: the wire-protocol crate every model call goes
 //! through. Three API formats (OpenAI Chat Completions / OpenAI Responses /
-//! Anthropic Messages), spec-level SSE decoding, Stainless-style SDK identity
-//! headers, transport retry with visibility events ([ProviderEvent::Retrying] +
+//! Anthropic Messages), spec-level SSE decoding, client identity headers,
+//! transport retry with visibility events ([ProviderEvent::Retrying] +
 //! [CallControl::retry_now]), one-shot sidecar calls, explicit Anthropic prompt
 //! caching, session prompt-cache routing, hosted-search native replay, PDF
 //! document projection, opt-in wire logging (PIG_LOG_API), and a mock provider

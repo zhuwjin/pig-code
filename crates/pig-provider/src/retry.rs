@@ -164,8 +164,7 @@ pub(crate) fn http_client() -> reqwest::Client {
 /// call can never send; a live stream's wait can also be skipped via
 /// [CallControl::retry_now].
 async fn send_with_policy(
-    // Receives the 0-based attempt index (mirrors the SDK's X-Stainless-Retry-Count)
-    build: impl Fn(u32) -> reqwest::RequestBuilder,
+    build: impl Fn() -> reqwest::RequestBuilder,
     cancel: &tokio_util::sync::CancellationToken,
     retry_now: Option<&tokio::sync::Notify>,
     policy: RetryPolicy,
@@ -182,7 +181,7 @@ async fn send_with_policy(
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Ok(SendOutcome::Cancelled),
-            result = build(retry).send() => result,
+            result = build().send() => result,
         };
         // Errors in the send phase are network-class failures; builder/body
         // errors are permanent and must not consume the retry budget.
@@ -255,7 +254,7 @@ async fn wait_before_retry(
 /// Streaming send: the shared policy with the stream budget and a live
 /// [ProviderEvent::Retrying] notice for every accepted retry.
 pub(crate) async fn send_with_retry(
-    build: impl Fn(u32) -> reqwest::RequestBuilder,
+    build: impl Fn() -> reqwest::RequestBuilder,
     control: &CallControl,
     events: &tokio::sync::mpsc::Sender<ProviderEvent>,
 ) -> Result<SendOutcome, CoreError> {
@@ -279,7 +278,7 @@ pub(crate) async fn send_with_retry(
 /// builder/body errors and non-retryable statuses return on the first attempt;
 /// the caller formats the final response's body.
 pub(crate) async fn send_sidecar_with_retry(
-    build: impl Fn(u32) -> reqwest::RequestBuilder,
+    build: impl Fn() -> reqwest::RequestBuilder,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<SendOutcome, CoreError> {
     send_with_policy(build, cancel, None, SIDECAR_RETRY_POLICY, |notice| {
@@ -307,7 +306,7 @@ mod tests {
         let attempts = AtomicU32::new(0);
         let cancel = tokio_util::sync::CancellationToken::new();
         let result = send_sidecar_with_retry(
-            |_| {
+            || {
                 attempts.fetch_add(1, Ordering::Relaxed);
                 reqwest::Client::new().post("http://[::1")
             },
@@ -329,7 +328,7 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
         let outcome = send_with_policy(
-            |_| panic!("a cancelled call must not build a request"),
+            || panic!("a cancelled call must not build a request"),
             &cancel,
             None,
             SIDECAR_RETRY_POLICY,
@@ -407,7 +406,7 @@ mod tests {
         let client = reqwest::Client::new();
         let url = format!("http://{address}/v1/chat/completions");
         let outcome = send_with_policy(
-            |_| client.post(&url),
+            || client.post(&url),
             &cancel,
             None,
             SIDECAR_RETRY_POLICY,

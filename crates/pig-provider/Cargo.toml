@@ -24,14 +24,5 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 
-# Unix: the kernel version via uname, for os.release() in the SDK user agent
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-# Windows: the system version via RtlGetVersion, for os.release() in the SDK user agent;
-# windows-rs 0.57 keeps RtlGetVersion in the Wdk namespace and OSVERSIONINFOW in Win32
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.57", features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation"] }
-
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }

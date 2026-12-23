@@ -5,7 +5,7 @@ use pig_protocol::{CoreError, FinishReason};
 use crate::api_log;
 use crate::chat::{AssistantReplay, AssistantReplayItem, ChatMsg, ResolvedModel, ToolCall};
 use crate::events::{CallControl, CallError, ProviderEvent};
-use crate::identity::apply_sdk_headers;
+use crate::identity::apply_client_headers;
 use crate::openai::business_error_detail;
 use crate::retry::{SendOutcome, http_client, send_with_retry};
 use crate::sse::SseDecoder;
@@ -349,13 +349,12 @@ pub(crate) async fn stream_responses(
 
     let client = http_client();
     let response = match send_with_retry(
-        |retry| {
-            apply_sdk_headers(
+        || {
+            apply_client_headers(
                 client.post(&url).bearer_auth(&config.api_key),
                 false,
                 false,
                 false,
-                retry,
             )
             .json(&body)
         },

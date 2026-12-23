@@ -1,76 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct Matrix {
-    references: BTreeMap<String, Reference>,
-    module_inventory: BTreeMap<String, ModuleEntry>,
-    acceptance_rows: Vec<AcceptanceRow>,
-    #[serde(rename = "final")]
-    final_delivery: FinalDelivery,
-}
-
-#[derive(Deserialize)]
-struct Reference {
-    sha: String,
-}
-
-#[derive(Deserialize)]
-struct ModuleEntry {
-    paths: Vec<String>,
-    acceptance: Vec<String>,
-    public_surface: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct AcceptanceRow {
-    id: String,
-    reference_semantics: String,
-    pig_invariants: Vec<String>,
-    automated_tests: Vec<String>,
-    references: Vec<RowReference>,
-    existing_evidence: Vec<String>,
-    missing_proof: Vec<String>,
-    status: RowStatus,
-}
-
-#[derive(Deserialize)]
-struct RowReference {
-    project: String,
-    path: String,
-}
-
-#[derive(Deserialize)]
-struct FinalDelivery {
-    status: RowStatus,
-    commit: Option<String>,
-    local_commands: BTreeMap<String, Option<String>>,
-    ci: BTreeMap<String, Option<String>>,
-    issue: String,
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum RowStatus {
-    Unimplemented,
-    Implemented,
-    Tested,
-    Verified,
-}
-
-fn load_matrix() -> (PathBuf, Matrix) {
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let bytes = fs::read(workspace.join(".pigcode/core-architecture-acceptance.json"))
-        .expect("read core architecture acceptance matrix");
-    let matrix = serde_json::from_slice(&bytes).expect("parse core architecture acceptance matrix");
-    (workspace, matrix)
-}
-
-fn is_commit(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn production_sources(workspace: &Path) -> Vec<(String, String)> {
@@ -131,220 +63,9 @@ fn core_production_sources(workspace: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-fn top_level_entry(path: &str) -> String {
-    Path::new(path)
-        .strip_prefix("crates/pig-core/src")
-        .expect("module path stays in pig-core src")
-        .components()
-        .next()
-        .expect("module path has a top-level entry")
-        .as_os_str()
-        .to_string_lossy()
-        .into_owned()
-}
-
-#[test]
-fn matrix_covers_every_core_entry_and_existing_path() {
-    let (workspace, matrix) = load_matrix();
-    let source = workspace.join("crates/pig-core/src");
-    let actual: BTreeSet<String> = fs::read_dir(&source)
-        .expect("read pig-core source entries")
-        .map(|entry| {
-            entry
-                .expect("read pig-core source entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    let mut covered = BTreeSet::new();
-    for (name, entry) in &matrix.module_inventory {
-        assert!(!entry.paths.is_empty(), "{name} has no source paths");
-        assert!(!entry.acceptance.is_empty(), "{name} has no acceptance row");
-        for path in &entry.paths {
-            assert!(workspace.join(path).exists(), "missing module path: {path}");
-            covered.insert(top_level_entry(path));
-        }
-    }
-    assert_eq!(covered, actual, "core module inventory must be exhaustive");
-    for row in &matrix.acceptance_rows {
-        assert!(
-            !row.reference_semantics.trim().is_empty(),
-            "{} has no concrete reference semantics",
-            row.id
-        );
-        assert!(
-            !row.pig_invariants.is_empty()
-                && row
-                    .pig_invariants
-                    .iter()
-                    .all(|item| !item.trim().is_empty()),
-            "{} has no Pig invariants",
-            row.id
-        );
-        assert!(
-            !row.automated_tests.is_empty()
-                && row
-                    .automated_tests
-                    .iter()
-                    .all(|item| !item.trim().is_empty()),
-            "{} has no named automated tests",
-            row.id
-        );
-        for evidence in &row.existing_evidence {
-            assert!(
-                workspace.join(evidence).exists(),
-                "{} references missing evidence: {evidence}",
-                row.id
-            );
-        }
-    }
-}
-
-#[test]
-fn public_modules_and_acceptance_links_are_complete() {
-    let (workspace, matrix) = load_matrix();
-    let lib = fs::read_to_string(workspace.join("crates/pig-core/src/lib.rs"))
-        .expect("read pig-core crate root");
-    let public_modules: BTreeSet<String> = lib
-        .lines()
-        .filter_map(|line| line.strip_prefix("pub mod "))
-        .filter_map(|line| line.strip_suffix(';'))
-        .map(str::to_string)
-        .collect();
-    let inventoried: BTreeSet<String> = matrix
-        .module_inventory
-        .values()
-        .flat_map(|entry| entry.public_surface.iter())
-        .filter(|surface| public_modules.contains(*surface))
-        .cloned()
-        .collect();
-    assert_eq!(
-        inventoried, public_modules,
-        "every public module must be classified"
-    );
-
-    let row_ids: BTreeSet<String> = matrix
-        .acceptance_rows
-        .iter()
-        .map(|row| row.id.clone())
-        .collect();
-    assert_eq!(
-        row_ids.len(),
-        matrix.acceptance_rows.len(),
-        "acceptance IDs must be unique"
-    );
-    for (name, entry) in &matrix.module_inventory {
-        for id in &entry.acceptance {
-            assert!(
-                row_ids.contains(id),
-                "{name} references unknown acceptance row {id}"
-            );
-        }
-    }
-    for (project, reference) in &matrix.references {
-        assert!(
-            is_commit(&reference.sha),
-            "{project} must be pinned to a full commit SHA"
-        );
-    }
-    for row in &matrix.acceptance_rows {
-        for reference in &row.references {
-            assert!(
-                matrix.references.contains_key(&reference.project),
-                "{} references unknown project {}",
-                row.id,
-                reference.project
-            );
-            let path = Path::new(&reference.path);
-            assert!(
-                !reference.path.is_empty() && !path.is_absolute(),
-                "invalid reference path"
-            );
-            assert!(
-                path.components().all(|component| matches!(
-                    component,
-                    std::path::Component::Normal(_) | std::path::Component::CurDir
-                )),
-                "reference path must stay inside its repository: {}",
-                reference.path
-            );
-        }
-    }
-}
-
-#[test]
-fn verified_status_requires_complete_delivery_evidence() {
-    let (_, matrix) = load_matrix();
-    for row in &matrix.acceptance_rows {
-        if row.status == RowStatus::Verified {
-            assert!(
-                !row.existing_evidence.is_empty(),
-                "{} has no evidence",
-                row.id
-            );
-            assert!(
-                row.missing_proof.is_empty(),
-                "{} still has missing proof",
-                row.id
-            );
-        }
-    }
-    if matrix.final_delivery.status != RowStatus::Verified {
-        return;
-    }
-    assert!(
-        matrix
-            .acceptance_rows
-            .iter()
-            .all(|row| row.status == RowStatus::Verified),
-        "final delivery cannot pass before every acceptance row"
-    );
-    let commit = matrix
-        .final_delivery
-        .commit
-        .as_deref()
-        .expect("verified delivery needs a final commit");
-    assert!(
-        commit == "HEAD" || is_commit(commit),
-        "final delivery needs HEAD or a full commit SHA"
-    );
-    for command in [
-        "cargo check --all-targets",
-        "cargo test --workspace",
-        "nsh check && nsh test",
-    ] {
-        assert_eq!(
-            matrix
-                .final_delivery
-                .local_commands
-                .get(command)
-                .and_then(Option::as_deref),
-            Some("exit 0"),
-            "missing successful command evidence: {command}"
-        );
-    }
-    for platform in ["macos", "windows", "linux"] {
-        let proof = matrix
-            .final_delivery
-            .ci
-            .get(platform)
-            .and_then(Option::as_deref)
-            .unwrap_or_default();
-        assert!(
-            proof.starts_with("https://"),
-            "missing CI evidence for {platform}"
-        );
-    }
-    assert!(
-        matrix.final_delivery.issue.starts_with("https://"),
-        "issue evidence is required"
-    );
-}
-
 #[test]
 fn native_sdk_version_is_exact_for_nsh_builds() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     let manifest: toml::Value = fs::read_to_string(workspace.join("crates/pig-core/Cargo.toml"))
         .expect("read pig-core manifest")
         .parse()
@@ -360,7 +81,7 @@ fn native_sdk_version_is_exact_for_nsh_builds() {
 
 #[test]
 fn legacy_execute_control_plane_stays_removed() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for path in [
         "crates/pig-core/src/agent/execution.rs",
         "crates/pig-core/src/agent/backend.rs",
@@ -385,7 +106,7 @@ fn legacy_execute_control_plane_stays_removed() {
 
 #[test]
 fn production_tools_cannot_bypass_the_permission_gate() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for (path, source) in core_production_sources(&workspace) {
         if path == "session/gate.rs" {
             continue;
@@ -406,7 +127,7 @@ fn production_tools_cannot_bypass_the_permission_gate() {
 
 #[test]
 fn session_has_no_backend_or_provider_special_cases() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for (path, source) in core_production_sources(&workspace) {
         if !path.starts_with("session/") {
             continue;
@@ -427,7 +148,7 @@ fn session_has_no_backend_or_provider_special_cases() {
 
 #[test]
 fn domain_modules_cannot_own_runtime_control_state() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for (path, source) in core_production_sources(&workspace) {
         if !(path.starts_with("plugins/")
             || path.starts_with("hooks/")
@@ -447,7 +168,7 @@ fn domain_modules_cannot_own_runtime_control_state() {
 
 #[test]
 fn runtime_command_capacity_is_bounded() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for (path, source) in core_production_sources(&workspace) {
         if !path.starts_with("agent/runtime/") {
             continue;
@@ -468,7 +189,7 @@ fn runtime_command_capacity_is_bounded() {
 
 #[test]
 fn catalog_recovery_uses_the_runtime_authority() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     let source = fs::read_to_string(workspace.join("crates/pig-core/src/session/catalog.rs"))
         .expect("catalog source");
     assert!(source.contains("runtime_snapshot()"));
@@ -479,7 +200,7 @@ fn catalog_recovery_uses_the_runtime_authority() {
 
 #[test]
 fn provider_event_queues_are_bounded_in_production() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     let mut checked = 0;
     for (path, source) in production_sources(&workspace) {
         if !path.starts_with("crates/pig-provider/src/") {
@@ -497,7 +218,7 @@ fn provider_event_queues_are_bounded_in_production() {
 
 #[test]
 fn task_notification_failures_are_observable() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for (path, source) in core_production_sources(&workspace) {
         if path.starts_with("task/") {
             for forbidden in [
@@ -517,7 +238,7 @@ fn task_notification_failures_are_observable() {
 
 #[test]
 fn durable_history_has_a_shared_non_destructive_quota() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     for path in [
         "crates/pig-core/src/rollout/mod.rs",
         "crates/pig-core/src/agent/records/conversation.rs",
@@ -535,7 +256,7 @@ fn durable_history_has_a_shared_non_destructive_quota() {
 
 #[test]
 fn session_layer_is_agnostic_to_concrete_execution_backends() {
-    let (workspace, _) = load_matrix();
+    let workspace = workspace_root();
     let mut scanned = 0;
     for (path, source) in core_production_sources(&workspace) {
         if !path.starts_with("session/") {

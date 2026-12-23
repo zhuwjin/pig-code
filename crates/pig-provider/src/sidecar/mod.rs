@@ -4,7 +4,7 @@ use pig_protocol::{ApiFormat, ConnTestResult, CoreError};
 
 use crate::chat::{ChatMsg, ResolvedModel};
 use crate::core_error_en;
-use crate::identity::apply_sdk_headers;
+use crate::identity::apply_client_headers;
 use crate::retry::{http_client, send_error};
 use crate::{ProviderResponseMetadata, ProviderUsage};
 
@@ -39,7 +39,7 @@ fn cancelled_error() -> CoreError {
 /// the caller to classify; cancellation is reported before any body read.
 async fn send_sidecar(
     api: &mut crate::api_log::ApiCall,
-    build: impl Fn(u32) -> reqwest::RequestBuilder,
+    build: impl Fn() -> reqwest::RequestBuilder,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<reqwest::Response, CoreError> {
     match crate::retry::send_sidecar_with_retry(build, cancel).await {
@@ -308,13 +308,12 @@ async fn complete_text_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client.post(&url).bearer_auth(&config.api_key),
                         false,
                         false,
                         false,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -383,8 +382,8 @@ async fn complete_text_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client
                             .post(&url)
                             .header("x-api-key", &config.api_key)
@@ -392,7 +391,6 @@ async fn complete_text_inner(
                         true,
                         false,
                         false,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -463,13 +461,12 @@ async fn complete_text_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client.post(&url).bearer_auth(&config.api_key),
                         false,
                         false,
                         false,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -583,13 +580,12 @@ async fn complete_messages_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client.post(&url).bearer_auth(&config.api_key),
                         false,
                         false,
                         false,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -670,8 +666,8 @@ async fn complete_messages_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client
                             .post(&url)
                             .header("x-api-key", &config.api_key)
@@ -679,7 +675,6 @@ async fn complete_messages_inner(
                         true,
                         thinking,
                         pdf,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -751,13 +746,12 @@ async fn complete_messages_inner(
             api.request(&url, &body);
             let response = send_sidecar(
                 &mut api,
-                |retry| {
-                    apply_sdk_headers(
+                || {
+                    apply_client_headers(
                         client.post(&url).bearer_auth(&config.api_key),
                         false,
                         false,
                         false,
-                        retry,
                     )
                     .json(&body)
                 },
@@ -836,12 +830,11 @@ pub async fn test_provider(
                 });
                 body[crate::endpoint::chat_token_limit_key(base_url)] = serde_json::Value::from(1);
                 api.request(&url, &body);
-                apply_sdk_headers(
+                apply_client_headers(
                     client.post(&url).bearer_auth(api_key),
                     false,
                     false,
                     false,
-                    0,
                 )
                 .json(&body)
                 .send()
@@ -856,7 +849,7 @@ pub async fn test_provider(
                     "stream": false,
                 });
                 api.request(&url, &body);
-                apply_sdk_headers(
+                apply_client_headers(
                     client
                         .post(&url)
                         .header("x-api-key", api_key)
@@ -864,7 +857,6 @@ pub async fn test_provider(
                     true,
                     false,
                     false,
-                    0,
                 )
                 .json(&body)
                 .send()
@@ -882,12 +874,11 @@ pub async fn test_provider(
                     "max_output_tokens": 16,
                 });
                 api.request(&url, &body);
-                apply_sdk_headers(
+                apply_client_headers(
                     client.post(&url).bearer_auth(api_key),
                     false,
                     false,
                     false,
-                    0,
                 )
                 .json(&body)
                 .send()
