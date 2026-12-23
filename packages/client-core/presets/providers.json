@@ -889,6 +889,93 @@
     ]
   },
   {
+    "name": "OpenCode Go (Anthropic)",
+    "base_url": "https://opencode.ai/inference/go/anthropic",
+    "api_format": "AnthropicMessages",
+    "key_url": "https://opencode.ai/console",
+    "icon": "opencode",
+    "billing": {
+      "mode": "plan",
+      "plan_name": "OpenCode Go",
+      "currency": "USD"
+    },
+    "models": [
+      {
+        "id": "kimi-k3.1-pro",
+        "icon": "kimi",
+        "context": 1048576,
+        "max_output": 131072,
+        "input_image": true,
+        "cap_structured": true,
+        "reasoning": [
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      {
+        "id": "minimax-m3.1-flash",
+        "icon": "minimax",
+        "context": 1000000,
+        "max_output": 131072,
+        "input_image": true,
+        "cap_structured": false,
+        "reasoning": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "claude-haiku-5-5",
+        "icon": "claude",
+        "context": 1000000,
+        "max_output": 128000,
+        "input_image": true,
+        "cap_structured": true,
+        "reasoning": [
+          "disabled",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "gpt-6-luna",
+        "icon": "openai",
+        "context": 1050000,
+        "max_output": 128000,
+        "input_image": true,
+        "cap_structured": true,
+        "reasoning": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "deepseek-v4.1-flash",
+        "icon": "deepseek",
+        "context": 1000000,
+        "max_output": 131072,
+        "input_image": true,
+        "cap_structured": true,
+        "reasoning": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    ]
+  },
+  {
     "name": "CommandCode",
     "base_url": "https://api.commandcode.ai/provider/v1",
     "api_format": "OpenAiChat",
