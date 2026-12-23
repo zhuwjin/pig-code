@@ -252,7 +252,6 @@ function UnifiedPluginCard(props: {
   };
 
   const detailsOpen = signal(false);
-  const settingsOpen = signal(false);
   const uiActionMessage = signal("");
 
   const extensionSettingsSections = () => {
@@ -361,7 +360,13 @@ function UnifiedPluginCard(props: {
 
   const kindBadge = () => t(`ui_extensions.kind.${entry().kind}` as MessageKey);
 
-  const hasDetails = () => Boolean(runtime() || uiInstalled() || uiTarget());
+  const hasDetails = () =>
+    Boolean(
+      runtime() ||
+        uiInstalled() ||
+        uiTarget() ||
+        extensionSettingsSections().length > 0,
+    );
 
   return (
     <View
@@ -446,29 +451,6 @@ function UnifiedPluginCard(props: {
             </Button>
           </If>
 
-          <If when={extensionSettingsSections().length > 0}>
-            <Button
-              testID={`plugin-ext-settings-toggle-${entry().id}`}
-              selected={settingsOpen()}
-              accessibilityLabel={t(
-                settingsOpen()
-                  ? "settings.plugins.config.hide_settings"
-                  : "settings.plugins.config.settings_btn",
-              )}
-              class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-accent selected:border-primary/50 selected:bg-accent"
-              onPress={() => settingsOpen.update((open) => !open)}
-            >
-              <Icon name="sliders-horizontal" size={12} color={token("foreground")} />
-              <Text class="text-xs text-foreground">
-                {t(
-                  settingsOpen()
-                    ? "settings.plugins.config.hide_settings"
-                    : "settings.plugins.config.settings_btn",
-                )}
-              </Text>
-            </Button>
-          </If>
-
           <Switch
             testID={`theme-package-${entry().id}`}
             checked={enabled()}
@@ -530,75 +512,83 @@ function UnifiedPluginCard(props: {
         <Text class="text-xs text-muted-foreground">{uiActionMessage()}</Text>
       </If>
 
-      <If when={detailsOpen() && hasDetails()}>
-        <View class="gap-1.5 rounded-(--radius) border border-border/70 bg-muted/25 px-3 py-2">
-          <If when={Boolean(runtime())}>
-            <View class="gap-0.5">
-              <Text class="text-[11px] font-medium text-foreground">
-                {`${t("ui_extensions.details.backend")} · ${runtime()?.state ?? ""}`}
-              </Text>
-              <Text class="font-mono text-[10px] text-muted-foreground">
-                {t("settings.plugins.metrics.resources", {
-                  epoch: runtime()?.epoch ?? 0,
-                  requests: runtime()?.metrics?.pendingRequests ?? 0,
-                  queue: runtime()?.metrics?.queueDepth ?? 0,
-                })}
-              </Text>
-              <Text class="font-mono text-[10px] text-muted-foreground">
-                {t("settings.plugins.metrics.network", {
-                  network: runtime()?.metrics?.networkBytes ?? 0,
-                  storage: runtime()?.metrics?.storageBytes ?? 0,
-                  timeout: runtime()?.metrics?.timedOutRequests ?? 0,
-                  cancelled: runtime()?.metrics?.cancelledRequests ?? 0,
-                  dropped: runtime()?.metrics?.droppedEvents ?? 0,
-                })}
-              </Text>
-            </View>
-          </If>
-          <If when={Boolean(uiInstalled() || uiTarget())}>
-            <View class="gap-0.5">
-              <Text class="text-[11px] font-medium text-foreground">
-                {t("ui_extensions.details.ui")}
-              </Text>
-              <Text class="font-mono text-[10px] text-muted-foreground">
-                {uiInstalled()
-                  ? `${uiInstalled()!.id} · v${uiInstalled()!.version} (#${uiInstalled()!.build}) · API ${uiInstalled()!.api} · ${uiInstalled()!.state}`
-                  : t("ui_extensions.paired_not_installed", { api: uiTarget()?.api ?? "1.0" })}
-              </Text>
-            </View>
-          </If>
-        </View>
-      </If>
-
-      <If when={extensionSettingsSections().length > 0}>
-        <Collapsible open={settingsOpen()} reveal>
-          <View
-            testID={`plugin-ext-settings-body-${entry().id}`}
-            class="gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3"
-          >
-            <Each of={extensionSettingsSections()} key={(sec) => sec.id}>
-              {(sec) => (
-                <View testID={`extension-settings-${sec().id}`} class="gap-2">
-                  <If when={sec().description}>
-                    <Text class="text-xs text-muted-foreground">
-                      {resolveLocalizedLabel(sec().description!, appLocale())}
-                    </Text>
-                  </If>
-                  <ExtensionBoundary
-                    extensionId={sec().extensionId}
-                    slot={`settings:${sec().id}`}
-                    render={() =>
-                      sec().render({
-                        api: props.uiExtensions!.apiFor(sec().extensionId),
-                        extensionId: sec().extensionId,
-                      })
-                    }
-                  />
+      <If when={hasDetails()}>
+        <Collapsible
+          open={detailsOpen()}
+          reveal
+          class="w-full min-w-0"
+          content={
+            <View class="gap-2.5 pt-1">
+              <If when={extensionSettingsSections().length > 0}>
+                <View
+                  testID={`plugin-ext-settings-body-${entry().id}`}
+                  class="gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3"
+                >
+                  <Each of={extensionSettingsSections()} key={(sec) => sec.id}>
+                    {(sec) => (
+                      <View testID={`extension-settings-${sec().id}`} class="gap-2">
+                        <If when={sec().description}>
+                          <Text class="text-xs text-muted-foreground">
+                            {resolveLocalizedLabel(sec().description!, appLocale())}
+                          </Text>
+                        </If>
+                        <ExtensionBoundary
+                          extensionId={sec().extensionId}
+                          slot={`settings:${sec().id}`}
+                          render={() =>
+                            sec().render({
+                              api: props.uiExtensions!.apiFor(sec().extensionId),
+                              extensionId: sec().extensionId,
+                            })
+                          }
+                        />
+                      </View>
+                    )}
+                  </Each>
                 </View>
-              )}
-            </Each>
-          </View>
-        </Collapsible>
+              </If>
+              <If when={Boolean(runtime() || uiInstalled() || uiTarget())}>
+                <View class="gap-1.5 rounded-(--radius) border border-border/70 bg-muted/25 px-3 py-2">
+                  <If when={Boolean(runtime())}>
+                    <View class="gap-0.5">
+                      <Text class="text-[11px] font-medium text-foreground">
+                        {`${t("ui_extensions.details.backend")} · ${runtime()?.state ?? ""}`}
+                      </Text>
+                      <Text class="font-mono text-[10px] text-muted-foreground">
+                        {t("settings.plugins.metrics.resources", {
+                          epoch: runtime()?.epoch ?? 0,
+                          requests: runtime()?.metrics?.pendingRequests ?? 0,
+                          queue: runtime()?.metrics?.queueDepth ?? 0,
+                        })}
+                      </Text>
+                      <Text class="font-mono text-[10px] text-muted-foreground">
+                        {t("settings.plugins.metrics.network", {
+                          network: runtime()?.metrics?.networkBytes ?? 0,
+                          storage: runtime()?.metrics?.storageBytes ?? 0,
+                          timeout: runtime()?.metrics?.timedOutRequests ?? 0,
+                          cancelled: runtime()?.metrics?.cancelledRequests ?? 0,
+                          dropped: runtime()?.metrics?.droppedEvents ?? 0,
+                        })}
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={Boolean(uiInstalled() || uiTarget())}>
+                    <View class="gap-0.5">
+                      <Text class="text-[11px] font-medium text-foreground">
+                        {t("ui_extensions.details.ui")}
+                      </Text>
+                      <Text class="font-mono text-[10px] text-muted-foreground">
+                        {uiInstalled()
+                          ? `${uiInstalled()!.id} · v${uiInstalled()!.version} (#${uiInstalled()!.build}) · API ${uiInstalled()!.api} · ${uiInstalled()!.state}`
+                          : t("ui_extensions.paired_not_installed", { api: uiTarget()?.api ?? "1.0" })}
+                      </Text>
+                    </View>
+                  </If>
+                </View>
+              </If>
+            </View>
+          }
+        />
       </If>
 
       <If when={Boolean(backend() && (backend()!.contributions.config?.items?.length ?? 0) > 0)}>

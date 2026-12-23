@@ -955,8 +955,6 @@
       "incompatible": "需要更新版本的 Pig Code — {detail}",
       "config": {
         "open": "配置",
-        "settings_btn": "设置",
-        "hide_settings": "收起设置",
         "save": "保存",
         "saved": "已保存",
         "on": "开启",
