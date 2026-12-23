@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
 import { colorScheme, computed, Picker, platform, Scroll, Text, token, View, signal } from "nsh";
-import { Button, Dialog, Input, Select, Switch } from "nsh/base";
+import { Button, Collapsible, Dialog, Input, Select, Switch } from "nsh/base";
 import { Application } from "nsh/desktop";
 import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState, PluginUiExtensionTarget } from "./protocol";
 import { ActiveBorderBeam, ActivityOrb } from "./components/activity-orb";
@@ -252,7 +252,19 @@ function UnifiedPluginCard(props: {
   };
 
   const detailsOpen = signal(false);
+  const settingsOpen = signal(false);
   const uiActionMessage = signal("");
+
+  const extensionSettingsSections = () => {
+    const sections = props.uiExtensions?.settingsSectionsFor("plugins") ?? [];
+    if (sections.length === 0) return [];
+    const ids = new Set<string>([entry().id]);
+    const uId = uiId();
+    if (uId) ids.add(uId);
+    const bId = backend()?.id;
+    if (bId) ids.add(bId);
+    return sections.filter((sec) => ids.has(sec.extensionId));
+  };
 
   const enabled = () => {
     const b = backend();
@@ -434,6 +446,29 @@ function UnifiedPluginCard(props: {
             </Button>
           </If>
 
+          <If when={extensionSettingsSections().length > 0}>
+            <Button
+              testID={`plugin-ext-settings-toggle-${entry().id}`}
+              selected={settingsOpen()}
+              accessibilityLabel={t(
+                settingsOpen()
+                  ? "settings.plugins.config.hide_settings"
+                  : "settings.plugins.config.settings_btn",
+              )}
+              class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2 py-1 hover:bg-accent selected:border-primary/50 selected:bg-accent"
+              onPress={() => settingsOpen.update((open) => !open)}
+            >
+              <Icon name="sliders-horizontal" size={12} color={token("foreground")} />
+              <Text class="text-xs text-foreground">
+                {t(
+                  settingsOpen()
+                    ? "settings.plugins.config.hide_settings"
+                    : "settings.plugins.config.settings_btn",
+                )}
+              </Text>
+            </Button>
+          </If>
+
           <Switch
             testID={`theme-package-${entry().id}`}
             checked={enabled()}
@@ -533,6 +568,37 @@ function UnifiedPluginCard(props: {
             </View>
           </If>
         </View>
+      </If>
+
+      <If when={extensionSettingsSections().length > 0}>
+        <Collapsible open={settingsOpen()} reveal>
+          <View
+            testID={`plugin-ext-settings-body-${entry().id}`}
+            class="gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3"
+          >
+            <Each of={extensionSettingsSections()} key={(sec) => sec.id}>
+              {(sec) => (
+                <View testID={`extension-settings-${sec().id}`} class="gap-2">
+                  <If when={sec().description}>
+                    <Text class="text-xs text-muted-foreground">
+                      {resolveLocalizedLabel(sec().description!, appLocale())}
+                    </Text>
+                  </If>
+                  <ExtensionBoundary
+                    extensionId={sec().extensionId}
+                    slot={`settings:${sec().id}`}
+                    render={() =>
+                      sec().render({
+                        api: props.uiExtensions!.apiFor(sec().extensionId),
+                        extensionId: sec().extensionId,
+                      })
+                    }
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
+        </Collapsible>
       </If>
 
       <If when={Boolean(backend() && (backend()!.contributions.config?.items?.length ?? 0) > 0)}>
@@ -1487,9 +1553,32 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 )}
               </If>
-              <If when={(props.uiExtensions?.settingsSectionsFor("plugins").length ?? 0) > 0}>
+              <If
+                when={
+                  (props.uiExtensions?.settingsSectionsFor("plugins") ?? []).some((sec) =>
+                    !unifiedPlugins().some(
+                      (entry) =>
+                        entry.id === sec.extensionId ||
+                        entry.backend?.id === sec.extensionId ||
+                        entry.uiInstalled?.id === sec.extensionId ||
+                        entry.uiTarget?.id === sec.extensionId,
+                    ),
+                  )
+                }
+              >
                 <View testID="ui-extensions-settings-sections" class="gap-2">
-                  <Each of={props.uiExtensions?.settingsSectionsFor("plugins") ?? []} key={(sec) => sec.id}>
+                  <Each
+                    of={(props.uiExtensions?.settingsSectionsFor("plugins") ?? []).filter((sec) =>
+                      !unifiedPlugins().some(
+                        (entry) =>
+                          entry.id === sec.extensionId ||
+                          entry.backend?.id === sec.extensionId ||
+                          entry.uiInstalled?.id === sec.extensionId ||
+                          entry.uiTarget?.id === sec.extensionId,
+                      ),
+                    )}
+                    key={(sec) => sec.id}
+                  >
                     {(sec) => (
                       <View testID={`extension-settings-${sec().id}`} class="gap-2 rounded-xl border border-border p-4">
                         <Text class="text-sm font-semibold text-foreground">

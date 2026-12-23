@@ -123,11 +123,17 @@ test("UI extension slots render right panel tabs, custom tool cards, heroes, sta
   expect(app.texts()).toContain("EXT:OK");
 
   // 5. Plugins settings merges paired backend + UI extension into one unified card
+  //    and embeds the extension's settings section inside that card instead of a separate bottom block
   await app.press("id:show-plugins");
   await app.waitFor("id:plugin-card-com.pigcode.demo-server");
   expect(app.count("id:plugin-card-com.pigcode.demo-server")).toBe(1);
   // Paired UI extension is merged into the server plugin card instead of duplicated
   expect(app.count("id:plugin-card-com.pigcode.ext.demo")).toBe(0);
+  expect(app.count("id:ui-extensions-settings-sections")).toBe(0);
+  await app.waitFor("id:plugin-ext-settings-toggle-com.pigcode.demo-server");
+  await app.press("id:plugin-ext-settings-toggle-com.pigcode.demo-server");
+  await app.waitFor("id:demo-ext-settings-body");
+  expect(app.texts()).toContain("EMBEDDED-SETTINGS-OK");
 
   // 6. Disabling the unified plugin immediately hides its UI slots, and re-enabling restores them
   await app.press("id:theme-package-com.pigcode.demo-server");

@@ -108,6 +108,12 @@ void registry.activate(createDesktopExtensionBindings(store, themeStore)).then((
         id: "demo-status",
         render: () => <Text testID="demo-status-pill">EXT:OK</Text>,
       });
+      api.registerSettingsSection({
+        id: "demo-settings",
+        target: "plugins",
+        title: { en: "Demo Settings", "zh-CN": "示例设置" },
+        render: () => <Text testID="demo-ext-settings-body">EMBEDDED-SETTINGS-OK</Text>,
+      });
     }),
   ),
 );

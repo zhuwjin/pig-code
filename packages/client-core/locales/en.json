@@ -955,6 +955,8 @@
       "incompatible": "Requires a newer Pig Code — {detail}",
       "config": {
         "open": "Options",
+        "settings_btn": "Settings",
+        "hide_settings": "Hide settings",
         "save": "Save",
         "saved": "Saved",
         "on": "On",
