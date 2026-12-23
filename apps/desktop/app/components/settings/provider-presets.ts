@@ -1,7 +1,7 @@
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import type { ApiFormat, ModelConfig, ProviderBillingConfig, ProviderConfig } from "../../protocol";
-import presetJson from "../../presets/providers.json";
+import presetJson from "../../../../../packages/client-core/presets/providers.json";
 
 export interface PresetModel {
   id: string;
@@ -27,7 +27,11 @@ export interface PresetProvider {
 
 export const PROVIDER_PRESETS = presetJson as PresetProvider[];
 
-export const SORTED_PROVIDER_PRESETS = [...PROVIDER_PRESETS].sort((a, b) => a.name.localeCompare(b.name));
+export function sortProviderPresets(presets: readonly PresetProvider[]): PresetProvider[] {
+  return [...presets].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export const SORTED_PROVIDER_PRESETS = sortProviderPresets(PROVIDER_PRESETS);
 
 export function presetMatchesQuery(preset: PresetProvider, query: string): boolean {
   const normalized = query.trim().toLowerCase();

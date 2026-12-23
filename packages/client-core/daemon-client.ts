@@ -1694,6 +1694,15 @@ export class DaemonAgent {
     return this.rpc<unknown>("usage.request_log", params);
   }
 
+  providerPresetsList(refresh = false): Promise<{
+    presets: unknown[] | null;
+    source: "remote" | "cache" | "builtin";
+    fetched_at: number | null;
+    error: string | null;
+  }> {
+    return this.rpc("provider_presets.list", refresh ? { refresh: true } : {});
+  }
+
   permissionsRead(cwd?: string | null): Promise<unknown> {
     return this.rpc<unknown>("permissions.read", {
       ...(cwd ? { cwd } : {}),

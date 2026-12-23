@@ -347,7 +347,7 @@
     ]
   },
   {
-    "name": "Alibaba Cloud Bailian (China)",
+    "name": "Bailian (China)",
     "base_url": "https://dashscope.aliyuncs.com/apps/anthropic",
     "api_format": "AnthropicMessages",
     "key_url": "https://bailian.console.aliyun.com/cn-beijing?tab=model",
@@ -382,7 +382,7 @@
     ]
   },
   {
-    "name": "Alibaba Cloud Bailian (International)",
+    "name": "Bailian (Intl)",
     "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "api_format": "OpenAiChat",
     "key_url": "https://modelstudio.console.aliyun.com/ap-southeast-1?tab=dashboard",

@@ -808,7 +808,11 @@
         "close_label": "关闭供应商预设",
         "search": "搜索供应商、地址或模型",
         "description": "选择预设快速创建，或添加自定义供应商。",
-        "custom_description": "配置兼容的 API 地址"
+        "custom_description": "配置兼容的 API 地址",
+        "refresh": "刷新预设",
+        "refreshing": "刷新中…",
+        "refresh_label": "刷新供应商预设列表",
+        "refresh_failed": "拉取远端预设失败（{detail}），当前显示本地预设。"
       },
       "icon_picker": {
         "title": "选择图标",

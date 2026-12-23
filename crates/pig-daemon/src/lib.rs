@@ -4,6 +4,7 @@ pub mod control_plane;
 pub mod expert;
 pub mod lan;
 pub mod process_sample;
+pub mod provider_presets;
 mod protocol;
 pub mod relay;
 pub mod remote_devices;

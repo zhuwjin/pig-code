@@ -27,6 +27,10 @@ export function ModelSettings(props: UiContext) {
   const selectedId = signal<string | null>(null);
   const editor = signal<{ providerId: string; modelId?: string; provider: ProviderConfig } | null>(null);
   const presetOpen = signal(false);
+  const openPresetPicker = () => {
+    presetOpen.set(true);
+    void store.refreshProviderPresets(false);
+  };
   const providers = () => store.config()?.providers ?? [];
   const filteredProviders = () => {
     const normalized = providerQuery().trim().toLowerCase();
@@ -162,7 +166,7 @@ export function ModelSettings(props: UiContext) {
               providers={providers()}
               query={fleetQuery()}
               onQuery={(query) => fleetQuery.set(query)}
-              onAddProvider={() => presetOpen.set(true)}
+              onAddProvider={openPresetPicker}
               onSelectProvider={selectProvider}
               onEditModel={openModel}
               onPickModelIcon={pickModelIcon}
@@ -178,7 +182,7 @@ export function ModelSettings(props: UiContext) {
                   placeholder={t("settings.models.search_providers")}
                   class="rounded-(--radius) border border-border bg-card px-3 py-2 selection:bg-foreground text-sm text-foreground placeholder:text-muted-foreground"
                 />
-                <Button testID="provider-add" class="rounded-(--radius) border border-border bg-card px-3 py-2 hover:bg-accent" onPress={() => presetOpen.set(true)}>
+                <Button testID="provider-add" class="rounded-(--radius) border border-border bg-card px-3 py-2 hover:bg-accent" onPress={openPresetPicker}>
                   <Text class="text-sm text-foreground">{t("settings.models.add_provider")}</Text>
                 </Button>
                 <Scroll class="max-h-[520px]">
@@ -233,7 +237,15 @@ export function ModelSettings(props: UiContext) {
         }}
       </Each>
       <If when={presetOpen()}>
-        <PresetPicker onCustom={addCustomProvider} onSelect={addPresetProvider} onClose={() => presetOpen.set(false)} />
+        <PresetPicker
+          presets={store.remoteProviderPresets() as PresetProvider[] | null}
+          loading={store.providerPresetsLoading()}
+          error={store.providerPresetsError()}
+          onRefresh={() => void store.refreshProviderPresets(true)}
+          onCustom={addCustomProvider}
+          onSelect={addPresetProvider}
+          onClose={() => presetOpen.set(false)}
+        />
       </If>
       <If when={iconTarget()}>
         {(target) => (

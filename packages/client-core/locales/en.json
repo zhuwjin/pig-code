@@ -808,7 +808,11 @@
         "close_label": "Close provider presets",
         "search": "Search providers, URLs or models",
         "description": "Pick a preset to get started, or add a custom provider.",
-        "custom_description": "Configure a compatible API endpoint"
+        "custom_description": "Configure a compatible API endpoint",
+        "refresh": "Refresh",
+        "refreshing": "Refreshing...",
+        "refresh_label": "Refresh provider presets",
+        "refresh_failed": "Couldn't refresh remote presets ({detail}); showing local presets."
       },
       "icon_picker": {
         "title": "Choose icon",

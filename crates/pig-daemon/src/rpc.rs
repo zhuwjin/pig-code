@@ -244,6 +244,19 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(log).map_err(|error| error.to_string())
         }
+        "provider_presets.list" => {
+            let force_refresh = params
+                .get("refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let response = crate::provider_presets::load_presets(
+                &ctx.data_dir,
+                force_refresh,
+                ctx.selftest,
+            )
+            .await;
+            serde_json::to_value(response).map_err(|error| error.to_string())
+        }
         "permissions.read" => {
             let cwd = optional_non_empty_str(&params, "cwd")
                 .map(PathBuf::from)

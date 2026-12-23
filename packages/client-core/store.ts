@@ -431,6 +431,9 @@ export class AgentStore {
   readonly permissionsState = signal<PermissionsStateSnapshot | null>(null);
   readonly permissionsLoading = signal(false);
   readonly permissionsError = signal("");
+  readonly remoteProviderPresets = signal<unknown[] | null>(null);
+  readonly providerPresetsLoading = signal(false);
+  readonly providerPresetsError = signal("");
   readonly optimisticUser = signal<OptimisticUserEntry | null>(null);
   readonly loadingSessionId = signal<string | null>(null);
   private cachedSwitchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4808,6 +4811,32 @@ export class AgentStore {
   saveHooksOptions(options: Partial<HooksConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, hooks: { ...config.hooks, ...options } });
+  }
+
+  async refreshProviderPresets(force = false): Promise<void> {
+    if (!this.started && !this.agent.hasLiveSocket()) {
+      return;
+    }
+    if (this.providerPresetsLoading()) return;
+    this.providerPresetsLoading.set(true);
+    if (force) this.providerPresetsError.set("");
+    try {
+      const response = await this.agent.providerPresetsList(force);
+      if (Array.isArray(response?.presets) && response.presets.length > 0) {
+        this.remoteProviderPresets.set(response.presets);
+      }
+      if (force && response?.error) {
+        this.providerPresetsError.set(response.error);
+      } else {
+        this.providerPresetsError.set("");
+      }
+    } catch (error) {
+      if (force) {
+        this.providerPresetsError.set(errorMessage(error));
+      }
+    } finally {
+      this.providerPresetsLoading.set(false);
+    }
   }
 
   async refreshPermissions(cwd?: string | null): Promise<PermissionsStateSnapshot | null> {
