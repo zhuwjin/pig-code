@@ -4,7 +4,7 @@ use pig_protocol::{ApiFormat, ConnTestResult, CoreError};
 
 use crate::chat::{ChatMsg, ResolvedModel};
 use crate::core_error_en;
-use crate::identity::apply_client_headers;
+use crate::identity::{apply_client_headers, resolve_opencode_session_id};
 use crate::retry::{http_client, send_error};
 use crate::{ProviderResponseMetadata, ProviderUsage};
 
@@ -306,6 +306,7 @@ async fn complete_text_inner(
             let mut api =
                 crate::api_log::ApiCall::new("openai.chat", &config.provider_name, &config.model);
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -314,6 +315,7 @@ async fn complete_text_inner(
                         false,
                         false,
                         false,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -380,6 +382,7 @@ async fn complete_text_inner(
                 &config.model,
             );
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -391,6 +394,7 @@ async fn complete_text_inner(
                         true,
                         false,
                         false,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -459,6 +463,7 @@ async fn complete_text_inner(
                 &config.model,
             );
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -467,6 +472,7 @@ async fn complete_text_inner(
                         false,
                         false,
                         false,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -578,6 +584,7 @@ async fn complete_messages_inner(
             let mut api =
                 crate::api_log::ApiCall::new("openai.chat", &config.provider_name, &config.model);
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -586,6 +593,7 @@ async fn complete_messages_inner(
                         false,
                         false,
                         false,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -664,6 +672,7 @@ async fn complete_messages_inner(
                 &config.model,
             );
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -675,6 +684,7 @@ async fn complete_messages_inner(
                         true,
                         thinking,
                         pdf,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -744,6 +754,7 @@ async fn complete_messages_inner(
                 &config.model,
             );
             api.request(&url, &body);
+            let opencode_session = resolve_opencode_session_id(config);
             let response = send_sidecar(
                 &mut api,
                 || {
@@ -752,6 +763,7 @@ async fn complete_messages_inner(
                         false,
                         false,
                         false,
+                        opencode_session.as_deref(),
                     )
                     .json(&body)
                 },
@@ -818,6 +830,8 @@ pub async fn test_provider(
     model: &str,
 ) -> ConnTestResult {
     let client = http_client();
+    let opencode_session = crate::endpoint::opencode_session_header_supported(base_url)
+        .then(|| crate::endpoint::fallback_opencode_id("probe"));
     let mut api = crate::api_log::ApiCall::new("conn.test", "", model);
     let send = async {
         match format {
@@ -835,6 +849,7 @@ pub async fn test_provider(
                     false,
                     false,
                     false,
+                    opencode_session.as_deref(),
                 )
                 .json(&body)
                 .send()
@@ -857,6 +872,7 @@ pub async fn test_provider(
                     true,
                     false,
                     false,
+                    opencode_session.as_deref(),
                 )
                 .json(&body)
                 .send()
@@ -879,6 +895,7 @@ pub async fn test_provider(
                     false,
                     false,
                     false,
+                    opencode_session.as_deref(),
                 )
                 .json(&body)
                 .send()

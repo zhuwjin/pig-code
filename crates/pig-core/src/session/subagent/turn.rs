@@ -318,6 +318,12 @@ impl Session {
                 &self.agent.id,
             ));
         }
+        if pig_provider::opencode_session_header_supported(&request_config.base_url) {
+            request_config.opencode_session_id = Some(pig_provider::subagent_opencode_id(
+                self.event_session_id(),
+                &self.agent.id,
+            ));
+        }
         let mut control = pig_provider::CallControl::new(cancel.clone());
         if let Some(schema) = self
             .subagent

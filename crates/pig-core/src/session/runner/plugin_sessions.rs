@@ -409,7 +409,8 @@ impl Manager {
                 .unwrap_or(MODEL_DEFAULT_OUTPUT_TOKENS)
                 .clamp(1, MODEL_MAX_OUTPUT_TOKENS),
         );
-        // One-shots do not participate in the session's prompt-cache routing.
+        // One-shots do not participate in the session's prompt-cache routing,
+        // but still carry an OpenCode session header when targeting opencode.ai.
         config.prompt_cache_key = None;
         let event_tx = event_tx.clone();
         let request_id = request_id.to_owned();
@@ -417,6 +418,9 @@ impl Manager {
         let digest = digest.to_owned();
         let store = self.store.clone();
         let usage_session = session_id.unwrap_or_else(|| "plugin".into());
+        config.opencode_session_id =
+            pig_provider::opencode_session_header_supported(&config.base_url)
+                .then(|| pig_provider::aux_opencode_id("plugin", &usage_session));
         let source = format!("plugin:{purpose}");
         tokio::spawn(async move {
             let started_at_ms = crate::model_io::now_ms();

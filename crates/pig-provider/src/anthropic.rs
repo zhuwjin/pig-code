@@ -7,7 +7,7 @@ use crate::chat::{
     merge_reasoning_params,
 };
 use crate::events::{CallControl, CallError, ProviderEvent};
-use crate::identity::apply_client_headers;
+use crate::identity::{apply_client_headers, resolve_opencode_session_id};
 use crate::retry::{SendOutcome, http_client, send_with_retry};
 
 fn is_official_anthropic(base_url: &str) -> bool {
@@ -762,6 +762,7 @@ pub(crate) async fn stream_anthropic(
     api.request(&url, &body);
 
     let client = http_client();
+    let opencode_session = resolve_opencode_session_id(config);
     let response = match send_with_retry(
         || {
             apply_client_headers(
@@ -772,6 +773,7 @@ pub(crate) async fn stream_anthropic(
                 true,
                 thinking,
                 pdf,
+                opencode_session.as_deref(),
             )
             .json(&body)
         },

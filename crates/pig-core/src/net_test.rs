@@ -78,6 +78,7 @@ pub fn net_test_blocking(config_path: &std::path::Path) {
                     &provider.base_url,
                 ),
                 prompt_cache_key: None,
+                opencode_session_id: None,
                 provider_name: provider.name.clone(),
                 tool_settings: Default::default(),
             };

@@ -112,6 +112,10 @@ impl Session {
         if pig_provider::prompt_cache_key_supported(&request_config.base_url) {
             request_config.prompt_cache_key = Some(self.root_prompt_cache_key());
         }
+        if pig_provider::opencode_session_header_supported(&request_config.base_url) {
+            request_config.opencode_session_id =
+                Some(pig_provider::session_opencode_id(&self.agent.id));
+        }
         let (event_tx, event_rx) = tokio::sync::mpsc::channel(256);
         let provider_session = self.agent.provider_session.clone();
         let history = self.agent.history.clone();

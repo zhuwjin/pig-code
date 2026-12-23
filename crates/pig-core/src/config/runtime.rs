@@ -505,6 +505,7 @@ fn build_resolved_model(
             &provider.base_url,
         ),
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: provider.name,
         tool_settings: pig_provider::ToolCallSettings::new(model.parallel_tool_calls),
     })

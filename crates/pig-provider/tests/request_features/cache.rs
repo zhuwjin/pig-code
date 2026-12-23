@@ -173,3 +173,63 @@ async fn anthropic_cache_can_be_disabled_and_never_marks_hosted_tools() {
         "the hosted tool definition is never a cache anchor: {with_search}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_session_header_rides_live_and_sidecars_across_all_formats() {
+    let (port, log, headers) = mock::start_mock_server_with_headers();
+    let header_value = |idx: usize, name: &str| {
+        headers.lock().expect("headers")[idx]
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+    };
+
+    for format in [
+        ApiFormat::OpenAiChat,
+        ApiFormat::OpenAiResponses,
+        ApiFormat::AnthropicMessages,
+    ] {
+        let mut config = model(port, format);
+        config.opencode_session_id = Some("session-42".into());
+
+        let idx = headers.lock().expect("headers").len();
+        let (_, events) = run(
+            config.clone(),
+            vec![ChatMsg::user("hello".into())],
+            vec![],
+            &log,
+        )
+        .await;
+        assert_failure_free(&events);
+        assert_eq!(
+            header_value(idx, "x-opencode-session").as_deref(),
+            Some("ses_session-42"),
+            "live turn must send x-opencode-session: {format:?}"
+        );
+
+        let idx = headers.lock().expect("headers").len();
+        complete_messages(
+            &config,
+            &[ChatMsg::user("summarize".into())],
+            &[],
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("compact sidecar succeeds");
+        assert_eq!(
+            header_value(idx, "x-opencode-session").as_deref(),
+            Some("ses_session-42"),
+            "compact sidecar must send x-opencode-session: {format:?}"
+        );
+
+        let idx = headers.lock().expect("headers").len();
+        complete_text(&config, "title".into(), None, &CancellationToken::new())
+            .await
+            .expect("title sidecar succeeds");
+        assert_eq!(
+            header_value(idx, "x-opencode-session").as_deref(),
+            Some("ses_session-42"),
+            "one-shot sidecar must send x-opencode-session: {format:?}"
+        );
+    }
+}

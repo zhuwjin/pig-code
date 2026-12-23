@@ -1101,6 +1101,7 @@ fn test_model(context_window: u64) -> pig_provider::ResolvedModel {
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "t".into(),
         tool_settings: Default::default(),
     }

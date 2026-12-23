@@ -243,6 +243,7 @@ fn search_model(cap: bool, tool: Option<serde_json::Value>) -> ResolvedModel {
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "p".into(),
         tool_settings: Default::default(),
     }

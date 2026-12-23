@@ -48,9 +48,11 @@ pub use chat::{
     ToolCallWire, replay_sources,
 };
 pub use endpoint::{
-    anthropic_cache_supported, chat_token_limit_key, is_official_anthropic, is_official_openai,
-    native_search_replay_supported, native_web_search_enabled, prompt_cache_key_supported,
-    responses_ws_supported, session_prompt_cache_key, subagent_prompt_cache_key,
+    anthropic_cache_supported, aux_opencode_id, chat_token_limit_key, format_opencode_session_id,
+    is_official_anthropic, is_official_openai, native_search_replay_supported,
+    native_web_search_enabled, opencode_session_header_supported, prompt_cache_key_supported,
+    responses_ws_supported, session_opencode_id, session_prompt_cache_key, subagent_opencode_id,
+    subagent_prompt_cache_key,
 };
 pub use events::{CallControl, CallError, ProviderEvent, RetryNotice, RetryReason};
 pub use metadata::{ProviderRateLimit, ProviderResponseMetadata, ProviderUsage};

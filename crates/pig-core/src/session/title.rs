@@ -443,8 +443,11 @@ pub(crate) fn spawn_title_generation(
     let (task_id, cancel) = title_tasks.start(session_id);
     let mut config = config.clone();
     config.max_output_tokens = config.max_output_tokens.min(TITLE_MAX_OUTPUT_TOKENS);
-    // Title one-shots do not participate in the session's cache routing.
+    // Title one-shots do not participate in the session's cache routing,
+    // but still carry an OpenCode session header when targeting opencode.ai.
     config.prompt_cache_key = None;
+    config.opencode_session_id = pig_provider::opencode_session_header_supported(&config.base_url)
+        .then(|| pig_provider::aux_opencode_id("title", session_id));
     let store = store.clone();
     let title_tasks = title_tasks.clone();
     let session_id = session_id.to_string();

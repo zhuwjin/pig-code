@@ -291,6 +291,7 @@ fn responses_request_tools_strict_flag() {
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "p".into(),
         tool_settings: Default::default(),
     };
@@ -346,6 +347,7 @@ fn responses_web_search_default_injection() {
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "p".into(),
         tool_settings: Default::default(),
     };

@@ -899,6 +899,7 @@ async fn exhausted_history_stops_before_model_execution_and_preserves_the_rollou
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "unused".into(),
         tool_settings: Default::default(),
     };

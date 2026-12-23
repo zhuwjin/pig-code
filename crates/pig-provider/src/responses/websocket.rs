@@ -57,6 +57,7 @@ fn hash_turn_config(
         encoded.hash(&mut hasher);
     }
     config.prompt_cache_key.hash(&mut hasher);
+    config.opencode_session_id.hash(&mut hasher);
     config.cap_web_search.hash(&mut hasher);
     config.tool_settings.parallel_tool_calls.hash(&mut hasher);
     // System messages hoist into top-level `instructions`; any system-prompt change breaks chain continuity.
@@ -160,6 +161,11 @@ async fn connect_ws(config: &ResolvedModel, control: &CallControl) -> Result<WsS
             .parse()
             .expect("valid user-agent"),
     );
+    if let Some(session_id) = crate::identity::resolve_opencode_session_id(config)
+        && let Ok(val) = session_id.parse()
+    {
+        headers.insert("x-opencode-session", val);
+    }
     headers.insert(
         "openai-beta",
         RESPONSES_WS_BETA_HEADER

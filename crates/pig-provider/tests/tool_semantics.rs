@@ -39,6 +39,7 @@ fn resolved_model(
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "mock".into(),
         tool_settings: ToolCallSettings::new(parallel_tool_calls),
     }

@@ -5,7 +5,7 @@ use pig_protocol::CoreError;
 
 use crate::chat::{ChatDocument, ChatMsg, ResolvedModel};
 use crate::events::{CallControl, CallError, ProviderEvent};
-use crate::identity::apply_client_headers;
+use crate::identity::{apply_client_headers, resolve_opencode_session_id};
 use crate::retry::{SendOutcome, http_client, send_with_retry};
 
 /// Internal ChatMsg list -> OpenAI messages array.
@@ -223,6 +223,7 @@ pub(crate) async fn stream_openai(
     let mut api = crate::api_log::ApiCall::new("openai.chat", &config.provider_name, &config.model);
     api.request(&url, &body);
 
+    let opencode_session = resolve_opencode_session_id(config);
     let response = match send_with_retry(
         || {
             apply_client_headers(
@@ -230,6 +231,7 @@ pub(crate) async fn stream_openai(
                 false,
                 false,
                 false,
+                opencode_session.as_deref(),
             )
             .json(&body)
         },

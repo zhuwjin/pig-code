@@ -202,6 +202,12 @@ impl CompactService {
                 None => pig_provider::session_prompt_cache_key(call.session_id),
             });
         }
+        if pig_provider::opencode_session_header_supported(&config.base_url) {
+            summary_config.opencode_session_id = Some(match call.agent_id {
+                Some(agent_id) => pig_provider::subagent_opencode_id(call.session_id, agent_id),
+                None => pig_provider::session_opencode_id(call.session_id),
+            });
+        }
         let instruction = compaction_instruction(flavor, instruction);
         summarize_history(
             call,

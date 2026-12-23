@@ -35,6 +35,10 @@ pub struct ResolvedModel {
     /// injects `pig:{session_id}` (subagents `pig:{session_id}:{agent_id}`);
     /// title/connectivity one-shots leave it empty.
     pub prompt_cache_key: Option<String>,
+    /// Stable `x-opencode-session` header value for OpenCode Go/Console routing
+    /// and prompt caching (`ses_...`). Core populates this for `opencode.ai`
+    /// across main turns, subagents, compaction, title, and plugin one-shots.
+    pub opencode_session_id: Option<String>,
     /// For display
     pub provider_name: String,
     /// Parallel tool-call compatibility override forwarded to every protocol
@@ -86,6 +90,7 @@ pub(crate) fn test_model(api_format: ApiFormat) -> ResolvedModel {
         anthropic_cache_control: false,
         replay_native_search: false,
         prompt_cache_key: None,
+        opencode_session_id: None,
         provider_name: "test".into(),
         tool_settings: Default::default(),
     }

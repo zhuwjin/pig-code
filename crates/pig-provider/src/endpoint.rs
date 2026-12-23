@@ -126,6 +126,63 @@ pub fn prompt_cache_key_supported(base_url: &str) -> bool {
     host_matches(base_url, PROMPT_CACHE_KEY_HOSTS)
 }
 
+/// Hosts that require or recognize the `x-opencode-session` routing header.
+const OPENCODE_SESSION_HOSTS: &[&str] = &["opencode.ai"];
+
+/// Whether `x-opencode-session` should be attached for routing and prompt cache
+/// locality (required by OpenCode Go, supported on OpenCode Console).
+pub fn opencode_session_header_supported(base_url: &str) -> bool {
+    host_matches(base_url, OPENCODE_SESSION_HOSTS)
+}
+
+/// Normalize an arbitrary identifier into an OpenCode `ses_...` header value
+/// containing only ASCII alphanumeric, `_`, and `-` characters.
+pub fn format_opencode_session_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "ses_default".to_string()
+    } else if trimmed.starts_with("ses_") {
+        trimmed.to_string()
+    } else {
+        format!("ses_{trimmed}")
+    }
+}
+
+/// Stable `x-opencode-session` value for a root session (and its compaction).
+pub fn session_opencode_id(session_id: &str) -> String {
+    format_opencode_session_id(session_id)
+}
+
+/// Stable `x-opencode-session` value for a subagent (and its compaction).
+pub fn subagent_opencode_id(session_id: &str, agent_id: &str) -> String {
+    format_opencode_session_id(&format!("{session_id}_{agent_id}"))
+}
+
+/// Stable `x-opencode-session` value for auxiliary requests (title, plugin
+/// one-shots) so OpenCode Go never rejects them with `MissingSessionID`.
+pub fn aux_opencode_id(scope: &str, id: &str) -> String {
+    format_opencode_session_id(&format!("{scope}_{id}"))
+}
+
+/// Fallback `x-opencode-session` value for connectivity probes or unattached
+/// calls targeting `opencode.ai`.
+pub(crate) fn fallback_opencode_id(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format_opencode_session_id(&format!("{prefix}_{}_{seq}", std::process::id()))
+}
+
 /// Whether native hosted-search items may be replayed on the wire. Only the
 /// first-party endpoints are trusted with their own opaque search blocks;
 /// compatible endpoints replay the text deterministically while the stored
@@ -317,5 +374,26 @@ mod tests {
             session_prompt_cache_key("s-1"),
             "a subagent never reuses the parent key"
         );
+    }
+
+    #[test]
+    fn opencode_session_header_matches_exact_host_and_formats_ids() {
+        assert!(opencode_session_header_supported(
+            "https://opencode.ai/inference/go/openai/v1"
+        ));
+        assert!(opencode_session_header_supported(
+            "https://opencode.ai/inference/anthropic"
+        ));
+        assert!(!opencode_session_header_supported(
+            "https://opencode.ai.evil.example/v1"
+        ));
+        assert!(!opencode_session_header_supported(
+            "https://api.openai.com/v1"
+        ));
+        assert_eq!(session_opencode_id("s-1"), "ses_s-1");
+        assert_eq!(session_opencode_id("ses_existing"), "ses_existing");
+        assert_eq!(subagent_opencode_id("s-1", "a:2"), "ses_s-1_a_2");
+        assert_eq!(aux_opencode_id("title", "s-1"), "ses_title_s-1");
+        assert_eq!(format_opencode_session_id("   "), "ses_default");
     }
 }
