@@ -244,6 +244,57 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(log).map_err(|error| error.to_string())
         }
+        "permissions.read" => {
+            let cwd = optional_non_empty_str(&params, "cwd")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let data_dir = ctx.data_dir.clone();
+            let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+                let user = pig_core::permissions::read_rules_file(
+                    &pig_core::permissions::user_file(&data_dir),
+                )?;
+                let project_path = cwd.join(pig_core::permissions::PERMISSIONS_FILE);
+                let project = if project_path.is_file() {
+                    Some(pig_core::permissions::read_rules_file(&project_path)?)
+                } else {
+                    None
+                };
+                let cfg = pig_core::config::load(&data_dir.join("config.toml")).ok();
+                let project_trusted =
+                    pig_core::config::WorkspaceTrust::for_config(cfg.as_ref(), &cwd).is_trusted();
+                Ok(serde_json::json!({
+                    "user": user,
+                    "project": project,
+                    "project_trusted": project_trusted,
+                }))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(result)
+        }
+        "permissions.save" => {
+            let allow: Vec<String> = params
+                .get("allow")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("invalid allow list: {error}"))?
+                .unwrap_or_default();
+            let deny: Vec<String> = params
+                .get("deny")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|error| format!("invalid deny list: {error}"))?
+                .unwrap_or_default();
+            let data_dir = ctx.data_dir.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                pig_core::permissions::write_user_rules(&data_dir, &allow, &deny)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(saved).map_err(|error| error.to_string())
+        }
         "fs.read_file" => {
             let path = required_str(&params, "path")?.to_string();
             let remote_device_id = params

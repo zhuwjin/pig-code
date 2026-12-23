@@ -1227,7 +1227,20 @@ export interface SandboxConfig {
   network_mode?: SandboxNetworkMode | null;
   allowed_domains?: string[];
   unknown_domain_policy?: SandboxUnknownDomainPolicy;
+  deny_read?: string[];
   [key: string]: unknown;
+}
+
+export interface PermissionFileSnapshot {
+  allow: string[];
+  deny: string[];
+  path: string;
+}
+
+export interface PermissionsStateSnapshot {
+  user: PermissionFileSnapshot;
+  project: PermissionFileSnapshot | null;
+  project_trusted: boolean;
 }
 
 export interface SecurityConfig {
@@ -1240,6 +1253,9 @@ export interface HookEntryConfig {
   matcher?: string | null;
   command?: string;
   timeout_ms?: number | null;
+  background?: boolean;
+  status_message?: string | null;
+  enabled?: boolean;
   [key: string]: unknown;
 }
 

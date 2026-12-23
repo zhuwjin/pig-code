@@ -4,6 +4,7 @@ import {
   createAnimatedValue,
   Easing,
   effect,
+  linkedSignal,
   platform,
   reduceMotion,
   signal,
@@ -115,7 +116,13 @@ export function Workspace(props: UiContext) {
 
   // Smooth Hero <-> Chat transition state (no abrupt unmount of wordmark,
   // suggestions, or composer).
-  const heroExiting = signal(false);
+  let prevHeroForExit = hero();
+  const heroExiting = linkedSignal(() => {
+    const nextHero = hero();
+    const exiting = prevHeroForExit && !nextHero && !reduceMotion();
+    prevHeroForExit = nextHero;
+    return exiting;
+  });
   const heroOverlayMounted = () => hero() || heroExiting();
   const heroTitleOpacity = createAnimatedValue(hero() ? 1 : 0);
   const heroTitleY = createAnimatedValue(0);
@@ -161,7 +168,6 @@ export function Workspace(props: UiContext) {
       flipFromY = null;
       composerAnim?.stop();
       composerSlideY.set(0);
-      heroExiting.set(false);
       heroTitleOpacity.set(nextHero ? 1 : 0);
       heroTitleY.set(0);
       heroTitleScale.set(1);
@@ -179,7 +185,6 @@ export function Workspace(props: UiContext) {
     if (prevHero && !nextHero) {
       // Hero -> Chat: gently lift & fade wordmark, drift & fade suggestions,
       // fade in message thread while composer glides from center to bottom.
-      heroExiting.set(true);
       threadOpacity.set(0);
       threadAnim = Animated.timing(threadOpacity, {
         toValue: 1,

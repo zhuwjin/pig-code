@@ -120,6 +120,31 @@
         "description": "Workspaces whose project-authored hooks, skills, MCP servers, and config overlays are admitted.",
         "empty": "No trusted workspaces recorded yet.",
         "revoke": "Revoke trust"
+      },
+      "permissions": {
+        "title": "Permission rules (permissions.toml)",
+        "description": "Allow rules skip approval prompts (except dangerous commands); deny rules always hard-block matching calls.",
+        "allow_title": "Allow rules",
+        "deny_title": "Deny rules",
+        "empty_allow": "No custom allow rules yet.",
+        "empty_deny": "No custom deny rules yet.",
+        "tool_label": "Tool",
+        "pattern_placeholder": "Pattern (e.g. cargo * or src/**)",
+        "add_allow": "Add allow",
+        "add_deny": "Add deny",
+        "remove": "Remove",
+        "invalid_rule": "Enter a pattern to form Tool(pattern), e.g. Bash(cargo *).",
+        "project_title": "Active workspace rules (.pigcode/permissions.toml)",
+        "project_untrusted": "Workspace untrusted — only project deny rules apply.",
+        "project_trusted": "Workspace trusted — project allow and deny rules apply.",
+        "saved": "Saved"
+      },
+      "deny_read": {
+        "title": "Extra read-deny paths & globs",
+        "description": "Additional paths or globs blocked from reads inside the sandbox (e.g. **/*.pem, secrets/**, ~/vault).",
+        "placeholder": "e.g. secrets/** or **/*.pem",
+        "add": "Add path",
+        "empty": "No extra read-deny rules configured."
       }
     },
     "extensions": {
@@ -175,7 +200,23 @@
         "title": "Configured user hooks",
         "total": "{count} hook(s)"
       },
-      "config_hint": "Edit user hooks under [hooks] in ~/.pigcode/config.toml or project hooks in .pigcode/hooks.toml.",
+      "add": "Add hook",
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save hook",
+      "cancel": "Cancel",
+      "command_label": "Shell command",
+      "command_placeholder": "e.g. npm run lint",
+      "matcher_label": "Tool / event matcher (optional regex or tool name)",
+      "matcher_placeholder": "e.g. Edit|Write or Bash",
+      "timeout_label": "Timeout (ms, optional)",
+      "timeout_placeholder": "60000",
+      "background_label": "Run in background (fire-and-forget)",
+      "enabled_label": "Enabled",
+      "disabled_badge": "Paused",
+      "background_badge": "BG",
+      "empty_event": "No hooks configured for this event.",
+      "config_hint": "Changes save directly to ~/.pigcode/config.toml under [hooks]. Project-level hooks live in .pigcode/hooks.toml.",
       "event": {
         "session_start": "Session start",
         "user_prompt_submit": "User prompt submit",
@@ -1100,7 +1141,7 @@
     "clear_label": "Clear search",
     "placeholder": "Search project sessions or workspaces…",
     "placeholder_bot": "Search Bots, channels, topics, or messages…",
-    "placeholder_unified": "Search workspaces, sessions, tasks, Bots, channels, or messages…",
+    "placeholder_unified": "Search workspaces, sessions, actions (>), tasks, Bots, or messages…",
     "no_results": "No matching results",
     "scope": {
       "project": "Projects",
@@ -1108,6 +1149,7 @@
     },
     "tabs": {
       "all": "All",
+      "actions": "Actions",
       "workspaces": "Workspaces",
       "sessions": "Sessions",
       "tasks": "Tasks",
@@ -1116,6 +1158,10 @@
       "messages": "Messages"
     },
     "groups": {
+      "actions": {
+        "one": "{count} action",
+        "other": "{count} actions"
+      },
       "workspaces": {
         "one": "{count} workspace",
         "other": "{count} workspaces"
@@ -1166,6 +1212,61 @@
       "open": "open",
       "filter": "filter",
       "close": "close"
+    },
+    "actions": {
+      "new_session": "New session",
+      "new_worktree": "New isolated Worktree session",
+      "quick_open": "Quick open workspace file",
+      "toggle_sidebar": "Toggle sidebar",
+      "toggle_right": "Toggle right panel",
+      "toggle_terminal": "Toggle terminal",
+      "open_git_changes": "Open Git changes & diff",
+      "toggle_theme_mode": "Toggle Light / Dark mode",
+      "open_settings_models": "Settings: Models & Providers",
+      "open_settings_usage": "Settings: Usage & Billing",
+      "open_settings_security": "Settings: Security & Sandbox",
+      "open_settings_hooks": "Settings: Lifecycle Hooks",
+      "open_settings_plugins": "Settings: Plugins & Marketplace",
+      "open_settings_appearance": "Settings: Appearance & Shortcuts",
+      "open_shortcuts": "Keyboard shortcuts cheat sheet",
+      "refresh_quotas": "Refresh provider balances & quotas",
+      "switch_model": "Switch model: {model}",
+      "switch_model_detail": "Provider: {provider}"
+    }
+  },
+  "quick_open": {
+    "placeholder": "Open workspace file by name or path…",
+    "empty": "No matching files in current workspace.",
+    "attach": "Attach @file",
+    "hint_open": "preview file",
+    "hint_attach": "attach @file"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "description": "Click any shortcut to record a new key combination. Changes apply immediately.",
+    "cheatsheet_title": "Keyboard shortcuts",
+    "cheatsheet_hint": "Customize shortcuts in Settings → Appearance & Shortcuts.",
+    "open_settings": "Customize…",
+    "recording": "Press keys… (Esc to cancel)",
+    "reset_one": "Reset",
+    "reset_all": "Reset all defaults",
+    "conflict": "Already assigned to \"{name}\" — press again or clear the other first.",
+    "group_navigation": "Navigation & Panels",
+    "group_session": "Session & Search",
+    "group_view": "View & Display",
+    "action": {
+      "command_palette": "Command palette & global search",
+      "quick_open": "Quick open workspace file",
+      "new_session": "New session",
+      "toggle_sidebar": "Toggle sidebar",
+      "toggle_right_panel": "Toggle right panel",
+      "toggle_terminal": "Toggle terminal panel",
+      "open_settings": "Open / close settings",
+      "thread_search": "Search in current conversation",
+      "shortcut_cheatsheet": "Show keyboard shortcuts",
+      "zoom_in": "Increase font size",
+      "zoom_out": "Decrease font size",
+      "zoom_reset": "Reset font size"
     }
   },
   "conversation": {

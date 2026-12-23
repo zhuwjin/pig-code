@@ -978,7 +978,9 @@ export function RoutinesPanel(props: UiContext & {
 
   effect(() => {
     const current = scope();
-    void store.loadRoutines(current);
+    queueMicrotask(() => {
+      void store.loadRoutines(current);
+    });
   });
 
   const startCreate = () => {

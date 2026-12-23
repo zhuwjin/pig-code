@@ -1717,7 +1717,9 @@ function ContextContent(props: UiContext) {
   effect(() => {
     store.cwd();
     store.config();
-    void store.refreshWorkspaceContext();
+    queueMicrotask(() => {
+      void store.refreshWorkspaceContext();
+    });
   });
   const info = () => store.workspaceContext();
   return (

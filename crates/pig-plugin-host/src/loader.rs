@@ -166,7 +166,7 @@ mod tests {
             &release.public(),
             &["com.pigcode.plugins.*".into()],
             now.saturating_sub(60),
-            now + 3600,
+            now + 10 * 365 * 24 * 3600,
         );
         let manifest_path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/moon-plugin/pig-plugin.json");

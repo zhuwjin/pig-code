@@ -120,7 +120,9 @@ export function PluginMarketplace(props: UiContext) {
     const source = sources.find((item) => item.id === id);
     if (!source || attempted.has(id)) return;
     attempted.add(id);
-    void store.refreshMarketplace(id);
+    queueMicrotask(() => {
+      void store.refreshMarketplace(id);
+    });
   });
 
   effect(() => {

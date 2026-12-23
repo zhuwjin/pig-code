@@ -1,10 +1,11 @@
-import { Scroll, Text, View } from "nsh";
-import { Switch, Tab, Tabs } from "nsh/base";
+import { Scroll, signal, Text, token, View } from "nsh";
+import { Button, Input, Switch, Tab, Tabs } from "nsh/base";
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
-import type { HookEntryConfig } from "../../protocol";
+import type { HookEntryConfig, HooksConfig } from "../../protocol";
 import { ThemePicker } from "../../theme-picker";
 import type { UiContext } from "../../ui-context";
+import { Icon } from "../icon";
 import { PluginMarketplace } from "./marketplace";
 import { McpSettings } from "./mcp-settings";
 import { SkillsSettings } from "./skills-settings";
@@ -19,8 +20,17 @@ const EXTENSION_TABS: { id: ExtensionsTabId; labelKey: MessageKey }[] = [
   { id: "marketplace", labelKey: "settings.extensions.tab.marketplace" },
 ];
 
+type HookEventKey =
+  | "session_start"
+  | "user_prompt_submit"
+  | "pre_tool_use"
+  | "permission_request"
+  | "post_tool_use"
+  | "post_tool_use_failure"
+  | "stop";
+
 const HOOK_EVENTS: {
-  key: "session_start" | "user_prompt_submit" | "pre_tool_use" | "permission_request" | "post_tool_use" | "post_tool_use_failure" | "stop";
+  key: HookEventKey;
   labelKey: MessageKey;
 }[] = [
   { key: "session_start", labelKey: "settings.hooks.event.session_start" },
@@ -32,13 +42,93 @@ const HOOK_EVENTS: {
   { key: "stop", labelKey: "settings.hooks.event.stop" },
 ];
 
+interface HookDraft {
+  event: HookEventKey;
+  editIndex: number | null;
+  command: string;
+  matcher: string;
+  timeoutMs: string;
+  background: boolean;
+  enabled: boolean;
+}
+
 function HooksSettings(props: UiContext) {
   const config = () => props.store.config();
   const hooks = () => config()?.hooks;
   const enabled = () => Boolean(hooks()?.enabled);
-  const entriesFor = (key: (typeof HOOK_EVENTS)[number]["key"]): HookEntryConfig[] =>
-    hooks()?.[key] ?? [];
+  const entriesFor = (key: HookEventKey): HookEntryConfig[] => hooks()?.[key] ?? [];
   const totalCount = () => HOOK_EVENTS.reduce((sum, item) => sum + entriesFor(item.key).length, 0);
+  const draft = signal<HookDraft | null>(null);
+
+  const openAdd = (event: HookEventKey) => {
+    draft.set({
+      event,
+      editIndex: null,
+      command: "",
+      matcher: "",
+      timeoutMs: "",
+      background: false,
+      enabled: true,
+    });
+  };
+
+  const openEdit = (event: HookEventKey, index: number, entry: HookEntryConfig) => {
+    draft.set({
+      event,
+      editIndex: index,
+      command: entry.command ?? "",
+      matcher: entry.matcher ?? "",
+      timeoutMs: entry.timeout_ms ? String(entry.timeout_ms) : "",
+      background: Boolean(entry.background),
+      enabled: entry.enabled !== false,
+    });
+  };
+
+  const updateEventList = (event: HookEventKey, nextList: HookEntryConfig[]) => {
+    props.store.saveHooksOptions({ [event]: nextList } as Partial<HooksConfig>);
+  };
+
+  const saveDraft = () => {
+    const current = draft();
+    if (!current) return;
+    const command = current.command.trim();
+    if (!command) return;
+    const parsedTimeout = current.timeoutMs.trim() ? Number(current.timeoutMs.trim()) : null;
+    const entry: HookEntryConfig = {
+      command,
+      ...(current.matcher.trim() ? { matcher: current.matcher.trim() } : {}),
+      ...(parsedTimeout && Number.isFinite(parsedTimeout) && parsedTimeout > 0
+        ? { timeout_ms: Math.round(parsedTimeout) }
+        : {}),
+      ...(current.background ? { background: true } : {}),
+      ...(current.enabled === false ? { enabled: false } : {}),
+    };
+    const list = [...entriesFor(current.event)];
+    if (current.editIndex !== null && current.editIndex >= 0 && current.editIndex < list.length) {
+      list[current.editIndex] = entry;
+    } else {
+      list.push(entry);
+    }
+    updateEventList(current.event, list);
+    draft.set(null);
+  };
+
+  const toggleEntryEnabled = (event: HookEventKey, index: number, nextEnabled: boolean) => {
+    const list = [...entriesFor(event)];
+    const existing = list[index];
+    if (!existing) return;
+    list[index] = { ...existing, enabled: nextEnabled };
+    updateEventList(event, list);
+  };
+
+  const deleteEntry = (event: HookEventKey, index: number) => {
+    const list = entriesFor(event).filter((_, i) => i !== index);
+    updateEventList(event, list);
+    const current = draft();
+    if (current && current.event === event && current.editIndex === index) {
+      draft.set(null);
+    }
+  };
 
   return (
     <View testID="hooks-settings" class="min-h-0 flex-1 bg-background">
@@ -76,23 +166,182 @@ function HooksSettings(props: UiContext) {
               <Each of={HOOK_EVENTS} key={(ev) => ev.key}>
                 {(ev) => {
                   const list = () => entriesFor(ev().key);
+                  const isEditingThis = () => draft()?.event === ev().key;
                   return (
-                    <View class="gap-1.5 border-b border-border px-4 py-3 last:border-b-0">
+                    <View
+                      testID={`hooks-event-${ev().key}`}
+                      class="gap-2 border-b border-border px-4 py-3 last:border-b-0"
+                    >
                       <View class="flex-row items-center justify-between gap-2">
-                        <Text class="text-sm font-medium text-foreground">{t(ev().labelKey)}</Text>
-                        <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                          {list().length}
-                        </Text>
+                        <View class="min-w-0 flex-1 flex-row items-center gap-2">
+                          <Text class="text-sm font-medium text-foreground">{t(ev().labelKey)}</Text>
+                          <Text class="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                            {list().length}
+                          </Text>
+                        </View>
+                        <Button
+                          testID={`hooks-add-${ev().key}`}
+                          disabled={!config()}
+                          class="flex-row items-center gap-1 rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+                          onPress={() => openAdd(ev().key)}
+                        >
+                          <Icon name="plus" size={12} color={token("foreground")} />
+                          <Text class="text-xs text-foreground">{t("settings.hooks.add")}</Text>
+                        </Button>
                       </View>
                       <If when={list().length > 0}>
-                        <View class="gap-1 pt-1">
-                          <Each of={list()} key="index">
-                            {(entry) => (
-                              <Text style={{ numberOfLines: 1, userSelect: "text" }} class="font-mono text-xs text-muted-foreground">
-                                {entry().matcher ? `[${entry().matcher}] ` : ""}{entry().command ?? ""}
-                              </Text>
-                            )}
+                        <View class="gap-1.5">
+                          <Each of={list()} key={(_, index) => `${ev().key}:${index}`}>
+                            {(entry, index) => {
+                              const isEnabled = () => entry().enabled !== false;
+                              return (
+                                <View
+                                  testID={`hook-row-${ev().key}-${index()}`}
+                                  class={`flex-row items-center gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2 ${isEnabled() ? "" : "opacity-60"}`}
+                                >
+                                  <View class="min-w-0 flex-1 gap-0.5">
+                                    <View class="flex-row items-center gap-1.5">
+                                      <If when={Boolean(entry().matcher)}>
+                                        <View class="rounded bg-primary/15 px-1.5 py-0.5">
+                                          <Text class="font-mono text-[10px]" style={{ color: token("primary") }}>
+                                            {entry().matcher}
+                                          </Text>
+                                        </View>
+                                      </If>
+                                      <If when={Boolean(entry().background)}>
+                                        <View class="rounded bg-muted px-1.5 py-0.5">
+                                          <Text class="text-[10px] text-muted-foreground">
+                                            {t("settings.hooks.background_badge")}
+                                          </Text>
+                                        </View>
+                                      </If>
+                                      <If when={!isEnabled()}>
+                                        <View class="rounded bg-muted px-1.5 py-0.5">
+                                          <Text class="text-[10px] text-muted-foreground">
+                                            {t("settings.hooks.disabled_badge")}
+                                          </Text>
+                                        </View>
+                                      </If>
+                                      <Text
+                                        style={{ numberOfLines: 1, userSelect: "text" }}
+                                        class="min-w-0 flex-1 font-mono text-xs text-foreground"
+                                      >
+                                        {entry().command ?? ""}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <Switch
+                                    testID={`hook-toggle-${ev().key}-${index()}`}
+                                    checked={isEnabled()}
+                                    accessibilityLabel={t("settings.hooks.enabled_label")}
+                                    onChange={({ checked }) => toggleEntryEnabled(ev().key, index(), checked)}
+                                    trackClass="h-4 w-7 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                                    thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-3"
+                                  />
+                                  <Button
+                                    testID={`hook-edit-${ev().key}-${index()}`}
+                                    class="rounded-(--radius) px-2 py-1 hover:bg-accent"
+                                    onPress={() => openEdit(ev().key, index(), entry())}
+                                  >
+                                    <Text class="text-xs text-muted-foreground">{t("settings.hooks.edit")}</Text>
+                                  </Button>
+                                  <Button
+                                    testID={`hook-delete-${ev().key}-${index()}`}
+                                    class="rounded-(--radius) px-2 py-1 hover:bg-destructive/10"
+                                    onPress={() => deleteEntry(ev().key, index())}
+                                  >
+                                    <Text class="text-xs text-destructive">{t("settings.hooks.delete")}</Text>
+                                  </Button>
+                                </View>
+                              );
+                            }}
                           </Each>
+                        </View>
+                      </If>
+                      <If when={isEditingThis() && Boolean(draft())}>
+                        <View
+                          testID={`hooks-editor-${ev().key}`}
+                          class="gap-2.5 rounded-lg border border-primary/40 bg-card p-3"
+                        >
+                          <View class="gap-1">
+                            <Text class="text-xs font-medium text-muted-foreground">
+                              {t("settings.hooks.command_label")}
+                            </Text>
+                            <Input
+                              testID={`hooks-command-input-${ev().key}`}
+                              value={draft()!.command}
+                              placeholder={t("settings.hooks.command_placeholder")}
+                              onChange={({ value }) =>
+                                draft.update((cur) => (cur ? { ...cur, command: value } : cur))
+                              }
+                              onSubmit={saveDraft}
+                              class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                            />
+                          </View>
+                          <View class="flex-row gap-2.5">
+                            <View class="min-w-0 flex-1 gap-1">
+                              <Text class="text-xs font-medium text-muted-foreground">
+                                {t("settings.hooks.matcher_label")}
+                              </Text>
+                              <Input
+                                testID={`hooks-matcher-input-${ev().key}`}
+                                value={draft()!.matcher}
+                                placeholder={t("settings.hooks.matcher_placeholder")}
+                                onChange={({ value }) =>
+                                  draft.update((cur) => (cur ? { ...cur, matcher: value } : cur))
+                                }
+                                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                              />
+                            </View>
+                            <View class="w-36 gap-1">
+                              <Text class="text-xs font-medium text-muted-foreground">
+                                {t("settings.hooks.timeout_label")}
+                              </Text>
+                              <Input
+                                testID={`hooks-timeout-input-${ev().key}`}
+                                value={draft()!.timeoutMs}
+                                placeholder={t("settings.hooks.timeout_placeholder")}
+                                onChange={({ value }) =>
+                                  draft.update((cur) => (cur ? { ...cur, timeoutMs: value } : cur))
+                                }
+                                class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                              />
+                            </View>
+                          </View>
+                          <View class="flex-row items-center justify-between gap-3">
+                            <View class="flex-row items-center gap-2">
+                              <Switch
+                                testID={`hooks-bg-toggle-${ev().key}`}
+                                checked={draft()!.background}
+                                accessibilityLabel={t("settings.hooks.background_label")}
+                                onChange={({ checked }) =>
+                                  draft.update((cur) => (cur ? { ...cur, background: checked } : cur))
+                                }
+                                trackClass="h-4 w-7 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-3"
+                              />
+                              <Text class="text-xs text-muted-foreground">
+                                {t("settings.hooks.background_label")}
+                              </Text>
+                            </View>
+                            <View class="flex-row items-center gap-2">
+                              <Button
+                                testID={`hooks-cancel-${ev().key}`}
+                                class="rounded-(--radius) px-2.5 py-1 hover:bg-muted"
+                                onPress={() => draft.set(null)}
+                              >
+                                <Text class="text-xs text-muted-foreground">{t("settings.hooks.cancel")}</Text>
+                              </Button>
+                              <Button
+                                testID={`hooks-save-${ev().key}`}
+                                disabled={!draft()!.command.trim()}
+                                class="rounded-(--radius) bg-primary px-3 py-1 disabled:opacity-40"
+                                onPress={saveDraft}
+                              >
+                                <Text class="text-xs text-primary-foreground">{t("settings.hooks.save")}</Text>
+                              </Button>
+                            </View>
+                          </View>
                         </View>
                       </If>
                     </View>

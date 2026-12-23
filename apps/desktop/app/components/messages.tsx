@@ -23,6 +23,7 @@ import {
   token,
   untracked,
 } from "nsh";
+import { appShortcuts } from "../shortcuts";
 import { Button, Input, TextView, type TextViewRange, type TextViewRef } from "nsh/base";
 import { t, tCount } from "../i18n";
 import type { ChatItem, ExpertItem, MarkdownItem, NoteItem, NotificationItem, SessionNotification, UserItem } from "../protocol";
@@ -1396,13 +1397,25 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
   let distanceFromEnd = 0;
   let lastContentHeight = 0;
   let lastViewportHeight = 0;
-  const activeTurn = signal(0);
+  let visibleRowIndices: number[] = [];
+  const activeTurn = linkedSignal<number>(() =>
+    resolveActiveUserRow(
+      userRows().map((entry) => entry.index),
+      visibleRowIndices,
+      !latestVisible(),
+    ) ?? 0,
+  );
   const hoveredTurn = signal<string | null>(null);
   const navFocus = signal<number | null>(null);
   const searchOpen = props.store.threadSearchOpen;
   const query = signal("");
   const caseSensitive = signal(false);
-  const activeMatch = signal(0);
+  const activeMatch = linkedSignal(() => {
+    void searchOpen();
+    void query();
+    void caseSensitive();
+    return 0;
+  });
   const viewportWidth = signal(0);
   const lightbox = signal<{ src: string; label: string } | null>(null);
   let list: ListRef | undefined;
@@ -1421,13 +1434,12 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     plainTextCache.set(itemId, { source, plain });
     return plain;
   };
-  let visibleRowIndices: number[] = [];
   let followedSession: string | null = null;
   effect(() => {
     const session = props.store.current();
     if (session === followedSession) return;
     followedSession = session;
-    setLatestVisible(false);
+    queueMicrotask(() => setLatestVisible(false));
     const timer = setTimeout(() => list?.scrollToEnd({ animated: false }), 40);
     return () => clearTimeout(timer);
   });
@@ -1437,7 +1449,7 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     if (!opt || opt.tempId === lastOptimisticId) return;
     lastOptimisticId = opt.tempId;
     if (opt.sessionId !== null && opt.sessionId === props.store.current()) {
-      setLatestVisible(false);
+      queueMicrotask(() => setLatestVisible(false));
       const timer = setTimeout(() => list?.scrollToEnd({ animated: true }), 16);
       return () => clearTimeout(timer);
     }
@@ -1450,7 +1462,6 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     );
     if (next !== null) activeTurn.set(next);
   };
-  effect(updateActiveTurn);
   const searchIndex = computed(() => {
     const empty = {
       hits: [] as SearchHit[],
@@ -1638,8 +1649,9 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     lastAutoSearchKey = key;
     if (!open || !needle) return;
     if (matches().length > 0) {
-      activeMatch.set(0);
-      revealHit(0);
+      queueMicrotask(() => {
+        if (matches().length > 0) revealHit(0);
+      });
     }
   });
 
@@ -1658,10 +1670,13 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     },
   };
 
-  effect(() => keymap.bind({
-    "ctrl+f": openOrFocusSearch,
-    "cmd+f": openOrFocusSearch,
-  }, { when: "always", overFocused: true }));
+  effect(() => {
+    if (appShortcuts.recording()) return;
+    const binding = appShortcuts.bindingFor("thread_search");
+    return keymap.bind({
+      [binding]: openOrFocusSearch,
+    }, { when: "always", overFocused: true });
+  });
   effect(() => {
     if (!searchOpen() && !lightbox()) return;
     return keymap.bind({

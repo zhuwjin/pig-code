@@ -1,4 +1,4 @@
-import { Scroll, Text, View, linkedSignal, signal, token } from "nsh";
+import { Scroll, Text, View, effect, linkedSignal, signal, token } from "nsh";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type {
@@ -35,6 +35,15 @@ function parseAppList(raw: string): string[] {
   }
   return out;
 }
+
+const PERMISSION_TOOLS = [
+  { value: "Bash", title: "Bash" },
+  { value: "ExecCommand", title: "ExecCommand" },
+  { value: "Edit", title: "Edit" },
+  { value: "Write", title: "Write" },
+  { value: "Read", title: "Read" },
+  { value: "WebFetch", title: "WebFetch" },
+];
 
 export function SecuritySettings(props: UiContext) {
   const config = () => props.store.config();
@@ -133,6 +142,71 @@ export function SecuritySettings(props: UiContext) {
   };
 
   const trustedProjects = () => config()?.security?.trusted_projects ?? [];
+  const denyReadRules = () => config()?.sandbox?.deny_read ?? [];
+  const newDenyRead = signal("");
+  const ruleTool = signal("Bash");
+  const rulePattern = signal("");
+  const ruleNotice = signal("");
+
+  effect(() => {
+    void props.store.cwd();
+    queueMicrotask(() => {
+      void props.store.refreshPermissions();
+    });
+  });
+
+  const userAllowRules = () => props.store.permissionsState()?.user.allow ?? [];
+  const userDenyRules = () => props.store.permissionsState()?.user.deny ?? [];
+  const projectPerms = () => props.store.permissionsState()?.project ?? null;
+  const projectPermsTrusted = () => Boolean(props.store.permissionsState()?.project_trusted);
+
+  const addPermissionRule = (kind: "allow" | "deny") => {
+    const pattern = rulePattern().trim();
+    if (!pattern) {
+      ruleNotice.set(t("settings.security.permissions.invalid_rule"));
+      return;
+    }
+    const raw = `${ruleTool()}(${pattern})`;
+    ruleNotice.set("");
+    const nextAllow =
+      kind === "allow"
+        ? Array.from(new Set([...userAllowRules(), raw]))
+        : userAllowRules();
+    const nextDeny =
+      kind === "deny"
+        ? Array.from(new Set([...userDenyRules(), raw]))
+        : userDenyRules();
+    rulePattern.set("");
+    void props.store.saveUserPermissions(nextAllow, nextDeny).then((saved) => {
+      if (saved) ruleNotice.set(t("settings.security.permissions.saved"));
+    });
+  };
+
+  const removePermissionRule = (kind: "allow" | "deny", rule: string) => {
+    const nextAllow =
+      kind === "allow"
+        ? userAllowRules().filter((item) => item !== rule)
+        : userAllowRules();
+    const nextDeny =
+      kind === "deny"
+        ? userDenyRules().filter((item) => item !== rule)
+        : userDenyRules();
+    void props.store.saveUserPermissions(nextAllow, nextDeny);
+  };
+
+  const addDenyReadRule = () => {
+    const value = newDenyRead().trim();
+    if (!value) return;
+    const next = Array.from(new Set([...denyReadRules(), value]));
+    newDenyRead.set("");
+    props.store.saveSandboxOptions({ deny_read: next });
+  };
+
+  const removeDenyReadRule = (rule: string) => {
+    props.store.saveSandboxOptions({
+      deny_read: denyReadRules().filter((item) => item !== rule),
+    });
+  };
 
   const statusText = () => {
     const status = sandboxStatus();
@@ -486,6 +560,223 @@ export function SecuritySettings(props: UiContext) {
                 </View>
               </View>
             </If>
+          </View>
+
+          <View testID="security-permissions-section" class="rounded-xl border border-border">
+            <View class="gap-1 border-b border-border p-4">
+              <Text class="text-sm font-medium text-foreground">
+                {t("settings.security.permissions.title")}
+              </Text>
+              <Text class="text-xs leading-5 text-muted-foreground">
+                {t("settings.security.permissions.description")}
+              </Text>
+            </View>
+            <View class="gap-4 p-4">
+              <View class="flex-row flex-wrap items-center gap-2">
+                <View class="w-36">
+                  <Select
+                    items={PERMISSION_TOOLS}
+                    value={ruleTool()}
+                    onChange={({ value }) => {
+                      if (value) ruleTool.set(value);
+                    }}
+                    accessibilityLabel={t("settings.security.permissions.tool_label")}
+                    placement="bottom"
+                    align="start"
+                    popupClass="w-44 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    itemClass="rounded-(--radius) px-3 py-1.5 hover:bg-accent selected:bg-accent/60"
+                    renderItem={(item) => (
+                      <Text class="font-mono text-xs text-foreground">{item.title}</Text>
+                    )}
+                    trigger={
+                      <View
+                        role="button"
+                        testID="permissions-tool-select"
+                        class="h-9 w-full cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-accent"
+                      >
+                        <Text class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                          {ruleTool()}
+                        </Text>
+                        <Icon name="chevron-down" size={12} color={token("muted-foreground")} />
+                      </View>
+                    }
+                  />
+                </View>
+                <Input
+                  testID="permissions-pattern-input"
+                  value={rulePattern()}
+                  placeholder={t("settings.security.permissions.pattern_placeholder")}
+                  onChange={({ value }) => rulePattern.set(value)}
+                  onSubmit={() => addPermissionRule("allow")}
+                  class="h-9 min-w-48 flex-1 rounded-(--radius) border border-border bg-background px-3 font-mono text-xs text-foreground"
+                />
+                <Button
+                  testID="permissions-add-allow"
+                  class="h-9 rounded-(--radius) border border-primary/40 bg-primary/15 px-3 hover:bg-primary/25"
+                  onPress={() => addPermissionRule("allow")}
+                >
+                  <Text class="text-xs font-medium" style={{ color: token("primary") }}>
+                    {t("settings.security.permissions.add_allow")}
+                  </Text>
+                </Button>
+                <Button
+                  testID="permissions-add-deny"
+                  class="h-9 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 hover:bg-destructive/20"
+                  onPress={() => addPermissionRule("deny")}
+                >
+                  <Text class="text-xs font-medium text-destructive">
+                    {t("settings.security.permissions.add_deny")}
+                  </Text>
+                </Button>
+              </View>
+              <If when={Boolean(props.store.permissionsError() || ruleNotice())}>
+                <Text
+                  class={`text-xs ${props.store.permissionsError() ? "text-destructive" : "text-muted-foreground"}`}
+                >
+                  {props.store.permissionsError() || ruleNotice()}
+                </Text>
+              </If>
+              <View class="gap-2">
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("settings.security.permissions.allow_title")}
+                </Text>
+                <If when={userAllowRules().length === 0}>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("settings.security.permissions.empty_allow")}
+                  </Text>
+                </If>
+                <View class="flex-row flex-wrap gap-1.5">
+                  <Each of={userAllowRules()} key={(rule) => rule}>
+                    {(rule) => (
+                      <View
+                        testID={`perm-allow-${rule()}`}
+                        class="flex-row items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1"
+                      >
+                        <Text class="font-mono text-xs text-foreground">{rule()}</Text>
+                        <Button
+                          testID={`perm-allow-remove-${rule()}`}
+                          accessibilityLabel={t("settings.security.permissions.remove")}
+                          class="h-4 w-4 items-center justify-center rounded-full hover:bg-accent"
+                          onPress={() => removePermissionRule("allow", rule())}
+                        >
+                          <Icon name="x" size={11} color={token("muted-foreground")} />
+                        </Button>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+              <View class="gap-2">
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("settings.security.permissions.deny_title")}
+                </Text>
+                <If when={userDenyRules().length === 0}>
+                  <Text class="text-xs text-muted-foreground">
+                    {t("settings.security.permissions.empty_deny")}
+                  </Text>
+                </If>
+                <View class="flex-row flex-wrap gap-1.5">
+                  <Each of={userDenyRules()} key={(rule) => rule}>
+                    {(rule) => (
+                      <View
+                        testID={`perm-deny-${rule()}`}
+                        class="flex-row items-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 px-2.5 py-1"
+                      >
+                        <Text class="font-mono text-xs text-destructive">{rule()}</Text>
+                        <Button
+                          testID={`perm-deny-remove-${rule()}`}
+                          accessibilityLabel={t("settings.security.permissions.remove")}
+                          class="h-4 w-4 items-center justify-center rounded-full hover:bg-destructive/20"
+                          onPress={() => removePermissionRule("deny", rule())}
+                        >
+                          <Icon name="x" size={11} color={token("destructive")} />
+                        </Button>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </View>
+              <If when={Boolean(projectPerms())}>
+                <View class="gap-1.5 rounded-lg border border-border/70 bg-muted/20 p-3">
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("settings.security.permissions.project_title")}
+                  </Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {t(
+                      projectPermsTrusted()
+                        ? "settings.security.permissions.project_trusted"
+                        : "settings.security.permissions.project_untrusted",
+                    )}
+                  </Text>
+                  <If when={(projectPerms()?.allow.length ?? 0) > 0}>
+                    <Text class="font-mono text-[11px] text-muted-foreground">
+                      {`allow: ${projectPerms()!.allow.join(", ")}`}
+                    </Text>
+                  </If>
+                  <If when={(projectPerms()?.deny.length ?? 0) > 0}>
+                    <Text class="font-mono text-[11px] text-destructive">
+                      {`deny: ${projectPerms()!.deny.join(", ")}`}
+                    </Text>
+                  </If>
+                </View>
+              </If>
+            </View>
+          </View>
+
+          <View testID="security-deny-read-section" class="rounded-xl border border-border">
+            <View class="gap-1 border-b border-border p-4">
+              <Text class="text-sm font-medium text-foreground">
+                {t("settings.security.deny_read.title")}
+              </Text>
+              <Text class="text-xs leading-5 text-muted-foreground">
+                {t("settings.security.deny_read.description")}
+              </Text>
+            </View>
+            <View class="gap-3 p-4">
+              <View class="flex-row items-center gap-2">
+                <Input
+                  testID="sandbox-deny-read-input"
+                  value={newDenyRead()}
+                  placeholder={t("settings.security.deny_read.placeholder")}
+                  onChange={({ value }) => newDenyRead.set(value)}
+                  onSubmit={addDenyReadRule}
+                  class="h-9 min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-3 font-mono text-xs text-foreground"
+                />
+                <Button
+                  testID="sandbox-deny-read-add"
+                  disabled={!config() || !newDenyRead().trim()}
+                  class="h-9 rounded-(--radius) border border-border bg-card px-3 hover:bg-accent disabled:opacity-40"
+                  onPress={addDenyReadRule}
+                >
+                  <Text class="text-xs text-foreground">{t("settings.security.deny_read.add")}</Text>
+                </Button>
+              </View>
+              <If when={denyReadRules().length === 0}>
+                <Text class="text-xs text-muted-foreground">
+                  {t("settings.security.deny_read.empty")}
+                </Text>
+              </If>
+              <View class="flex-row flex-wrap gap-1.5">
+                <Each of={denyReadRules()} key={(rule) => rule}>
+                  {(rule) => (
+                    <View
+                      testID={`sandbox-deny-read-${rule()}`}
+                      class="flex-row items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1"
+                    >
+                      <Text class="font-mono text-xs text-foreground">{rule()}</Text>
+                      <Button
+                        testID={`sandbox-deny-read-remove-${rule()}`}
+                        accessibilityLabel={t("settings.security.permissions.remove")}
+                        class="h-4 w-4 items-center justify-center rounded-full hover:bg-accent"
+                        onPress={() => removeDenyReadRule(rule())}
+                      >
+                        <Icon name="x" size={11} color={token("muted-foreground")} />
+                      </Button>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
           </View>
 
           <View testID="security-trusted-projects" class="rounded-xl border border-border">

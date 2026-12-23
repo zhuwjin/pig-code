@@ -65,7 +65,9 @@ export function McpSettings(props: UiContext) {
 
   effect(() => {
     store.cwd();
-    void store.refreshMcpServers();
+    queueMicrotask(() => {
+      void store.refreshMcpServers();
+    });
   });
 
   const userServers = () => store.mcpServers().filter((s) => s.scope === "user");

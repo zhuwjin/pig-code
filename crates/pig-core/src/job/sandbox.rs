@@ -1122,11 +1122,39 @@ mod tests {
         root
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
+    struct TempDirGuard(PathBuf);
+
+    impl std::ops::Deref for TempDirGuard {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDirGuard {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl PartialEq<TempDirGuard> for PathBuf {
+        fn eq(&self, other: &TempDirGuard) -> bool {
+            self == &other.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(name: &str) -> TempDirGuard {
         let dir = scratch_root().join(format!("pig-sandbox-policy-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create policy test directory");
-        canonical_root(dir)
+        TempDirGuard(canonical_root(dir))
     }
 
     fn resolved(cwd: &Path, state: &SessionToolState, profile: SandboxProfile) -> ResolvedPolicy {

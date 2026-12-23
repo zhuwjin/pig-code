@@ -16,6 +16,7 @@ import type { UiContext } from "../ui-context";
 import { workspaceName } from "../ui-context";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { Icon } from "./icon";
+import { ShortcutBadge } from "./shortcuts-ui";
 import { formatSessionTime } from "./sidebar";
 import { taskRefLabel, taskStatusLabelKey } from "./task-dialog";
 
@@ -25,8 +26,18 @@ export type SearchTab = typeof SEARCH_TABS[number];
 export const BOT_SEARCH_TABS = ["all", "bots", "channels", "messages"] as const;
 export type BotSearchTab = typeof BOT_SEARCH_TABS[number];
 
-export const UNIFIED_SEARCH_TABS = ["all", "workspaces", "sessions", "tasks", "bots", "messages"] as const;
+export const UNIFIED_SEARCH_TABS = ["all", "actions", "workspaces", "sessions", "tasks", "bots", "messages"] as const;
 export type UnifiedSearchTab = typeof UNIFIED_SEARCH_TABS[number];
+
+export interface AppPaletteAction {
+  id: string;
+  title: string;
+  detail?: string;
+  keywords?: string;
+  shortcut?: string;
+  icon?: string;
+  run: () => void;
+}
 
 export type SearchSnippet = {
   before: string;
@@ -34,7 +45,7 @@ export type SearchSnippet = {
   after: string;
 };
 
-type ProjectSearchResultKind = "workspace" | "session" | "task" | "content" | "command";
+type ProjectSearchResultKind = "action" | "workspace" | "session" | "task" | "content" | "command";
 type BotSearchResultKind = "bot" | "channel" | "thread" | "bot_session" | "bot_content" | "team_content";
 type SearchResultKind = ProjectSearchResultKind | BotSearchResultKind;
 
@@ -45,6 +56,9 @@ export type SearchResult = {
   detail: string;
   path: string;
   snippet?: SearchSnippet;
+  actionId?: string;
+  shortcut?: string;
+  iconName?: string;
   pluginInstance?: string;
   commandId?: string;
   botId?: string;
@@ -319,9 +333,50 @@ export function buildUnifiedSearchResults(options: {
   contentHits?: SessionContentHit[];
   teamHits?: TeamMessageSearchHit[];
   commands?: { instance: string; title: string; commandId: string }[];
+  actions?: readonly AppPaletteAction[];
 }): SearchResult[] {
-  const query = options.query.trim().toLowerCase();
+  const rawTrimmed = options.query.trim();
+  const actionPrefix = rawTrimmed.startsWith(">");
+  const effectiveQuery = actionPrefix ? rawTrimmed.slice(1).trim() : rawTrimmed;
+  const query = effectiveQuery.toLowerCase();
   const matches = (value: string) => !query || value.toLowerCase().includes(query);
+
+  const actionResults: SearchResult[] =
+    actionPrefix || options.tab === "actions" || (options.tab === "all" && query.length > 0)
+      ? (options.actions ?? [])
+          .filter(
+            (action) =>
+              matches(action.title) ||
+              matches(action.detail ?? "") ||
+              matches(action.keywords ?? ""),
+          )
+          .slice(0, options.tab === "actions" || actionPrefix ? 40 : 8)
+          .map((action): SearchResult => ({
+            id: `action:${action.id}`,
+            kind: "action",
+            title: action.title,
+            detail: action.detail ?? "",
+            path: "",
+            actionId: action.id,
+            shortcut: action.shortcut,
+            iconName: action.icon,
+          }))
+      : [];
+
+  if (actionPrefix || options.tab === "actions") {
+    const pluginCmds: SearchResult[] = (options.commands ?? [])
+      .filter((cmd) => matches(cmd.title))
+      .map((cmd): SearchResult => ({
+        id: `command:${cmd.instance}:${cmd.commandId}`,
+        kind: "command",
+        title: cmd.title,
+        detail: cmd.commandId,
+        path: "",
+        pluginInstance: cmd.instance,
+        commandId: cmd.commandId,
+      }));
+    return [...actionResults, ...pluginCmds];
+  }
 
   const projectResults = options.tab === "all" || options.tab === "workspaces" || options.tab === "sessions" || options.tab === "messages"
     ? buildSearchResults({
@@ -389,11 +444,12 @@ export function buildUnifiedSearchResults(options: {
       ...botResults.filter((r) => r.kind === "bot_content" || r.kind === "team_content"),
     ];
   }
-  return [...projectResults, ...taskResults, ...botResults];
+  return [...actionResults, ...projectResults, ...taskResults, ...botResults];
 }
 
 function groupLabelKey(kind: SearchResultKind) {
   switch (kind) {
+    case "action": return "search.groups.actions" as const;
     case "workspace": return "search.groups.workspaces" as const;
     case "session": return "search.groups.sessions" as const;
     case "task": return "search.groups.tasks" as const;
@@ -445,6 +501,9 @@ function ResultIcon(props: UiContext & { result: () => SearchResult }) {
       <If when={kind() === "task"}>
         <Icon name="list-checks" size={16} color={token("primary")} />
       </If>
+      <If when={kind() === "action"}>
+        <Icon name={(props.result().iconName ?? "zap") as Parameters<typeof Icon>[0]["name"]} size={16} color={token("primary")} />
+      </If>
       <If when={kind() === "command"}>
         <Icon name="terminal" size={16} color={token("muted-foreground")} />
       </If>
@@ -462,9 +521,14 @@ function ResultLine(props: UiContext & { result: () => SearchResult }) {
       <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-foreground">
         {props.result().title}
       </Text>
-      <Text style={{ numberOfLines: 1 }} class="min-w-0 max-w-60 shrink-0 text-right text-xs text-muted-foreground">
-        {props.result().detail}
-      </Text>
+      <If when={Boolean(props.result().detail)}>
+        <Text style={{ numberOfLines: 1 }} class="min-w-0 max-w-60 shrink-0 text-right text-xs text-muted-foreground">
+          {props.result().detail}
+        </Text>
+      </If>
+      <If when={Boolean(props.result().shortcut)}>
+        <ShortcutBadge combo={props.result().shortcut!} />
+      </If>
     </View>
   );
 }
@@ -531,7 +595,11 @@ function KeyHint(props: { keys: string[]; label: string }) {
   );
 }
 
-export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate?: () => void }) {
+export function SearchPopup(props: UiContext & {
+  onClose: () => void;
+  onNavigate?: () => void;
+  actions?: readonly AppPaletteAction[];
+}) {
   const query = signal("");
   const activeTab = signal<UnifiedSearchTab>("all");
   const selected = linkedSignal(() => {
@@ -574,10 +642,12 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
         title: command.title,
         commandId: command.command.id,
       })),
+      actions: props.actions,
     });
   };
 
   const groupOrder = (): readonly SearchResultKind[] => ([
+    "action",
     "workspace",
     "session",
     "task",
@@ -619,6 +689,11 @@ export function SearchPopup(props: UiContext & { onClose: () => void; onNavigate
 
   const choose = (result: SearchResult) => {
     props.onClose();
+    if (result.kind === "action" && result.actionId) {
+      const target = props.actions?.find((item) => item.id === result.actionId);
+      target?.run();
+      return;
+    }
     props.onNavigate?.();
     if (result.kind === "session" || result.kind === "content" || result.kind === "bot_session" || result.kind === "bot_content") {
       props.store.openSession(result.sessionId ?? result.id);

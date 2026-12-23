@@ -38,8 +38,10 @@ export function RoutinesWorkspace(props: UiContext) {
   const runError = signal("");
 
   effect(() => {
-    void store.loadAllRoutines();
-    void store.loadRecentRoutineRuns();
+    queueMicrotask(() => {
+      void store.loadAllRoutines();
+      void store.loadRecentRoutineRuns();
+    });
   });
 
   const allRoutines = () => store.allRoutines();

@@ -1566,13 +1566,16 @@ export function TeamChannelPanel(props: UiContext & { channelId: string }) {
 
   effect(() => {
     const id = props.channelId;
-    if (panelTab() === "memory") {
-      void store.inspectTeamMemory(id);
-    } else if (panelTab() === "activity") {
-      void store.loadTeamAssignments(id);
-    } else if (panelTab() === "routines") {
-      void store.loadRoutines({ teamChannelId: id });
-    }
+    const tab = panelTab();
+    queueMicrotask(() => {
+      if (tab === "memory") {
+        void store.inspectTeamMemory(id);
+      } else if (tab === "activity") {
+        void store.loadTeamAssignments(id);
+      } else if (tab === "routines") {
+        void store.loadRoutines({ teamChannelId: id });
+      }
+    });
   });
 
   const memoryInspection = () => store.teamMemories()[props.channelId] ?? null;

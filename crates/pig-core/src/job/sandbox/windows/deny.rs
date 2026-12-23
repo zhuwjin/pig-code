@@ -254,7 +254,29 @@ mod tests {
             .0
     }
 
-    fn temp_workspace(name: &str) -> PathBuf {
+    struct TempDirGuard(PathBuf);
+
+    impl std::ops::Deref for TempDirGuard {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDirGuard {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_workspace(name: &str) -> TempDirGuard {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
             .join("test-tmp");
@@ -262,7 +284,7 @@ mod tests {
         let dir = root.join(format!("pig-deny-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create deny test directory");
-        dunce::canonicalize(&dir).expect("canonicalize deny test directory")
+        TempDirGuard(dunce::canonicalize(&dir).expect("canonicalize deny test directory"))
     }
 
     #[test]

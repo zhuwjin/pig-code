@@ -8,6 +8,7 @@ import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
+import { ShortcutsSettingsSection } from "./components/shortcuts-ui";
 import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
@@ -1131,6 +1132,7 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 </View>
               </View>
+              <ShortcutsSettingsSection />
               <If when={(props.uiExtensions?.backgrounds().length ?? 0) > 0}>
                 <View testID="extension-backgrounds-section" class="gap-3">
                   <View class="gap-1">

@@ -669,7 +669,9 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
       }
     }
     if (bot && store.botSkills()[bot.bot_id] === undefined) {
-      void store.loadBotSkills(bot.bot_id);
+      queueMicrotask(() => {
+        void store.loadBotSkills(bot.bot_id);
+      });
     }
   });
   effect(() => {

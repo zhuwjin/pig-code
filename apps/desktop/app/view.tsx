@@ -56,7 +56,10 @@ import { TitleBar } from "./components/title-bar";
 import { Workspace } from "./components/workspace";
 import { RightPanel } from "./components/right-panel";
 import { TerminalPanel } from "./components/terminal-panel";
-import { SearchPopup } from "./components/search-popup";
+import { SearchPopup, type AppPaletteAction } from "./components/search-popup";
+import { QuickOpenPopup } from "./components/quick-open-popup";
+import { ShortcutsCheatSheetDialog } from "./components/shortcuts-ui";
+import { appShortcuts } from "./shortcuts";
 import { FpsMeter } from "./components/fps-meter";
 import { TITLE_BAR_HEIGHT, WindowControls, WindowResizeEdges } from "./components/window-controls";
 import {
@@ -229,6 +232,8 @@ function App(props: UiContext) {
   const extensionsTab = signal<ExtensionsTabId>("mcp");
   const hostsTab = signal<HostsTabId>("devices");
   const searchVisible = signal(false);
+  const quickOpenVisible = signal(false);
+  const shortcutsVisible = signal(false);
   const projectTrust = () => {
     const hooks = store.projectHooks();
     const channelId = store.activeTeamChannelId();
@@ -350,6 +355,7 @@ function App(props: UiContext) {
   effect(() => {
     queueMicrotask(() => {
       void themeStore.hydrateDisplayPrefs();
+      void appShortcuts.hydrate();
     });
   });
   const nativeWindowGlass = () =>
@@ -383,37 +389,253 @@ function App(props: UiContext) {
     }
   });
   effect(() => {
-    try {
-      setTheme(JSON.parse(themeStore.serialized()) as Theme);
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      queueMicrotask(() => store.themeError.set(message));
-    }
+    const serialized = themeStore.serialized();
+    queueMicrotask(() => {
+      try {
+        setTheme(JSON.parse(serialized) as Theme);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        store.themeError.set(message);
+      }
+    });
   });
-  effect(() => keymap.bind({
-    "mod+k": () => searchVisible.update((visible) => !visible),
-    "mod+n": () => {
-      searchVisible.set(false);
-      settingsVisible.set(false);
-      store.newTask();
-    },
-    "mod+b": () => sidebarVisible.update((visible) => !visible),
-    "mod+j": () => {
-      if (settingsVisible()) settingsVisible.set(false);
-      toggleRight();
-    },
-    "ctrl+`": () => {
-      if (settingsVisible()) settingsVisible.set(false);
-      toggleTerminal();
-    },
-    "mod+,": () => {
-      searchVisible.set(false);
-      settingsVisible.update((visible) => !visible);
-    },
-    "mod+=": () => themeStore.stepFontScale(1),
-    "mod+-": () => themeStore.stepFontScale(-1),
-    "mod+0": () => themeStore.setFontScalePref(1),
-  }, { when: "always", overFocused: true }));
+  const openSettingsTarget = (
+    page: SettingsPageId,
+    options?: { extensionsTab?: ExtensionsTabId; hostsTab?: HostsTabId },
+  ) => {
+    searchVisible.set(false);
+    quickOpenVisible.set(false);
+    shortcutsVisible.set(false);
+    settingsPage.set(page);
+    if (options?.extensionsTab) extensionsTab.set(options.extensionsTab);
+    if (options?.hostsTab) hostsTab.set(options.hostsTab);
+    settingsVisible.set(true);
+  };
+
+  const paletteActions = (): AppPaletteAction[] => {
+    const actions: AppPaletteAction[] = [
+      {
+        id: "new-session",
+        title: t("search.actions.new_session"),
+        keywords: "new chat task session",
+        shortcut: appShortcuts.bindingFor("new_session"),
+        icon: "plus",
+        run: () => {
+          settingsVisible.set(false);
+          store.newTask();
+        },
+      },
+      {
+        id: "new-worktree",
+        title: t("search.actions.new_worktree"),
+        keywords: "worktree git branch isolate",
+        icon: "git-branch",
+        run: () => {
+          settingsVisible.set(false);
+          store.heroWorktree.set(true);
+          store.newTask();
+        },
+      },
+      {
+        id: "quick-open",
+        title: t("search.actions.quick_open"),
+        keywords: "file open workspace path quick",
+        shortcut: appShortcuts.bindingFor("quick_open"),
+        icon: "file-code",
+        run: () => {
+          settingsVisible.set(false);
+          quickOpenVisible.set(true);
+        },
+      },
+      {
+        id: "toggle-sidebar",
+        title: t("search.actions.toggle_sidebar"),
+        keywords: "sidebar panel left",
+        shortcut: appShortcuts.bindingFor("toggle_sidebar"),
+        icon: "panel-left",
+        run: () => sidebarVisible.update((visible) => !visible),
+      },
+      {
+        id: "toggle-right",
+        title: t("search.actions.toggle_right"),
+        keywords: "right panel git diff inspector",
+        shortcut: appShortcuts.bindingFor("toggle_right_panel"),
+        icon: "panel-right",
+        run: () => {
+          if (settingsVisible()) settingsVisible.set(false);
+          toggleRight();
+        },
+      },
+      {
+        id: "open-git-changes",
+        title: t("search.actions.open_git_changes"),
+        keywords: "git diff changes pr commit stage",
+        icon: "git-pull-request",
+        run: () => {
+          settingsVisible.set(false);
+          rightVisible.set(true);
+          store.openChanges();
+        },
+      },
+      {
+        id: "toggle-terminal",
+        title: t("search.actions.toggle_terminal"),
+        keywords: "terminal shell console bottom",
+        shortcut: appShortcuts.bindingFor("toggle_terminal"),
+        icon: "terminal",
+        run: () => {
+          if (settingsVisible()) settingsVisible.set(false);
+          toggleTerminal();
+        },
+      },
+      {
+        id: "toggle-theme-mode",
+        title: t("search.actions.toggle_theme_mode"),
+        keywords: "theme dark light mode appearance",
+        icon: "sun",
+        run: () => {
+          const next = themeStore.resolvedMode() === "dark" ? "light" : "dark";
+          themeStore.setMode(next);
+          store.saveThemePreference(themeStore.activeId(), next);
+        },
+      },
+      {
+        id: "open-shortcuts",
+        title: t("search.actions.open_shortcuts"),
+        keywords: "keyboard shortcuts hotkeys keybindings help",
+        shortcut: appShortcuts.bindingFor("shortcut_cheatsheet"),
+        icon: "keyboard",
+        run: () => shortcutsVisible.set(true),
+      },
+      {
+        id: "settings-models",
+        title: t("search.actions.open_settings_models"),
+        keywords: "settings models providers api key",
+        shortcut: appShortcuts.bindingFor("open_settings"),
+        icon: "settings",
+        run: () => openSettingsTarget("models"),
+      },
+      {
+        id: "settings-usage",
+        title: t("search.actions.open_settings_usage"),
+        keywords: "usage billing cost tokens quota",
+        icon: "activity",
+        run: () => openSettingsTarget("usage"),
+      },
+      {
+        id: "settings-security",
+        title: t("search.actions.open_settings_security"),
+        keywords: "security sandbox permissions guardian trust",
+        icon: "shield-check",
+        run: () => openSettingsTarget("security"),
+      },
+      {
+        id: "settings-hooks",
+        title: t("search.actions.open_settings_hooks"),
+        keywords: "hooks lifecycle shell automation",
+        icon: "sliders-horizontal",
+        run: () => openSettingsTarget("extensions", { extensionsTab: "hooks" }),
+      },
+      {
+        id: "settings-plugins",
+        title: t("search.actions.open_settings_plugins"),
+        keywords: "plugins extensions marketplace",
+        icon: "blocks",
+        run: () => openSettingsTarget("extensions", { extensionsTab: "plugins" }),
+      },
+      {
+        id: "settings-appearance",
+        title: t("search.actions.open_settings_appearance"),
+        keywords: "appearance theme fonts shortcuts",
+        icon: "sun",
+        run: () => openSettingsTarget("appearance"),
+      },
+    ];
+
+    const hasQuotaPlugin = store
+      .pluginPackages()
+      .some((pkg) => pkg.id === "com.pigcode.ext.provider-quotas" && pkg.enabled);
+    if (hasQuotaPlugin) {
+      actions.push({
+        id: "refresh-quotas",
+        title: t("search.actions.refresh_quotas"),
+        keywords: "quota balance provider refresh",
+        icon: "refresh-cw",
+        run: () => {
+          void store.refreshProviderQuotas();
+        },
+      });
+    }
+
+    for (const provider of store.config()?.providers ?? []) {
+      if (!provider.enabled) continue;
+      for (const model of provider.models) {
+        if (!model.enabled) continue;
+        actions.push({
+          id: `model:${provider.id}:${model.id}`,
+          title: t("search.actions.switch_model", {
+            model: typeof model.display_name === "string" && model.display_name ? model.display_name : model.id,
+          }),
+          detail: t("search.actions.switch_model_detail", { provider: provider.name }),
+          keywords: `model switch ${provider.name} ${model.id}`,
+          icon: "sparkles",
+          run: () => {
+            settingsVisible.set(false);
+            store.selectModel(provider.id, model.id);
+          },
+        });
+      }
+    }
+
+    return actions;
+  };
+
+  effect(() => {
+    if (appShortcuts.recording()) return;
+    const bindings: Record<string, () => void> = {
+      [appShortcuts.bindingFor("command_palette")]: () => {
+        quickOpenVisible.set(false);
+        shortcutsVisible.set(false);
+        searchVisible.update((visible) => !visible);
+      },
+      [appShortcuts.bindingFor("quick_open")]: () => {
+        searchVisible.set(false);
+        shortcutsVisible.set(false);
+        quickOpenVisible.update((visible) => !visible);
+      },
+      [appShortcuts.bindingFor("new_session")]: () => {
+        searchVisible.set(false);
+        quickOpenVisible.set(false);
+        shortcutsVisible.set(false);
+        settingsVisible.set(false);
+        store.newTask();
+      },
+      [appShortcuts.bindingFor("toggle_sidebar")]: () => sidebarVisible.update((visible) => !visible),
+      [appShortcuts.bindingFor("toggle_right_panel")]: () => {
+        if (settingsVisible()) settingsVisible.set(false);
+        toggleRight();
+      },
+      [appShortcuts.bindingFor("toggle_terminal")]: () => {
+        if (settingsVisible()) settingsVisible.set(false);
+        toggleTerminal();
+      },
+      [appShortcuts.bindingFor("open_settings")]: () => {
+        searchVisible.set(false);
+        quickOpenVisible.set(false);
+        shortcutsVisible.set(false);
+        settingsVisible.update((visible) => !visible);
+      },
+      [appShortcuts.bindingFor("shortcut_cheatsheet")]: () => {
+        searchVisible.set(false);
+        quickOpenVisible.set(false);
+        shortcutsVisible.update((visible) => !visible);
+      },
+      [appShortcuts.bindingFor("zoom_in")]: () => themeStore.stepFontScale(1),
+      [appShortcuts.bindingFor("zoom_out")]: () => themeStore.stepFontScale(-1),
+      [appShortcuts.bindingFor("zoom_reset")]: () => themeStore.setFontScalePref(1),
+    };
+    return keymap.bind(bindings, { when: "always", overFocused: true });
+  });
   return (
     <View
       class={themeStore.classes(
@@ -524,8 +746,26 @@ function App(props: UiContext) {
       <If when={searchVisible()}>
         <SearchPopup
           {...props}
+          actions={paletteActions()}
           onClose={() => searchVisible.set(false)}
           onNavigate={() => settingsVisible.set(false)}
+        />
+      </If>
+      <If when={quickOpenVisible()}>
+        <QuickOpenPopup
+          {...props}
+          onClose={() => quickOpenVisible.set(false)}
+          onOpenPreview={(path) => {
+            settingsVisible.set(false);
+            rightVisible.set(true);
+            store.openFile(path);
+          }}
+        />
+      </If>
+      <If when={shortcutsVisible()}>
+        <ShortcutsCheatSheetDialog
+          onClose={() => shortcutsVisible.set(false)}
+          onOpenSettings={() => openSettingsTarget("appearance")}
         />
       </If>
       <If when={projectTrust()}>

@@ -112,12 +112,100 @@ impl DenyHit<'_> {
 }
 
 /// TOML shape of one rules file
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct File {
     #[serde(default)]
     allow: Vec<String>,
     #[serde(default)]
     deny: Vec<String>,
+}
+
+/// Serializable snapshot of one `permissions.toml` file for settings UI.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PermissionFileSnapshot {
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+    pub path: String,
+}
+
+/// Validate one rule in `Tool(pattern)` syntax and return its trimmed form.
+pub fn validate_rule_syntax(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("rule cannot be empty".to_string());
+    }
+    if Rule::parse(trimmed).is_none() {
+        return Err(format!(
+            "invalid rule `{trimmed}` (expected Tool(pattern), e.g. Bash(cargo *))"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Read raw allow/deny lists from one `permissions.toml` file (missing file -> empty lists).
+pub fn read_rules_file(path: &Path) -> Result<PermissionFileSnapshot, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PermissionFileSnapshot {
+                allow: Vec::new(),
+                deny: Vec::new(),
+                path: path.display().to_string(),
+            });
+        }
+        Err(error) => {
+            return Err(format!("failed to read {}: {error}", path.display()));
+        }
+    };
+    let parsed: File =
+        toml::from_str(&text).map_err(|error| format!("invalid {}: {error}", path.display()))?;
+    Ok(PermissionFileSnapshot {
+        allow: parsed.allow,
+        deny: parsed.deny,
+        path: path.display().to_string(),
+    })
+}
+
+/// Validate and atomically save user-level `permissions.toml` under `data_dir`.
+pub fn write_user_rules(
+    data_dir: &Path,
+    allow: &[String],
+    deny: &[String],
+) -> Result<PermissionFileSnapshot, String> {
+    let mut clean_allow = Vec::new();
+    for raw in allow {
+        let valid = validate_rule_syntax(raw)?;
+        if !clean_allow.contains(&valid) {
+            clean_allow.push(valid);
+        }
+    }
+    let mut clean_deny = Vec::new();
+    for raw in deny {
+        let valid = validate_rule_syntax(raw)?;
+        if !clean_deny.contains(&valid) {
+            clean_deny.push(valid);
+        }
+    }
+    std::fs::create_dir_all(data_dir)
+        .map_err(|error| format!("failed to create {}: {error}", data_dir.display()))?;
+    let path = user_file(data_dir);
+    let body = toml::to_string_pretty(&File {
+        allow: clean_allow.clone(),
+        deny: clean_deny.clone(),
+    })
+    .map_err(|error| format!("failed to serialize permissions.toml: {error}"))?;
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, body)
+        .map_err(|error| format!("failed to write {}: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("failed to save {}: {error}", path.display())
+    })?;
+    Ok(PermissionFileSnapshot {
+        allow: clean_allow,
+        deny: clean_deny,
+        path: path.display().to_string(),
+    })
 }
 
 /// Rule set loaded for one workspace: the user level unioned with the project
@@ -669,4 +757,34 @@ fn toml_string(raw: &str) -> String {
     }
     escaped.push('"');
     escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_rules_validate_deduplicate_and_round_trip() {
+        let dir = std::env::temp_dir().join(format!("pig-perms-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(validate_rule_syntax("Bash(cargo *)").is_ok());
+        assert!(validate_rule_syntax("invalid-rule").is_err());
+        assert!(validate_rule_syntax("").is_err());
+
+        let saved = write_user_rules(
+            &dir,
+            &["Bash(cargo *)".into(), "Bash(cargo *)".into(), "Edit(src/**)".into()],
+            &["Bash(git push *)".into()],
+        )
+        .expect("write user rules");
+        assert_eq!(saved.allow, vec!["Bash(cargo *)", "Edit(src/**)"]);
+        assert_eq!(saved.deny, vec!["Bash(git push *)"]);
+
+        let loaded = read_rules_file(&user_file(&dir)).expect("read user rules");
+        assert_eq!(loaded.allow, saved.allow);
+        assert_eq!(loaded.deny, saved.deny);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

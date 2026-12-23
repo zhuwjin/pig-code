@@ -1694,6 +1694,16 @@ export class DaemonAgent {
     return this.rpc<unknown>("usage.request_log", params);
   }
 
+  permissionsRead(cwd?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("permissions.read", {
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
+  permissionsSave(allow: string[], deny: string[]): Promise<unknown> {
+    return this.rpc<unknown>("permissions.save", { allow, deny });
+  }
+
   readFile(
     path: string,
     cwd: string,

@@ -1237,7 +1237,9 @@ export function TasksWorkspace(props: UiContext) {
   };
 
   effect(() => {
-    void store.loadAllTasks();
+    queueMicrotask(() => {
+      void store.loadAllTasks();
+    });
   });
 
   const channelNameById = (cid: string): string => {

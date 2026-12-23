@@ -58,7 +58,9 @@ import {
   PendingApproval,
   PendingImage,
   PendingQuestion,
+  PermissionFileSnapshot,
   PermissionSettings,
+  PermissionsStateSnapshot,
   PluginConfigItem,
   PluginContributionConflict,
   PluginPackageInfo,
@@ -426,6 +428,9 @@ export class AgentStore {
   readonly usageRequestLog = signal<UsageRequestLogPage | null>(null);
   readonly usageLogLoading = signal(false);
   readonly quotasRefreshing = signal(false);
+  readonly permissionsState = signal<PermissionsStateSnapshot | null>(null);
+  readonly permissionsLoading = signal(false);
+  readonly permissionsError = signal("");
   readonly optimisticUser = signal<OptimisticUserEntry | null>(null);
   readonly loadingSessionId = signal<string | null>(null);
   private cachedSwitchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4803,6 +4808,41 @@ export class AgentStore {
   saveHooksOptions(options: Partial<HooksConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, hooks: { ...config.hooks, ...options } });
+  }
+
+  async refreshPermissions(cwd?: string | null): Promise<PermissionsStateSnapshot | null> {
+    if (!this.started && !this.agent.hasLiveSocket()) {
+      return this.permissionsState();
+    }
+    this.permissionsLoading.set(true);
+    this.permissionsError.set("");
+    try {
+      const targetCwd = cwd ?? this.activeWorkspacePath() ?? this.cwd();
+      const state = (await this.agent.permissionsRead(targetCwd)) as PermissionsStateSnapshot;
+      this.permissionsState.set(state);
+      return state;
+    } catch (error) {
+      this.permissionsError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.permissionsLoading.set(false);
+    }
+  }
+
+  async saveUserPermissions(allow: string[], deny: string[]): Promise<PermissionFileSnapshot | null> {
+    this.permissionsError.set("");
+    try {
+      const saved = (await this.agent.permissionsSave(allow, deny)) as PermissionFileSnapshot;
+      this.permissionsState.update((current) =>
+        current
+          ? { ...current, user: saved }
+          : { user: saved, project: null, project_trusted: false },
+      );
+      return saved;
+    } catch (error) {
+      this.permissionsError.set(errorMessage(error));
+      return null;
+    }
   }
 
   async refreshMcpServers(cwd?: string | null): Promise<void> {

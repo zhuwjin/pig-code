@@ -516,7 +516,29 @@ fn temp_scan_roots() -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
+    struct TempDirGuard(PathBuf);
+
+    impl std::ops::Deref for TempDirGuard {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDirGuard {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(name: &str) -> TempDirGuard {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target")
             .join("test-tmp");
@@ -524,7 +546,7 @@ mod tests {
         let dir = root.join(format!("pig-sandbox-plan-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create plan test directory");
-        dunce::canonicalize(&dir).expect("canonicalize plan test directory")
+        TempDirGuard(dunce::canonicalize(&dir).expect("canonicalize plan test directory"))
     }
 
     /// The groups a fresh install is seeded with (`[[sandbox.deny]]`), in the
