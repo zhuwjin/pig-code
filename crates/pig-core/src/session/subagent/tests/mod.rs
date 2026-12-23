@@ -299,6 +299,7 @@ fn compaction_test_session_with_format(
             )],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         }],
         ..Default::default()
     };
@@ -779,6 +780,7 @@ fn swarm_test_session(name: &str) -> (Session, ResolvedModel, PathBuf) {
             models: vec![ModelConfig::new("mock-model", 128_000, 8_192)],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         }],
         ..Default::default()
     };

@@ -1,7 +1,7 @@
-import { Image, Scroll, Text, View, computed, signal, token } from "nsh";
+import { Image, Scroll, Text, View, computed, effect, signal, token } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { AppSettings } from "nsh/mobile";
-import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo, type TurnFoldMode } from "../../../../packages/client-core";
+import { t, type LanguagePreference, type MessageKey, type PluginPackageInfo, type ProviderBillingMode, type TurnFoldMode } from "../../../../packages/client-core";
 import type { UiInstalledExtension } from "../../../../packages/client-core/plugins/ui-extensions";
 import { Icon } from "../components/icon";
 import { ActivityOrb } from "../components/activity-orb";
@@ -30,6 +30,38 @@ export function SettingsScreen(props: {
   const pendingUninstallId = signal<string | null>(null);
   const uninstallNotice = signal("");
   void AppSettings.available().then((ok) => canOpenSystemSettings.set(ok)).catch(() => {});
+
+  const fetchMobileUsage = () => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    void store.fetchUsageReport({
+      range_start_ms: Math.max(0, startOfToday - 29 * 86_400_000),
+    });
+  };
+
+  effect(() => {
+    if (store.connectionState() === "connected" && !store.usageReport() && !store.usageLoading()) {
+      queueMicrotask(() => fetchMobileUsage());
+    }
+  });
+
+  const fmtTokens = (value: number): string => {
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+    if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+    return String(Math.round(value));
+  };
+
+  const fmtUsd = (value: number): string => {
+    if (!Number.isFinite(value) || value <= 0) return "$0.00";
+    if (value < 0.01) return `$${value.toFixed(4)}`;
+    return `$${value.toFixed(2)}`;
+  };
+
+  const billingLabel = (mode: ProviderBillingMode): string => {
+    if (mode === "plan") return t("settings.usage.billing_badge.plan");
+    if (mode === "free") return t("settings.usage.billing_badge.free");
+    return t("settings.usage.billing_badge.api");
+  };
 
   const prettyPluginName = (id: string): string => {
     const leaf = id.split(".").filter(Boolean).pop() ?? id;
@@ -170,6 +202,89 @@ export function SettingsScreen(props: {
               </View>
             </If>
           </SectionCard>
+
+          {/* Usage Overview (30D) */}
+          <If when={store.connectionState() === "connected"}>
+            <SectionCard>
+              <SectionHeader
+                icon="activity"
+                title={t("settings.usage.mobile.section_title")}
+                right={(
+                  <Button
+                    testID="mobile-settings-usage-refresh"
+                    disabled={store.usageLoading()}
+                    class="flex-row items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 disabled:opacity-50"
+                    onPress={() => {
+                      controller.hapticSelect();
+                      fetchMobileUsage();
+                    }}
+                  >
+                    <Icon name="refresh-cw" size={11} class={store.usageLoading() ? "animate-spin" : undefined} color={token("foreground")} />
+                    <Text class="text-[11px] font-medium text-foreground">{t("settings.usage.mobile.refresh")}</Text>
+                  </Button>
+                )}
+              />
+              <If when={!store.usageReport() || store.usageReport()!.summary.range_tokens === 0}>
+                <Text class="text-xs text-muted-foreground">{t("settings.usage.mobile.empty")}</Text>
+              </If>
+              <If when={Boolean(store.usageReport() && store.usageReport()!.summary.range_tokens > 0)}>
+                <View testID="mobile-settings-usage-summary" class="gap-2.5">
+                  <View class="flex-row gap-2">
+                    <View class="flex-1 gap-0.5 rounded-xl border border-border/60 bg-background/70 p-2.5">
+                      <Text class="text-[10px] text-muted-foreground">{t("settings.usage.kpi.tokens")}</Text>
+                      <Text class="font-mono text-sm font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                        {fmtTokens(store.usageReport()!.summary.range_tokens)}
+                      </Text>
+                    </View>
+                    <View class="flex-1 gap-0.5 rounded-xl border border-border/60 bg-background/70 p-2.5">
+                      <Text class="text-[10px] text-muted-foreground">{t("settings.usage.kpi.cache_hit")}</Text>
+                      <Text class="font-mono text-sm font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                        {`${Math.round(store.usageReport()!.summary.cache_hit_rate * 1000) / 10}%`}
+                      </Text>
+                    </View>
+                  </View>
+                  <View class="flex-row gap-2">
+                    <View class="flex-1 gap-0.5 rounded-xl border border-border/60 bg-background/70 p-2.5">
+                      <Text class="text-[10px] text-muted-foreground">{t("settings.usage.kpi.api_spend")}</Text>
+                      <Text class="font-mono text-sm font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                        {fmtUsd(store.usageReport()!.summary.api_estimated_usd)}
+                      </Text>
+                    </View>
+                    <View class="flex-1 gap-0.5 rounded-xl border border-border/60 bg-background/70 p-2.5">
+                      <Text class="text-[10px] text-muted-foreground">{t("settings.usage.kpi.plan_value")}</Text>
+                      <Text class="font-mono text-sm font-semibold" style={{ color: token("primary"), fontVariant: ["tabular-nums"] }}>
+                        {fmtUsd(store.usageReport()!.summary.plan_equivalent_usd)}
+                      </Text>
+                    </View>
+                  </View>
+                  <If when={store.usageReport()!.by_provider.length > 0}>
+                    <View class="gap-1.5 pt-1">
+                      <Each of={store.usageReport()!.by_provider.slice(0, 3)} key={(row) => row.provider}>
+                        {(row) => (
+                          <View class="flex-row items-center gap-2 rounded-lg border border-border/50 bg-background/50 px-2.5 py-2">
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs font-medium text-foreground">
+                              {row().provider}
+                            </Text>
+                            <View class={`rounded px-1.5 py-0.5 ${row().billing_mode === "plan" ? "bg-primary/15" : "bg-muted"}`}>
+                              <Text
+                                class="text-[10px] font-medium text-muted-foreground"
+                                style={row().billing_mode === "plan" ? { color: token("primary") } : undefined}
+                              >
+                                {billingLabel(row().billing_mode)}
+                              </Text>
+                            </View>
+                            <Text class="font-mono text-xs font-semibold text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                              {fmtTokens(row().tokens)}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              </If>
+            </SectionCard>
+          </If>
 
           {/* Relay Devices */}
           <If when={Boolean(controller.relaySession())}>

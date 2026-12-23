@@ -400,3 +400,90 @@ async fn recall_restores_reminder_state_for_the_next_turn() {
     );
     agent.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rewind_conversation_drops_multiple_turns_atomically_and_replays_cleanly() {
+    let (config_path, cwd, data_dir, log) = setup_with_log("rewind-multi");
+    let agent = pig_core::spawn_agent_with_data_dir(
+        Some(config_path.clone()),
+        cwd.clone(),
+        data_dir.clone(),
+    );
+    let events = agent.events.clone();
+    let session_id = new_session(&agent, cwd).await;
+
+    for prompt in ["turn one keep", "turn two drop", "turn three drop"] {
+        agent
+            .ops
+            .send(Op::SendMessage {
+                session_id: session_id.clone(),
+                content: prompt.into(),
+                files: vec![],
+                skills: vec![],
+                images: vec![],
+                permissions: ExecMode::Auto.permissions(),
+                delivery: pig_protocol::MessageDelivery::Queue,
+            })
+            .await
+            .unwrap();
+        recv_until(&events, Duration::from_secs(20), |e| {
+            matches!(e, Event::TurnComplete { .. })
+        })
+        .await;
+    }
+
+    // Rewind 2 turns atomically (dropping turn three & turn two, keeping turn one)
+    agent
+        .ops
+        .send(Op::RewindConversation {
+            session_id: session_id.clone(),
+            turns: 2,
+        })
+        .await
+        .unwrap();
+    let mut recalled = 0usize;
+    while recalled < 2 {
+        let batch = recv_until(&events, Duration::from_secs(5), |e| {
+            matches!(e, Event::MessageRecalled { .. })
+        })
+        .await;
+        recalled += batch
+            .iter()
+            .filter(|e| matches!(e, Event::MessageRecalled { .. }))
+            .count();
+    }
+    assert_eq!(recalled, 2);
+
+    // Send a replacement turn and confirm only turn one remains in model context
+    agent
+        .ops
+        .send(Op::SendMessage {
+            session_id: session_id.clone(),
+            content: "turn two revised".into(),
+            files: vec![],
+            skills: vec![],
+            images: vec![],
+            permissions: ExecMode::Auto.permissions(),
+            delivery: pig_protocol::MessageDelivery::Queue,
+        })
+        .await
+        .unwrap();
+    recv_until(&events, Duration::from_secs(20), |e| {
+        matches!(e, Event::TurnComplete { .. })
+    })
+    .await;
+
+    let body = log
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|req| req.contains("turn two revised"))
+        .cloned()
+        .expect("revised turn request");
+    assert!(body.contains("turn one keep"), "turn 1 survives: {body}");
+    assert!(!body.contains("turn two drop"), "turn 2 dropped: {body}");
+    assert!(!body.contains("turn three drop"), "turn 3 dropped: {body}");
+
+    agent.shutdown();
+}

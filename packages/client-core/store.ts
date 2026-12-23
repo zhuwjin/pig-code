@@ -42,10 +42,12 @@ import {
   HeroEffectId,
   GitCommitInfo,
   GitDiffSnapshot,
+  GitPrDraft,
   GitPrFailedLogs,
   GitPrStatus,
   GitPushResult,
   GitStatusSnapshot,
+  GitSyncResult,
   HooksConfig,
   McpServerRecord,
   McpServerUpsertInput,
@@ -109,6 +111,10 @@ import {
   TodoItem,
   ToolItem,
   TurnState,
+  UsageReport,
+  UsageReportQueryParams,
+  UsageRequestLogPage,
+  UsageRequestLogQueryParams,
   WorktreeFileDiff,
   WorktreeMergeResult,
   WorktreePruneResult,
@@ -406,6 +412,11 @@ export class AgentStore {
   });
   readonly remoteDevicesBusy = signal(false);
   readonly remoteDevicesError = signal("");
+  readonly usageReport = signal<UsageReport | null>(null);
+  readonly usageLoading = signal(false);
+  readonly usageError = signal("");
+  readonly usageRequestLog = signal<UsageRequestLogPage | null>(null);
+  readonly usageLogLoading = signal(false);
   private remoteDevicePollTimer: ReturnType<typeof setTimeout> | null = null;
   private autoOpen = true;
   private heroModelDirty = false;
@@ -3105,8 +3116,133 @@ export class AgentStore {
     try {
       const res = (await this.agent.gitPush(this.cwd(), this.remoteDeviceId())) as GitPushResult;
       this.gitActionNotice.set(t("right_panel.git.pushed", { upstream: res.upstream || res.branch }));
+      this.refreshGitStatus();
       void this.refreshGitPrStatus();
       return res;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitFetch(): Promise<GitSyncResult | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const res = (await this.agent.gitFetch(this.cwd(), this.remoteDeviceId())) as GitSyncResult;
+      this.gitActionNotice.set(
+        res.behind > 0
+          ? t("right_panel.git.fetched_behind", { count: res.behind })
+          : t("right_panel.git.fetched_up_to_date"),
+      );
+      this.refreshGitStatus();
+      return res;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitPull(rebase = false): Promise<GitSyncResult | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const res = (await this.agent.gitPull(this.cwd(), rebase, this.remoteDeviceId())) as GitSyncResult;
+      this.gitActionNotice.set(t(rebase ? "right_panel.git.pulled_rebase" : "right_panel.git.pulled"));
+      this.refreshGitStatus();
+      void this.refreshGitPrStatus();
+      return res;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitCreateBranch(name: string, startPoint?: string | null): Promise<string | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const res = await this.agent.gitCreateBranch(this.cwd(), name, startPoint, this.remoteDeviceId());
+      const branch = res.branch;
+      this.gitStatus.update((prev) => (prev ? { ...prev, branch } : prev));
+      const branches = this.gitBranches();
+      if (!branches.includes(branch)) {
+        this.gitBranches.set([branch, ...branches]);
+      }
+      this.gitPrStatus.set(null);
+      this.gitActionNotice.set(t("right_panel.git.branch_created", { branch }));
+      this.refreshGitStatus();
+      return branch;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitDeleteBranch(name: string): Promise<boolean> {
+    if (this.gitActionBusy()) return false;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      await this.agent.gitDeleteBranch(this.cwd(), name, this.remoteDeviceId());
+      this.gitBranches.set(this.gitBranches().filter((b) => b !== name));
+      this.gitActionNotice.set(t("right_panel.git.branch_deleted", { branch: name }));
+      return true;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return false;
+    } finally {
+      this.gitActionBusy.set(false);
+    }
+  }
+
+  async gitDraftPr(): Promise<GitPrDraft | null> {
+    this.gitActionError.set("");
+    try {
+      return (await this.agent.gitDraftPr(this.cwd(), this.remoteDeviceId())) as GitPrDraft;
+    } catch (error) {
+      this.gitActionError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async gitCreatePr(input: {
+    title: string;
+    body: string;
+    base?: string | null;
+    draft?: boolean;
+    pushIfNeeded?: boolean;
+  }): Promise<GitPrStatus | null> {
+    if (this.gitActionBusy()) return null;
+    this.gitActionBusy.set(true);
+    this.clearGitFeedback();
+    try {
+      const pr = (await this.agent.gitCreatePr(
+        this.cwd(),
+        {
+          title: input.title,
+          body: input.body,
+          base: input.base ?? null,
+          draft: input.draft ?? false,
+          push_if_needed: input.pushIfNeeded ?? true,
+        },
+        this.remoteDeviceId(),
+      )) as GitPrStatus;
+      this.gitPrStatus.set(pr);
+      this.gitActionNotice.set(t("right_panel.git.pr_created", { number: pr.number }));
+      this.refreshGitStatus();
+      return pr;
     } catch (error) {
       this.gitActionError.set(errorMessage(error));
       return null;
@@ -3837,6 +3973,57 @@ export class AgentStore {
     return (await this.agent.searchTeamMessages(query, limit)) as TeamMessageSearchHit[];
   }
 
+  async fetchUsageReport(params: UsageReportQueryParams = {}): Promise<UsageReport | null> {
+    if (!this.started && !this.agent.hasLiveSocket()) {
+      return this.usageReport();
+    }
+    this.usageLoading.set(true);
+    this.usageError.set("");
+    try {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      const dayMs = 86_400_000;
+      const report = (await this.agent.usageReport({
+        ...(params.provider ? { provider: params.provider } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(params.workspace ? { workspace: params.workspace } : {}),
+        range_start_ms: params.range_start_ms ?? 0,
+        today_start_ms: params.today_start_ms ?? startOfToday,
+        last_7_days_start_ms: params.last_7_days_start_ms ?? Math.max(0, startOfToday - 6 * dayMs),
+        last_30_days_start_ms: params.last_30_days_start_ms ?? Math.max(0, startOfToday - 29 * dayMs),
+        refresh_pricing: params.refresh_pricing ?? false,
+      })) as UsageReport;
+      this.usageReport.set(report);
+      return report;
+    } catch (error) {
+      this.usageError.set(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      this.usageLoading.set(false);
+    }
+  }
+
+  async fetchUsageRequestLog(params: UsageRequestLogQueryParams = {}): Promise<UsageRequestLogPage | null> {
+    this.usageLogLoading.set(true);
+    try {
+      const page = (await this.agent.usageRequestLog({
+        ...(params.provider ? { provider: params.provider } : {}),
+        ...(params.model ? { model: params.model } : {}),
+        ...(params.workspace ? { workspace: params.workspace } : {}),
+        range_start_ms: params.range_start_ms ?? 0,
+        page: params.page ?? 0,
+        page_size: params.page_size ?? 20,
+      })) as UsageRequestLogPage;
+      this.usageRequestLog.set(page);
+      return page;
+    } catch (error) {
+      this.usageError.set(error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      this.usageLogLoading.set(false);
+    }
+  }
+
   stop(): void {
     const sessionId = this.current();
     if (!sessionId) return;
@@ -4199,6 +4386,27 @@ export class AgentStore {
     const items = this.items()[sessionId] ?? [];
     const user = items.findLast((item) => item.kind === "user");
     if (!user || user.kind !== "user") return;
+    this.rewindToUserMessage(user.id);
+  }
+
+  rewindTurnsCountForUserItem(itemId: string): number {
+    const sessionId = this.current();
+    if (!sessionId) return 0;
+    const users = (this.items()[sessionId] ?? []).filter((item) => item.kind === "user");
+    const index = users.findIndex((item) => item.id === itemId);
+    if (index < 0) return 0;
+    return users.length - index;
+  }
+
+  rewindToUserMessage(itemId: string): void {
+    const sessionId = this.current();
+    if (!sessionId || this.running()[sessionId]) return;
+    const users = (this.items()[sessionId] ?? []).filter((item) => item.kind === "user");
+    const index = users.findIndex((item) => item.id === itemId);
+    if (index < 0) return;
+    const user = users[index];
+    if (user.kind !== "user") return;
+    const turns = users.length - index;
     this.draft.set(user.text);
     this.draftFiles.set(user.files);
     this.draftSkills.set([...(user.skills ?? [])]);
@@ -4225,7 +4433,11 @@ export class AgentStore {
     } else {
       this.draftImages.set([]);
     }
-    this.command({ RecallLastMessage: { session_id: sessionId } }, sessionId);
+    if (turns === 1) {
+      this.command({ RecallLastMessage: { session_id: sessionId } }, sessionId);
+    } else {
+      this.command({ RewindConversation: { session_id: sessionId, turns } }, sessionId);
+    }
   }
 
   retryNow(): void {

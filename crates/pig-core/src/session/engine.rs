@@ -669,13 +669,14 @@ pub(crate) async fn stream_attempt<S: AttemptSink + ?Sized>(
             ProviderEvent::Usage {
                 input,
                 cache_read,
+                cache_write,
                 output,
                 used,
                 total,
                 reasoning_output,
             } => {
                 usage = Some(ProviderUsage {
-                    input,
+                    input: input + cache_write,
                     cache_read,
                     output,
                     used,
@@ -792,6 +793,7 @@ mod tests {
             ProviderEvent::Usage {
                 input: 10,
                 cache_read: 20,
+                cache_write: 0,
                 output: 30,
                 used: 60,
                 total: 1000,

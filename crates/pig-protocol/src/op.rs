@@ -196,6 +196,15 @@ pub enum Op {
     RecallLastMessage {
         session_id: String,
     },
+    /// Rewind the last `turns` user messages (1 = same as RecallLastMessage) out
+    /// of the model context and UI transcript without touching workspace files.
+    /// Append-only on disk (writes `turns` Recall markers) so `api_usage` stats
+    /// survive. Rejected while a turn is in flight or when `turns` exceeds the
+    /// recallable user turns.
+    RewindConversation {
+        session_id: String,
+        turns: usize,
+    },
     /// Clear the model's conversation context for this session while keeping
     /// visible transcript messages and Bot long-term memory intact. Append-only
     /// on disk (`ContextReset` rollout marker) so reopening the session preserves

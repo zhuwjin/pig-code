@@ -161,6 +161,89 @@ pub async fn handle_rpc(
                 .collect();
             Ok(Value::Array(encoded))
         }
+        "usage.report" => {
+            let provider = optional_non_empty_str(&params, "provider");
+            let model = optional_non_empty_str(&params, "model");
+            let workspace = optional_non_empty_str(&params, "workspace");
+            let range_start_ms = params
+                .get("range_start_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let today_start_ms = params
+                .get("today_start_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let last_7_days_start_ms = params
+                .get("last_7_days_start_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let last_30_days_start_ms = params
+                .get("last_30_days_start_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let refresh_pricing = params
+                .get("refresh_pricing")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let data_dir = ctx.data_dir.clone();
+            let cache_path = data_dir.join("models-dev-cache.json");
+            let (pricing, pricing_updated_at) =
+                load_pricing_for_usage(&cache_path, refresh_pricing, ctx.selftest).await;
+            let report = tokio::task::spawn_blocking(move || {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let providers = pig_core::config::load(&data_dir.join("config.toml"))
+                    .map(|cfg| cfg.providers)
+                    .unwrap_or_default();
+                let query = pig_core::usage::UsageReportQuery {
+                    provider,
+                    model,
+                    workspace,
+                    range_start_ms,
+                    today_start_ms,
+                    last_7_days_start_ms,
+                    last_30_days_start_ms,
+                };
+                store.usage_report(&query, &providers, &pricing, pricing_updated_at)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(report).map_err(|error| error.to_string())
+        }
+        "usage.request_log" => {
+            let provider = optional_non_empty_str(&params, "provider");
+            let model = optional_non_empty_str(&params, "model");
+            let workspace = optional_non_empty_str(&params, "workspace");
+            let range_start_ms = params
+                .get("range_start_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let page = params.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let page_size = params
+                .get("page_size")
+                .and_then(Value::as_u64)
+                .unwrap_or(20) as usize;
+            let data_dir = ctx.data_dir.clone();
+            let cache_path = data_dir.join("models-dev-cache.json");
+            let (pricing, _) = load_pricing_for_usage(&cache_path, false, ctx.selftest).await;
+            let log = tokio::task::spawn_blocking(move || {
+                let store = pig_core::store::Store::open(&data_dir)?;
+                let providers = pig_core::config::load(&data_dir.join("config.toml"))
+                    .map(|cfg| cfg.providers)
+                    .unwrap_or_default();
+                let query = pig_core::usage::RequestLogQuery {
+                    provider,
+                    model,
+                    workspace,
+                    range_start_ms,
+                    page,
+                    page_size,
+                };
+                store.request_log(&query, &providers, &pricing)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(log).map_err(|error| error.to_string())
+        }
         "fs.read_file" => {
             let path = required_str(&params, "path")?.to_string();
             let remote_device_id = params
@@ -1680,6 +1763,104 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(result).map_err(|error| error.to_string())
         }
+        "git.fetch" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let result = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitSyncResult, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_fetch_with_env(&env, &cwd)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(result).map_err(|error| error.to_string())
+        }
+        "git.pull" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let rebase = params.get("rebase").and_then(Value::as_bool).unwrap_or(false);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let result = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitSyncResult, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_pull_with_env(&env, &cwd, rebase)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(result).map_err(|error| error.to_string())
+        }
+        "git.create_branch" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let name = required_str(&params, "name")?.to_string();
+            let start_point = optional_trimmed_str(&params, "start_point");
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let branch = tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_create_branch_with_env(&env, &cwd, &name, start_point.as_deref())
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "branch": branch }))
+        }
+        "git.delete_branch" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let name = required_str(&params, "name")?.to_string();
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_delete_branch_with_env(&env, &cwd, &name)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            Ok(json!({ "ok": true }))
+        }
+        "git.draft_pr" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let draft = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitPrDraft, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_draft_pr_with_env(&env, &cwd)
+                    .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(draft).map_err(|error| error.to_string())
+        }
+        "git.create_pr" => {
+            let cwd = PathBuf::from(required_str(&params, "cwd")?);
+            let title = required_str(&params, "title")?.to_string();
+            let body = params.get("body").and_then(Value::as_str).unwrap_or("").to_string();
+            let base = optional_trimmed_str(&params, "base");
+            let draft = params.get("draft").and_then(Value::as_bool).unwrap_or(false);
+            let push_if_needed = params
+                .get("push_if_needed")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
+            let remote_devices = ctx.remote_devices.clone();
+            let pr = tokio::task::spawn_blocking(move || -> Result<pig_core::git::GitPrStatus, String> {
+                let env = resolve_git_env(&remote_devices, remote_device_id.as_deref())?;
+                pig_core::git::git_create_pr_with_env(
+                    &env,
+                    &cwd,
+                    &title,
+                    &body,
+                    base.as_deref(),
+                    draft,
+                    push_if_needed,
+                )
+                .map_err(core_error_message)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(pr).map_err(|error| error.to_string())
+        }
         "git.draft_commit_message" => {
             let cwd = PathBuf::from(required_str(&params, "cwd")?);
             let remote_device_id = optional_trimmed_str(&params, "remote_device_id");
@@ -2292,6 +2473,64 @@ fn load_session_image(
     };
     let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok((bytes, mime.to_string()))
+}
+
+fn optional_non_empty_str(params: &Value, key: &str) -> Option<String> {
+    params
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+async fn load_pricing_for_usage(
+    cache_path: &Path,
+    force_refresh: bool,
+    selftest: bool,
+) -> (
+    std::collections::HashMap<String, pig_protocol::ModelRegistryInfo>,
+    Option<u64>,
+) {
+    let loaded = tokio::task::spawn_blocking({
+        let cache_path = cache_path.to_path_buf();
+        move || pig_core::models_registry::load_cache(&cache_path)
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if force_refresh && !selftest {
+        if let Ok(fetched) = pig_core::models_registry::fetch_index().await {
+            let now = pig_core::models_registry::unix_now();
+            let path = cache_path.to_path_buf();
+            let for_save = fetched.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                pig_core::models_registry::save_cache(&path, now, &for_save)
+            })
+            .await;
+            return (fetched, Some(now));
+        }
+    }
+
+    match loaded {
+        Some((fetched_at, index)) => (index, Some(fetched_at)),
+        None => {
+            if !selftest {
+                let path = cache_path.to_path_buf();
+                tokio::spawn(async move {
+                    if let Ok(fetched) = pig_core::models_registry::fetch_index().await {
+                        let now = pig_core::models_registry::unix_now();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            pig_core::models_registry::save_cache(&path, now, &fetched)
+                        })
+                        .await;
+                    }
+                });
+            }
+            (std::collections::HashMap::new(), None)
+        }
+    }
 }
 
 #[cfg(test)]

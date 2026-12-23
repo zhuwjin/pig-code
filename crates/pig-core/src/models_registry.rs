@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use pig_protocol::ModelRegistryInfo;
+use pig_protocol::{ModelPricing, ModelRegistryInfo};
 
 pub const API_URL: &str = "https://models.dev/api.json?type=all";
 
@@ -100,6 +100,25 @@ fn parse_entry(pid: &str, mid: &str, model: &serde_json::Value) -> ModelRegistry
         .unwrap_or_default();
     // structured_output is missing for ~30% of models; None = the data source did not provide it
     let structured_output = model.get("structured_output").and_then(|v| v.as_bool());
+    let cost = model.get("cost");
+    let rate = |field: &str| {
+        cost.and_then(|c| c.get(field))
+            .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    };
+    let pricing = {
+        let parsed = ModelPricing {
+            input: rate("input"),
+            output: rate("output"),
+            cache_read: rate("cache_read"),
+            cache_write: rate("cache_write"),
+        };
+        (parsed.input.is_some()
+            || parsed.output.is_some()
+            || parsed.cache_read.is_some()
+            || parsed.cache_write.is_some())
+        .then_some(parsed)
+    };
     ModelRegistryInfo {
         full_id: format!("{pid}/{mid}"),
         context: num("context"),
@@ -113,11 +132,12 @@ fn parse_entry(pid: &str, mid: &str, model: &serde_json::Value) -> ModelRegistry
         // else (incl. Moonshot, denylisted by pi) stays None so a manual
         // override survives registry picks
         strict_tools: matches!(pid, "openai" | "deepseek" | "zai").then_some(true),
+        pricing,
     }
 }
 
 /// Cache format version: bump on field changes; older formats count as no cache (immediate refetch instead of waiting for throttle expiry)
-const CACHE_SCHEMA: u64 = 3;
+const CACHE_SCHEMA: u64 = 4;
 
 /// Disk cache: index + fetch timestamp (for throttling). Corrupt/missing/version-mismatch -> None.
 pub fn load_cache(cache_path: &Path) -> Option<(u64, HashMap<String, ModelRegistryInfo>)> {
@@ -212,6 +232,7 @@ mod tests {
                     "gpt-4o": {
                         "reasoning": false,
                         "structured_output": true,
+                        "cost": {"input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 3.0},
                         "limit": {"context": 128000, "input": 127000, "output": 16384},
                         "modalities": {"input": ["text", "image"], "output": ["text"]}
                     }
@@ -239,8 +260,18 @@ mod tests {
         assert!(gpt.reasoning_levels.is_empty());
         assert!(gpt.input_modalities.contains(&"image".to_string()));
         assert_eq!(gpt.structured_output, Some(true));
+        assert_eq!(
+            gpt.pricing,
+            Some(ModelPricing {
+                input: Some(2.5),
+                output: Some(10.0),
+                cache_read: Some(1.25),
+                cache_write: Some(3.0),
+            })
+        );
         // deepseek-v4-flash has no structured_output -> None
         assert_eq!(flash.structured_output, None);
+        assert_eq!(flash.pricing, None);
     }
 
     #[test]
@@ -289,6 +320,12 @@ mod tests {
                 input_modalities: vec!["text".into(), "image".into()],
                 structured_output: Some(true),
                 strict_tools: None,
+                pricing: Some(ModelPricing {
+                    input: Some(3.0),
+                    output: Some(15.0),
+                    cache_read: Some(0.3),
+                    cache_write: Some(3.75),
+                }),
             },
         );
         save_cache(&path, 42, &index).expect("save model cache");

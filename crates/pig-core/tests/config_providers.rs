@@ -88,6 +88,7 @@ async fn config_v2_snapshot_and_save() {
         models: vec![model],
         icon: Some("anthropic".into()),
         key_url: None,
+        billing: Default::default(),
     });
     agent
         .ops
@@ -966,6 +967,7 @@ fn resolve_model_copies_endpoint_features_and_pinned_capabilities() {
             models: vec![model.clone()],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         }],
         default_provider: "p".into(),
         default_model: "m".into(),
@@ -1257,6 +1259,7 @@ async fn compatible_provider_registration_executes_without_runtime_special_cases
         models: vec![ModelConfig::new("registered-model", 128_000, 8_192)],
         icon: None,
         key_url: None,
+        billing: Default::default(),
     });
     config.default_provider = "registered-compatible".into();
     config.default_model = "registered-model".into();

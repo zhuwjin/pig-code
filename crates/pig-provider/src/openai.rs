@@ -373,6 +373,7 @@ pub(crate) async fn stream_openai(
                     .send(ProviderEvent::Usage {
                         input: usage.input,
                         cache_read: usage.cache_read,
+                        cache_write: usage.cache_write,
                         output: usage.output,
                         used: usage.used,
                         total: usage.total,
@@ -614,6 +615,7 @@ fn normalize_usage(
     (used > 0).then_some(crate::ProviderUsage {
         input,
         cache_read,
+        cache_write: 0,
         output,
         used,
         total: context_window,

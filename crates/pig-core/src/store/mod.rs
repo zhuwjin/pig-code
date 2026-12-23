@@ -51,6 +51,30 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(BASELINE_SCHEMA)
             .map_err(|e| format!("store.sqlite baseline schema failed: {e}"))?;
         runtime::create_schema(&tx)?;
+        let has_cache_write_col: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_usage') WHERE name = 'cache_write_tokens')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !has_cache_write_col {
+            tx.execute_batch(
+                "ALTER TABLE api_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
+            )
+            .map_err(|e| format!("store.sqlite add api_usage.cache_write_tokens failed: {e}"))?;
+        }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS provider_quota_snapshots (
+                provider TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                plan_name TEXT,
+                windows_json TEXT NOT NULL,
+                balance_text TEXT,
+                updated_at_ms INTEGER NOT NULL
+            );",
+        )
+        .map_err(|e| format!("store.sqlite create provider_quota_snapshots failed: {e}"))?;
         notifications::create_schema(&tx)?;
         experts::create_schema(&tx)?;
         search::create_schema(&tx)?;
@@ -74,6 +98,30 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
             tx.execute_batch("ALTER TABLE sessions ADD COLUMN channel_id TEXT;")
                 .map_err(|e| format!("store.sqlite add sessions.channel_id failed: {e}"))?;
         }
+        let has_cache_write_col: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_usage') WHERE name = 'cache_write_tokens')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if !has_cache_write_col {
+            tx.execute_batch(
+                "ALTER TABLE api_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
+            )
+            .map_err(|e| format!("store.sqlite add api_usage.cache_write_tokens failed: {e}"))?;
+        }
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS provider_quota_snapshots (
+                provider TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                plan_name TEXT,
+                windows_json TEXT NOT NULL,
+                balance_text TEXT,
+                updated_at_ms INTEGER NOT NULL
+            );",
+        )
+        .map_err(|e| format!("store.sqlite create provider_quota_snapshots failed: {e}"))?;
         notifications::create_schema(&tx)?;
         experts::create_schema(&tx)?;
         team::create_schema(&tx)?;
@@ -132,6 +180,7 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 usage_reported INTEGER NOT NULL DEFAULT 0,
                 input_tokens INTEGER NOT NULL DEFAULT 0,
                 cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                cache_write_tokens INTEGER NOT NULL DEFAULT 0,
                 output_tokens INTEGER NOT NULL DEFAULT 0,
                 reasoning_output_tokens INTEGER NOT NULL DEFAULT 0,
                 used_tokens INTEGER NOT NULL DEFAULT 0,
@@ -147,6 +196,14 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
             );
             CREATE INDEX IF NOT EXISTS idx_api_usage_started_at ON api_usage(started_at_ms);
             CREATE INDEX IF NOT EXISTS idx_api_usage_session ON api_usage(session_id);
+            CREATE TABLE IF NOT EXISTS provider_quota_snapshots (
+                provider TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                plan_name TEXT,
+                windows_json TEXT NOT NULL,
+                balance_text TEXT,
+                updated_at_ms INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS pending_queue (
                 session_id TEXT PRIMARY KEY,
                 items TEXT NOT NULL
@@ -691,14 +748,14 @@ impl Store {
             "INSERT INTO api_usage (
                 session_id, started_at_ms, source, turn_id, step, agent_id,
                 background, provider, model, api_format, duration_ms, ttft_ms,
-                usage_reported, input_tokens, cache_read_tokens, output_tokens,
-                reasoning_output_tokens, used_tokens, context_window, finish,
-                error, retry_count, http_status, request_id, trace_id,
+                usage_reported, input_tokens, cache_read_tokens, cache_write_tokens,
+                output_tokens, reasoning_output_tokens, used_tokens, context_window,
+                finish, error, retry_count, http_status, request_id, trace_id,
                 response_id, cf_ray
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24,
-                ?25, ?26, ?27
+                ?25, ?26, ?27, ?28
              )",
             params![
                 record.session_id,
@@ -716,6 +773,7 @@ impl Store {
                 record.usage_reported,
                 record.input_tokens,
                 record.cache_read_tokens,
+                record.cache_write_tokens,
                 record.output_tokens,
                 record.reasoning_output_tokens,
                 record.used_tokens,
@@ -733,22 +791,100 @@ impl Store {
         if let Err(error) = result {
             tracing::error!("record_api_usage failed for {}: {error}", record.session_id);
         }
+        if let Some(rate_limit) = record.response.rate_limit.as_ref() {
+            let mut windows = Vec::new();
+            if let (Some(limit), Some(remaining)) =
+                (rate_limit.requests_limit, rate_limit.requests_remaining)
+                && limit > 0
+            {
+                let used = limit.saturating_sub(remaining);
+                windows.push(crate::usage::QuotaWindowSnapshot {
+                    label: "requests".to_string(),
+                    used_percent: (used as f64 / limit as f64 * 100.0).clamp(0.0, 100.0),
+                    remaining: Some(remaining),
+                    limit: Some(limit),
+                    reset_at: rate_limit.requests_reset.clone(),
+                });
+            }
+            if let (Some(limit), Some(remaining)) =
+                (rate_limit.tokens_limit, rate_limit.tokens_remaining)
+                && limit > 0
+            {
+                let used = limit.saturating_sub(remaining);
+                windows.push(crate::usage::QuotaWindowSnapshot {
+                    label: "tokens".to_string(),
+                    used_percent: (used as f64 / limit as f64 * 100.0).clamp(0.0, 100.0),
+                    remaining: Some(remaining),
+                    limit: Some(limit),
+                    reset_at: rate_limit.tokens_reset.clone(),
+                });
+            }
+            if !windows.is_empty() {
+                let snapshot = crate::usage::ProviderQuotaSnapshot {
+                    provider: record.provider.clone(),
+                    source: "http_headers".to_string(),
+                    plan_name: None,
+                    windows,
+                    balance_text: None,
+                    updated_at_ms: record.started_at_ms.saturating_add(record.duration_ms),
+                };
+                if let Err(error) = self.upsert_provider_quota_snapshot(&snapshot) {
+                    tracing::warn!("upsert_provider_quota_snapshot failed: {error}");
+                }
+            }
+        }
     }
 
-    /// Aggregate historical and per-call usage without double-counting the cutover.
-    pub fn usage_stats(
+    pub fn upsert_provider_quota_snapshot(
         &self,
-        query: &crate::usage::UsageQuery,
-    ) -> Result<crate::usage::UsageStats, String> {
-        crate::usage::query(&self.conn, query)
+        snapshot: &crate::usage::ProviderQuotaSnapshot,
+    ) -> Result<(), String> {
+        let windows_json = serde_json::to_string(&snapshot.windows)
+            .map_err(|error| format!("serialize quota windows failed: {error}"))?;
+        self.conn
+            .execute(
+                "INSERT INTO provider_quota_snapshots (
+                    provider, source, plan_name, windows_json, balance_text, updated_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(provider) DO UPDATE SET
+                    source = excluded.source,
+                    plan_name = COALESCE(excluded.plan_name, provider_quota_snapshots.plan_name),
+                    windows_json = excluded.windows_json,
+                    balance_text = COALESCE(excluded.balance_text, provider_quota_snapshots.balance_text),
+                    updated_at_ms = excluded.updated_at_ms",
+                params![
+                    snapshot.provider,
+                    snapshot.source,
+                    snapshot.plan_name,
+                    windows_json,
+                    snapshot.balance_text,
+                    snapshot.updated_at_ms,
+                ],
+            )
+            .map_err(|error| format!("upsert provider_quota_snapshots failed: {error}"))?;
+        Ok(())
+    }
+
+    /// Aggregate token usage, cache efficiency, billing-separated reference costs,
+    /// breakdowns, and live quota snapshots.
+    pub fn usage_report(
+        &self,
+        query: &crate::usage::UsageReportQuery,
+        providers: &[pig_protocol::ProviderConfig],
+        pricing: &std::collections::HashMap<String, pig_protocol::ModelRegistryInfo>,
+        pricing_updated_at: Option<u64>,
+    ) -> Result<crate::usage::UsageReport, String> {
+        crate::usage::report(&self.conn, query, providers, pricing, pricing_updated_at)
     }
 
     /// One page of the per-call request log, newest first.
     pub fn request_log(
         &self,
         query: &crate::usage::RequestLogQuery,
+        providers: &[pig_protocol::ProviderConfig],
+        pricing: &std::collections::HashMap<String, pig_protocol::ModelRegistryInfo>,
     ) -> Result<crate::usage::RequestLogPage, String> {
-        crate::usage::request_log(&self.conn, query)
+        crate::usage::request_log(&self.conn, query, providers, pricing)
     }
 
     // ---- Session todos (current state, full upsert) ----
@@ -1081,8 +1217,9 @@ mod tests {
         first.set_usage(Some(pig_provider::ProviderUsage {
             input: 10,
             cache_read: 20,
+            cache_write: 5,
             output: 30,
-            used: 60,
+            used: 65,
             total: 1000,
             reasoning_output: 4,
         }));
@@ -1092,6 +1229,7 @@ mod tests {
             trace_id: Some("trace-1".to_string()),
             response_id: Some("response-1".to_string()),
             cf_ray: Some("ray-1".to_string()),
+            rate_limit: None,
         };
         store.record_api_usage(&first);
 
@@ -1159,7 +1297,7 @@ mod tests {
         assert_eq!(step, Some(1));
         assert_eq!(usage_reported, 1);
         assert_eq!((input, cache_read, output), (10, 20, 30));
-        assert_eq!((reasoning, used, context_window), (4, 60, 1000));
+        assert_eq!((reasoning, used, context_window), (4, 65, 1000));
         assert_eq!(request_id.as_deref(), Some("request-1"));
         assert_eq!(trace_id.as_deref(), Some("trace-1"));
         assert_eq!(response_id.as_deref(), Some("response-1"));

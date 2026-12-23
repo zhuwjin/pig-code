@@ -396,37 +396,42 @@ impl Session {
         &mut self,
         tx: &async_channel::Sender<Event>,
     ) -> Result<(), CoreError> {
-        let Some(entry) = self.user_ixs.pop() else {
+        self.recall_messages(1, tx)
+    }
+
+    /// Rewind the last `turns` user messages (`turns >= 1`) atomically out of
+    /// the model context and UI transcript without touching workspace files.
+    pub fn recall_messages(
+        &mut self,
+        turns: usize,
+        tx: &async_channel::Sender<Event>,
+    ) -> Result<(), CoreError> {
+        if turns == 0 || turns > self.user_ixs.len() {
             return Err(CoreError::NothingToRecall);
-        };
-        tracing::info!(truncate_ix = ?entry, "recalled the last user message");
-        // None = there is no in-memory truncation point: an omitted user
-        // survives only in the rollout file, and a promoted compact checkpoint
-        // is already kept after the note (recalling it must not leave a bare
-        // note that exposes the work it summarized). The tombstone alone keeps
-        // the file/reload consistent.
-        if let Some(ix) = entry {
+        }
+        let mut earliest_truncate: Option<usize> = None;
+        for _ in 0..turns {
+            if let Some(Some(ix)) = self.user_ixs.pop() {
+                earliest_truncate = Some(match earliest_truncate {
+                    Some(prev) => prev.min(ix),
+                    None => ix,
+                });
+            }
+        }
+        tracing::info!(
+            turns,
+            truncate_ix = ?earliest_truncate,
+            "rewound conversation messages"
+        );
+        if let Some(ix) = earliest_truncate {
             self.agent.history.truncate(ix);
             self.agent.provider_session.reset();
-            // The model-io trace's delta baseline no longer matches the
-            // history; reset it so the next trace falls back to a full
-            // snapshot (the same self-healing as after resume)
             self.io_last_input = Vec::new();
-            // The saved real usage measured the request that no longer
-            // exists. Re-estimate the preflight fallback from the truncated
-            // history; keeping the old high sample would let the next
-            // preflight compact solely because of the recalled turn. The
-            // next real Usage replaces this estimate.
             self.run_state.last_total_tokens = Some(
                 crate::session::estimate::estimate_history_tokens(&self.agent.history),
             );
         }
-        // The anchor measured a history that no longer exists.
         self.run_state.usage_anchor = None;
-        // The recalled message carried the last reminder injection (date,
-        // AGENTS.md, memory, permission boundary). It is gone from the model
-        // context now, so forget the "already reminded" state and let the next
-        // turn re-inject the current reminders.
         self.permissions_reminded = None;
         self.date_reminded.clear();
         self.agents_reminded.clear();
@@ -443,9 +448,13 @@ impl Session {
             }
         }
         self.notification_reconcile_required = true;
-        self.record(&RolloutRecord::Recall);
+        for _ in 0..turns {
+            self.record(&RolloutRecord::Recall);
+        }
         self.sync_rollout();
-        self.emit(|session_id| Event::MessageRecalled { session_id }, tx);
+        for _ in 0..turns {
+            self.emit(|session_id| Event::MessageRecalled { session_id }, tx);
+        }
         self.report_rollout_failure(tx);
         Ok(())
     }

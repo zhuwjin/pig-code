@@ -93,6 +93,36 @@ impl ModelConfig {
     }
 }
 
+/// How a provider is billed so usage analytics never conflate pay-as-you-go
+/// API estimates with subscription Coding Plans or free/local models.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderBillingMode {
+    #[default]
+    Api,
+    Plan,
+    Free,
+}
+
+/// Optional per-provider billing metadata configured in Settings -> Models.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProviderBillingConfig {
+    #[serde(default)]
+    pub mode: ProviderBillingMode,
+    /// Human label for a subscription / Coding Plan (e.g. "GLM Coding Plan").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
+    /// Optional recurring monthly fee for a subscription plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_fee: Option<f64>,
+    /// Currency code for `monthly_fee` (e.g. "CNY", "USD").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Optional multiplier over standard API reference rates (e.g. 0.5 for a 50% proxy discount).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_multiplier: Option<f64>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub id: String,
@@ -112,6 +142,9 @@ pub struct ProviderConfig {
     /// settings page's "get key" entry, not used in requests)
     #[serde(default)]
     pub key_url: Option<String>,
+    /// Billing model for usage analytics (pay-as-you-go API, Coding Plan, or free/local).
+    #[serde(default)]
+    pub billing: ProviderBillingConfig,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +248,42 @@ pub struct TurnUsageStats {
     pub ended_at_ms: u64,
 }
 
+/// Public API pay-as-you-go reference rates from models.dev (USD per 1M tokens).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelPricing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+}
+
+impl ModelPricing {
+    /// Estimate USD cost for one usage bucket. Returns `None` if neither input
+    /// nor output reference pricing is present.
+    pub fn estimate_usd(
+        self,
+        input_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        output_tokens: u64,
+    ) -> Option<f64> {
+        let input_rate = self.input?;
+        let output_rate = self.output?;
+        let cache_read_rate = self.cache_read.unwrap_or(input_rate);
+        let cache_write_rate = self.cache_write.unwrap_or(input_rate);
+        let usd = (input_tokens as f64 * input_rate
+            + cache_read_tokens as f64 * cache_read_rate
+            + cache_write_tokens as f64 * cache_write_rate
+            + output_tokens as f64 * output_rate)
+            / 1_000_000.0;
+        Some(usd)
+    }
+}
+
 /// models.dev model metadata (for auto-fill)
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelRegistryInfo {
@@ -244,6 +313,9 @@ pub struct ModelRegistryInfo {
     /// the rest stays untouched); None = leave the checkbox alone
     #[serde(default)]
     pub strict_tools: Option<bool>,
+    /// Reference API pay-as-you-go pricing from models.dev (USD per 1M tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing: Option<ModelPricing>,
 }
 
 /// Off-style reasoning levels: these ids mean "thinking disabled". Used by

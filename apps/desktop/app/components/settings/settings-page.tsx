@@ -8,12 +8,14 @@ import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings"
 import { HostsSettings, type HostsTabId } from "./hosts-settings";
 import { ModelSettings } from "./model-settings";
 import { SecuritySettings } from "./security-settings";
+import { UsageSettings } from "./usage-settings";
 
 export type { ExtensionsTabId } from "./extensions-settings";
 export type { HostsTabId } from "./hosts-settings";
 
 export type SettingsPageId =
   | "models"
+  | "usage"
   | "security"
   | "extensions"
   | "bots"
@@ -28,6 +30,7 @@ export interface SettingsTarget {
 
 export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: IconName }[] = [
   { id: "models", titleKey: "settings.nav.models", icon: "settings" },
+  { id: "usage", titleKey: "settings.nav.usage", icon: "activity" },
   { id: "security", titleKey: "settings.nav.security", icon: "shield-check" },
   { id: "extensions", titleKey: "settings.nav.extensions", icon: "sliders-horizontal" },
   { id: "bots", titleKey: "settings.nav.bots", icon: "bot" },
@@ -39,6 +42,8 @@ export function resolveSettingsTarget(raw: string): SettingsTarget | null {
   switch (raw) {
     case "models":
       return { page: "models" };
+    case "usage":
+      return { page: "usage" };
     case "security":
     case "developer":
       return { page: "security" };
@@ -116,6 +121,7 @@ export function SettingsPage(props: UiContext & {
     <View testID="settings-page" class={props.themeStore.classes("settings.root", "min-w-0 flex-1 bg-background")}>
       <View class="min-w-0 flex-1">
         <If when={props.page === "models"}><ModelSettings {...props} /></If>
+        <If when={props.page === "usage"}><UsageSettings {...props} /></If>
         <If when={props.page === "security"}><SecuritySettings {...props} /></If>
         <If when={props.page === "extensions"}>
           <ExtensionsSettings

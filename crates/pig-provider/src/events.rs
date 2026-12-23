@@ -36,6 +36,7 @@ pub enum ProviderEvent {
     Usage {
         input: u64,
         cache_read: u64,
+        cache_write: u64,
         output: u64,
         used: u64,
         total: u64,

@@ -104,19 +104,23 @@ impl Manager {
                 let env = resolver.resolve(remote_device_id.as_deref()).ok()?;
                 let (unstaged, staged) = crate::git::git_status_with_env(&env, &cwd2)?;
                 let branch = crate::git::git_current_branch_with_env(&env, &cwd2);
-                Some((branch, unstaged, staged))
+                let sync = crate::git::git_sync_status_with_env(&env, &cwd2);
+                Some((branch, sync, unstaged, staged))
             })
             .await;
             if let Ok(result) = result {
-                let (is_git, branch, unstaged, staged) = match result {
-                    Some((branch, unstaged, staged)) => (true, branch, unstaged, staged),
-                    None => (false, None, vec![], vec![]),
+                let (is_git, branch, sync, unstaged, staged) = match result {
+                    Some((branch, sync, unstaged, staged)) => (true, branch, sync, unstaged, staged),
+                    None => (false, None, crate::git::GitSyncStatus::default(), vec![], vec![]),
                 };
                 let _ = tx
                     .send(Event::GitStatus {
                         cwd,
                         is_git,
                         branch,
+                        upstream: sync.upstream,
+                        ahead: sync.ahead,
+                        behind: sync.behind,
                         unstaged,
                         staged,
                     })
@@ -458,13 +462,22 @@ impl Manager {
         event_tx: async_channel::Sender<Event>,
         session_id: String,
     ) {
+        self.rewind_conversation(event_tx, session_id, 1);
+    }
+
+    pub(super) fn rewind_conversation(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+        turns: usize,
+    ) {
         let sessions = &mut self.sessions;
         match sessions.get_mut(&session_id) {
             // session == None means a turn (or the compact
-            // pseudo-turn) owns it: recall is idle-only
+            // pseudo-turn) owns it: recall/rewind is idle-only
             Some(entry) if entry.session.is_some() => {
                 let session = entry.session.as_mut().expect("session");
-                if let Err(error) = session.recall_last_message(&event_tx) {
+                if let Err(error) = session.recall_messages(turns, &event_tx) {
                     emit(
                         &event_tx,
                         Event::Error {

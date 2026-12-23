@@ -1,7 +1,7 @@
 import { computed, linkedSignal, Scroll, signal, Text, token, untracked, View } from "nsh";
 import { Button, Input, Link, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
-import type { ApiFormat, ConnectionTestResult, ModelConfig, ProviderConfig } from "../../protocol";
+import type { ApiFormat, ConnectionTestResult, ModelConfig, ProviderBillingConfig, ProviderBillingMode, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
 import { ProviderIconButton } from "./provider-icon";
@@ -11,6 +11,22 @@ const FORMATS: { id: ApiFormat; label: string; short: string }[] = [
   { id: "OpenAiResponses", label: "OpenAI Responses (/responses)", short: "OpenAI Responses" },
   { id: "AnthropicMessages", label: "Anthropic Messages (/v1/messages)", short: "Anthropic" },
 ];
+
+const BILLING_MODES: { id: ProviderBillingMode; labelKey: "settings.provider.billing.mode_api" | "settings.provider.billing.mode_plan" | "settings.provider.billing.mode_free" }[] = [
+  { id: "api", labelKey: "settings.provider.billing.mode_api" },
+  { id: "plan", labelKey: "settings.provider.billing.mode_plan" },
+  { id: "free", labelKey: "settings.provider.billing.mode_free" },
+];
+
+const CURRENCIES = ["CNY", "USD", "EUR", "JPY"] as const;
+
+function billingBadgeKey(mode: ProviderBillingMode): "settings.usage.billing_badge.api" | "settings.usage.billing_badge.plan" | "settings.usage.billing_badge.free" {
+  switch (mode) {
+    case "plan": return "settings.usage.billing_badge.plan";
+    case "free": return "settings.usage.billing_badge.free";
+    default: return "settings.usage.billing_badge.api";
+  }
+}
 
 function formatTokens(value: number): string {
   if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(1))}M`;
@@ -110,11 +126,57 @@ function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
     void providerId();
     return "";
   });
+  const billingMode = linkedSignal<ProviderBillingMode>(() => {
+    void providerId();
+    return untracked(() => provider().billing?.mode ?? "api");
+  });
+  const planName = linkedSignal(() => {
+    void providerId();
+    return untracked(() => provider().billing?.plan_name ?? "");
+  });
+  const monthlyFee = linkedSignal(() => {
+    void providerId();
+    const fee = untracked(() => provider().billing?.monthly_fee);
+    return fee != null && Number.isFinite(fee) ? String(fee) : "";
+  });
+  const currency = linkedSignal(() => {
+    void providerId();
+    return untracked(() => provider().billing?.currency || "CNY");
+  });
+  const rateMultiplier = linkedSignal(() => {
+    void providerId();
+    const mult = untracked(() => provider().billing?.rate_multiplier);
+    return mult != null && Number.isFinite(mult) ? String(mult) : "";
+  });
   const masked = signal(true);
   const collapsed = linkedSignal(() => {
     void providerId();
     return untracked(() => hasKey());
   });
+  const buildBilling = (override?: Partial<ProviderBillingConfig>): ProviderBillingConfig => {
+    const mode = override?.mode ?? billingMode();
+    const rawPlan = (override?.plan_name !== undefined ? override.plan_name : planName())?.trim() || null;
+    const parsedFee = override?.monthly_fee !== undefined
+      ? override.monthly_fee
+      : (() => {
+          const v = Number(monthlyFee().trim());
+          return monthlyFee().trim() !== "" && Number.isFinite(v) && v >= 0 ? v : null;
+        })();
+    const rawCurrency = (override?.currency !== undefined ? override.currency : currency())?.trim() || null;
+    const parsedMult = override?.rate_multiplier !== undefined
+      ? override.rate_multiplier
+      : (() => {
+          const v = Number(rateMultiplier().trim());
+          return rateMultiplier().trim() !== "" && Number.isFinite(v) && v >= 0 ? v : null;
+        })();
+    if (mode === "plan") {
+      return { mode, plan_name: rawPlan, monthly_fee: parsedFee, currency: rawCurrency };
+    }
+    if (mode === "api") {
+      return { mode, rate_multiplier: parsedMult };
+    }
+    return { mode };
+  };
   const save = (changes: Partial<ProviderConfig>) => store.upsertProvider({ ...provider(), ...changes });
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleSave = () => {
@@ -123,11 +185,12 @@ function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
     const nextName = name();
     const nextBaseUrl = baseUrl();
     const nextKey = apiKey();
+    const nextBilling = buildBilling();
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
       const current = store.config()?.providers.find((item) => item.id === providerId);
       if (!current) return;
-      store.upsertProvider({ ...current, name: nextName, base_url: nextBaseUrl });
+      store.upsertProvider({ ...current, name: nextName, base_url: nextBaseUrl, billing: nextBilling });
       if (nextKey.trim()) {
         store.setProviderApiKey(providerId, nextKey.trim());
         apiKey.set("");
@@ -146,6 +209,7 @@ function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
           <Text class="text-sm text-muted-foreground">{t("settings.provider.connection")}</Text>
           <If when={collapsed()}>
             <Text class="rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{formatShort(provider().api_format)}</Text>
+            <Text class="rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{t(billingBadgeKey(provider().billing?.mode ?? "api"))}</Text>
             <Text style={{ numberOfLines: 1 }} class="min-w-0 max-w-80 font-mono text-xs text-muted-foreground">{provider().base_url}</Text>
             <If when={!hasKey()}><Text class="text-xs" style={{ color: token("warning") }}>{t("settings.models.missing_key")}</Text></If>
           </If>
@@ -282,6 +346,119 @@ function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
                 </Button>
               </View>
             </View>
+          </View>
+          <View class="gap-2 border-t border-border/60 pt-3">
+            <View class="flex-row items-start gap-3">
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-sm text-muted-foreground">{t("settings.provider.billing.label")}</Text>
+                <Select
+                  items={BILLING_MODES.map((item) => ({ value: item.id, title: t(item.labelKey) }))}
+                  value={billingMode()}
+                  onChange={({ value }) => {
+                    if (value === null) return;
+                    const next = value as ProviderBillingMode;
+                    billingMode.set(next);
+                    save({ billing: buildBilling({ mode: next }) });
+                  }}
+                  accessibilityLabel={t("settings.provider.billing.label")}
+                  placement="bottom"
+                  align="start"
+                  popupClass="w-72 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                  itemClass="rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent/60"
+                  renderItem={(item) => (
+                    <View testID={`provider-billing-mode-${item.value}`}>
+                      <Text style={{ numberOfLines: 1 }} class="text-xs text-foreground">{item.title}</Text>
+                    </View>
+                  )}
+                  trigger={
+                    <View role="button" testID="provider-billing-mode" class="h-9 w-full cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent">
+                      <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">
+                        {t(BILLING_MODES.find((m) => m.id === billingMode())?.labelKey ?? "settings.provider.billing.mode_api")}
+                      </Text>
+                      <Icon name="chevron-down" size={12} />
+                    </View>
+                  }
+                />
+              </View>
+              <If when={billingMode() === "api"}>
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="text-sm text-muted-foreground">{t("settings.provider.billing.rate_multiplier")}</Text>
+                  <Input
+                    testID="provider-billing-multiplier"
+                    value={rateMultiplier()}
+                    placeholder="1.0"
+                    onChange={({ value: text }) => {
+                      rateMultiplier.set(text);
+                      scheduleSave();
+                    }}
+                    class="h-9 rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground"
+                  />
+                </View>
+              </If>
+              <If when={billingMode() === "plan"}>
+                <View class="min-w-0 flex-1 gap-1">
+                  <Text class="text-sm text-muted-foreground">{t("settings.provider.billing.plan_name")}</Text>
+                  <Input
+                    testID="provider-billing-plan-name"
+                    value={planName()}
+                    placeholder={t("settings.provider.billing.plan_name_placeholder")}
+                    onChange={({ value: text }) => {
+                      planName.set(text);
+                      scheduleSave();
+                    }}
+                    class="h-9 rounded-(--radius) border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+                  />
+                </View>
+              </If>
+            </View>
+            <If when={billingMode() === "api"}>
+              <Text class="text-[11px] text-muted-foreground">{t("settings.provider.billing.rate_multiplier_hint")}</Text>
+            </If>
+            <If when={billingMode() === "plan"}>
+              <View class="flex-row items-center gap-3">
+                <View class="w-40 gap-1">
+                  <Text class="text-xs text-muted-foreground">{t("settings.provider.billing.monthly_fee")}</Text>
+                  <Input
+                    testID="provider-billing-monthly-fee"
+                    value={monthlyFee()}
+                    placeholder="0"
+                    onChange={({ value: text }) => {
+                      monthlyFee.set(text);
+                      scheduleSave();
+                    }}
+                    class="h-8 rounded-(--radius) border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground"
+                  />
+                </View>
+                <View class="w-28 gap-1">
+                  <Text class="text-xs text-muted-foreground">{t("settings.provider.billing.currency")}</Text>
+                  <Select
+                    items={CURRENCIES.map((code) => ({ value: code, title: code }))}
+                    value={currency()}
+                    onChange={({ value }) => {
+                      if (value === null) return;
+                      currency.set(value);
+                      save({ billing: buildBilling({ currency: value }) });
+                    }}
+                    accessibilityLabel={t("settings.provider.billing.currency")}
+                    placement="bottom"
+                    align="start"
+                    popupClass="w-28 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                    itemClass="rounded-(--radius) px-2.5 py-1.5 hover:bg-accent selected:bg-accent/60"
+                    renderItem={(item) => <Text class="font-mono text-xs text-foreground">{item.title}</Text>}
+                    trigger={
+                      <View role="button" testID="provider-billing-currency" class="h-8 w-full cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-2.5 hover:bg-accent">
+                        <Text class="min-w-0 flex-1 font-mono text-xs text-foreground">{currency()}</Text>
+                        <Icon name="chevron-down" size={12} />
+                      </View>
+                    }
+                  />
+                </View>
+                <Text class="min-w-0 flex-1 pt-4 text-[11px] text-muted-foreground">{t("settings.provider.billing.hint_plan")}</Text>
+              </View>
+            </If>
+            <If when={billingMode() === "free"}>
+              <Text class="text-[11px] text-muted-foreground">{t("settings.provider.billing.hint_free")}</Text>
+            </If>
           </View>
           <If when={result()}>
             {(value) => {

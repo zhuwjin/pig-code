@@ -53,7 +53,7 @@ pub use endpoint::{
     responses_ws_supported, session_prompt_cache_key, subagent_prompt_cache_key,
 };
 pub use events::{CallControl, CallError, ProviderEvent, RetryNotice, RetryReason};
-pub use metadata::{ProviderResponseMetadata, ProviderUsage};
+pub use metadata::{ProviderRateLimit, ProviderResponseMetadata, ProviderUsage};
 pub use registry::{
     AnthropicMessagesDriver, OpenAiChatDriver, OpenAiResponsesHttpDriver, OpenAiResponsesWsDriver,
     ProviderDriver, ProviderRegistry,

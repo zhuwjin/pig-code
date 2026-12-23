@@ -953,7 +953,7 @@ pub(crate) async fn stream_anthropic(
                         if let Some(normalized) = usage.normalized(thinking, config.context_window)
                         {
                             api.usage(
-                                normalized.input,
+                                normalized.input + normalized.cache_write,
                                 normalized.cache_read,
                                 normalized.output,
                                 normalized.used,
@@ -964,6 +964,7 @@ pub(crate) async fn stream_anthropic(
                                 .send(ProviderEvent::Usage {
                                     input: normalized.input,
                                     cache_read: normalized.cache_read,
+                                    cache_write: normalized.cache_write,
                                     output: normalized.output,
                                     used: normalized.used,
                                     total: normalized.total,
@@ -1302,13 +1303,13 @@ impl StreamUsage {
         reasoning_output: u64,
         context_window: u64,
     ) -> Option<crate::ProviderUsage> {
-        // Anthropic input excludes the cached portion; cache creation is newly
-        // written input and therefore counts as uncached.
-        let input = self.input + self.cache_creation;
-        let used = input + self.cache_read + self.output;
+        // Keep `cache_creation_input_tokens` distinct from plain uncached input
+        // so cache-write pricing and breakdowns stay exact.
+        let used = self.input + self.cache_creation + self.cache_read + self.output;
         (used > 0).then_some(crate::ProviderUsage {
-            input,
+            input: self.input,
             cache_read: self.cache_read,
+            cache_write: self.cache_creation,
             output: self.output,
             used,
             total: context_window,

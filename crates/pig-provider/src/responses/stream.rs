@@ -277,6 +277,7 @@ pub(super) async fn handle_frame(
                     .send(ProviderEvent::Usage {
                         input,
                         cache_read,
+                        cache_write: 0,
                         output,
                         used,
                         total,

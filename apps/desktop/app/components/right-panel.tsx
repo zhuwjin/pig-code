@@ -1,7 +1,7 @@
-import { List, Scroll, Text, View, computed, effect, linkedSignal, openUrl, platform, signal, token, type ListRef } from "nsh";
-import { Button, DiffView, Editor, Input, Menu, MenuItem, Popover, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
+import { List, Scroll, Text, View, computed, effect, linkedSignal, openUrl, platform, reduceMotion, signal, token, type ListRef } from "nsh";
+import { Button, Dialog, DiffView, Editor, Input, Menu, MenuItem, Popover, Select, Switch, Tab, Tabs, TextView, type DiffAnnotation, type DiffLineRange, type DiffViewRef, type EditorRef } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { appLocale, t } from "../i18n";
 import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
@@ -245,6 +245,56 @@ function ChangesContent(props: UiContext) {
   const diff = () => store.gitDiff();
   const pr = () => store.gitPrStatus();
   const busy = () => store.gitActionBusy();
+  const behindCount = () => status()?.behind ?? 0;
+  const aheadCount = () => status()?.ahead ?? 0;
+  const currentBranchName = () => status()?.branch?.trim() || "";
+  const canCreatePr = () => {
+    const br = currentBranchName();
+    return Boolean(br) && br !== "main" && br !== "master" && br !== "HEAD" && !pr();
+  };
+  const createPrOpen = signal(false);
+  const prDraftLoading = signal(false);
+  const prHeadBranch = signal("");
+  const prBaseBranch = signal("main");
+  const prBaseOptions = signal<string[]>(["main"]);
+  const prTitle = signal("");
+  const prBody = signal("");
+  const prDraftMode = signal(false);
+  const prAutoPush = signal(true);
+  const loadPrDraft = async () => {
+    prDraftLoading.set(true);
+    const drafted = await store.gitDraftPr();
+    prDraftLoading.set(false);
+    if (!drafted) return;
+    prHeadBranch.set(drafted.headBranch);
+    prBaseBranch.set(drafted.baseBranch);
+    prBaseOptions.set(drafted.baseBranches.length > 0 ? drafted.baseBranches : [drafted.baseBranch]);
+    prTitle.set(drafted.title);
+    prBody.set(drafted.body);
+    prAutoPush.set(true);
+  };
+  const openCreatePrDialog = () => {
+    prHeadBranch.set(currentBranchName());
+    createPrOpen.set(true);
+    void loadPrDraft();
+  };
+  const submitCreatePr = async () => {
+    if (!prTitle().trim() || busy()) return;
+    const created = await store.gitCreatePr({
+      title: prTitle().trim(),
+      body: prBody(),
+      base: prBaseBranch().trim() || null,
+      draft: prDraftMode(),
+      pushIfNeeded: prAutoPush(),
+    });
+    if (created) {
+      createPrOpen.set(false);
+    }
+  };
+  const isPullDivergedError = () => {
+    const err = store.gitActionError().toLowerCase();
+    return err.includes("fast-forward") || err.includes("divergent") || err.includes("diverge");
+  };
   const hasWorktreeSurface = () =>
     store.worktrees().length > 0 || store.worktreeNotice().length > 0 || store.worktreeError().length > 0;
   const stagedCount = () => status()?.staged.length ?? 0;
@@ -556,6 +606,16 @@ function ChangesContent(props: UiContext) {
           <Text style={{ numberOfLines: 3 }} class="min-w-0 flex-1 text-xs text-destructive">
             {store.gitActionError()}
           </Text>
+          <If when={isPullDivergedError()}>
+            <Button
+              testID="git-pull-rebase-btn"
+              disabled={busy()}
+              class="shrink-0 rounded-(--radius) border border-destructive/40 bg-background px-2 py-0.5 hover:bg-accent disabled:opacity-40"
+              onPress={() => void store.gitPull(true)}
+            >
+              <Text class="text-[11px] font-medium text-foreground">{t("right_panel.git.pull_rebase")}</Text>
+            </Button>
+          </If>
           <Button class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10" onPress={() => store.clearGitFeedback()}>
             <Icon name="x" size={11} color={token("destructive")} />
           </Button>
@@ -1063,14 +1123,50 @@ function ChangesContent(props: UiContext) {
                   </Text>
                 </Button>
                 <Button
+                  testID="git-fetch-submit"
+                  disabled={busy()}
+                  accessibilityLabel={t("right_panel.git.fetch")}
+                  class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2 py-1.5 hover:bg-accent disabled:opacity-40"
+                  onPress={() => void store.gitFetch()}
+                >
+                  <Icon name="refresh-cw" size={11} color={token("foreground")} />
+                  <Text class="text-xs text-foreground">{t("right_panel.git.fetch")}</Text>
+                </Button>
+                <Button
+                  testID="git-pull-submit"
+                  disabled={busy()}
+                  class={`shrink-0 flex-row items-center gap-1 rounded-(--radius) border px-2 py-1.5 hover:bg-accent disabled:opacity-40 ${
+                    behindCount() > 0 ? "border-warning/50 bg-warning/10" : "border-border bg-background"
+                  }`}
+                  onPress={() => void store.gitPull(false)}
+                >
+                  <Icon name="arrow-down" size={12} color={behindCount() > 0 ? token("warning") : token("foreground")} />
+                  <Text class="text-xs text-foreground">
+                    {behindCount() > 0 ? `${t("right_panel.git.pull")} (${behindCount()})` : t("right_panel.git.pull")}
+                  </Text>
+                </Button>
+                <Button
                   testID="git-push-submit"
                   disabled={busy()}
                   class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 hover:bg-accent disabled:opacity-40"
                   onPress={() => void store.gitPush()}
                 >
                   <Icon name="arrow-up" size={12} color={token("foreground")} />
-                  <Text class="text-xs text-foreground">{t("right_panel.git.push")}</Text>
+                  <Text class="text-xs text-foreground">
+                    {aheadCount() > 0 ? `${t("right_panel.git.push")} (${aheadCount()})` : t("right_panel.git.push")}
+                  </Text>
                 </Button>
+                <If when={canCreatePr()}>
+                  <Button
+                    testID="git-pr-create-open"
+                    disabled={busy()}
+                    class="shrink-0 flex-row items-center gap-1 rounded-(--radius) border border-primary/40 bg-primary/10 px-2.5 py-1.5 hover:bg-primary/15 disabled:opacity-40"
+                    onPress={openCreatePrDialog}
+                  >
+                    <Icon name="git-pull-request" size={12} color={token("primary")} />
+                    <Text class="text-xs font-medium text-primary">{t("right_panel.git.create_pr")}</Text>
+                  </Button>
+                </If>
                 <If when={pr()}>
                   {(activePr) => {
                     const stateUpper = () => (activePr().state || "").toUpperCase();
@@ -1138,6 +1234,130 @@ function ChangesContent(props: UiContext) {
             </View>
           </If>
         </View>
+      </If>
+
+      <If when={createPrOpen()}>
+        <Dialog
+          open
+          testID="git-pr-create-dialog"
+          animation={reduceMotion() ? "none" : "fade"}
+          accessibilityLabel={t("right_panel.git.create_pr_title")}
+          backdropClass="bg-black/50"
+          backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
+          onOpenChange={({ open }) => { if (!open) createPrOpen.set(false); }}
+          class="m-auto w-[520px] max-w-[94%] gap-4 rounded-xl border border-border bg-popover/95 p-5 shadow-xl"
+          style={FLOATING_GLASS_STYLE}
+        >
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="min-w-0 flex-1 gap-0.5">
+              <Text class="text-base font-semibold text-foreground">{t("right_panel.git.create_pr_title")}</Text>
+              <Text class="font-mono text-xs text-muted-foreground">
+                {t("right_panel.git.create_pr_head_base", {
+                  head: prHeadBranch() || currentBranchName(),
+                  base: prBaseBranch(),
+                })}
+              </Text>
+            </View>
+            <Button
+              testID="git-pr-create-redraft"
+              disabled={prDraftLoading() || busy()}
+              class="flex-row items-center gap-1 rounded-(--radius) border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-40"
+              onPress={() => void loadPrDraft()}
+            >
+              <Icon name="sparkles" size={12} color={token("primary")} />
+              <Text class="text-xs text-foreground">{t("right_panel.git.create_pr_regenerate")}</Text>
+            </Button>
+          </View>
+          <View class="gap-3">
+            <View class="gap-1">
+              <Text class="text-xs text-muted-foreground">{t("right_panel.git.create_pr_field_base")}</Text>
+              <Select
+                items={prBaseOptions().map((b) => ({ value: b, title: b }))}
+                value={prBaseBranch()}
+                onChange={({ value }) => { if (value !== null) prBaseBranch.set(value); }}
+                accessibilityLabel={t("right_panel.git.create_pr_field_base")}
+                placement="bottom"
+                align="start"
+                popupClass="w-72 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                itemClass="rounded-(--radius) px-3 py-1.5 hover:bg-accent selected:bg-accent/60"
+                renderItem={(item) => <Text style={{ numberOfLines: 1 }} class="font-mono text-xs text-foreground">{item.title}</Text>}
+                trigger={
+                  <View role="button" testID="git-pr-create-base" class="h-9 w-full cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">{prBaseBranch()}</Text>
+                    <Icon name="chevron-down" size={12} />
+                  </View>
+                }
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs text-muted-foreground">{t("right_panel.git.create_pr_field_title")}</Text>
+              <Input
+                testID="git-pr-create-title"
+                value={prTitle()}
+                placeholder={t("right_panel.git.create_pr_field_title_placeholder")}
+                onChange={({ value }) => prTitle.set(value)}
+                class="h-9 rounded-(--radius) border border-border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs text-muted-foreground">{t("right_panel.git.create_pr_field_body")}</Text>
+              <Input
+                testID="git-pr-create-body"
+                multiline
+                value={prBody()}
+                placeholder={t("right_panel.git.create_pr_field_body_placeholder")}
+                onChange={({ value }) => prBody.set(value)}
+                class="min-h-28 max-h-52 rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
+            <View class="gap-2">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs text-foreground">{t("right_panel.git.create_pr_draft_option")}</Text>
+                <Switch
+                  testID="git-pr-create-draft"
+                  accessibilityLabel={t("right_panel.git.create_pr_draft_option")}
+                  checked={prDraftMode()}
+                  onChange={({ checked }) => prDraftMode.set(checked)}
+                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                />
+              </View>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-xs text-foreground">{t("right_panel.git.create_pr_push_option")}</Text>
+                <Switch
+                  testID="git-pr-create-autopush"
+                  accessibilityLabel={t("right_panel.git.create_pr_push_option")}
+                  checked={prAutoPush()}
+                  onChange={({ checked }) => prAutoPush.set(checked)}
+                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
+                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                />
+              </View>
+            </View>
+            <If when={store.gitActionError().length > 0}>
+              <Text class="text-xs text-destructive">{store.gitActionError()}</Text>
+            </If>
+          </View>
+          <View class="flex-row items-center justify-end gap-2 border-t border-border pt-3">
+            <Button
+              testID="git-pr-create-cancel"
+              class="rounded-(--radius) border border-border px-3.5 py-1.5 hover:bg-accent"
+              onPress={() => createPrOpen.set(false)}
+            >
+              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+            </Button>
+            <Button
+              testID="git-pr-create-submit"
+              disabled={!prTitle().trim() || busy() || prDraftLoading()}
+              class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90 disabled:opacity-40"
+              onPress={() => void submitCreatePr()}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">
+                {t(busy() ? "right_panel.git.create_pr_creating" : "right_panel.git.create_pr_submit")}
+              </Text>
+            </Button>
+          </View>
+        </Dialog>
       </If>
 
       <If when={discardPending() !== null}>

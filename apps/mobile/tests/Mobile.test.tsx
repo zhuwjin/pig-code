@@ -282,6 +282,9 @@ test("settings displays localized connection status and switches builtin color t
   // Connection status should be localized, never raw "connected".
   expect(app.texts()).toContain("已连接");
   expect(app.texts()).not.toContain("connected");
+  await app.waitFor("id:mobile-settings-usage-summary");
+  expect(app.texts()).toContain("BigModel Coding Plan");
+  expect(app.texts()).toContain("套餐");
 
   // Default theme is Pig.
   await app.waitFor("id:mobile-settings-theme-trigger");

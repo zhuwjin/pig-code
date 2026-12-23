@@ -187,6 +187,9 @@ export interface GitStatusSnapshot {
   cwd: string;
   is_git: boolean;
   branch?: string | null;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
   unstaged: GitFileChange[];
   staged: GitFileChange[];
 }
@@ -211,6 +214,24 @@ export interface GitPushResult {
   branch: string;
   upstream: string;
   summary: string;
+}
+
+export interface GitSyncResult {
+  branch?: string | null;
+  upstream?: string | null;
+  ahead: number;
+  behind: number;
+  summary: string;
+}
+
+export interface GitPrDraft {
+  headBranch: string;
+  baseBranch: string;
+  title: string;
+  body: string;
+  hasUpstream: boolean;
+  aheadOfBase: number;
+  baseBranches: string[];
 }
 
 export interface GitPrStatus {
@@ -729,6 +750,13 @@ export interface ModelConfig {
   [key: string]: unknown;
 }
 
+export interface ModelPricing {
+  input?: number | null;
+  output?: number | null;
+  cache_read?: number | null;
+  cache_write?: number | null;
+}
+
 export interface ModelRegistryInfo {
   full_id: string;
   context?: number | null;
@@ -739,6 +767,17 @@ export interface ModelRegistryInfo {
   input_modalities: string[];
   structured_output?: boolean | null;
   strict_tools?: boolean | null;
+  pricing?: ModelPricing | null;
+}
+
+export type ProviderBillingMode = "api" | "plan" | "free";
+
+export interface ProviderBillingConfig {
+  mode: ProviderBillingMode;
+  plan_name?: string | null;
+  monthly_fee?: number | null;
+  currency?: string | null;
+  rate_multiplier?: number | null;
 }
 
 export interface ProviderConfig {
@@ -751,7 +790,177 @@ export interface ProviderConfig {
   models: ModelConfig[];
   icon?: string | null;
   key_url?: string | null;
+  billing?: ProviderBillingConfig;
   [key: string]: unknown;
+}
+
+export interface QuotaWindowSnapshot {
+  label: string;
+  used_percent: number;
+  remaining?: number | null;
+  limit?: number | null;
+  reset_at?: string | null;
+}
+
+export interface ProviderQuotaSnapshot {
+  provider: string;
+  source: string;
+  plan_name?: string | null;
+  windows: QuotaWindowSnapshot[];
+  balance_text?: string | null;
+  updated_at_ms: number;
+}
+
+export interface UsageReportSummary {
+  total_tokens: number;
+  last_30_days_tokens: number;
+  last_7_days_tokens: number;
+  today_tokens: number;
+  range_tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  request_count: number;
+  error_count: number;
+  avg_ttft_ms?: number | null;
+  cache_hit_rate: number;
+  api_estimated_usd: number;
+  plan_equivalent_usd: number;
+  api_tokens: number;
+  plan_tokens: number;
+  free_tokens: number;
+  unpriced_tokens: number;
+}
+
+export interface DailyUsageRow {
+  day: string;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  requests: number;
+  api_estimated_usd: number;
+  plan_equivalent_usd: number;
+}
+
+export interface ProviderUsageBreakdown {
+  provider: string;
+  billing_mode: ProviderBillingMode;
+  plan_name?: string | null;
+  monthly_fee?: number | null;
+  currency?: string | null;
+  tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  requests: number;
+  cache_hit_rate: number;
+  estimated_usd: number;
+  pricing_matched: boolean;
+}
+
+export interface ModelUsageBreakdown {
+  provider: string;
+  model: string;
+  billing_mode: ProviderBillingMode;
+  tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  requests: number;
+  cache_hit_rate: number;
+  estimated_usd: number;
+  pricing_matched: boolean;
+}
+
+export interface WorkspaceUsageBreakdown {
+  workspace: string;
+  tokens: number;
+  requests: number;
+  cache_hit_rate: number;
+  api_estimated_usd: number;
+  plan_equivalent_usd: number;
+}
+
+export interface BotUsageBreakdown {
+  bot_id: string;
+  bot_name: string;
+  tokens: number;
+  requests: number;
+  api_estimated_usd: number;
+  plan_equivalent_usd: number;
+}
+
+export interface UsageReport {
+  summary: UsageReportSummary;
+  daily: DailyUsageRow[];
+  by_provider: ProviderUsageBreakdown[];
+  by_model: ModelUsageBreakdown[];
+  by_workspace: WorkspaceUsageBreakdown[];
+  by_bot: BotUsageBreakdown[];
+  quotas: ProviderQuotaSnapshot[];
+  providers: string[];
+  models: string[];
+  workspaces: string[];
+  pricing_loaded: boolean;
+  pricing_updated_at?: number | null;
+}
+
+export interface UsageRequestLogIds {
+  request_id?: string | null;
+  trace_id?: string | null;
+  response_id?: string | null;
+  cf_ray?: string | null;
+}
+
+export interface UsageRequestLogRow {
+  started_at_ms: number;
+  workspace?: string | null;
+  provider: string;
+  model: string;
+  billing_mode: ProviderBillingMode;
+  finish: string;
+  error?: string | null;
+  http_status?: number | null;
+  ids: UsageRequestLogIds;
+  usage_reported: boolean;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  duration_ms: number;
+  ttft_ms?: number | null;
+  estimated_usd?: number | null;
+}
+
+export interface UsageRequestLogPage {
+  rows: UsageRequestLogRow[];
+  total: number;
+}
+
+export interface UsageReportQueryParams {
+  provider?: string | null;
+  model?: string | null;
+  workspace?: string | null;
+  range_start_ms?: number;
+  today_start_ms?: number;
+  last_7_days_start_ms?: number;
+  last_30_days_start_ms?: number;
+  refresh_pricing?: boolean;
+}
+
+export interface UsageRequestLogQueryParams {
+  provider?: string | null;
+  model?: string | null;
+  workspace?: string | null;
+  range_start_ms?: number;
+  page?: number;
+  page_size?: number;
 }
 
 export interface PluginCapabilityRequest {

@@ -131,6 +131,7 @@ pub fn providers(
                     .collect(),
                 icon: contribution.icon,
                 key_url: None,
+                billing: Default::default(),
             };
             providers.push(PluginProviderRuntime {
                 provider,

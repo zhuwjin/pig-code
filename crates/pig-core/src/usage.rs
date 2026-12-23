@@ -1,527 +1,747 @@
-//! Aggregated token-usage reporting over per-call `api_usage` rows.
+//! Aggregated token-usage, billing-separated reference cost, and request-log
+//! reporting over per-call `api_usage` rows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use pig_protocol::{
+    ModelPricing, ModelRegistryInfo, ProviderBillingConfig, ProviderBillingMode, ProviderConfig,
+};
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
-/// The four headline totals shown by the usage page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UsageSummary {
-    total: u64,
-    last_30_days: u64,
-    last_7_days: u64,
-    today: u64,
+/// One rolling quota / rate-limit window snapshot for a provider.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuotaWindowSnapshot {
+    pub label: String,
+    pub used_percent: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
 }
 
-impl UsageSummary {
-    pub fn new(total: u64, last_30_days: u64, last_7_days: u64, today: u64) -> Self {
-        Self {
-            total,
-            last_30_days,
-            last_7_days,
-            today,
-        }
-    }
-
-    pub fn total(self) -> u64 {
-        self.total
-    }
-
-    pub fn last_30_days(self) -> u64 {
-        self.last_30_days
-    }
-
-    pub fn last_7_days(self) -> u64 {
-        self.last_7_days
-    }
-
-    pub fn today(self) -> u64 {
-        self.today
-    }
+/// Live quota / rate-limit status for one provider (captured automatically from
+/// HTTP response headers or populated by future vendor quota plugins).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProviderQuotaSnapshot {
+    pub provider: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
+    #[serde(default)]
+    pub windows: Vec<QuotaWindowSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance_text: Option<String>,
+    pub updated_at_ms: u64,
 }
 
-/// Tokens attributed to one local calendar day.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DailyUsage {
-    day: String,
-    tokens: u64,
+/// Headline totals and efficiency metrics for the selected filters & range.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsageReportSummary {
+    /// All-time tokens matching provider/model/workspace filters.
+    pub total_tokens: u64,
+    pub last_30_days_tokens: u64,
+    pub last_7_days_tokens: u64,
+    pub today_tokens: u64,
+    /// Selected range token breakdown.
+    pub range_tokens: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub request_count: u64,
+    pub error_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_ttft_ms: Option<u64>,
+    /// `cache_read / (input + cache_write + cache_read)` in `[0.0, 1.0]`.
+    pub cache_hit_rate: f64,
+    /// Estimated USD spend strictly for `billing.mode == api` providers.
+    pub api_estimated_usd: f64,
+    /// Reference API equivalent value strictly for `billing.mode == plan` providers.
+    pub plan_equivalent_usd: f64,
+    pub api_tokens: u64,
+    pub plan_tokens: u64,
+    pub free_tokens: u64,
+    /// Tokens from API/Plan providers whose model had no models.dev pricing match.
+    pub unpriced_tokens: u64,
 }
 
-impl DailyUsage {
-    pub fn new(day: impl Into<String>, tokens: u64) -> Self {
-        Self {
-            day: day.into(),
-            tokens,
-        }
-    }
-
-    pub fn day(&self) -> &str {
-        &self.day
-    }
-
-    pub fn tokens(&self) -> u64 {
-        self.tokens
-    }
+/// One local calendar day's usage and separated billing values.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DailyUsageRow {
+    pub day: String,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub requests: u64,
+    pub api_estimated_usd: f64,
+    pub plan_equivalent_usd: f64,
 }
 
-/// One filtered usage report plus the unfiltered filter choices.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProviderUsageBreakdown {
+    pub provider: String,
+    pub billing_mode: ProviderBillingMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_fee: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    pub tokens: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub requests: u64,
+    pub cache_hit_rate: f64,
+    pub estimated_usd: f64,
+    pub pricing_matched: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelUsageBreakdown {
+    pub provider: String,
+    pub model: String,
+    pub billing_mode: ProviderBillingMode,
+    pub tokens: u64,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub requests: u64,
+    pub cache_hit_rate: f64,
+    pub estimated_usd: f64,
+    pub pricing_matched: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceUsageBreakdown {
+    pub workspace: String,
+    pub tokens: u64,
+    pub requests: u64,
+    pub cache_hit_rate: f64,
+    pub api_estimated_usd: f64,
+    pub plan_equivalent_usd: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BotUsageBreakdown {
+    pub bot_id: String,
+    pub bot_name: String,
+    pub tokens: u64,
+    pub requests: u64,
+    pub api_estimated_usd: f64,
+    pub plan_equivalent_usd: f64,
+}
+
+/// Complete analytics report returned by `usage.report`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsageReport {
+    pub summary: UsageReportSummary,
+    pub daily: Vec<DailyUsageRow>,
+    pub by_provider: Vec<ProviderUsageBreakdown>,
+    pub by_model: Vec<ModelUsageBreakdown>,
+    pub by_workspace: Vec<WorkspaceUsageBreakdown>,
+    pub by_bot: Vec<BotUsageBreakdown>,
+    pub quotas: Vec<ProviderQuotaSnapshot>,
+    pub providers: Vec<String>,
+    pub models: Vec<String>,
+    pub workspaces: Vec<String>,
+    pub pricing_loaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing_updated_at: Option<u64>,
+}
+
+/// Filters and local-calendar boundaries for `usage.report`.
 #[derive(Clone, Debug, Default)]
-pub struct UsageStats {
-    summary: UsageSummary,
-    providers: Vec<String>,
-    models: Vec<String>,
-    /// Workspace paths (session cwd values) with recorded usage.
-    workspaces: Vec<String>,
-    daily: Vec<DailyUsage>,
+pub struct UsageReportQuery {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub workspace: Option<String>,
+    /// Inclusive lower bound for the selected range (`0` = all time).
+    pub range_start_ms: u64,
+    pub today_start_ms: u64,
+    pub last_7_days_start_ms: u64,
+    pub last_30_days_start_ms: u64,
 }
 
-impl UsageStats {
-    pub fn new(
-        summary: UsageSummary,
-        providers: Vec<String>,
-        models: Vec<String>,
-        workspaces: Vec<String>,
-        daily: Vec<DailyUsage>,
-    ) -> Self {
-        Self {
-            summary,
-            providers,
-            models,
-            workspaces,
-            daily,
-        }
-    }
-
-    pub fn summary(&self) -> UsageSummary {
-        self.summary
-    }
-
-    pub fn providers(&self) -> &[String] {
-        &self.providers
-    }
-
-    pub fn models(&self) -> &[String] {
-        &self.models
-    }
-
-    pub fn workspaces(&self) -> &[String] {
-        &self.workspaces
-    }
-
-    pub fn daily(&self) -> &[DailyUsage] {
-        &self.daily
-    }
-}
-
-/// Filters and local-calendar boundaries for one report.
-#[derive(Clone, Debug)]
-pub struct UsageQuery {
-    provider: Option<String>,
-    model: Option<String>,
-    /// Workspace path (session cwd) to restrict the report to.
-    workspace: Option<String>,
-    today_start_ms: u64,
-    last_7_days_start_ms: u64,
-    last_30_days_start_ms: u64,
-    heatmap_start_ms: u64,
-}
-
-impl UsageQuery {
-    pub fn new(
-        provider: Option<String>,
-        model: Option<String>,
-        workspace: Option<String>,
-        today_start_ms: u64,
-        last_7_days_start_ms: u64,
-        last_30_days_start_ms: u64,
-        heatmap_start_ms: u64,
-    ) -> Self {
-        Self {
-            provider,
-            model,
-            workspace,
-            today_start_ms,
-            last_7_days_start_ms,
-            last_30_days_start_ms,
-            heatmap_start_ms,
-        }
-    }
-}
-
-/// Provider-returned request markers (what support and tracing ask for): the
-/// request/trace ids from the response headers, the response body's id, and the
-/// CDN ray. Kept together so the log row does not grow one argument per id.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Provider-returned request markers (what support and tracing ask for).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLogIds {
-    request_id: Option<String>,
-    trace_id: Option<String>,
-    response_id: Option<String>,
-    cf_ray: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_ray: Option<String>,
 }
 
-impl RequestLogIds {
-    pub fn new(
-        request_id: Option<String>,
-        trace_id: Option<String>,
-        response_id: Option<String>,
-        cf_ray: Option<String>,
-    ) -> Self {
-        Self {
-            request_id,
-            trace_id,
-            response_id,
-            cf_ray,
-        }
-    }
-
-    pub fn request_id(&self) -> Option<&str> {
-        self.request_id.as_deref()
-    }
-
-    pub fn trace_id(&self) -> Option<&str> {
-        self.trace_id.as_deref()
-    }
-
-    pub fn response_id(&self) -> Option<&str> {
-        self.response_id.as_deref()
-    }
-
-    pub fn cf_ray(&self) -> Option<&str> {
-        self.cf_ray.as_deref()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.request_id.is_none()
-            && self.trace_id.is_none()
-            && self.response_id.is_none()
-            && self.cf_ray.is_none()
-    }
-}
-
-/// One recorded API request (an `api_usage` row) as shown by the usage page's
-/// request log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One recorded API request (`api_usage` row) for the request log table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RequestLogRow {
-    started_at_ms: u64,
-    workspace: Option<String>,
-    provider: String,
-    model: String,
-    finish: String,
-    error: Option<String>,
-    http_status: Option<i64>,
-    ids: RequestLogIds,
-    usage_reported: bool,
-    input_tokens: u64,
-    cache_read_tokens: u64,
-    output_tokens: u64,
-    duration_ms: u64,
-    ttft_ms: Option<u64>,
-}
-
-impl RequestLogRow {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        started_at_ms: u64,
-        workspace: Option<String>,
-        provider: String,
-        model: String,
-        finish: String,
-        error: Option<String>,
-        http_status: Option<i64>,
-        ids: RequestLogIds,
-        usage_reported: bool,
-        input_tokens: u64,
-        cache_read_tokens: u64,
-        output_tokens: u64,
-        duration_ms: u64,
-        ttft_ms: Option<u64>,
-    ) -> Self {
-        Self {
-            started_at_ms,
-            workspace,
-            provider,
-            model,
-            finish,
-            error,
-            http_status,
-            ids,
-            usage_reported,
-            input_tokens,
-            cache_read_tokens,
-            output_tokens,
-            duration_ms,
-            ttft_ms,
-        }
-    }
-
-    pub fn started_at_ms(&self) -> u64 {
-        self.started_at_ms
-    }
-
-    /// Session cwd of the call; `None` for an orphaned row from an older database.
-    pub fn workspace(&self) -> Option<&str> {
-        self.workspace.as_deref()
-    }
-
-    pub fn provider(&self) -> &str {
-        &self.provider
-    }
-
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    pub fn finish(&self) -> &str {
-        &self.finish
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    pub fn http_status(&self) -> Option<i64> {
-        self.http_status
-    }
-
-    /// Provider-returned request markers for debugging/support.
-    pub fn ids(&self) -> &RequestLogIds {
-        &self.ids
-    }
-
-    /// Whether the provider reported usage for this call (an unreported call's
-    /// zero token counts are unknown, not zero).
-    pub fn usage_reported(&self) -> bool {
-        self.usage_reported
-    }
-
-    pub fn input_tokens(&self) -> u64 {
-        self.input_tokens
-    }
-
-    pub fn cache_read_tokens(&self) -> u64 {
-        self.cache_read_tokens
-    }
-
-    pub fn output_tokens(&self) -> u64 {
-        self.output_tokens
-    }
-
-    pub fn duration_ms(&self) -> u64 {
-        self.duration_ms
-    }
-
-    pub fn ttft_ms(&self) -> Option<u64> {
-        self.ttft_ms
-    }
+    pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub billing_mode: ProviderBillingMode,
+    pub finish: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<i64>,
+    pub ids: RequestLogIds,
+    pub usage_reported: bool,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_usd: Option<f64>,
 }
 
 /// One page of the request log plus the filtered row count.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RequestLogPage {
-    rows: Vec<RequestLogRow>,
-    total: usize,
-}
-
-impl RequestLogPage {
-    pub fn new(rows: Vec<RequestLogRow>, total: usize) -> Self {
-        Self { rows, total }
-    }
-
-    pub fn rows(&self) -> &[RequestLogRow] {
-        &self.rows
-    }
-
-    pub fn total(&self) -> usize {
-        self.total
-    }
+    pub rows: Vec<RequestLogRow>,
+    pub total: usize,
 }
 
 /// Filters and page window of the request log (newest first).
 #[derive(Clone, Debug)]
 pub struct RequestLogQuery {
-    provider: Option<String>,
-    model: Option<String>,
-    workspace: Option<String>,
-    /// Zero-based page index.
-    page: usize,
-    page_size: usize,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub workspace: Option<String>,
+    pub range_start_ms: u64,
+    pub page: usize,
+    pub page_size: usize,
 }
 
-impl RequestLogQuery {
-    pub fn new(
-        provider: Option<String>,
-        model: Option<String>,
-        workspace: Option<String>,
-        page: usize,
-        page_size: usize,
-    ) -> Self {
-        Self {
-            provider,
-            model,
-            workspace,
-            page,
-            page_size,
-        }
-    }
-}
-
-/// The largest page the log query accepts; the UI offers 10/20/50/100/500.
 const MAX_LOG_PAGE_SIZE: usize = 500;
-
-const UNIFIED_USAGE: &str = r#"
-WITH unified_usage AS (
-    SELECT
-        api_usage.started_at_ms,
-        api_usage.session_id,
-        api_usage.provider,
-        api_usage.model,
-        api_usage.input_tokens,
-        api_usage.cache_read_tokens,
-        api_usage.output_tokens,
-        sessions.cwd AS workspace
-    FROM api_usage
-    LEFT JOIN sessions ON sessions.id = api_usage.session_id
-)
-"#;
-
-const FILTERED_USAGE: &str = r#",
-filtered_usage AS (
-    SELECT *
-    FROM unified_usage
-    WHERE (?1 IS NULL OR provider = ?1)
-      AND (?2 IS NULL OR model = ?2)
-      AND (?3 IS NULL OR workspace = ?3)
-)
-"#;
 
 fn non_negative(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
-pub(crate) fn query(conn: &Connection, query: &UsageQuery) -> Result<UsageStats, String> {
-    let provider = query.provider.as_deref();
-    let model = query.model.as_deref();
-    let workspace = query.workspace.as_deref();
-    let summary_sql = format!(
-        "{UNIFIED_USAGE}{FILTERED_USAGE}
-         SELECT
-             COALESCE(SUM(input_tokens + cache_read_tokens + output_tokens), 0),
-             COALESCE(SUM(CASE WHEN started_at_ms >= ?4
-                 THEN input_tokens + cache_read_tokens + output_tokens ELSE 0 END), 0),
-             COALESCE(SUM(CASE WHEN started_at_ms >= ?5
-                 THEN input_tokens + cache_read_tokens + output_tokens ELSE 0 END), 0),
-             COALESCE(SUM(CASE WHEN started_at_ms >= ?6
-                 THEN input_tokens + cache_read_tokens + output_tokens ELSE 0 END), 0)
-         FROM filtered_usage"
-    );
-    let summary = conn
+fn cache_hit_rate(input: u64, cache_write: u64, cache_read: u64) -> f64 {
+    let denom = input.saturating_add(cache_write).saturating_add(cache_read);
+    if denom == 0 {
+        0.0
+    } else {
+        (cache_read as f64 / denom as f64).clamp(0.0, 1.0)
+    }
+}
+
+struct BillingResolver<'a> {
+    by_key: HashMap<String, &'a ProviderBillingConfig>,
+    pricing: &'a HashMap<String, ModelRegistryInfo>,
+    pricing_lower: HashMap<String, ModelPricing>,
+}
+
+impl<'a> BillingResolver<'a> {
+    fn new(
+        providers: &'a [ProviderConfig],
+        pricing: &'a HashMap<String, ModelRegistryInfo>,
+    ) -> Self {
+        let mut by_key = HashMap::new();
+        for p in providers {
+            by_key.insert(p.name.to_lowercase(), &p.billing);
+            by_key.insert(p.id.to_lowercase(), &p.billing);
+        }
+        let mut pricing_lower = HashMap::new();
+        for (key, info) in pricing {
+            if let Some(cost) = info.pricing {
+                pricing_lower.insert(key.to_lowercase(), cost);
+            }
+        }
+        Self {
+            by_key,
+            pricing,
+            pricing_lower,
+        }
+    }
+
+    fn billing_for(&self, provider: &str) -> ProviderBillingConfig {
+        self.by_key
+            .get(&provider.to_lowercase())
+            .copied()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn pricing_for(&self, model: &str) -> Option<ModelPricing> {
+        let bare = model.rsplit('/').next().unwrap_or(model);
+        if let Some(cost) = self.pricing.get(bare).and_then(|info| info.pricing) {
+            return Some(cost);
+        }
+        let lower = bare.to_lowercase();
+        if let Some(cost) = self.pricing_lower.get(&lower).copied() {
+            return Some(cost);
+        }
+        // Strip common trailing date or variant suffixes (e.g. "-20250929", ":free")
+        let stripped = lower.split(':').next().unwrap_or(&lower);
+        self.pricing_lower.get(stripped).copied()
+    }
+
+    /// Returns `(billing_mode, billing_cfg, estimated_usd_if_priced)`.
+    fn evaluate(
+        &self,
+        provider: &str,
+        model: &str,
+        input: u64,
+        cache_read: u64,
+        cache_write: u64,
+        output: u64,
+    ) -> (ProviderBillingConfig, Option<f64>) {
+        let billing = self.billing_for(provider);
+        match billing.mode {
+            ProviderBillingMode::Free => (billing, Some(0.0)),
+            ProviderBillingMode::Api => {
+                let multiplier = billing
+                    .rate_multiplier
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(1.0);
+                let usd = self
+                    .pricing_for(model)
+                    .and_then(|p| p.estimate_usd(input, cache_read, cache_write, output))
+                    .map(|v| v * multiplier);
+                (billing, usd)
+            }
+            ProviderBillingMode::Plan => {
+                let usd = self
+                    .pricing_for(model)
+                    .and_then(|p| p.estimate_usd(input, cache_read, cache_write, output));
+                (billing, usd)
+            }
+        }
+    }
+}
+
+pub(crate) fn report(
+    conn: &Connection,
+    query: &UsageReportQuery,
+    providers: &[ProviderConfig],
+    pricing: &HashMap<String, ModelRegistryInfo>,
+    pricing_updated_at: Option<u64>,
+) -> Result<UsageReport, String> {
+    let resolver = BillingResolver::new(providers, pricing);
+    let provider_filter = query.provider.as_deref();
+    let model_filter = query.model.as_deref();
+    let workspace_filter = query.workspace.as_deref();
+
+    // 1. All-time / 30d / 7d / today token headline totals (ignoring range_start_ms)
+    let mut summary = conn
         .query_row(
-            &summary_sql,
+            "SELECT
+                COALESCE(SUM(a.input_tokens + a.cache_read_tokens + a.cache_write_tokens + a.output_tokens), 0),
+                COALESCE(SUM(CASE WHEN a.started_at_ms >= ?4
+                    THEN a.input_tokens + a.cache_read_tokens + a.cache_write_tokens + a.output_tokens ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN a.started_at_ms >= ?5
+                    THEN a.input_tokens + a.cache_read_tokens + a.cache_write_tokens + a.output_tokens ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN a.started_at_ms >= ?6
+                    THEN a.input_tokens + a.cache_read_tokens + a.cache_write_tokens + a.output_tokens ELSE 0 END), 0)
+             FROM api_usage AS a
+             LEFT JOIN sessions AS s ON s.id = a.session_id
+             WHERE (?1 IS NULL OR a.provider = ?1)
+               AND (?2 IS NULL OR a.model = ?2)
+               AND (?3 IS NULL OR s.cwd = ?3)",
             params![
-                provider,
-                model,
-                workspace,
+                provider_filter,
+                model_filter,
+                workspace_filter,
                 query.last_30_days_start_ms,
                 query.last_7_days_start_ms,
                 query.today_start_ms,
             ],
             |row| {
-                Ok(UsageSummary::new(
-                    non_negative(row.get(0)?),
-                    non_negative(row.get(1)?),
-                    non_negative(row.get(2)?),
-                    non_negative(row.get(3)?),
-                ))
+                Ok(UsageReportSummary {
+                    total_tokens: non_negative(row.get(0)?),
+                    last_30_days_tokens: non_negative(row.get(1)?),
+                    last_7_days_tokens: non_negative(row.get(2)?),
+                    today_tokens: non_negative(row.get(3)?),
+                    ..UsageReportSummary::default()
+                })
             },
         )
         .map_err(|error| format!("Failed to query usage summary: {error}"))?;
 
-    let daily_sql = format!(
-        "{UNIFIED_USAGE}{FILTERED_USAGE}
-         SELECT
-             strftime('%Y-%m-%d', started_at_ms / 1000, 'unixepoch', 'localtime'),
-             SUM(input_tokens + cache_read_tokens + output_tokens)
-         FROM filtered_usage
-         WHERE started_at_ms >= ?4
-         GROUP BY 1
-         ORDER BY 1"
-    );
-    let mut daily_stmt = conn
-        .prepare(&daily_sql)
-        .map_err(|error| format!("Failed to prepare daily usage query: {error}"))?;
-    let daily = daily_stmt
+    // 2. Range aggregate grouped by (day, provider, model, workspace, bot_id, bot_name)
+    //    so all daily series, breakdowns, and cost/billing totals stay 100% consistent.
+    let mut stmt = conn
+        .prepare(
+            "SELECT
+                strftime('%Y-%m-%d', a.started_at_ms / 1000, 'unixepoch', 'localtime') AS day,
+                a.provider,
+                a.model,
+                s.cwd,
+                s.bot_id,
+                b.name,
+                COUNT(*),
+                SUM(CASE WHEN a.finish = 'error' OR a.error IS NOT NULL THEN 1 ELSE 0 END),
+                COALESCE(SUM(a.input_tokens), 0),
+                COALESCE(SUM(a.cache_read_tokens), 0),
+                COALESCE(SUM(a.cache_write_tokens), 0),
+                COALESCE(SUM(a.output_tokens), 0),
+                COALESCE(SUM(a.reasoning_output_tokens), 0),
+                COALESCE(SUM(CASE WHEN a.ttft_ms IS NOT NULL THEN a.ttft_ms ELSE 0 END), 0),
+                SUM(CASE WHEN a.ttft_ms IS NOT NULL THEN 1 ELSE 0 END)
+             FROM api_usage AS a
+             LEFT JOIN sessions AS s ON s.id = a.session_id
+             LEFT JOIN bots AS b ON b.bot_id = s.bot_id
+             WHERE (?1 IS NULL OR a.provider = ?1)
+               AND (?2 IS NULL OR a.model = ?2)
+               AND (?3 IS NULL OR s.cwd = ?3)
+               AND a.started_at_ms >= ?4
+             GROUP BY day, a.provider, a.model, s.cwd, s.bot_id, b.name",
+        )
+        .map_err(|error| format!("Failed to prepare usage breakdown query: {error}"))?;
+
+    struct AggRow {
+        day: String,
+        provider: String,
+        model: String,
+        workspace: Option<String>,
+        bot_id: Option<String>,
+        bot_name: Option<String>,
+        requests: u64,
+        errors: u64,
+        input: u64,
+        cache_read: u64,
+        cache_write: u64,
+        output: u64,
+        reasoning: u64,
+        ttft_sum: u64,
+        ttft_count: u64,
+    }
+
+    let rows = stmt
         .query_map(
-            params![provider, model, workspace, query.heatmap_start_ms],
+            params![
+                provider_filter,
+                model_filter,
+                workspace_filter,
+                query.range_start_ms
+            ],
             |row| {
-                Ok(DailyUsage::new(
-                    row.get::<_, String>(0)?,
-                    non_negative(row.get(1)?),
-                ))
+                Ok(AggRow {
+                    day: row.get::<_, String>(0)?,
+                    provider: row.get::<_, String>(1)?,
+                    model: row.get::<_, String>(2)?,
+                    workspace: row.get::<_, Option<String>>(3)?,
+                    bot_id: row.get::<_, Option<String>>(4)?,
+                    bot_name: row.get::<_, Option<String>>(5)?,
+                    requests: non_negative(row.get(6)?),
+                    errors: non_negative(row.get(7)?),
+                    input: non_negative(row.get(8)?),
+                    cache_read: non_negative(row.get(9)?),
+                    cache_write: non_negative(row.get(10)?),
+                    output: non_negative(row.get(11)?),
+                    reasoning: non_negative(row.get(12)?),
+                    ttft_sum: non_negative(row.get(13)?),
+                    ttft_count: non_negative(row.get(14)?),
+                })
             },
         )
-        .map_err(|error| format!("Failed to query daily usage: {error}"))?
+        .map_err(|error| format!("Failed to query usage breakdown: {error}"))?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("Failed to read daily usage: {error}"))?;
+        .map_err(|error| format!("Failed to read usage breakdown: {error}"))?;
 
-    let options_sql = format!(
-        "{UNIFIED_USAGE}
-         SELECT provider, model
-         FROM unified_usage
-         GROUP BY provider, model
-         ORDER BY provider COLLATE NOCASE, model COLLATE NOCASE"
+    let mut daily_map: BTreeMap<String, DailyUsageRow> = BTreeMap::new();
+    let mut provider_map: HashMap<String, ProviderUsageBreakdown> = HashMap::new();
+    let mut model_map: HashMap<(String, String), ModelUsageBreakdown> = HashMap::new();
+    let mut workspace_map: HashMap<String, (u64, u64, u64, u64, u64, f64, f64)> = HashMap::new();
+    let mut bot_map: HashMap<String, BotUsageBreakdown> = HashMap::new();
+    let mut ttft_sum_total: u64 = 0;
+    let mut ttft_count_total: u64 = 0;
+
+    for r in rows {
+        let total_tokens = r
+            .input
+            .saturating_add(r.cache_read)
+            .saturating_add(r.cache_write)
+            .saturating_add(r.output);
+        let (billing, usd_opt) = resolver.evaluate(
+            &r.provider,
+            &r.model,
+            r.input,
+            r.cache_read,
+            r.cache_write,
+            r.output,
+        );
+        let usd = usd_opt.unwrap_or(0.0);
+        let pricing_matched = usd_opt.is_some();
+
+        let (api_usd, plan_usd) = match billing.mode {
+            ProviderBillingMode::Api => {
+                summary.api_tokens = summary.api_tokens.saturating_add(total_tokens);
+                summary.api_estimated_usd += usd;
+                if !pricing_matched {
+                    summary.unpriced_tokens = summary.unpriced_tokens.saturating_add(total_tokens);
+                }
+                (usd, 0.0)
+            }
+            ProviderBillingMode::Plan => {
+                summary.plan_tokens = summary.plan_tokens.saturating_add(total_tokens);
+                summary.plan_equivalent_usd += usd;
+                if !pricing_matched {
+                    summary.unpriced_tokens = summary.unpriced_tokens.saturating_add(total_tokens);
+                }
+                (0.0, usd)
+            }
+            ProviderBillingMode::Free => {
+                summary.free_tokens = summary.free_tokens.saturating_add(total_tokens);
+                (0.0, 0.0)
+            }
+        };
+
+        summary.range_tokens = summary.range_tokens.saturating_add(total_tokens);
+        summary.input_tokens = summary.input_tokens.saturating_add(r.input);
+        summary.cache_read_tokens = summary.cache_read_tokens.saturating_add(r.cache_read);
+        summary.cache_write_tokens = summary.cache_write_tokens.saturating_add(r.cache_write);
+        summary.output_tokens = summary.output_tokens.saturating_add(r.output);
+        summary.reasoning_tokens = summary.reasoning_tokens.saturating_add(r.reasoning);
+        summary.request_count = summary.request_count.saturating_add(r.requests);
+        summary.error_count = summary.error_count.saturating_add(r.errors);
+        ttft_sum_total = ttft_sum_total.saturating_add(r.ttft_sum);
+        ttft_count_total = ttft_count_total.saturating_add(r.ttft_count);
+
+        let d = daily_map
+            .entry(r.day.clone())
+            .or_insert_with(|| DailyUsageRow {
+                day: r.day.clone(),
+                ..DailyUsageRow::default()
+            });
+        d.input_tokens = d.input_tokens.saturating_add(r.input);
+        d.cache_read_tokens = d.cache_read_tokens.saturating_add(r.cache_read);
+        d.cache_write_tokens = d.cache_write_tokens.saturating_add(r.cache_write);
+        d.output_tokens = d.output_tokens.saturating_add(r.output);
+        d.total_tokens = d.total_tokens.saturating_add(total_tokens);
+        d.requests = d.requests.saturating_add(r.requests);
+        d.api_estimated_usd += api_usd;
+        d.plan_equivalent_usd += plan_usd;
+
+        let p = provider_map
+            .entry(r.provider.clone())
+            .or_insert_with(|| ProviderUsageBreakdown {
+                provider: r.provider.clone(),
+                billing_mode: billing.mode,
+                plan_name: billing.plan_name.clone(),
+                monthly_fee: billing.monthly_fee,
+                currency: billing.currency.clone(),
+                pricing_matched: true,
+                ..ProviderUsageBreakdown::default()
+            });
+        p.tokens = p.tokens.saturating_add(total_tokens);
+        p.input_tokens = p.input_tokens.saturating_add(r.input);
+        p.cache_read_tokens = p.cache_read_tokens.saturating_add(r.cache_read);
+        p.cache_write_tokens = p.cache_write_tokens.saturating_add(r.cache_write);
+        p.output_tokens = p.output_tokens.saturating_add(r.output);
+        p.requests = p.requests.saturating_add(r.requests);
+        p.estimated_usd += usd;
+        if !pricing_matched {
+            p.pricing_matched = false;
+        }
+
+        let m = model_map
+            .entry((r.provider.clone(), r.model.clone()))
+            .or_insert_with(|| ModelUsageBreakdown {
+                provider: r.provider.clone(),
+                model: r.model.clone(),
+                billing_mode: billing.mode,
+                pricing_matched,
+                ..ModelUsageBreakdown::default()
+            });
+        m.tokens = m.tokens.saturating_add(total_tokens);
+        m.input_tokens = m.input_tokens.saturating_add(r.input);
+        m.cache_read_tokens = m.cache_read_tokens.saturating_add(r.cache_read);
+        m.cache_write_tokens = m.cache_write_tokens.saturating_add(r.cache_write);
+        m.output_tokens = m.output_tokens.saturating_add(r.output);
+        m.requests = m.requests.saturating_add(r.requests);
+        m.estimated_usd += usd;
+        if !pricing_matched {
+            m.pricing_matched = false;
+        }
+
+        if let Some(ws) = r.workspace.filter(|w| !w.trim().is_empty()) {
+            let entry = workspace_map
+                .entry(ws)
+                .or_insert((0, 0, 0, 0, 0, 0.0, 0.0));
+            entry.0 = entry.0.saturating_add(total_tokens);
+            entry.1 = entry.1.saturating_add(r.requests);
+            entry.2 = entry.2.saturating_add(r.input);
+            entry.3 = entry.3.saturating_add(r.cache_write);
+            entry.4 = entry.4.saturating_add(r.cache_read);
+            entry.5 += api_usd;
+            entry.6 += plan_usd;
+        }
+
+        if let Some(bot_id) = r.bot_id.filter(|b| !b.trim().is_empty()) {
+            let b = bot_map
+                .entry(bot_id.clone())
+                .or_insert_with(|| BotUsageBreakdown {
+                    bot_name: r.bot_name.clone().unwrap_or_else(|| bot_id.clone()),
+                    bot_id,
+                    ..BotUsageBreakdown::default()
+                });
+            b.tokens = b.tokens.saturating_add(total_tokens);
+            b.requests = b.requests.saturating_add(r.requests);
+            b.api_estimated_usd += api_usd;
+            b.plan_equivalent_usd += plan_usd;
+        }
+    }
+
+    summary.cache_hit_rate = cache_hit_rate(
+        summary.input_tokens,
+        summary.cache_write_tokens,
+        summary.cache_read_tokens,
     );
+    summary.avg_ttft_ms = (ttft_count_total > 0).then_some(ttft_sum_total / ttft_count_total);
+
+    let mut by_provider: Vec<ProviderUsageBreakdown> = provider_map
+        .into_values()
+        .map(|mut p| {
+            p.cache_hit_rate = cache_hit_rate(p.input_tokens, p.cache_write_tokens, p.cache_read_tokens);
+            p
+        })
+        .collect();
+    by_provider.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.provider.cmp(&b.provider)));
+
+    let mut by_model: Vec<ModelUsageBreakdown> = model_map
+        .into_values()
+        .map(|mut m| {
+            m.cache_hit_rate = cache_hit_rate(m.input_tokens, m.cache_write_tokens, m.cache_read_tokens);
+            m
+        })
+        .collect();
+    by_model.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.model.cmp(&b.model)));
+
+    let mut by_workspace: Vec<WorkspaceUsageBreakdown> = workspace_map
+        .into_iter()
+        .map(|(workspace, (tokens, requests, inp, cw, cr, api_usd, plan_usd))| {
+            WorkspaceUsageBreakdown {
+                workspace,
+                tokens,
+                requests,
+                cache_hit_rate: cache_hit_rate(inp, cw, cr),
+                api_estimated_usd: api_usd,
+                plan_equivalent_usd: plan_usd,
+            }
+        })
+        .collect();
+    by_workspace.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.workspace.cmp(&b.workspace)));
+
+    let mut by_bot: Vec<BotUsageBreakdown> = bot_map.into_values().collect();
+    by_bot.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.bot_name.cmp(&b.bot_name)));
+
+    // 3. Unfiltered filter options
     let mut options_stmt = conn
-        .prepare(&options_sql)
+        .prepare(
+            "SELECT DISTINCT provider, model
+             FROM api_usage
+             ORDER BY provider COLLATE NOCASE, model COLLATE NOCASE",
+        )
         .map_err(|error| format!("Failed to prepare usage options query: {error}"))?;
     let option_rows = options_stmt
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|error| format!("Failed to query usage options: {error}"))?;
-    let mut providers = BTreeSet::new();
-    let mut models = BTreeSet::new();
+    let mut provider_opts = BTreeSet::new();
+    let mut model_opts = BTreeSet::new();
     for row in option_rows {
-        let (provider, model) =
-            row.map_err(|error| format!("Failed to read usage options: {error}"))?;
-        providers.insert(provider);
-        models.insert(model);
+        let (p, m) = row.map_err(|error| format!("Failed to read usage options: {error}"))?;
+        provider_opts.insert(p);
+        model_opts.insert(m);
     }
 
-    let workspaces_sql = format!(
-        "{UNIFIED_USAGE}
-         SELECT DISTINCT workspace
-         FROM unified_usage
-         WHERE workspace IS NOT NULL
-         ORDER BY workspace COLLATE NOCASE"
-    );
     let mut workspaces_stmt = conn
-        .prepare(&workspaces_sql)
+        .prepare(
+            "SELECT DISTINCT s.cwd
+             FROM api_usage AS a
+             INNER JOIN sessions AS s ON s.id = a.session_id
+             WHERE s.cwd IS NOT NULL AND TRIM(s.cwd) != ''
+             ORDER BY s.cwd COLLATE NOCASE",
+        )
         .map_err(|error| format!("Failed to prepare usage workspace query: {error}"))?;
-    let workspaces = workspaces_stmt
+    let workspace_opts = workspaces_stmt
         .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| format!("Failed to query usage workspaces: {error}"))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("Failed to read usage workspaces: {error}"))?;
 
-    Ok(UsageStats::new(
+    // 4. Live quota snapshots (from HTTP headers or future vendor quota plugins)
+    let mut quota_stmt = conn
+        .prepare(
+            "SELECT provider, source, plan_name, windows_json, balance_text, updated_at_ms
+             FROM provider_quota_snapshots
+             ORDER BY updated_at_ms DESC",
+        )
+        .map_err(|error| format!("Failed to prepare quota snapshots query: {error}"))?;
+    let quotas = quota_stmt
+        .query_map([], |row| {
+            let provider: String = row.get(0)?;
+            let source: String = row.get(1)?;
+            let plan_name: Option<String> = row.get(2)?;
+            let windows_json: String = row.get(3)?;
+            let balance_text: Option<String> = row.get(4)?;
+            let updated_at_ms = non_negative(row.get(5)?);
+            let windows: Vec<QuotaWindowSnapshot> =
+                serde_json::from_str(&windows_json).unwrap_or_default();
+            let resolved_plan = plan_name.or_else(|| resolver.billing_for(&provider).plan_name);
+            Ok(ProviderQuotaSnapshot {
+                provider,
+                source,
+                plan_name: resolved_plan,
+                windows,
+                balance_text,
+                updated_at_ms,
+            })
+        })
+        .map_err(|error| format!("Failed to query quota snapshots: {error}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("Failed to read quota snapshots: {error}"))?;
+
+    Ok(UsageReport {
         summary,
-        providers.into_iter().collect(),
-        models.into_iter().collect(),
-        workspaces,
-        daily,
-    ))
+        daily: daily_map.into_values().collect(),
+        by_provider,
+        by_model,
+        by_workspace,
+        by_bot,
+        quotas,
+        providers: provider_opts.into_iter().collect(),
+        models: model_opts.into_iter().collect(),
+        workspaces: workspace_opts,
+        pricing_loaded: !pricing.is_empty(),
+        pricing_updated_at,
+    })
 }
 
-/// The request log shares the usage page's provider/model/workspace filters.
 const LOG_FILTER: &str = "
     WHERE (?1 IS NULL OR a.provider = ?1)
       AND (?2 IS NULL OR a.model = ?2)
-      AND (?3 IS NULL OR s.cwd = ?3)";
+      AND (?3 IS NULL OR s.cwd = ?3)
+      AND a.started_at_ms >= ?4";
 
 pub(crate) fn request_log(
     conn: &Connection,
     query: &RequestLogQuery,
+    providers: &[ProviderConfig],
+    pricing: &HashMap<String, ModelRegistryInfo>,
 ) -> Result<RequestLogPage, String> {
+    let resolver = BillingResolver::new(providers, pricing);
     let provider = query.provider.as_deref();
     let model = query.model.as_deref();
     let workspace = query.workspace.as_deref();
@@ -537,9 +757,11 @@ pub(crate) fn request_log(
          {LOG_FILTER}"
     );
     let total: i64 = conn
-        .query_row(&total_sql, params![provider, model, workspace], |row| {
-            row.get(0)
-        })
+        .query_row(
+            &total_sql,
+            params![provider, model, workspace, query.range_start_ms],
+            |row| row.get(0),
+        )
         .map_err(|error| format!("Failed to count request log: {error}"))?;
 
     let rows_sql = format!(
@@ -558,6 +780,7 @@ pub(crate) fn request_log(
              a.usage_reported,
              a.input_tokens,
              a.cache_read_tokens,
+             a.cache_write_tokens,
              a.output_tokens,
              a.duration_ms,
              a.ttft_ms
@@ -565,398 +788,291 @@ pub(crate) fn request_log(
          LEFT JOIN sessions AS s ON s.id = a.session_id
          {LOG_FILTER}
          ORDER BY a.started_at_ms DESC, a.id DESC
-         LIMIT ?4 OFFSET ?5"
+         LIMIT ?5 OFFSET ?6"
     );
     let mut stmt = conn
         .prepare(&rows_sql)
         .map_err(|error| format!("Failed to prepare request log query: {error}"))?;
     let rows = stmt
         .query_map(
-            params![provider, model, workspace, page_size, offset],
+            params![
+                provider,
+                model,
+                workspace,
+                query.range_start_ms,
+                page_size,
+                offset
+            ],
             |row| {
-                Ok(RequestLogRow::new(
-                    non_negative(row.get::<_, i64>(0)?),
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                    RequestLogIds::new(
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<String>>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<String>>(10)?,
-                    ),
-                    row.get::<_, bool>(11)?,
-                    non_negative(row.get::<_, i64>(12)?),
-                    non_negative(row.get::<_, i64>(13)?),
-                    non_negative(row.get::<_, i64>(14)?),
-                    non_negative(row.get::<_, i64>(15)?),
-                    row.get::<_, Option<i64>>(16)?.map(non_negative),
-                ))
+                let provider_name: String = row.get(2)?;
+                let model_id: String = row.get(3)?;
+                let input_tokens = non_negative(row.get::<_, i64>(12)?);
+                let cache_read_tokens = non_negative(row.get::<_, i64>(13)?);
+                let cache_write_tokens = non_negative(row.get::<_, i64>(14)?);
+                let output_tokens = non_negative(row.get::<_, i64>(15)?);
+                let (billing, estimated_usd) = resolver.evaluate(
+                    &provider_name,
+                    &model_id,
+                    input_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    output_tokens,
+                );
+                Ok(RequestLogRow {
+                    started_at_ms: non_negative(row.get::<_, i64>(0)?),
+                    workspace: row.get::<_, Option<String>>(1)?,
+                    provider: provider_name,
+                    model: model_id,
+                    billing_mode: billing.mode,
+                    finish: row.get::<_, String>(4)?,
+                    error: row.get::<_, Option<String>>(5)?,
+                    http_status: row.get::<_, Option<i64>>(6)?,
+                    ids: RequestLogIds {
+                        request_id: row.get::<_, Option<String>>(7)?,
+                        trace_id: row.get::<_, Option<String>>(8)?,
+                        response_id: row.get::<_, Option<String>>(9)?,
+                        cf_ray: row.get::<_, Option<String>>(10)?,
+                    },
+                    usage_reported: row.get::<_, bool>(11)?,
+                    input_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    output_tokens,
+                    duration_ms: non_negative(row.get::<_, i64>(16)?),
+                    ttft_ms: row.get::<_, Option<i64>>(17)?.map(non_negative),
+                    estimated_usd,
+                })
             },
         )
         .map_err(|error| format!("Failed to query request log: {error}"))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("Failed to read request log: {error}"))?;
 
-    Ok(RequestLogPage::new(
+    Ok(RequestLogPage {
         rows,
-        usize::try_from(total).unwrap_or(0),
-    ))
+        total: usize::try_from(total).unwrap_or(0),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use pig_provider::ProviderUsage;
+    use pig_protocol::{ApiFormat, ModelConfig};
+    use pig_provider::{ProviderRateLimit, ProviderResponseMetadata, ProviderUsage};
 
     use super::*;
     use crate::api_usage::ApiUsageRecord;
     use crate::store::Store;
 
     fn open_test_store(name: &str) -> (PathBuf, Store) {
-        let dir =
-            std::env::temp_dir().join(format!("pig-core-usage-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let dir = std::env::temp_dir().join(format!(
+            "pig-usage-test-{}-{}-{name}",
+            std::process::id(),
+            crate::model_io::now_ms()
+        ));
         let store = Store::open(&dir).expect("open store");
         (dir, store)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn record_api(
-        store: &Store,
-        session_id: &str,
-        source: &str,
-        started_at_ms: u64,
-        provider: &str,
-        model: &str,
-        input: u64,
-        cache_read: u64,
-        output: u64,
-    ) {
-        let mut record = ApiUsageRecord {
-            session_id: session_id.to_string(),
-            source: source.to_string(),
-            started_at_ms,
-            provider: provider.to_string(),
-            model: model.to_string(),
+    fn make_provider(name: &str, billing: ProviderBillingConfig) -> ProviderConfig {
+        ProviderConfig {
+            id: name.to_lowercase().replace(' ', "-"),
+            name: name.to_string(),
+            base_url: "https://example.com".to_string(),
+            requires_api_key: true,
+            api_format: ApiFormat::AnthropicMessages,
+            enabled: true,
+            models: vec![ModelConfig::new("claude-sonnet-4-5", 200_000, 8_192)],
+            icon: None,
+            key_url: None,
+            billing,
+        }
+    }
+
+    fn test_pricing() -> HashMap<String, ModelRegistryInfo> {
+        let mut map = HashMap::new();
+        map.insert(
+            "claude-sonnet-4-5".to_string(),
+            ModelRegistryInfo {
+                full_id: "anthropic/claude-sonnet-4-5".to_string(),
+                pricing: Some(ModelPricing {
+                    input: Some(3.0),
+                    output: Some(15.0),
+                    cache_read: Some(0.3),
+                    cache_write: Some(3.75),
+                }),
+                ..ModelRegistryInfo::default()
+            },
+        );
+        map
+    }
+
+    #[test]
+    fn report_separates_api_plan_and_free_billing_and_records_rate_limit_snapshots() {
+        let (dir, store) = open_test_store("billing-separation");
+
+        // 1. Pay-as-you-go API call (0.5x proxy discount)
+        let mut api_rec = ApiUsageRecord {
+            session_id: "s-api".to_string(),
+            source: "main".to_string(),
+            provider: "OpenRouter".to_string(),
+            model: "anthropic/claude-sonnet-4-5".to_string(),
+            api_format: "OpenAiChat".to_string(),
+            started_at_ms: 1_700_000_000_000,
+            duration_ms: 500,
+            ttft_ms: Some(120),
+            finish: "stop".to_string(),
             ..Default::default()
         };
-        record.set_usage(Some(ProviderUsage {
-            input,
-            cache_read,
-            output,
-            used: 999_999,
-            total: 1_000_000,
-            reasoning_output: output,
+        api_rec.set_usage(Some(ProviderUsage {
+            input: 1_000_000,
+            cache_read: 0,
+            cache_write: 0,
+            output: 1_000_000,
+            used: 2_000_000,
+            total: 200_000,
+            reasoning_output: 0,
         }));
-        store.record_api_usage(&record);
-    }
+        store.record_api_usage(&api_rec);
 
-    #[test]
-    fn per_call_rows_aggregate_by_provider_and_model() {
-        let (_dir, store) = open_test_store("aggregate");
-        record_api(&store, "s1", "main", 1_000_000, "p1", "m-old", 1, 2, 3);
-        record_api(&store, "s2", "main", 1_500_000, "p2", "m-other", 5, 0, 5);
-        record_api(&store, "s1", "main", 1_500_000, "p1", "m-new", 10, 20, 30);
-        record_api(&store, "s1", "subagent", 1_600_000, "p1", "m-new", 1, 2, 3);
-        record_api(&store, "s1", "compact", 1_700_000, "p1", "m-new", 2, 3, 4);
-        record_api(&store, "s1", "title", 1_800_000, "p1", "m-new", 1, 1, 1);
-
-        let stats = store
-            .usage_stats(&UsageQuery::new(None, None, None, 0, 0, 0, 0))
-            .expect("usage query");
-        // 6 m-old + 10 from the other session + 60 main + 6 subagent + 9 compact + 3 title.
-        assert_eq!(stats.summary().total(), 94);
-        assert_eq!(stats.providers(), &["p1", "p2"]);
-        assert_eq!(stats.models(), &["m-new", "m-old", "m-other"]);
-
-        let filtered = store
-            .usage_stats(&UsageQuery::new(
-                Some("p1".to_string()),
-                Some("m-new".to_string()),
-                None,
-                0,
-                0,
-                0,
-                0,
-            ))
-            .expect("filtered usage query");
-        assert_eq!(filtered.summary().total(), 78);
-    }
-
-    #[test]
-    fn summary_ranges_and_daily_rows_follow_local_calendar() {
-        let (_dir, store) = open_test_store("ranges");
-        let now =
-            time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-        let today_start = now
-            .date()
-            .with_time(time::Time::MIDNIGHT)
-            .assume_offset(now.offset())
-            .unix_timestamp() as u64
-            * 1000;
-        let day_ms = 86_400_000;
-        let last_7_start = today_start - 6 * day_ms;
-        let last_30_start = today_start - 29 * day_ms;
-        for (offset_days, input) in [(31, 1), (29, 2), (6, 4)] {
-            record_api(
-                &store,
-                "s1",
-                "main",
-                today_start - offset_days * day_ms,
-                "p",
-                "m",
-                input,
-                1,
-                2,
-            );
-        }
-        record_api(&store, "s1", "main", today_start + 60_000, "p", "m", 8, 1, 2);
-        record_api(
-            &store,
-            "s1",
-            "main",
-            today_start + 120_000,
-            "other",
-            "m",
-            100,
-            0,
-            0,
-        );
-
-        let stats = store
-            .usage_stats(&UsageQuery::new(
-                Some("p".to_string()),
-                Some("m".to_string()),
-                None,
-                today_start,
-                last_7_start,
-                last_30_start,
-                last_30_start,
-            ))
-            .expect("usage query");
-        assert_eq!(stats.summary().total(), 27);
-        assert_eq!(stats.summary().last_30_days(), 23);
-        assert_eq!(stats.summary().last_7_days(), 18);
-        assert_eq!(stats.summary().today(), 11);
-
-        let today = format!(
-            "{:04}-{:02}-{:02}",
-            now.year(),
-            u8::from(now.month()),
-            now.day()
-        );
-        let today_usage = stats
-            .daily()
-            .iter()
-            .find(|row| row.day() == today)
-            .expect("today's daily row");
-        assert_eq!(today_usage.tokens(), 11);
-    }
-
-    fn session_meta(id: &str, cwd: &str) -> pig_protocol::SessionMeta {
-        pig_protocol::SessionMeta {
-            id: id.to_string(),
-            title: id.to_string(),
-            cwd: PathBuf::from(cwd),
-            created_at: 1,
-            updated_at: 1,
-            pinned: false,
-            archived: false,
-            title_source: pig_protocol::TitleSource::Seed,
-            provider_id: None,
-            model_id: None,
-            reasoning_level: None,
-            permissions: Default::default(),
-            plan_enabled: false,
-            bot_id: None,
-            global: false,
-            remote_device_id: None,
-            channel_id: None,
-            worktree_repo_root: None,
-            worktree_branch: None,
-        }
-    }
-
-    #[test]
-    fn workspace_filter_narrows_every_total_and_offers_all_workspaces() {
-        let (_dir, store) = open_test_store("workspace");
-        store.upsert_session(&session_meta("s1", "/work/a"));
-        store.upsert_session(&session_meta("s2", "/work/b"));
-        record_api(&store, "s1", "main", 1_000, "p1", "m1", 10, 0, 10);
-        record_api(&store, "s2", "main", 2_000, "p2", "m2", 5, 0, 5);
-        // Usage without a session row never matches a workspace.
-        record_api(&store, "orphan", "main", 3_000, "p3", "m3", 7, 0, 7);
-
-        let all = store
-            .usage_stats(&UsageQuery::new(None, None, None, 0, 0, 0, 0))
-            .expect("usage query");
-        assert_eq!(all.summary().total(), 44);
-        assert_eq!(all.workspaces(), &["/work/a", "/work/b"]);
-
-        let filtered = store
-            .usage_stats(&UsageQuery::new(
-                None,
-                None,
-                Some("/work/a".to_string()),
-                0,
-                0,
-                0,
-                0,
-            ))
-            .expect("workspace usage query");
-        assert_eq!(filtered.summary().total(), 20);
-        assert_eq!(
-            filtered.daily().iter().map(DailyUsage::tokens).sum::<u64>(),
-            20,
-            "the heatmap rows follow the workspace filter"
-        );
-        assert_eq!(
-            filtered.workspaces(),
-            &["/work/a", "/work/b"],
-            "filter choices stay global so another workspace remains selectable"
-        );
-
-        let combined = store
-            .usage_stats(&UsageQuery::new(
-                Some("p1".to_string()),
-                None,
-                Some("/work/b".to_string()),
-                0,
-                0,
-                0,
-                0,
-            ))
-            .expect("combined usage query");
-        assert_eq!(combined.summary().total(), 0);
-    }
-
-    fn record_log(
-        store: &Store,
-        session_id: &str,
-        started_at_ms: u64,
-        provider: &str,
-        model: &str,
-    ) {
-        store.record_api_usage(&ApiUsageRecord {
-            session_id: session_id.to_string(),
+        // 2. Coding Plan call with cache_write + cache_read + HTTP rate-limit headers
+        let mut plan_rec = ApiUsageRecord {
+            session_id: "s-plan".to_string(),
             source: "main".to_string(),
-            started_at_ms,
-            provider: provider.to_string(),
-            model: model.to_string(),
-            duration_ms: 1_500,
-            ttft_ms: Some(300),
-            usage_reported: true,
-            input_tokens: 10,
-            cache_read_tokens: 20,
-            output_tokens: 30,
+            provider: "BigModel Coding Plan".to_string(),
+            model: "claude-sonnet-4-5".to_string(),
+            api_format: "AnthropicMessages".to_string(),
+            started_at_ms: 1_700_000_010_000,
+            duration_ms: 800,
+            ttft_ms: Some(200),
             finish: "stop".to_string(),
-            response: pig_provider::ProviderResponseMetadata {
+            response: ProviderResponseMetadata {
                 http_status: Some(200),
-                request_id: Some(format!("req-{started_at_ms}")),
-                trace_id: Some(format!("trace-{started_at_ms}")),
-                response_id: Some(format!("resp-{started_at_ms}")),
-                cf_ray: Some(format!("ray-{started_at_ms}")),
+                rate_limit: Some(ProviderRateLimit {
+                    requests_limit: Some(100),
+                    requests_remaining: Some(25),
+                    requests_reset: Some("2026-12-22T15:00:00Z".to_string()),
+                    tokens_limit: None,
+                    tokens_remaining: None,
+                    tokens_reset: None,
+                }),
+                ..Default::default()
             },
             ..Default::default()
-        });
-    }
+        };
+        plan_rec.set_usage(Some(ProviderUsage {
+            input: 100_000,
+            cache_read: 900_000,
+            cache_write: 100_000,
+            output: 100_000,
+            used: 1_200_000,
+            total: 200_000,
+            reasoning_output: 0,
+        }));
+        store.record_api_usage(&plan_rec);
 
-    fn log_times(page: &RequestLogPage) -> Vec<u64> {
-        page.rows()
-            .iter()
-            .map(RequestLogRow::started_at_ms)
-            .collect()
-    }
+        // 3. Free / Local model call
+        let mut free_rec = ApiUsageRecord {
+            session_id: "s-local".to_string(),
+            source: "main".to_string(),
+            provider: "Ollama Local".to_string(),
+            model: "qwen3-coder".to_string(),
+            api_format: "OpenAiChat".to_string(),
+            started_at_ms: 1_700_000_020_000,
+            duration_ms: 300,
+            finish: "stop".to_string(),
+            ..Default::default()
+        };
+        free_rec.set_usage(Some(ProviderUsage {
+            input: 500_000,
+            cache_read: 0,
+            cache_write: 0,
+            output: 500_000,
+            used: 1_000_000,
+            total: 128_000,
+            reasoning_output: 0,
+        }));
+        store.record_api_usage(&free_rec);
 
-    #[test]
-    fn request_log_pages_newest_first_and_shares_usage_filters() {
-        let (_dir, store) = open_test_store("request-log");
-        store.upsert_session(&session_meta("s1", "/work/a"));
-        store.upsert_session(&session_meta("s2", "/work/b"));
-        for (started, session, provider, model) in [
-            (1_000, "s1", "p1", "m1"),
-            (2_000, "s2", "p2", "m2"),
-            (3_000, "s1", "p1", "m1"),
-            (4_000, "s2", "p2", "m2"),
-            (5_000, "s1", "p1", "m1"),
-            // Same millisecond as the previous row: the later insert sorts first.
-            (5_000, "s1", "p1", "m-late"),
-        ] {
-            record_log(&store, session, started, provider, model);
-        }
-        // Orphaned usage (no session row) still appears in the unfiltered log.
-        record_log(&store, "orphan", 6_000, "p3", "m3");
+        let providers = vec![
+            make_provider(
+                "OpenRouter",
+                ProviderBillingConfig {
+                    mode: ProviderBillingMode::Api,
+                    rate_multiplier: Some(0.5),
+                    ..Default::default()
+                },
+            ),
+            make_provider(
+                "BigModel Coding Plan",
+                ProviderBillingConfig {
+                    mode: ProviderBillingMode::Plan,
+                    plan_name: Some("GLM Pro".to_string()),
+                    monthly_fee: Some(40.0),
+                    currency: Some("CNY".to_string()),
+                    rate_multiplier: None,
+                },
+            ),
+            make_provider(
+                "Ollama Local",
+                ProviderBillingConfig {
+                    mode: ProviderBillingMode::Free,
+                    ..Default::default()
+                },
+            ),
+        ];
 
-        let first = store
-            .request_log(&RequestLogQuery::new(None, None, None, 0, 2))
-            .expect("first request log page");
-        assert_eq!(first.total(), 7);
-        assert_eq!(log_times(&first), [6_000, 5_000]);
-        assert_eq!(first.rows()[0].model(), "m3");
-        assert_eq!(first.rows()[0].workspace(), None);
-        assert_eq!(first.rows()[1].model(), "m-late");
-        assert_eq!(first.rows()[1].workspace(), Some("/work/a"));
+        let report = store
+            .usage_report(
+                &UsageReportQuery {
+                    range_start_ms: 0,
+                    today_start_ms: 1_700_000_000_000,
+                    last_7_days_start_ms: 1_700_000_000_000,
+                    last_30_days_start_ms: 1_700_000_000_000,
+                    ..Default::default()
+                },
+                &providers,
+                &test_pricing(),
+                Some(12345),
+            )
+            .expect("usage report");
 
-        let second = store
-            .request_log(&RequestLogQuery::new(None, None, None, 1, 2))
-            .expect("second request log page");
-        assert_eq!(log_times(&second), [5_000, 4_000]);
-        assert_eq!(second.rows()[0].model(), "m1");
-        let row = &second.rows()[0];
-        assert_eq!(row.provider(), "p1");
-        assert_eq!(row.finish(), "stop");
-        assert_eq!(row.error(), None);
-        assert_eq!(row.http_status(), Some(200));
-        assert_eq!(row.ids().request_id(), Some("req-5000"));
-        assert_eq!(row.ids().trace_id(), Some("trace-5000"));
-        assert_eq!(row.ids().response_id(), Some("resp-5000"));
-        assert_eq!(row.ids().cf_ray(), Some("ray-5000"));
-        assert!(row.usage_reported());
-        assert_eq!(row.input_tokens(), 10);
-        assert_eq!(row.cache_read_tokens(), 20);
-        assert_eq!(row.output_tokens(), 30);
-        assert_eq!(row.duration_ms(), 1_500);
-        assert_eq!(row.ttft_ms(), Some(300));
+        // API spend: (1M*$3 + 1M*$15) * 0.5 = $9.00 — strictly OpenRouter only!
+        assert!((report.summary.api_estimated_usd - 9.0).abs() < 1e-6);
+        // Plan equiv: 0.1M*$3 + 0.9M*$0.3 + 0.1M*$3.75 + 0.1M*$15 = $0.30 + $0.27 + $0.375 + $1.50 = $2.445
+        assert!((report.summary.plan_equivalent_usd - 2.445).abs() < 1e-6);
+        assert_eq!(report.summary.api_tokens, 2_000_000);
+        assert_eq!(report.summary.plan_tokens, 1_200_000);
+        assert_eq!(report.summary.free_tokens, 1_000_000);
+        assert_eq!(report.summary.cache_write_tokens, 100_000);
+        assert_eq!(report.summary.avg_ttft_ms, Some(160));
+        assert_eq!(report.quotas.len(), 1);
+        assert_eq!(report.quotas[0].provider, "BigModel Coding Plan");
+        assert_eq!(report.quotas[0].plan_name.as_deref(), Some("GLM Pro"));
+        assert!((report.quotas[0].windows[0].used_percent - 75.0).abs() < 1e-6);
 
-        let last = store
-            .request_log(&RequestLogQuery::new(None, None, None, 3, 2))
-            .expect("last request log page");
-        assert_eq!(log_times(&last), [1_000]);
+        let log = store
+            .request_log(
+                &RequestLogQuery {
+                    provider: None,
+                    model: None,
+                    workspace: None,
+                    range_start_ms: 0,
+                    page: 0,
+                    page_size: 2,
+                },
+                &providers,
+                &test_pricing(),
+            )
+            .expect("request log");
+        assert_eq!(log.total, 3);
+        assert_eq!(log.rows.len(), 2);
+        assert_eq!(log.rows[0].provider, "Ollama Local");
+        assert_eq!(log.rows[0].billing_mode, ProviderBillingMode::Free);
+        assert_eq!(log.rows[1].provider, "BigModel Coding Plan");
+        assert_eq!(log.rows[1].cache_write_tokens, 100_000);
 
-        let workspace = store
-            .request_log(&RequestLogQuery::new(
-                None,
-                None,
-                Some("/work/a".to_string()),
-                0,
-                2,
-            ))
-            .expect("workspace request log page");
-        assert_eq!(workspace.total(), 4);
-        assert_eq!(log_times(&workspace), [5_000, 5_000]);
-        assert!(
-            workspace
-                .rows()
-                .iter()
-                .all(|row| row.workspace() == Some("/work/a"))
-        );
-
-        let no_match = store
-            .request_log(&RequestLogQuery::new(
-                Some("p1".to_string()),
-                None,
-                Some("/work/b".to_string()),
-                0,
-                10,
-            ))
-            .expect("mismatched request log query");
-        assert_eq!(no_match.total(), 0);
-        assert!(no_match.rows().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

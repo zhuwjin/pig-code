@@ -19,6 +19,7 @@ pub(crate) struct ApiUsageRecord {
     pub usage_reported: bool,
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
     pub output_tokens: u64,
     pub reasoning_output_tokens: u64,
     pub used_tokens: u64,
@@ -56,6 +57,7 @@ impl ApiUsageRecord {
         self.usage_reported = true;
         self.input_tokens = usage.input;
         self.cache_read_tokens = usage.cache_read;
+        self.cache_write_tokens = usage.cache_write;
         self.output_tokens = usage.output;
         self.reasoning_output_tokens = usage.reasoning_output;
         self.used_tokens = usage.used;
@@ -117,6 +119,7 @@ impl ApiCallTracker {
             ProviderEvent::Usage {
                 input,
                 cache_read,
+                cache_write,
                 output,
                 used,
                 total,
@@ -125,6 +128,7 @@ impl ApiCallTracker {
                 self.usage_reported = true;
                 self.usage.input += input;
                 self.usage.cache_read += cache_read;
+                self.usage.cache_write += cache_write;
                 self.usage.output += output;
                 self.usage.reasoning_output += reasoning_output;
                 self.usage.used = *used;
@@ -167,8 +171,9 @@ mod tests {
             tracker.observe(&ProviderEvent::Usage {
                 input,
                 cache_read: 2,
+                cache_write: 5,
                 output: 3,
-                used: input + 5,
+                used: input + 10,
                 total: 100,
                 reasoning_output: 1,
             });
@@ -195,9 +200,10 @@ mod tests {
         assert!(record.usage_reported);
         assert_eq!(record.input_tokens, 30);
         assert_eq!(record.cache_read_tokens, 4);
+        assert_eq!(record.cache_write_tokens, 10);
         assert_eq!(record.output_tokens, 6);
         assert_eq!(record.reasoning_output_tokens, 2);
-        assert_eq!(record.used_tokens, 25);
+        assert_eq!(record.used_tokens, 30);
         assert_eq!(record.retry_count, 1);
         assert_eq!(record.response.request_id.as_deref(), Some("request-2"));
     }

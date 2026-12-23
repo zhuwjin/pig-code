@@ -58,6 +58,7 @@ import {
   ReasoningTicker,
   reasoningTickerTail,
 } from "./reasoning-ticker";
+import { ConfirmDialog } from "../ui/dialog";
 import { ShimmerText } from "./shimmer-text";
 import { ToolRow } from "./tool-card";
 import { TurnActionsRow, TurnChangesRow } from "./turn-rows";
@@ -83,11 +84,13 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   const copied = () => props.store.copiedItems()[`user-copy-${item().id}`] ?? false;
   const segments = () => mentionSegments(displayText(), item().files, item().imageNums.length, item().skills ?? []);
   const unmatched = () => item().files.filter((file) => !displayText().includes(`@${file}`));
+  const rewindTurnsCount = () => props.store.rewindTurnsCountForUserItem(item().id);
   const canRecall = () => {
     const id = props.store.current();
     if (!id || props.store.running()[id]) return false;
-    return (props.store.items()[id] ?? []).findLast((entry) => entry.kind === "user")?.id === item().id;
+    return rewindTurnsCount() > 0;
   };
+  const rewindConfirmOpen = signal(false);
   return (
     <View class="group items-end gap-1 px-1">
       <If when={uiAction() !== null}>
@@ -299,14 +302,34 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
         <If when={canRecall()}>
           <Button
             testID={`recall-${item().id}`}
-            accessibilityLabel={t("messages.retract_edit")}
+            accessibilityLabel={t(rewindTurnsCount() > 1 ? "messages.rewind_here" : "messages.retract_edit")}
             class="h-5 w-5 items-center justify-center rounded hover:bg-accent"
-            onPress={() => props.store.recallLastMessage()}
+            onPress={() => {
+              if (rewindTurnsCount() > 1) {
+                rewindConfirmOpen.set(true);
+              } else {
+                props.store.rewindToUserMessage(item().id);
+              }
+            }}
           >
             <Icon name="undo-2" size={12} color={token("muted-foreground")} />
           </Button>
         </If>
       </View>
+      <If when={rewindConfirmOpen()}>
+        <ConfirmDialog
+          testID={`rewind-confirm-${item().id}`}
+          title={t("messages.rewind_confirm_title", { count: rewindTurnsCount() })}
+          description={t("messages.rewind_confirm_detail", { later: Math.max(0, rewindTurnsCount() - 1) })}
+          cancelLabel={t("common.cancel")}
+          confirmLabel={t("messages.rewind_confirm_action")}
+          onCancel={() => rewindConfirmOpen.set(false)}
+          onConfirm={() => {
+            rewindConfirmOpen.set(false);
+            props.store.rewindToUserMessage(item().id);
+          }}
+        />
+      </If>
     </View>
   );
 }

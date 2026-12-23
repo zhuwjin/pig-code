@@ -1,7 +1,7 @@
-import { View, Text, Scroll, type ScrollRef, computed, effect, openUrl, platform, signal, token, type JSX } from "nsh";
-import { Button, Menu, MenuItem } from "nsh/base";
+import { View, Text, Scroll, type ScrollRef, computed, effect, openUrl, platform, reduceMotion, signal, token, type JSX } from "nsh";
+import { Button, Dialog, Input, Menu, MenuItem, Select } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { sessionWorkspacePath, workspaceName } from "../ui-context";
@@ -185,6 +185,28 @@ export function TitleBar(props: UiContext & {
     const git = store.gitStatus();
     if (!git?.is_git || !git.branch?.trim()) return null;
     return samePath(git.cwd, store.cwd()) ? git.branch.trim() : null;
+  };
+  const syncAhead = () => {
+    const git = store.gitStatus();
+    return git?.is_git && samePath(git.cwd, store.cwd()) ? (git.ahead ?? 0) : 0;
+  };
+  const syncBehind = () => {
+    const git = store.gitStatus();
+    return git?.is_git && samePath(git.cwd, store.cwd()) ? (git.behind ?? 0) : 0;
+  };
+  const createBranchOpen = signal(false);
+  const newBranchName = signal("");
+  const newBranchBase = signal("__head__");
+  const submitCreateBranch = async () => {
+    const name = newBranchName().trim();
+    if (!name || store.gitActionBusy()) return;
+    const base = newBranchBase() === "__head__" ? null : newBranchBase();
+    const created = await store.gitCreateBranch(name, base);
+    if (created) {
+      createBranchOpen.set(false);
+      newBranchName.set("");
+      newBranchBase.set("__head__");
+    }
   };
   return (
     <View
@@ -468,13 +490,39 @@ export function TitleBar(props: UiContext & {
                     >
                       {activeBranch()!}
                     </Text>
+                    <If when={syncAhead() > 0 || syncBehind() > 0}>
+                      <Text
+                        testID="title-branch-sync"
+                        class="shrink-0 font-mono text-[10px] text-muted-foreground"
+                        style={{ fontVariant: ["tabular-nums"] }}
+                      >
+                        {`${syncAhead() > 0 ? `↑${syncAhead()}` : ""}${syncAhead() > 0 && syncBehind() > 0 ? " " : ""}${syncBehind() > 0 ? `↓${syncBehind()}` : ""}`}
+                      </Text>
+                    </If>
                     <Icon size={10} color={token("muted-foreground")} name="chevron-down" />
                   </View>
                 }
               >
-                <Text class="px-2 py-1 text-[11px] font-medium text-muted-foreground">
-                  {t("right_panel.git.switch_branch")}
-                </Text>
+                <View class="flex-row items-center justify-between gap-2 px-2 py-1">
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {t("right_panel.git.switch_branch")}
+                  </Text>
+                  <Button
+                    testID="title-branch-create-open"
+                    class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+                    onPress={() => {
+                      branchMenuOpen.set(false);
+                      newBranchName.set("");
+                      newBranchBase.set("__head__");
+                      createBranchOpen.set(true);
+                    }}
+                  >
+                    <Icon size={11} color={token("primary")} name="plus" />
+                    <Text class="text-[11px] font-medium text-primary">
+                      {t("right_panel.git.new_branch")}
+                    </Text>
+                  </Button>
+                </View>
                 <If when={store.gitBranches().length === 0}>
                   <Text class="px-2 py-1.5 text-xs text-muted-foreground">
                     {t("right_panel.git.no_branches")}
@@ -584,6 +632,83 @@ export function TitleBar(props: UiContext & {
           </Button>
         </If>
       </View>
+      <If when={createBranchOpen()}>
+        <Dialog
+          open
+          testID="title-branch-create-dialog"
+          animation={reduceMotion() ? "none" : "fade"}
+          accessibilityLabel={t("right_panel.git.create_branch_title")}
+          backdropClass="bg-black/50"
+          backdropStyle={DIALOG_BACKDROP_BLUR_STYLE}
+          onOpenChange={({ open }) => { if (!open) createBranchOpen.set(false); }}
+          class="m-auto w-[420px] max-w-[92%] gap-4 rounded-xl border border-border bg-popover/95 p-5 shadow-xl"
+          style={FLOATING_GLASS_STYLE}
+        >
+          <View class="gap-1">
+            <Text class="text-base font-semibold text-foreground">{t("right_panel.git.create_branch_title")}</Text>
+          </View>
+          <View class="gap-3">
+            <View class="gap-1">
+              <Text class="text-xs text-muted-foreground">{t("right_panel.git.create_branch_name")}</Text>
+              <Input
+                testID="title-branch-create-input"
+                value={newBranchName()}
+                placeholder={t("right_panel.git.create_branch_placeholder")}
+                onChange={({ value }) => newBranchName.set(value)}
+                onSubmit={() => void submitCreateBranch()}
+                class="h-9 rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground"
+              />
+            </View>
+            <View class="gap-1">
+              <Text class="text-xs text-muted-foreground">{t("right_panel.git.create_branch_base")}</Text>
+              <Select
+                items={[
+                  { value: "__head__", title: t("right_panel.git.create_branch_current", { branch: activeBranch() ?? "HEAD" }) },
+                  ...store.gitBranches().map((branch) => ({ value: branch, title: branch })),
+                ]}
+                value={newBranchBase()}
+                onChange={({ value }) => { if (value !== null) newBranchBase.set(value); }}
+                accessibilityLabel={t("right_panel.git.create_branch_base")}
+                placement="bottom"
+                align="start"
+                popupClass="w-80 rounded-xl border border-border bg-popover p-1 shadow-xl"
+                itemClass="rounded-(--radius) px-3 py-1.5 hover:bg-accent selected:bg-accent/60"
+                renderItem={(item) => <Text style={{ numberOfLines: 1 }} class="font-mono text-xs text-foreground">{item.title}</Text>}
+                trigger={
+                  <View role="button" testID="title-branch-create-base" class="h-9 w-full cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent">
+                    <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 font-mono text-xs text-foreground">
+                      {newBranchBase() === "__head__"
+                        ? t("right_panel.git.create_branch_current", { branch: activeBranch() ?? "HEAD" })
+                        : newBranchBase()}
+                    </Text>
+                    <Icon name="chevron-down" size={12} />
+                  </View>
+                }
+              />
+            </View>
+            <If when={store.gitActionError().length > 0}>
+              <Text class="text-xs text-destructive">{store.gitActionError()}</Text>
+            </If>
+          </View>
+          <View class="flex-row items-center justify-end gap-2 border-t border-border pt-3">
+            <Button
+              testID="title-branch-create-cancel"
+              class="rounded-(--radius) border border-border px-3.5 py-1.5 hover:bg-accent"
+              onPress={() => createBranchOpen.set(false)}
+            >
+              <Text class="text-xs text-foreground">{t("common.cancel")}</Text>
+            </Button>
+            <Button
+              testID="title-branch-create-submit"
+              disabled={!newBranchName().trim() || store.gitActionBusy()}
+              class="rounded-(--radius) bg-primary px-3.5 py-1.5 hover:opacity-90 disabled:opacity-40"
+              onPress={() => void submitCreateBranch()}
+            >
+              <Text class="text-xs font-medium text-primary-foreground">{t("right_panel.git.create_branch_submit")}</Text>
+            </Button>
+          </View>
+        </Dialog>
+      </If>
     </View>
   );
 }

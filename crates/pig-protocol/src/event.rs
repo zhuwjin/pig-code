@@ -434,6 +434,15 @@ pub enum Event {
         /// Current Git branch name (or short HEAD SHA when detached).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
+        /// Tracking upstream branch (e.g. `origin/main`), if configured.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upstream: Option<String>,
+        /// Local commits ahead of `upstream`.
+        #[serde(default)]
+        ahead: u32,
+        /// Remote commits behind `upstream`.
+        #[serde(default)]
+        behind: u32,
         unstaged: Vec<GitFileChange>,
         staged: Vec<GitFileChange>,
     },

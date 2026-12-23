@@ -41,6 +41,39 @@ pub struct GitPushResult {
     pub summary: String,
 }
 
+/// Upstream tracking & divergence counts for the current branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSyncStatus {
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+/// Result of `git fetch` or `git pull`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSyncResult {
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub summary: String,
+}
+
+/// Synthesized pull request draft and branch metadata for the Create PR dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrDraft {
+    pub head_branch: String,
+    pub base_branch: String,
+    pub title: String,
+    pub body: String,
+    pub has_upstream: bool,
+    pub ahead_of_base: u32,
+    pub base_branches: Vec<String>,
+}
+
 /// Lightweight PR and CI check rollup status for the current branch (when `gh`
 /// CLI is available and authenticated).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -926,6 +959,389 @@ pub fn git_push_with_env(
         branch,
         upstream,
         summary,
+    })
+}
+
+/// Query upstream tracking branch and ahead/behind counts for the current branch.
+pub fn git_sync_status_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> GitSyncStatus {
+    let Ok(root) = resolve_repo_root_with_env(env, cwd) else {
+        return GitSyncStatus::default();
+    };
+    let upstream = run_git_with_env(
+        env,
+        &root,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
+    let Some(upstream_name) = upstream else {
+        return GitSyncStatus::default();
+    };
+    let counts = run_git_with_env(
+        env,
+        &root,
+        &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
+    )
+    .unwrap_or_default();
+    let mut parts = counts.split_whitespace();
+    let behind = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let ahead = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    GitSyncStatus {
+        upstream: Some(upstream_name),
+        ahead,
+        behind,
+    }
+}
+
+/// Fetch remote updates (`git fetch --prune`) and return refreshed sync counts.
+pub fn git_fetch_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<GitSyncResult, CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let out = run_git_write_with_env(
+        env,
+        &root,
+        &["fetch", "--prune"],
+        std::time::Duration::from_secs(60),
+    )?;
+    let branch = git_current_branch_with_env(env, &root);
+    let sync = git_sync_status_with_env(env, &root);
+    Ok(GitSyncResult {
+        branch,
+        upstream: sync.upstream,
+        ahead: sync.ahead,
+        behind: sync.behind,
+        summary: out.trim().to_string(),
+    })
+}
+
+/// Pull updates into the current branch. Uses `--ff-only` by default so
+/// diverged branches never silently create merge commits; pass `rebase = true`
+/// to rebase local commits onto upstream.
+pub fn git_pull_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    rebase: bool,
+) -> Result<GitSyncResult, CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let branch = run_git_with_env(env, &root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .ok_or_else(|| CoreError::PluginInvalidInput {
+            detail: "cannot pull on detached HEAD".into(),
+        })?;
+    let args: &[&str] = if rebase {
+        &["pull", "--rebase"]
+    } else {
+        &["pull", "--ff-only"]
+    };
+    let out = run_git_write_with_env(env, &root, args, std::time::Duration::from_secs(60))?;
+    let sync = git_sync_status_with_env(env, &root);
+    Ok(GitSyncResult {
+        branch: Some(branch),
+        upstream: sync.upstream,
+        ahead: sync.ahead,
+        behind: sync.behind,
+        summary: out.trim().to_string(),
+    })
+}
+
+/// Create and switch to a new local branch (`git checkout -b <name> [start_point]`).
+pub fn git_create_branch_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    name: &str,
+    start_point: Option<&str>,
+) -> Result<String, CoreError> {
+    let branch = name.trim();
+    if branch.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "branch name cannot be empty".into(),
+        });
+    }
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    run_git_write_with_env(
+        env,
+        &root,
+        &["check-ref-format", "--branch", branch],
+        std::time::Duration::from_secs(10),
+    )
+    .map_err(|_| CoreError::PluginInvalidInput {
+        detail: format!("invalid Git branch name: {branch}"),
+    })?;
+    let start = start_point.map(str::trim).filter(|s| !s.is_empty());
+    let mut args = vec!["checkout", "-b", branch];
+    if let Some(base) = start {
+        args.push(base);
+    }
+    run_git_write_with_env(env, &root, &args, std::time::Duration::from_secs(20))?;
+    Ok(branch.to_string())
+}
+
+/// Safely delete a merged local branch (`git branch -d <name>`). Refuses to
+/// delete the currently checked-out branch.
+pub fn git_delete_branch_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    name: &str,
+) -> Result<(), CoreError> {
+    let branch = name.trim();
+    if branch.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "branch name cannot be empty".into(),
+        });
+    }
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let current = run_git_with_env(env, &root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if current == branch {
+        return Err(CoreError::PluginInvalidInput {
+            detail: format!("cannot delete the currently checked-out branch '{branch}'"),
+        });
+    }
+    run_git_write_with_env(
+        env,
+        &root,
+        &["branch", "-d", branch],
+        std::time::Duration::from_secs(15),
+    )?;
+    Ok(())
+}
+
+fn detect_default_base_branch(
+    env: &crate::job::ExecutionEnvironment,
+    root: &Path,
+    branches: &[String],
+) -> String {
+    if let Some(sym) = run_git_with_env(
+        env,
+        root,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) {
+        let trimmed = sym.trim();
+        let stripped = trimmed.strip_prefix("origin/").unwrap_or(trimmed);
+        if !stripped.is_empty() {
+            return stripped.to_string();
+        }
+    }
+    for candidate in ["main", "master", "develop"] {
+        if branches.iter().any(|b| b == candidate) {
+            return candidate.to_string();
+        }
+    }
+    branches
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "main".to_string())
+}
+
+fn humanize_branch_title(branch: &str) -> String {
+    let trimmed = branch.trim();
+    if let Some((prefix, rest)) = trimmed.split_once('/') {
+        let words = rest.replace(['-', '_'], " ");
+        if matches!(
+            prefix,
+            "feat" | "fix" | "chore" | "docs" | "refactor" | "test" | "perf" | "ci"
+        ) {
+            return format!("{prefix}: {words}");
+        }
+        return words;
+    }
+    trimmed.replace(['-', '_'], " ")
+}
+
+/// Synthesize a pull request draft (title, markdown body, default base branch,
+/// and upstream status) for the current branch.
+pub fn git_draft_pr_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+) -> Result<GitPrDraft, CoreError> {
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let head_branch = run_git_with_env(env, &root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .ok_or_else(|| CoreError::PluginInvalidInput {
+            detail: "cannot draft a pull request from detached HEAD".into(),
+        })?;
+    let (_, branches) = git_info_with_env(env, &root);
+    let base_branch = detect_default_base_branch(env, &root, &branches);
+    let mut base_branches: Vec<String> = branches
+        .into_iter()
+        .filter(|b| b != &head_branch)
+        .collect();
+    if !base_branches.iter().any(|b| b == &base_branch) && base_branch != head_branch {
+        base_branches.insert(0, base_branch.clone());
+    }
+    let sync = git_sync_status_with_env(env, &root);
+    let base_ref = if run_git_with_env(
+        env,
+        &root,
+        &["rev-parse", "--verify", &format!("origin/{base_branch}")],
+    )
+    .is_some()
+    {
+        format!("origin/{base_branch}")
+    } else {
+        base_branch.clone()
+    };
+    let range = format!("{base_ref}..HEAD");
+    let commits: Vec<String> = run_git_with_env(
+        env,
+        &root,
+        &["log", "--format=%s", "--max-count=30", &range],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty())
+    .map(str::to_string)
+    .collect();
+    let ahead_of_base = commits.len() as u32;
+    let title = if commits.len() == 1 {
+        commits[0].clone()
+    } else {
+        humanize_branch_title(&head_branch)
+    };
+    let stat = run_git_with_env(
+        env,
+        &root,
+        &["diff", "--stat", &format!("{base_ref}...HEAD")],
+    )
+    .unwrap_or_default();
+    let mut body = String::from("## Summary\n");
+    if commits.is_empty() {
+        body.push_str("- Describe the changes in this pull request.\n");
+    } else {
+        for subject in &commits {
+            body.push_str("- ");
+            body.push_str(subject);
+            body.push('\n');
+        }
+    }
+    let stat_trimmed = stat.trim();
+    if !stat_trimmed.is_empty() {
+        body.push_str("\n## Diff Stat\n```\n");
+        body.push_str(stat_trimmed);
+        body.push_str("\n```\n");
+    }
+    Ok(GitPrDraft {
+        head_branch,
+        base_branch,
+        title,
+        body,
+        has_upstream: sync.upstream.is_some(),
+        ahead_of_base,
+        base_branches,
+    })
+}
+
+/// Create a GitHub Pull Request via `gh pr create`. Optionally pushes the
+/// current branch first when no upstream exists or local commits are unpushed.
+pub fn git_create_pr_with_env(
+    env: &crate::job::ExecutionEnvironment,
+    cwd: &Path,
+    title: &str,
+    body: &str,
+    base: Option<&str>,
+    draft: bool,
+    push_if_needed: bool,
+) -> Result<GitPrStatus, CoreError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(CoreError::PluginInvalidInput {
+            detail: "pull request title cannot be empty".into(),
+        });
+    }
+    let root = resolve_repo_root_with_env(env, cwd)?;
+    let _head = run_git_with_env(env, &root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "HEAD")
+        .ok_or_else(|| CoreError::PluginInvalidInput {
+            detail: "cannot create a pull request from detached HEAD".into(),
+        })?;
+    if push_if_needed {
+        let sync = git_sync_status_with_env(env, &root);
+        if sync.upstream.is_none() || sync.ahead > 0 {
+            git_push_with_env(env, &root)?;
+        }
+    }
+    let mut args = vec![
+        "pr".to_string(),
+        "create".to_string(),
+        "--title".to_string(),
+        title.to_string(),
+        "--body".to_string(),
+        body.to_string(),
+    ];
+    if let Some(base_branch) = base.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--base".to_string());
+        args.push(base_branch.to_string());
+    }
+    if draft {
+        args.push("--draft".to_string());
+    }
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = env
+        .process
+        .run_captured(
+            &root,
+            "gh",
+            &arg_refs,
+            &[("GH_PROMPT_DISABLED", "1")],
+            std::time::Duration::from_secs(30),
+        )
+        .map_err(|detail| CoreError::Internal {
+            detail: format!("failed to invoke gh pr create: {detail}"),
+        })?;
+    if !out.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(CoreError::Internal {
+            detail: if msg.is_empty() {
+                "gh pr create failed".into()
+            } else {
+                msg
+            },
+        });
+    }
+    if let Some(status) = git_pr_status_with_env(env, &root) {
+        return Ok(status);
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let url = stdout
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| line.starts_with("http://") || line.starts_with("https://"))
+        .unwrap_or("")
+        .to_string();
+    let number = url
+        .rsplit('/')
+        .next()
+        .and_then(|seg| seg.parse::<u64>().ok())
+        .unwrap_or(0);
+    Ok(GitPrStatus {
+        number,
+        title: title.to_string(),
+        url,
+        state: "OPEN".to_string(),
+        is_draft: draft,
+        checks_passed: 0,
+        checks_failed: 0,
+        checks_pending: 0,
+        checks_total: 0,
     })
 }
 
@@ -2091,5 +2507,92 @@ mod tests {
         let (tail, truncated) = tail_log_excerpt(noisy, 256, 3);
         assert!(truncated);
         assert_eq!(tail, "error[E0433]: missing crate\nline3\nline4");
+    }
+
+    #[test]
+    fn create_delete_branch_fetch_pull_and_draft_pr_work_against_local_bare_remote() {
+        let env = crate::job::ExecutionEnvironment::local();
+        let base = std::env::temp_dir().join(format!(
+            "pig-git-flow-{}-{}",
+            std::process::id(),
+            crate::model_io::now_ms()
+        ));
+        let remote_dir = base.join("remote.git");
+        let work_dir = base.join("work");
+        let peer_dir = base.join("peer");
+        std::fs::create_dir_all(&remote_dir).unwrap();
+        std::fs::create_dir_all(&work_dir).unwrap();
+
+        let git = |dir: &Path, args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {:?} failed in {}", args, dir.display());
+        };
+
+        git(&remote_dir, &["init", "--bare", "-b", "main"]);
+        git(&work_dir, &["init", "-b", "main"]);
+        git(&work_dir, &["config", "user.email", "test@example.com"]);
+        git(&work_dir, &["config", "user.name", "Test"]);
+        std::fs::write(work_dir.join("README.md"), "hello\n").unwrap();
+        git(&work_dir, &["add", "README.md"]);
+        git(&work_dir, &["commit", "-m", "initial commit"]);
+        git(
+            &work_dir,
+            &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+        );
+        git(&work_dir, &["push", "-u", "origin", "main"]);
+
+        // Clone peer and push one commit so work_dir is behind by 1
+        git(
+            &base,
+            &["clone", remote_dir.to_str().unwrap(), peer_dir.to_str().unwrap()],
+        );
+        git(&peer_dir, &["config", "user.email", "peer@example.com"]);
+        git(&peer_dir, &["config", "user.name", "Peer"]);
+        std::fs::write(peer_dir.join("README.md"), "hello\nfrom peer\n").unwrap();
+        git(&peer_dir, &["add", "README.md"]);
+        git(&peer_dir, &["commit", "-m", "peer update"]);
+        git(&peer_dir, &["push"]);
+
+        let fetched = git_fetch_with_env(&env, &work_dir).expect("fetch");
+        assert_eq!(fetched.upstream.as_deref(), Some("origin/main"));
+        assert_eq!(fetched.ahead, 0);
+        assert_eq!(fetched.behind, 1);
+
+        let pulled = git_pull_with_env(&env, &work_dir, false).expect("ff-only pull");
+        assert_eq!(pulled.behind, 0);
+        assert_eq!(
+            std::fs::read_to_string(work_dir.join("README.md"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "hello\nfrom peer\n"
+        );
+
+        // Create a feature branch, commit on it, and draft a PR
+        let created = git_create_branch_with_env(&env, &work_dir, "feat/add-usage", None)
+            .expect("create branch");
+        assert_eq!(created, "feat/add-usage");
+        std::fs::write(work_dir.join("usage.rs"), "pub fn report() {}\n").unwrap();
+        git(&work_dir, &["add", "usage.rs"]);
+        git(&work_dir, &["commit", "-m", "feat(usage): add report"]);
+
+        let draft = git_draft_pr_with_env(&env, &work_dir).expect("draft pr");
+        assert_eq!(draft.head_branch, "feat/add-usage");
+        assert_eq!(draft.base_branch, "main");
+        assert_eq!(draft.title, "feat(usage): add report");
+        assert!(!draft.has_upstream);
+        assert_eq!(draft.ahead_of_base, 1);
+        assert!(draft.body.contains("feat(usage): add report"));
+
+        // Switch back to main and reject invalid branch name
+        checkout_with_env(&env, &work_dir, "main").expect("checkout main");
+        assert!(git_create_branch_with_env(&env, &work_dir, "bad..name", None).is_err());
+        // Cannot delete unmerged feature branch with safe -d
+        assert!(git_delete_branch_with_env(&env, &work_dir, "feat/add-usage").is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

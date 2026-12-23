@@ -591,6 +591,7 @@ mod tests {
                 models: vec![],
                 icon: None,
                 key_url: None,
+                billing: Default::default(),
             }])["deepseek"],
             ProviderCredentialStatus::Missing
         );

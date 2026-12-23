@@ -776,6 +776,7 @@ mod secret_tests {
             models: vec![model],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         }
     }
 
@@ -983,6 +984,7 @@ mod secret_tests {
             models: vec![model],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         };
         let config = config_with(provider);
         let runtime = RuntimeConfig::from_snapshot(
@@ -1145,6 +1147,7 @@ mod secret_tests {
             models: vec![model],
             icon: None,
             key_url: None,
+            billing: Default::default(),
         };
         let mut scopes = std::collections::BTreeMap::new();
         scopes.insert(

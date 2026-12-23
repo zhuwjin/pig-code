@@ -122,6 +122,7 @@ fn responses_usage(usage: &serde_json::Value, context_window: u64) -> Option<Pro
         |(input, cache_read, output, used, total, reasoning_output)| ProviderUsage {
             input,
             cache_read,
+            cache_write: 0,
             output,
             used,
             total,

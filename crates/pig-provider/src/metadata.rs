@@ -1,12 +1,80 @@
 /// Normalized token usage for one provider response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProviderUsage {
+    /// Non-cached, non-cache-creation input tokens.
     pub input: u64,
     pub cache_read: u64,
+    /// Prompt-cache creation input tokens (e.g. Anthropic `cache_creation_input_tokens`).
+    pub cache_write: u64,
     pub output: u64,
     pub used: u64,
     pub total: u64,
     pub reasoning_output: u64,
+}
+
+/// Standard HTTP rate-limit window snapshot reported by provider response headers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderRateLimit {
+    pub requests_limit: Option<u64>,
+    pub requests_remaining: Option<u64>,
+    pub requests_reset: Option<String>,
+    pub tokens_limit: Option<u64>,
+    pub tokens_remaining: Option<u64>,
+    pub tokens_reset: Option<String>,
+}
+
+impl ProviderRateLimit {
+    fn from_headers(headers: &reqwest::header::HeaderMap) -> Option<Self> {
+        let parsed = Self {
+            requests_limit: header_u64(
+                headers,
+                &[
+                    "anthropic-ratelimit-requests-limit",
+                    "x-ratelimit-limit-requests",
+                ],
+            ),
+            requests_remaining: header_u64(
+                headers,
+                &[
+                    "anthropic-ratelimit-requests-remaining",
+                    "x-ratelimit-remaining-requests",
+                ],
+            ),
+            requests_reset: header_value(
+                headers,
+                &[
+                    "anthropic-ratelimit-requests-reset",
+                    "x-ratelimit-reset-requests",
+                ],
+            ),
+            tokens_limit: header_u64(
+                headers,
+                &[
+                    "anthropic-ratelimit-tokens-limit",
+                    "x-ratelimit-limit-tokens",
+                ],
+            ),
+            tokens_remaining: header_u64(
+                headers,
+                &[
+                    "anthropic-ratelimit-tokens-remaining",
+                    "x-ratelimit-remaining-tokens",
+                ],
+            ),
+            tokens_reset: header_value(
+                headers,
+                &[
+                    "anthropic-ratelimit-tokens-reset",
+                    "x-ratelimit-reset-tokens",
+                ],
+            ),
+        };
+        let has_any = parsed.requests_limit.is_some()
+            || parsed.requests_remaining.is_some()
+            || parsed.tokens_limit.is_some()
+            || parsed.tokens_remaining.is_some();
+        has_any.then_some(parsed)
+    }
 }
 
 /// Provider-supplied response identifiers. HTTP request/trace IDs, CDN rays,
@@ -19,6 +87,7 @@ pub struct ProviderResponseMetadata {
     pub trace_id: Option<String>,
     pub response_id: Option<String>,
     pub cf_ray: Option<String>,
+    pub rate_limit: Option<ProviderRateLimit>,
 }
 
 impl ProviderResponseMetadata {
@@ -33,8 +102,13 @@ impl ProviderResponseMetadata {
             trace_id: header_value(headers, &["x-trace-id", "x-cloud-trace-context"]),
             response_id: None,
             cf_ray: header_value(headers, &["cf-ray"]),
+            rate_limit: ProviderRateLimit::from_headers(headers),
         }
     }
+}
+
+fn header_u64(headers: &reqwest::header::HeaderMap, names: &[&str]) -> Option<u64> {
+    header_value(headers, names)?.parse::<u64>().ok()
 }
 
 fn header_value(headers: &reqwest::header::HeaderMap, names: &[&str]) -> Option<String> {

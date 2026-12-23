@@ -1,6 +1,6 @@
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
-import type { ApiFormat, ModelConfig, ProviderConfig } from "../../protocol";
+import type { ApiFormat, ModelConfig, ProviderBillingConfig, ProviderConfig } from "../../protocol";
 import presetJson from "../../presets/providers.json";
 
 export interface PresetModel {
@@ -21,6 +21,7 @@ export interface PresetProvider {
   requires_api_key?: boolean;
   api_format: ApiFormat;
   key_url: string;
+  billing?: ProviderBillingConfig;
   models: PresetModel[];
 }
 
@@ -96,6 +97,7 @@ export function providerFromPreset(preset: PresetProvider, id: string): Provider
     enabled: true,
     icon: preset.icon,
     key_url: preset.key_url,
+    billing: preset.billing ?? { mode: "api" },
     models: preset.models.map((model): ModelConfig => {
       const reasoningLevels = model.reasoning ?? [];
       return {

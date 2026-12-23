@@ -1571,6 +1571,66 @@ export class DaemonAgent {
     });
   }
 
+  gitFetch(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.fetch", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitPull(cwd: string, rebase = false, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.pull", {
+      cwd,
+      rebase,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitCreateBranch(
+    cwd: string,
+    name: string,
+    startPoint?: string | null,
+    remoteDeviceId?: string | null,
+  ): Promise<{ branch: string }> {
+    return this.rpc<{ branch: string }>("git.create_branch", {
+      cwd,
+      name,
+      ...(startPoint ? { start_point: startPoint } : {}),
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitDeleteBranch(cwd: string, name: string, remoteDeviceId?: string | null): Promise<{ ok: boolean }> {
+    return this.rpc<{ ok: boolean }>("git.delete_branch", {
+      cwd,
+      name,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitDraftPr(cwd: string, remoteDeviceId?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("git.draft_pr", {
+      cwd,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
+  gitCreatePr(
+    cwd: string,
+    input: { title: string; body: string; base?: string | null; draft?: boolean; push_if_needed?: boolean },
+    remoteDeviceId?: string | null,
+  ): Promise<unknown> {
+    return this.rpc<unknown>("git.create_pr", {
+      cwd,
+      title: input.title,
+      body: input.body,
+      ...(input.base ? { base: input.base } : {}),
+      draft: input.draft ?? false,
+      push_if_needed: input.push_if_needed ?? true,
+      ...(remoteDeviceId ? { remote_device_id: remoteDeviceId } : {}),
+    });
+  }
+
   gitDraftCommitMessage(cwd: string, remoteDeviceId?: string | null): Promise<{ message: string }> {
     return this.rpc<{ message: string }>("git.draft_commit_message", {
       cwd,
@@ -1618,8 +1678,20 @@ export class DaemonAgent {
     return this.rpc("code.highlight", { code, language });
   }
 
+  hasLiveSocket(): boolean {
+    return this.socket !== null;
+  }
+
   searchSessionContent(query: string): Promise<unknown[]> {
     return this.rpc<unknown[]>("session.search_content", { query });
+  }
+
+  usageReport(params: Record<string, unknown>): Promise<unknown> {
+    return this.rpc<unknown>("usage.report", params);
+  }
+
+  usageRequestLog(params: Record<string, unknown>): Promise<unknown> {
+    return this.rpc<unknown>("usage.request_log", params);
   }
 
   readFile(
