@@ -325,7 +325,7 @@ fn shade(uv: vec2f) -> vec4f {
 export function HeroWordmark(props: {
   effect: () => HeroEffectId;
   compact?: boolean;
-  testID?: string;
+  testID?: string | null;
 }) {
   const stageWidth = props.compact ? 360 : 460;
   const stageHeight = props.compact ? 104 : 132;
@@ -395,7 +395,7 @@ export function HeroWordmark(props: {
 
   return (
     <View
-      testID={props.testID ?? "hero-pig-code-wordmark"}
+      testID={props.testID === undefined ? "hero-pig-code-wordmark" : (props.testID || undefined)}
       accessibilityLabel="Pig Code"
       role="image"
       style={{

@@ -2,8 +2,10 @@ import {
   Accessor,
   Animated,
   Clipboard,
+  type CompositeAnimation,
   createAnimatedValue,
   Easing,
+  type InputRef,
   List,
   type ListRef,
   reduceMotion,
@@ -21,7 +23,7 @@ import {
   token,
   untracked,
 } from "nsh";
-import { Button, Input, TextView } from "nsh/base";
+import { Button, Input, TextView, type TextViewRange, type TextViewRef } from "nsh/base";
 import { t, tCount } from "../i18n";
 import type { ChatItem, ExpertItem, MarkdownItem, NoteItem, NotificationItem, SessionNotification, UserItem } from "../protocol";
 import { toggleExpanded, toggleTurnExpanded, toggleUserExpanded, type UiContext } from "../ui-context";
@@ -49,7 +51,7 @@ import { BotAvatar } from "./bot-avatar";
 import { SessionImageTile } from "./session-image";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
 import { Icon } from "./icon";
-import { FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
+import { FLOATING_GLASS_STYLE, FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
 import { ImageViewer } from "./image-viewer";
 import { ReasoningView } from "./reasoning-view";
 import {
@@ -66,9 +68,73 @@ import { TurnActionsRow, TurnChangesRow } from "./turn-rows";
 const FOLLOW_THRESHOLD = 24;
 const ACTIVITY_MAX_HEIGHT = 420;
 
+interface ThreadSearchContext {
+  query: Accessor<string>;
+  caseSensitive: Accessor<boolean>;
+  matchesForItem: (itemId: string) => TextViewRange[];
+  currentMatchForItem: (itemId: string) => number | null;
+  isActiveItem: (itemId: string) => boolean;
+  registerTextView: (itemId: string, ref: TextViewRef | undefined) => void;
+}
+
+type SearchHit = {
+  rowId: string;
+  rowIndex: number;
+  itemId: string;
+  matchIndexInItem: number;
+  range?: TextViewRange;
+  expandTurnId?: string;
+  expandIds?: string[];
+};
+
+function findAllRanges(text: string, needle: string, caseSensitive: boolean): TextViewRange[] {
+  if (!needle) return [];
+  const hay = caseSensitive ? text : text.toLowerCase();
+  const target = caseSensitive ? needle : needle.toLowerCase();
+  const ranges: TextViewRange[] = [];
+  let from = 0;
+  while (from <= hay.length - target.length) {
+    const idx = hay.indexOf(target, from);
+    if (idx < 0) break;
+    ranges.push({ start: idx, end: idx + target.length });
+    from = idx + Math.max(target.length, 1);
+  }
+  return ranges;
+}
+
+type HighlightPiece = { text: string; matchIndex: number | null };
+
+function splitHighlightedText(
+  text: string,
+  needle: string,
+  caseSensitive: boolean,
+  startMatchIndex: number,
+): { pieces: HighlightPiece[]; nextMatchIndex: number } {
+  if (!needle) return { pieces: [{ text, matchIndex: null }], nextMatchIndex: startMatchIndex };
+  const ranges = findAllRanges(text, needle, caseSensitive);
+  if (ranges.length === 0) return { pieces: [{ text, matchIndex: null }], nextMatchIndex: startMatchIndex };
+  const pieces: HighlightPiece[] = [];
+  let cursor = 0;
+  let idx = startMatchIndex;
+  for (const range of ranges) {
+    if (range.start > cursor) {
+      pieces.push({ text: text.slice(cursor, range.start), matchIndex: null });
+    }
+    pieces.push({ text: text.slice(range.start, range.end), matchIndex: idx });
+    idx += 1;
+    cursor = range.end;
+  }
+  if (cursor < text.length) {
+    pieces.push({ text: text.slice(cursor), matchIndex: null });
+  }
+  return { pieces, nextMatchIndex: idx };
+}
+
 export type MessageProps = UiContext & {
   textFor: (item: MarkdownItem) => string;
   onImage: (source: string, label: string) => void;
+  viewportWidth?: Accessor<number>;
+  search?: ThreadSearchContext;
   flat?: boolean;
   activityPreview?: boolean;
   activityListRef?: (list: ListRef) => void;
@@ -86,13 +152,42 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   const unmatched = () => item().files.filter((file) => !displayText().includes(`@${file}`));
   const rewindTurnsCount = () => props.store.rewindTurnsCountForUserItem(item().id);
   const canRecall = () => {
+    if (props.store.optimisticUser()?.tempId === item().id) return false;
     const id = props.store.current();
     if (!id || props.store.running()[id]) return false;
     return rewindTurnsCount() > 0;
   };
   const rewindConfirmOpen = signal(false);
+
+  // Curved arc launch from the bottom-left composer area up into the user bubble.
+  const launch = untracked(() => props.store.consumeBubbleLaunch(item().id));
+  let launchStyle: {
+    opacity: ReturnType<typeof createAnimatedValue>;
+    translate: [ReturnType<typeof createAnimatedValue>, ReturnType<typeof createAnimatedValue>];
+    scale: ReturnType<typeof createAnimatedValue>;
+  } | undefined;
+  let launchAnim: CompositeAnimation | undefined;
+  if (launch && !reduceMotion()) {
+    const width = untracked(() => props.viewportWidth?.() ?? 0) || 720;
+    const startX = -Math.min(Math.max(width * 0.34, 120), 250);
+    const startY = launch.fromHero ? 168 : 74;
+    const tx = createAnimatedValue(startX);
+    const ty = createAnimatedValue(startY);
+    const sc = createAnimatedValue(0.88);
+    const op = createAnimatedValue(0);
+    launchStyle = { opacity: op, translate: [tx, ty], scale: sc };
+    launchAnim = Animated.parallel([
+      Animated.timing(op, { toValue: 1, duration: 150, easing: Easing.out(Easing.cubic) }),
+      Animated.spring(tx, { toValue: 0, stiffness: 220, damping: 24, mass: 0.9 }),
+      Animated.spring(ty, { toValue: 0, stiffness: 290, damping: 26, mass: 0.95 }),
+      Animated.spring(sc, { toValue: 1, stiffness: 300, damping: 24, mass: 0.9 }),
+    ]);
+    launchAnim.start();
+    effect(() => () => launchAnim?.stop());
+  }
+
   return (
-    <View class="group items-end gap-1 px-1">
+    <View class="group items-end gap-1 px-1" style={launchStyle}>
       <If when={uiAction() !== null}>
         {() => {
           const action = () => uiAction()!;
@@ -200,6 +295,7 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
         </View>
       </If>
       <View
+        testID={`user-bubble-${item().id}`}
         class={props.themeStore.classes(
           "chat.user",
           "rounded-2xl bg-accent px-3 py-2",
@@ -234,42 +330,86 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
             </Each>
           </View>
         </If>
-        <View selectable class={`flex-row flex-wrap items-center overflow-hidden${long() && !open() ? " max-h-28" : ""}`}>
-          <Each of={segments()} key={(segment) => `${segment.type}-${segment.text}-${segment.index ?? 0}`}>
-            {(segment) => (
-              <View class="flex-row items-center">
-                <If when={segment().type === "text"}>
-                  <Text class="text-sm leading-6 text-foreground">{segment().text}</Text>
-                </If>
-                <If when={segment().type === "skill"}>
-                  <View
-                    testID={`user-skill-${segment().text}`}
-                    class="flex-row items-center gap-1 rounded-md border border-primary/25 bg-background/70 px-1.5 py-0.5"
-                  >
-                    <Icon name="sparkles" size={12} color={token("primary")} />
-                    <Text class="text-xs font-medium text-primary">{segment().text}</Text>
-                  </View>
-                </If>
-                <If when={segment().type === "file" || segment().type === "image"}>
-                  <Button
-                    class="flex-row items-center gap-1 rounded bg-accent/60 px-1.5 py-0.5 hover:bg-accent"
-                    onPress={() => {
-                      if (segment().type === "file") props.store.openFile(segment().text);
-                      else if (props.store.current()) {
-                        const number = item().imageNums[segment().index ?? 0];
-                        props.onImage(props.store.sessionImageSource(props.store.current()!, number), segment().text);
-                      }
-                    }}
-                  >
-                    <Icon name={segment().type === "file" ? "file-text" : "image"} size={12} color={token("muted-foreground")} />
-                    <Text class="text-xs text-foreground underline">
-                      {segment().type === "file" ? segment().text.split(/[\\/]/).pop() : segment().text}
-                    </Text>
-                  </Button>
-                </If>
-              </View>
-            )}
-          </Each>
+        <View selectable class={long() && !open() ? "max-h-28 overflow-hidden" : ""}>
+          <Text testID={`user-text-${item().id}`} class="text-sm leading-6 text-foreground">
+            <Each of={(() => {
+              const needle = props.search?.query() ?? "";
+              const cs = props.search?.caseSensitive() ?? false;
+              let matchCursor = 0;
+              return segments().map((seg, idx) => {
+                if (seg.type !== "text" || !needle) {
+                  return { seg, idx, pieces: null as HighlightPiece[] | null };
+                }
+                const split = splitHighlightedText(seg.text, needle, cs, matchCursor);
+                matchCursor = split.nextMatchIndex;
+                return { seg, idx, pieces: split.pieces };
+              });
+            })()} key={(entry) => `${entry.seg.type}-${entry.seg.text}-${entry.seg.index ?? entry.idx}`}>
+              {(entry) => {
+                const segment = () => entry().seg;
+                const pieces = () => entry().pieces;
+                const activeIdx = () => props.search?.currentMatchForItem(item().id) ?? null;
+                return (
+                <>
+                  <If when={segment().type === "text" && pieces() === null}>
+                    <Text>{segment().text}</Text>
+                  </If>
+                  <If when={segment().type === "text" && pieces() !== null}>
+                    <Each of={pieces()!} key={(p, i) => `${i}-${p.matchIndex ?? "n"}-${p.text.length}`}>
+                      {(piece) => (
+                        <Text
+                          class={
+                            piece().matchIndex === null
+                              ? undefined
+                              : piece().matchIndex === activeIdx()
+                                ? "rounded-sm bg-warning/75 text-foreground"
+                                : "rounded-sm bg-warning/35 text-foreground"
+                          }
+                        >
+                          {piece().text}
+                        </Text>
+                      )}
+                    </Each>
+                  </If>
+                  <If when={segment().type === "skill"}>
+                    <View
+                      testID={`user-skill-${segment().text}`}
+                      copyText={`/${segment().text}`}
+                      class="px-0.5 align-middle"
+                    >
+                      <View class="flex-row items-center gap-1 rounded-md border border-primary/25 bg-background/70 px-1.5 py-0.5">
+                        <Icon name="sparkles" size={12} color={token("primary")} />
+                        <Text class="text-xs font-medium text-primary">{segment().text}</Text>
+                      </View>
+                    </View>
+                  </If>
+                  <If when={segment().type === "file" || segment().type === "image"}>
+                    <View
+                      copyText={segment().type === "file" ? `@${segment().text}` : segment().text}
+                      class="px-0.5 align-middle"
+                    >
+                      <Button
+                        class="flex-row items-center gap-1 rounded bg-background/60 px-1.5 py-0.5 hover:bg-accent"
+                        onPress={() => {
+                          if (segment().type === "file") props.store.openFile(segment().text);
+                          else if (props.store.current()) {
+                            const number = item().imageNums[segment().index ?? 0];
+                            props.onImage(props.store.sessionImageSource(props.store.current()!, number), segment().text);
+                          }
+                        }}
+                      >
+                        <Icon name={segment().type === "file" ? "file-text" : "image"} size={12} color={token("muted-foreground")} />
+                        <Text class="text-xs text-foreground underline">
+                          {segment().type === "file" ? segment().text.split(/[\\/]/).pop() : segment().text}
+                        </Text>
+                      </Button>
+                    </View>
+                  </If>
+                </>
+                );
+              }}
+            </Each>
+          </Text>
         </View>
         <If when={long()}>
           <View class="items-center pt-1">
@@ -537,12 +677,21 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
 function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
   const item = () => props.item();
   const { themeStore } = props;
+  const searchMatches = () => props.search?.matchesForItem(item().id) ?? [];
+  const currentSearchMatch = () => props.search?.currentMatchForItem(item().id) ?? null;
+  effect(() => {
+    const id = item().id;
+    return () => props.search?.registerTextView(id, undefined);
+  });
   return (
     <View class="gap-1 py-1">
       <TextView
+        ref={(node) => props.search?.registerTextView(item().id, node)}
         markdown={props.textFor(item())}
         options={{ streaming: item().streaming }}
         selectable
+        searchMatches={searchMatches()}
+        currentSearchMatch={currentSearchMatch()}
         classes={{
           root: themeStore.classes("chat.markdown", "text-sm leading-6 text-foreground"),
           codeBlock: themeStore.classes("markdown.code-block", "border-border bg-tool-surface"),
@@ -552,6 +701,8 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
           table: "border-border",
           tableHead: "bg-muted",
           rule: "border-border",
+          searchMatch: "rounded-sm bg-warning/35",
+          currentSearchMatch: "rounded-sm bg-warning/75",
           alertNote: "border-info/40 bg-info/10 text-info",
           alertTip: "border-success/40 bg-success/10 text-success",
           alertImportant: "border-primary/40 bg-primary/10 text-foreground",
@@ -799,10 +950,16 @@ function NotificationRow(props: UiContext & { item: Accessor<NotificationItem> }
   );
 }
 
-function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
+function ExpertRow(props: MessageProps & { item: Accessor<ExpertItem> }) {
   const item = () => props.item();
   const bot = () => props.store.botById(item().botId);
   const copied = signal(false);
+  const searchMatches = () => props.search?.matchesForItem(item().id) ?? [];
+  const currentSearchMatch = () => props.search?.currentMatchForItem(item().id) ?? null;
+  effect(() => {
+    const id = item().id;
+    return () => props.search?.registerTextView(id, undefined);
+  });
   return (
     <View testID={`expert-reply-${item().id}`} class="w-full gap-2 rounded-2xl border border-border/80 bg-card/50 px-4 py-3">
       <View class="flex-row items-center gap-2">
@@ -846,8 +1003,11 @@ function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
         </If>
       </View>
       <TextView
+        ref={(node) => props.search?.registerTextView(item().id, node)}
         markdown={item().text}
         selectable
+        searchMatches={searchMatches()}
+        currentSearchMatch={currentSearchMatch()}
         onLinkPress={({ url }) => { if (url) openUrl(url.trim()); }}
         classes={{
           root: props.themeStore.classes("chat.markdown", "text-sm leading-6 text-foreground"),
@@ -858,6 +1018,8 @@ function ExpertRow(props: UiContext & { item: Accessor<ExpertItem> }) {
           table: "border-border",
           tableHead: "bg-muted",
           rule: "border-border",
+          searchMatch: "rounded-sm bg-warning/35",
+          currentSearchMatch: "rounded-sm bg-warning/75",
         }}
       />
     </View>
@@ -983,8 +1145,13 @@ function WorkRow(props: MessageProps & { row: Accessor<Extract<ConversationRow, 
 function ItemMessageRow(props: MessageProps & { item: Accessor<ChatItem> }) {
   const item = () => props.item();
   const rowProps = props;
+  const isAccentActive = () => {
+    const kind = item().kind;
+    if (kind === "markdown" || kind === "expert" || kind === "user") return false;
+    return Boolean(props.search?.isActiveItem(item().id));
+  };
   return (
-    <View>
+    <View class={isAccentActive() ? "border-l-2 border-warning pl-2" : undefined}>
       <If when={item().kind === "user"}>
         <UserRow {...rowProps} item={() => item() as UserItem} />
       </If>
@@ -1014,11 +1181,7 @@ export function MessageRow(props: MessageProps & { row: Accessor<ConversationRow
   const row = () => props.row();
   const rowProps = props;
   return (
-    <View
-      class={props.active
-        ? `w-full rounded-lg bg-warning/10 ${props.navEligible ? "px-12" : ""}`
-        : `w-full ${props.navEligible ? "px-12" : ""}`}
-    >
+    <View class={`w-full ${props.navEligible ? "px-12" : ""}`}>
       <View class="mx-auto w-full max-w-[860px] px-4">
         <If when={row().type === "item"}>
           <ItemMessageRow {...rowProps} item={() => (row() as Extract<ConversationRow, { type: "item" }>).item} />
@@ -1059,7 +1222,8 @@ function retryLabel(
 
 function TailRows(props: UiContext & { navEligible: boolean }) {
   const id = () => props.store.current();
-  const running = () => id() ? (props.store.running()[id()!] ?? false) : false;
+  const running = () => (id() ? (props.store.running()[id()!] ?? false) : false)
+    || props.store.hasOptimisticSendForCurrent();
   const turn = () => props.store.currentTurns().findLast((candidate) => candidate.status === "running");
   const retry = () => id() ? props.store.retrying()[id()!] : null;
   const hook = () => id() ? props.store.hookRunning()[id()!] : null;
@@ -1237,10 +1401,26 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
   const navFocus = signal<number | null>(null);
   const searchOpen = props.store.threadSearchOpen;
   const query = signal("");
+  const caseSensitive = signal(false);
   const activeMatch = signal(0);
   const viewportWidth = signal(0);
   const lightbox = signal<{ src: string; label: string } | null>(null);
   let list: ListRef | undefined;
+  let searchInputRef: InputRef | undefined;
+  const textViews = new Map<string, TextViewRef>();
+  const plainTextCache = new Map<string, { source: string; plain: string }>();
+  const markdownPlainText = (itemId: string, source: string): string => {
+    const cached = plainTextCache.get(itemId);
+    if (cached && cached.source === source) return cached.plain;
+    let plain = source;
+    try {
+      plain = TextView.plainText(TextView.parse(source));
+    } catch {
+      plain = source;
+    }
+    plainTextCache.set(itemId, { source, plain });
+    return plain;
+  };
   let visibleRowIndices: number[] = [];
   let followedSession: string | null = null;
   effect(() => {
@@ -1251,6 +1431,17 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     const timer = setTimeout(() => list?.scrollToEnd({ animated: false }), 40);
     return () => clearTimeout(timer);
   });
+  let lastOptimisticId: string | null = null;
+  effect(() => {
+    const opt = props.store.optimisticUser();
+    if (!opt || opt.tempId === lastOptimisticId) return;
+    lastOptimisticId = opt.tempId;
+    if (opt.sessionId !== null && opt.sessionId === props.store.current()) {
+      setLatestVisible(false);
+      const timer = setTimeout(() => list?.scrollToEnd({ animated: true }), 16);
+      return () => clearTimeout(timer);
+    }
+  });
   const updateActiveTurn = () => {
     const next = resolveActiveUserRow(
       userRows().map((entry) => entry.index),
@@ -1260,52 +1451,228 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     if (next !== null) activeTurn.set(next);
   };
   effect(updateActiveTurn);
-  const matches = () => {
-    const normalized = query().trim().toLowerCase();
-    if (!normalized) return [];
-    const itemMatches = (item: ChatItem) => {
-      if (item.kind === "user" || item.kind === "markdown" || item.kind === "reasoning" || item.kind === "note") {
-        return item.text.toLowerCase().includes(normalized);
-      }
-      if (item.kind === "tool") return `${item.tool} ${item.summary} ${item.output}`.toLowerCase().includes(normalized);
-      if (item.kind === "notification") {
-        return item.notifications.some((notification) => `${notification.title} ${notification.body}`.toLowerCase().includes(normalized));
-      }
-      if (item.kind === "expert") {
-        return `${item.botName} ${item.text}`.toLowerCase().includes(normalized);
-      }
-      return false;
+  const searchIndex = computed(() => {
+    const empty = {
+      hits: [] as SearchHit[],
+      rangesByItem: new Map<string, TextViewRange[]>(),
     };
-    return rows().filter((row) => {
-      if (row.type === "work") {
-        return row.items.some(itemMatches);
+    if (!searchOpen()) return empty;
+    const needle = query().trim();
+    if (!needle) return empty;
+    const cs = caseSensitive();
+    const hits: SearchHit[] = [];
+    const rangesByItem = new Map<string, TextViewRange[]>();
+
+    const collectItem = (
+      item: ChatItem,
+      rowId: string,
+      rowIndex: number,
+      expandTurnId?: string,
+      expandIds?: string[],
+    ) => {
+      if (item.kind === "markdown" || item.kind === "expert") {
+        const source = item.kind === "markdown" ? textFor(item) : item.text;
+        const plain = markdownPlainText(item.id, source);
+        const ranges = findAllRanges(plain, needle, cs);
+        if (ranges.length === 0) return;
+        rangesByItem.set(item.id, ranges);
+        ranges.forEach((range, idx) => {
+          hits.push({ rowId, rowIndex, itemId: item.id, matchIndexInItem: idx, range, expandTurnId, expandIds });
+        });
+        return;
       }
-      if (row.type === "activity") {
-        return row.items.some(itemMatches);
+      if (item.kind === "user") {
+        const taskMsg = parseTaskMessageEnvelope(item.text);
+        const display = taskMsg?.content ?? item.text;
+        const ranges = findAllRanges(display, needle, cs);
+        if (ranges.length === 0) return;
+        rangesByItem.set(item.id, ranges);
+        const userExpand = userMessageIsLong(display)
+          ? [...(expandIds ?? []), `user-${item.id}`]
+          : expandIds;
+        ranges.forEach((range, idx) => {
+          hits.push({ rowId, rowIndex, itemId: item.id, matchIndexInItem: idx, range, expandTurnId, expandIds: userExpand });
+        });
+        return;
       }
-      if (row.type !== "item") return false;
-      return itemMatches(row.item);
-    });
+      if (item.kind === "reasoning") {
+        const text = textFor(item);
+        const ranges = findAllRanges(text, needle, cs);
+        if (ranges.length === 0) return;
+        hits.push({
+          rowId,
+          rowIndex,
+          itemId: item.id,
+          matchIndexInItem: 0,
+          expandTurnId,
+          expandIds: [...(expandIds ?? []), item.id],
+        });
+        return;
+      }
+      if (item.kind === "tool") {
+        const hay = `${item.tool} ${item.summary} ${item.output}`;
+        if (findAllRanges(hay, needle, cs).length === 0) return;
+        hits.push({
+          rowId,
+          rowIndex,
+          itemId: item.id,
+          matchIndexInItem: 0,
+          expandTurnId,
+          expandIds: [...(expandIds ?? []), item.id],
+        });
+        return;
+      }
+      if (item.kind === "note") {
+        if (findAllRanges(item.text, needle, cs).length === 0) return;
+        hits.push({ rowId, rowIndex, itemId: item.id, matchIndexInItem: 0, expandTurnId, expandIds });
+        return;
+      }
+      if (item.kind === "notification") {
+        const matched = item.notifications.some((n) =>
+          findAllRanges(`${n.title} ${n.body}`, needle, cs).length > 0,
+        );
+        if (!matched) return;
+        hits.push({ rowId, rowIndex, itemId: item.id, matchIndexInItem: 0, expandTurnId, expandIds });
+      }
+    };
+
+    const currentRows = rows();
+    for (let rowIndex = 0; rowIndex < currentRows.length; rowIndex += 1) {
+      const row = currentRows[rowIndex]!;
+      if (row.type === "item") {
+        collectItem(row.item, row.id, rowIndex);
+      } else if (row.type === "activity") {
+        for (const item of row.items) {
+          collectItem(item, row.id, rowIndex, undefined, [row.id]);
+        }
+      } else if (row.type === "work") {
+        const nested = groupConversationActivity(row.items);
+        for (const inner of nested) {
+          if (inner.type === "item") {
+            collectItem(inner.item, row.id, rowIndex, row.turn.id);
+          } else {
+            for (const item of inner.items) {
+              collectItem(item, row.id, rowIndex, row.turn.id, [inner.id]);
+            }
+          }
+        }
+      }
+    }
+
+    return { hits, rangesByItem };
+  });
+
+  const matches = () => searchIndex().hits;
+  const activeHit = () => {
+    const found = matches();
+    if (!found.length) return null;
+    const idx = Math.max(0, Math.min(activeMatch(), found.length - 1));
+    return found[idx] ?? null;
   };
+
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  const revealHit = (hitIndex: number) => {
+    const found = matches();
+    if (!found.length) return;
+    const clamped = ((hitIndex % found.length) + found.length) % found.length;
+    const hit = found[clamped]!;
+    let expandedFold = false;
+    if (hit.expandTurnId && !props.store.isTurnExpanded(hit.expandTurnId)) {
+      props.store.expandedTurns.update((all) => ({ ...all, [hit.expandTurnId!]: true }));
+      expandedFold = true;
+    }
+    if (hit.expandIds && hit.expandIds.length > 0) {
+      for (const id of hit.expandIds) {
+        if (!props.store.isExpanded(id)) {
+          props.store.expandedItems.update((all) => ({ ...all, [id]: true }));
+          expandedFold = true;
+        }
+      }
+    }
+    list?.scrollToIndex({ index: hit.rowIndex, viewPosition: 0.45, animated: true });
+    if (hit.range) {
+      if (revealTimer) clearTimeout(revealTimer);
+      const targetItemId = hit.itemId;
+      const targetRange = hit.range;
+      revealTimer = setTimeout(() => {
+        revealTimer = undefined;
+        textViews.get(targetItemId)?.revealRange(targetRange);
+      }, expandedFold ? 120 : 24);
+    }
+  };
+
   const goMatch = (direction: -1 | 1) => {
     const found = matches();
     if (!found.length) return;
     const next = (activeMatch() + direction + found.length) % found.length;
     activeMatch.set(next);
-    const index = rows().findIndex((row) => row.id === found[next].id);
-    if (index >= 0) {
-      list?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-    }
+    revealHit(next);
   };
-  effect(() => keymap.bind({
-    "ctrl+f": () => searchOpen.set(true),
-    "cmd+f": () => searchOpen.set(true),
-    escape: () => {
-      if (lightbox()) lightbox.set(null);
-      else if (searchOpen()) searchOpen.set(false);
+
+  const closeSearch = () => {
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = undefined;
+    }
+    searchOpen.set(false);
+  };
+
+  const openOrFocusSearch = () => {
+    if (searchOpen()) {
+      searchInputRef?.focus();
+      const len = query().length;
+      if (len > 0) searchInputRef?.setSelection(0, len);
+      return;
+    }
+    searchOpen.set(true);
+  };
+
+  // Auto-jump to the first match as the user types or toggles case sensitivity.
+  let lastAutoSearchKey = "";
+  effect(() => {
+    const open = searchOpen();
+    const needle = query().trim();
+    const cs = caseSensitive();
+    const key = open ? `${cs ? "1" : "0"}:${needle}` : "";
+    if (key === lastAutoSearchKey) return;
+    lastAutoSearchKey = key;
+    if (!open || !needle) return;
+    if (matches().length > 0) {
+      activeMatch.set(0);
+      revealHit(0);
+    }
+  });
+
+  const searchContext: ThreadSearchContext = {
+    query: () => (searchOpen() ? query().trim() : ""),
+    caseSensitive,
+    matchesForItem: (itemId) => searchIndex().rangesByItem.get(itemId) ?? [],
+    currentMatchForItem: (itemId) => {
+      const hit = activeHit();
+      return hit && hit.itemId === itemId ? hit.matchIndexInItem : null;
     },
-  }, { when: "always" }));
-  const activeSearchRow = () => matches()[activeMatch()]?.id;
+    isActiveItem: (itemId) => activeHit()?.itemId === itemId,
+    registerTextView: (itemId, ref) => {
+      if (ref) textViews.set(itemId, ref);
+      else textViews.delete(itemId);
+    },
+  };
+
+  effect(() => keymap.bind({
+    "ctrl+f": openOrFocusSearch,
+    "cmd+f": openOrFocusSearch,
+  }, { when: "always", overFocused: true }));
+  effect(() => {
+    if (!searchOpen() && !lightbox()) return;
+    return keymap.bind({
+      ...(searchOpen() ? { "shift+enter": () => goMatch(-1) } : {}),
+      escape: () => {
+        if (lightbox()) lightbox.set(null);
+        else if (searchOpen()) closeSearch();
+      },
+    }, { when: "always", overFocused: true });
+  });
+  const activeSearchRow = () => activeHit()?.rowId;
   const hovered = () => userRows().find((entry) => entry.user.id === hoveredTurn());
   const navBarTops = new Map<string, number>();
   const previewText = (userId: string) => {
@@ -1331,6 +1698,7 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
   effect(() => () => {
     if (hoverOpenTimer) clearTimeout(hoverOpenTimer);
     if (hoverCloseTimer) clearTimeout(hoverCloseTimer);
+    if (revealTimer) clearTimeout(revealTimer);
   });
   return (
     <View
@@ -1341,7 +1709,7 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
         ref={(node) => { list = node; }}
         testID="message-list"
         each={rows()}
-        keyExtractor={(row) => row.id}
+        keyExtractor={(row) => props.store.stableRowKey(row.id)}
         estimatedItemSize={28}
         class="min-h-0 min-w-0 flex-1"
         contentClass="gap-4"
@@ -1370,6 +1738,8 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
             {...props}
             row={row}
             textFor={textFor}
+            viewportWidth={viewportWidth}
+            search={searchContext}
             active={row().id === activeSearchRow()}
             navEligible={userRows().length >= 2}
             onImage={(src, label) => lightbox.set({ src, label })}
@@ -1494,8 +1864,14 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
         )}
       </If>
       <If when={searchOpen()}>
-        <View class="absolute right-3 top-2 z-40 flex-row items-center gap-1 rounded-lg border border-border bg-popover p-1.5 shadow-xl">
+        <View
+          testID="thread-search-bar"
+          style={FLOATING_GLASS_STYLE}
+          class="absolute right-3 top-2 z-40 flex-row items-center gap-1 rounded-xl border border-border/80 bg-popover/95 px-2 py-1 shadow-xl"
+        >
+          <Icon name="search" size={13} color={token("muted-foreground")} class="ml-0.5 shrink-0" />
           <Input
+            ref={(node) => { searchInputRef = node; }}
             testID="thread-search-input"
             autoFocus
             value={query()}
@@ -1505,16 +1881,58 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
             }}
             onSubmit={() => goMatch(1)}
             placeholder={t("messages.search_placeholder")}
-            class="w-64 px-2 text-sm text-foreground"
+            class="h-7 w-56 px-1.5 text-sm text-foreground placeholder:text-muted-foreground"
           />
-          <Text class="text-xs text-muted-foreground">{matches().length ? activeMatch() + 1 : 0}/{matches().length}</Text>
-          <Button accessibilityLabel={t("messages.prev_result")} class="h-7 w-7 items-center justify-center" onPress={() => goMatch(-1)}>
+          <Text
+            testID="thread-search-count"
+            style={{ fontVariant: ["tabular-nums"] }}
+            class={`min-w-8 text-right text-xs ${
+              query().trim() && matches().length === 0
+                ? "text-destructive"
+                : "text-muted-foreground"
+            }`}
+          >
+            {`${matches().length ? Math.min(activeMatch() + 1, matches().length) : 0}/${matches().length}`}
+          </Text>
+          <Button
+            testID="thread-search-case"
+            selected={caseSensitive()}
+            accessibilityLabel={t("messages.match_case")}
+            class="h-6 min-w-6 items-center justify-center rounded-md px-1 hover:bg-accent selected:bg-primary/15"
+            onPress={() => {
+              caseSensitive.update((v) => !v);
+              activeMatch.set(0);
+            }}
+          >
+            <Text class={`font-mono text-[11px] font-semibold ${caseSensitive() ? "text-primary" : "text-muted-foreground"}`}>
+              Aa
+            </Text>
+          </Button>
+          <View class="mx-0.5 h-4 w-px bg-border/80" />
+          <Button
+            testID="thread-search-prev"
+            disabled={matches().length === 0}
+            accessibilityLabel={t("messages.prev_result")}
+            class="h-6 w-6 items-center justify-center rounded-md hover:bg-accent disabled:opacity-35"
+            onPress={() => goMatch(-1)}
+          >
             <Icon name="chevron-up" size={13} color={token("muted-foreground")} />
           </Button>
-          <Button accessibilityLabel={t("messages.next_result")} class="h-7 w-7 items-center justify-center" onPress={() => goMatch(1)}>
+          <Button
+            testID="thread-search-next"
+            disabled={matches().length === 0}
+            accessibilityLabel={t("messages.next_result")}
+            class="h-6 w-6 items-center justify-center rounded-md hover:bg-accent disabled:opacity-35"
+            onPress={() => goMatch(1)}
+          >
             <Icon name="chevron-down" size={13} color={token("muted-foreground")} />
           </Button>
-          <Button accessibilityLabel={t("messages.close_search")} class="h-7 w-7 items-center justify-center" onPress={() => searchOpen.set(false)}>
+          <Button
+            testID="thread-search-close"
+            accessibilityLabel={t("messages.close_search")}
+            class="h-6 w-6 items-center justify-center rounded-md hover:bg-accent"
+            onPress={closeSearch}
+          >
             <Icon name="x" size={13} color={token("muted-foreground")} />
           </Button>
         </View>

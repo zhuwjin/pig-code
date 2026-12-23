@@ -1,4 +1,4 @@
-import { Canvas, Clipboard, computed, Easing, List, Scroll, Text, View, createAnimatedValue, effect, linkedSignal, platform, signal, token } from "nsh";
+import { Animated, Canvas, Clipboard, type CompositeAnimation, computed, Easing, List, reduceMotion, Scroll, Text, View, createAnimatedValue, effect, linkedSignal, platform, signal, token } from "nsh";
 import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { revealLocalPath } from "../desktop-paths";
@@ -66,11 +66,41 @@ function formatBadgeCount(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
+function AnimatedChevron(props: { open: () => boolean; color: string; class?: string; size?: number }) {
+  const progress = createAnimatedValue(props.open() ? 1 : 0);
+  const rotate = progress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "90deg"] });
+  let prev = props.open();
+  let anim: CompositeAnimation | undefined;
+  effect(() => {
+    const next = props.open();
+    if (next === prev) return;
+    prev = next;
+    anim?.stop();
+    if (reduceMotion()) {
+      progress.set(next ? 1 : 0);
+      return;
+    }
+    anim = Animated.spring(progress, { toValue: next ? 1 : 0, stiffness: 320, damping: 28, mass: 0.9 });
+    anim.start();
+  });
+  effect(() => () => anim?.stop());
+  return (
+    <View style={{ rotate }} class="shrink-0 items-center justify-center">
+      <Icon
+        name="chevron-right"
+        size={props.size ?? 12}
+        color={props.color}
+        class={props.class ?? "shrink-0"}
+      />
+    </View>
+  );
+}
+
 function SessionTiming(props: { store: UiContext["store"]; session: () => SessionMeta }) {
   const running = () => props.store.running()[props.session().id] ?? false;
   const pendingAttention = () => props.store.sessionPendingAttention(props.session().id) > 0;
   const unreadCount = () => props.store.sessionUnreadCount(props.session().id);
-  const selected = () => props.store.current() === props.session().id;
+  const selected = () => (props.store.loadingSessionId() ?? props.store.current()) === props.session().id;
   return (
     <>
       <If when={pendingAttention()}>
@@ -534,7 +564,7 @@ export function Sidebar(props: UiContext & {
             >
               <Button
                 testID={`session-${session().id}`}
-                selected={!isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id}
+                selected={!isOverlayWorkspaceOpen() && store.workMode() === "project" && (store.loadingSessionId() ?? store.current()) === session().id}
                 class={themeStore.classes(
                   "sidebar.session",
                   `w-full flex-row items-center rounded-(--radius) py-1.5 hover:bg-sidebar-accent group-hover:bg-sidebar-accent group-hover:pr-14 selected:bg-sidebar-accent ${detailed() ? "px-2" : "pl-8 pr-2"}`,
@@ -554,7 +584,7 @@ export function Sidebar(props: UiContext & {
                           </Text>
                         )}
                       </If>
-                      <SessionTitle session={session} selected={() => !isOverlayWorkspaceOpen() && store.workMode() === "project" && store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
+                      <SessionTitle session={session} selected={() => !isOverlayWorkspaceOpen() && store.workMode() === "project" && (store.loadingSessionId() ?? store.current()) === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
                       <View class="flex-row items-center gap-1.5 group-hover:hidden">
                         <SessionTiming store={store} session={session} />
                       </View>
@@ -581,7 +611,7 @@ export function Sidebar(props: UiContext & {
                 <If when={detailed()}>
                   <View testID="session-detail" class="min-w-0 flex-1 gap-0.5">
                     <View class="flex-row items-center gap-2">
-                      <SessionTitle session={session} selected={() => store.current() === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
+                      <SessionTitle session={session} selected={() => (store.loadingSessionId() ?? store.current()) === session().id} rowHovered={() => hoveredSession() === session().id} fontFamily={themeStore.fonts().ui} />
                       <View class="flex-row items-center gap-2 group-hover:hidden">
                         <SessionTiming store={store} session={session} />
                       </View>
@@ -803,8 +833,8 @@ export function Sidebar(props: UiContext & {
             <Text class="text-xs text-muted-foreground group-hover:text-foreground">
               {t(sidebarView() === "flat" ? "sidebar.sessions" : "sidebar.workspaces")}
             </Text>
-            <Icon
-              name={workspacesSectionExpanded() ? "chevron-down" : "chevron-right"}
+            <AnimatedChevron
+              open={workspacesSectionExpanded}
               size={12}
               color={token("foreground")}
               class="shrink-0 opacity-60 group-hover:opacity-100"
@@ -897,7 +927,11 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={props.mode === "workspace" && sidebarView() === "workspace"}>
         <Scroll class="flex-1" fadingEdgeLength={{ start: 10, end: 18 }} contentClass="gap-2 px-2 pb-2">
-          <If when={workspacesSectionExpanded()}>
+          <Collapsible
+            open={workspacesSectionExpanded()}
+            reveal
+            class="w-full min-w-0"
+            content={
             <View testID="session-list" class="gap-1">
             <Each of={workspaceGroups()} key={(group) => group.key}>
               {(group, groupIndex) => {
@@ -1017,7 +1051,8 @@ export function Sidebar(props: UiContext & {
               }}
             </Each>
             </View>
-          </If>
+            }
+          />
 
           <View testID="sidebar-bots-section" class="mt-2 border-t border-sidebar-border/70 pt-2">
             <View class="flex-row items-center gap-1 pl-1 pr-0.5 pb-1">
@@ -1029,8 +1064,8 @@ export function Sidebar(props: UiContext & {
                 <Text class="text-xs text-muted-foreground group-hover:text-foreground">
                   {t("sidebar.bots_and_channels")}
                 </Text>
-                <Icon
-                  name={botsSectionExpanded() ? "chevron-down" : "chevron-right"}
+                <AnimatedChevron
+                  open={botsSectionExpanded}
                   size={12}
                   color={token("foreground")}
                   class="shrink-0 opacity-60 group-hover:opacity-100"
@@ -1062,7 +1097,11 @@ export function Sidebar(props: UiContext & {
                 <Icon name="settings" size={12} color={token("secondary-foreground")} />
               </Button>
             </View>
-            <If when={botsSectionExpanded()}>
+            <Collapsible
+              open={botsSectionExpanded()}
+              reveal
+              class="w-full min-w-0"
+              content={
               <View testID="bot-list" class="gap-1">
                 <View testID="team-channel-list" class="gap-1">
                   <Each of={store.teamChannels()} key={(ch) => ch.channel_id}>
@@ -1153,8 +1192,8 @@ export function Sidebar(props: UiContext & {
                                 class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-foreground/10"
                                 onPress={toggleChExpanded}
                               >
-                                <Icon
-                                  name={chExpanded() ? "chevron-down" : "chevron-right"}
+                                <AnimatedChevron
+                                  open={chExpanded}
                                   size={12}
                                   color={token("muted-foreground")}
                                 />
@@ -1183,7 +1222,11 @@ export function Sidebar(props: UiContext & {
                       </MenuItem>
                     </ContextMenu>
 
-                    <If when={chExpanded() && chThreads().length > 0}>
+                    <Collapsible
+                      open={chExpanded() && chThreads().length > 0}
+                      reveal
+                      class="w-full min-w-0"
+                      content={
                       <View class="gap-0.5 pl-9 pr-1 pb-1">
                         <Button
                           testID={`sidebar-channel-main-${ch().channel_id}`}
@@ -1257,7 +1300,8 @@ export function Sidebar(props: UiContext & {
                           }}
                         </Each>
                       </View>
-                    </If>
+                      }
+                    />
                   </View>
                 );
               }}
@@ -1357,8 +1401,8 @@ export function Sidebar(props: UiContext & {
                               class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-foreground/10"
                               onPress={toggleExpanded}
                             >
-                              <Icon
-                                name={isExpanded() ? "chevron-down" : "chevron-right"}
+                              <AnimatedChevron
+                                open={isExpanded}
                                 size={12}
                                 color={token("muted-foreground")}
                               />
@@ -1400,13 +1444,17 @@ export function Sidebar(props: UiContext & {
                     </If>
                   </ContextMenu>
 
-                  <If when={isExpanded() && threads().length > 0}>
+                  <Collapsible
+                    open={isExpanded() && threads().length > 0}
+                    reveal
+                    class="w-full min-w-0"
+                    content={
                     <View class="gap-0.5 pl-9 pr-1 pb-1">
                       <Each of={threads()} key={(thread) => thread.id}>
                         {(thread) => {
                           const isMain = () => thread().id === mainThread()?.id;
                           const isActiveThread = () =>
-                            store.activeTeamChannelId() === null && store.current() === thread().id;
+                            store.activeTeamChannelId() === null && (store.loadingSessionId() ?? store.current()) === thread().id;
                           const threadUnread = () => store.sessionUnreadCount(thread().id);
                           const threadRunning = () => Boolean(store.running()[thread().id]);
                           const label = () =>
@@ -1464,13 +1512,15 @@ export function Sidebar(props: UiContext & {
                         }}
                       </Each>
                     </View>
-                  </If>
+                    }
+                  />
                 </View>
               );
             }}
           </Each>
               </View>
-            </If>
+              }
+            />
           </View>
         </Scroll>
       </If>
@@ -1481,8 +1531,8 @@ export function Sidebar(props: UiContext & {
             class="flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
             onPress={() => archivedExpanded.update((open) => !open)}
           >
-            <Icon
-              name={archivedExpanded() ? "chevron-down" : "chevron-right"}
+            <AnimatedChevron
+              open={archivedExpanded}
               size={12}
               color={token("muted-foreground")}
             />
@@ -1491,7 +1541,11 @@ export function Sidebar(props: UiContext & {
               {t("sidebar.archived_section", { count: String(archivedProjectSessions().length) })}
             </Text>
           </Button>
-          <If when={archivedExpanded()}>
+          <Collapsible
+            open={archivedExpanded()}
+            reveal
+            class="w-full min-w-0"
+            content={
             <Scroll class="max-h-40 pt-1" fadingEdgeLength={{ start: 6, end: 12 }} contentClass="gap-0.5">
               <Each of={archivedProjectSessions()} key={(session) => session.id}>
                 {(session) => (
@@ -1519,7 +1573,8 @@ export function Sidebar(props: UiContext & {
                 )}
               </Each>
             </Scroll>
-          </If>
+            }
+          />
         </View>
       </If>
       <If when={props.mode === "settings"}>

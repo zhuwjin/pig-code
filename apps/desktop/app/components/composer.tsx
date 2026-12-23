@@ -371,8 +371,9 @@ function MentionCandidates(props: {
   );
 }
 
-export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (height: number) => void }) {
+export function Composer(props: UiContext & { hero?: boolean | (() => boolean); onHeightChange?: (height: number) => void }) {
   const { store, themeStore } = props;
+  const isHero = () => (typeof props.hero === "function" ? props.hero() : Boolean(props.hero));
   const slashIndex = linkedSignal(() => {
     void store.draft();
     return 0;
@@ -471,7 +472,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     const state = editor.suggestion("mention");
     return state?.active ? state : null;
   };
-  const canMentionBots = () => !props.hero && Boolean(sessionId()) && !store.activeBot();
+  const canMentionBots = () => !isHero() && Boolean(sessionId()) && !store.activeBot();
   const mentionCandidates = (): MentionCandidate[] => {
     const current = mention();
     if (!current) return [];
@@ -676,7 +677,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
     setPopupOpen(hasPopup);
   });
   const queue = () => store.currentQueue();
-  const showQueue = () => !props.hero && !approval() && !question() && (
+  const showQueue = () => !isHero() && !approval() && !question() && (
     queue().pending.length > 0 || queue().steer.length > 0 || queue().paused || queue().held
   );
   const sendButton = () => (
@@ -692,7 +693,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
   );
   return (
     <View
-      class={props.hero ? "p-3 pb-1" : "px-4 pb-1 pt-2"}
+      class={isHero() ? "p-3 pb-1" : "px-4 pb-1 pt-2"}
       onLayout={({ bounds }) => props.onHeightChange?.(bounds.size.height)}
     >
       <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
@@ -706,8 +707,8 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
                 : "relative gap-2 overflow-hidden rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
             )}
           >
-          <If when={props.hero}><WorkspaceSelector {...props} /></If>
-          <If when={!props.hero && (store.currentTodos().length > 0 || store.currentJobs().length > 0 || store.currentChanges().length > 0)}>
+          <If when={isHero()}><WorkspaceSelector {...props} /></If>
+          <If when={!isHero() && (store.currentTodos().length > 0 || store.currentJobs().length > 0 || store.currentChanges().length > 0)}>
             <ComposerAux {...props} />
           </If>
           <If when={question()}>
@@ -813,7 +814,7 @@ export function Composer(props: UiContext & { hero?: boolean; onHeightChange?: (
               {sendButton()}
             </View>
           </If>
-          <If when={running() && themeStore.borderBeam() !== "off"}>
+          <If when={(running() || store.hasOptimisticSendForCurrent()) && themeStore.borderBeam() !== "off"}>
             <ActiveBorderBeam themeStore={themeStore} borderRadius={16} />
           </If>
           </View>

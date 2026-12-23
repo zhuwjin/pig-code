@@ -46,6 +46,8 @@ test("uses dedicated pages for models, appearance and plugin management", async 
   expect(app.count("id:settings-navigation")).toBe(1);
   expect(app.count("id:sidebar-add-workspace")).toBe(0);
   expect(app.count("id:open-search")).toBe(0);
+  expect(app.count("id:terminal-toggle")).toBe(0);
+  expect(app.count("id:right-panel-toggle")).toBe(0);
   expect(app.count("id:theme-picker")).toBe(0);
 
   await app.press("id:settings-appearance");

@@ -111,6 +111,7 @@ import {
   TodoItem,
   ToolItem,
   TurnState,
+  UserItem,
   UsageReport,
   UsageReportQueryParams,
   UsageRequestLogPage,
@@ -203,6 +204,13 @@ type PendingSubmission = {
   delivery: MessageDelivery;
   taskForBinding?: Task;
 };
+
+export interface OptimisticUserEntry {
+  tempId: string;
+  sessionId: string | null;
+  item: UserItem;
+  fromHero: boolean;
+}
 
 type PendingSkillQuery = {
   key: string;
@@ -417,6 +425,11 @@ export class AgentStore {
   readonly usageError = signal("");
   readonly usageRequestLog = signal<UsageRequestLogPage | null>(null);
   readonly usageLogLoading = signal(false);
+  readonly optimisticUser = signal<OptimisticUserEntry | null>(null);
+  readonly loadingSessionId = signal<string | null>(null);
+  private cachedSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+  private bubbleLaunches = new Map<string, { fromHero: boolean; atMs: number }>();
+  private rowKeyAliases = new Map<string, string>();
   private remoteDevicePollTimer: ReturnType<typeof setTimeout> | null = null;
   private autoOpen = true;
   private heroModelDirty = false;
@@ -478,8 +491,13 @@ export class AgentStore {
   }
 
   private clearSessionStateForSwitch(): void {
+    if (this.cachedSwitchTimer) {
+      clearTimeout(this.cachedSwitchTimer);
+      this.cachedSwitchTimer = null;
+    }
     this.configuredSessions.clear();
     this.pendingOpenSessionId = null;
+    this.loadingSessionId.set(null);
     this.pendingNewSessions = [];
     this.imageSources.set({});
     this.imageSourcesPending.clear();
@@ -862,6 +880,8 @@ export class AgentStore {
   openBotContact(botId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
+    this.clearLoadingSession();
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
@@ -910,6 +930,8 @@ export class AgentStore {
   newBotSideThread(botId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
+    this.clearLoadingSession();
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
@@ -2809,6 +2831,8 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
+    this.clearLoadingSession();
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
@@ -2831,6 +2855,8 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
+    this.clearLoadingSession();
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
@@ -2851,6 +2877,8 @@ export class AgentStore {
     this.autoOpen = false;
     this.pendingOpenSessionId = null;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
+    this.clearLoadingSession();
     this.current.set(null);
     this.heroCwd.set(null);
     this.heroGlobal.set(true);
@@ -3541,9 +3569,20 @@ export class AgentStore {
     this.syncCurrentModelName();
   }
 
+  private clearLoadingSession(): void {
+    if (this.cachedSwitchTimer) {
+      clearTimeout(this.cachedSwitchTimer);
+      this.cachedSwitchTimer = null;
+    }
+    if (this.loadingSessionId() !== null) {
+      this.loadingSessionId.set(null);
+    }
+  }
+
   openSession(sessionId: string): void {
     this.autoOpen = false;
     this.pendingSubmission = null;
+    this.optimisticUser.set(null);
     this.activeTeamChannelId.set(null);
     this.tasksWorkspaceOpen.set(false);
     this.routinesWorkspaceOpen.set(false);
@@ -3562,10 +3601,41 @@ export class AgentStore {
     }
     this.markSessionRead(sessionId);
     this.pendingOpenSessionId = sessionId;
+    const cachedCount = this.items()[sessionId]?.length ?? 0;
+    const alreadyCurrent = this.current() === sessionId && this.loadingSessionId() === null;
+    if (this.cachedSwitchTimer) {
+      clearTimeout(this.cachedSwitchTimer);
+      this.cachedSwitchTimer = null;
+    }
+    if (!alreadyCurrent) {
+      this.currentTitle.set(meta?.title || t("store.current_session"));
+      if (cachedCount === 0) {
+        this.loadingSessionId.set(sessionId);
+      } else if (cachedCount >= 60) {
+        // Yield one frame so the active highlight and loading skeleton paint
+        // before mounting a large cached transcript.
+        this.loadingSessionId.set(sessionId);
+        this.cachedSwitchTimer = setTimeout(() => {
+          this.cachedSwitchTimer = null;
+          if (this.loadingSessionId() === sessionId) {
+            batch(() => {
+              this.current.set(sessionId);
+              this.loadingSessionId.set(null);
+            });
+          }
+        }, 16);
+      } else {
+        batch(() => {
+          this.loadingSessionId.set(null);
+          this.current.set(sessionId);
+        });
+      }
+    }
     try {
       this.agent.openSession(sessionId);
     } catch (error) {
       if (this.pendingOpenSessionId === sessionId) this.pendingOpenSessionId = null;
+      if (this.loadingSessionId() === sessionId) this.clearLoadingSession();
       this.globalError.set(errorMessage(error));
     }
   }
@@ -3594,6 +3664,9 @@ export class AgentStore {
   }
 
   deleteSession(sessionId: string): void {
+    if (this.loadingSessionId() === sessionId) {
+      this.clearLoadingSession();
+    }
     for (const key of this.pendingTextDeltas.keys()) {
       if (key.startsWith(`${sessionId}\0`)) this.pendingTextDeltas.delete(key);
     }
@@ -3858,6 +3931,10 @@ export class AgentStore {
           delivery: running ? requestedDelivery : "queue",
         },
       })) {
+        if (!running) {
+          const fromHero = (this.items()[sessionId]?.length ?? 0) === 0;
+          this.setOptimisticSend(sessionId, text, files, skills, fromHero);
+        }
         this.clearDraft();
       }
       return;
@@ -3866,6 +3943,7 @@ export class AgentStore {
     const resolvedBotId = inBotMode ? (this.heroBotId() ?? this.bots()[0]?.bot_id ?? null) : null;
     if (inBotMode && resolvedBotId && this.pendingBotMainSession === resolvedBotId) {
       this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
+      this.setOptimisticSend(null, text, files, skills, true);
       this.clearDraft();
       this.globalError.set("");
       return;
@@ -3893,9 +3971,66 @@ export class AgentStore {
       this.pendingNewSessions.push({ botId: resolvedBotId });
       this.heroWorktree.set(false);
       this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
+      this.setOptimisticSend(null, text, files, skills, true);
       this.clearDraft();
       this.globalError.set("");
     }
+  }
+
+  currentItems(): ChatItem[] {
+    const id = this.current();
+    const base = id ? (this.items()[id] ?? []) : [];
+    const opt = this.optimisticUser();
+    if (!opt) return base;
+    const matchesCurrent = id === null ? opt.sessionId === null : opt.sessionId === id;
+    if (!matchesCurrent) return base;
+    if (base.some((item) => item.id === opt.tempId)) return base;
+    return [...base, opt.item];
+  }
+
+  hasOptimisticSendForCurrent(): boolean {
+    const opt = this.optimisticUser();
+    if (!opt) return false;
+    const id = this.current();
+    return id === null ? opt.sessionId === null : opt.sessionId === id;
+  }
+
+  consumeBubbleLaunch(itemId: string): { fromHero: boolean } | null {
+    const entry = this.bubbleLaunches.get(itemId);
+    if (!entry) return null;
+    this.bubbleLaunches.delete(itemId);
+    if (Date.now() - entry.atMs > 2000) return null;
+    return { fromHero: entry.fromHero };
+  }
+
+  stableRowKey(rowId: string): string {
+    return this.rowKeyAliases.get(rowId) ?? rowId;
+  }
+
+  private setOptimisticSend(
+    sessionId: string | null,
+    text: string,
+    files: string[],
+    skills: string[],
+    fromHero: boolean,
+  ): void {
+    const tempId = fromHero ? "user-1" : `optimistic-user-${++generatedId}`;
+    const now = Date.now();
+    this.bubbleLaunches.set(tempId, { fromHero, atMs: now });
+    this.optimisticUser.set({
+      tempId,
+      sessionId,
+      fromHero,
+      item: {
+        kind: "user",
+        id: tempId,
+        text,
+        files: [...files],
+        skills: [...skills],
+        imageNums: [],
+        sentAtMs: now,
+      },
+    });
   }
 
   clearDraft(): void {
@@ -5447,6 +5582,10 @@ export class AgentStore {
           const initial = sessions.find((item) => !item.channel_id && Boolean(item.bot_id) === wantBot);
           if (initial) {
             this.pendingOpenSessionId = initial.id;
+            if ((this.items()[initial.id]?.length ?? 0) === 0) {
+              this.loadingSessionId.set(initial.id);
+              this.currentTitle.set(initial.title || t("store.current_session"));
+            }
             this.agent.openSession(initial.id);
           }
         }
@@ -5475,7 +5614,22 @@ export class AgentStore {
             };
           });
         } else {
-          this.items.update((all) => ({ ...all, [sessionId!]: items }));
+          batch(() => {
+            const opt = this.optimisticUser();
+            if (opt && (opt.sessionId === sessionId || opt.sessionId === null)) {
+              const lastUser = items.findLast((entry) => entry.kind === "user");
+              if (lastUser) {
+                if (lastUser.id !== opt.tempId) {
+                  this.rowKeyAliases.set(`item-${lastUser.id}`, `item-${opt.tempId}`);
+                }
+                this.optimisticUser.set(null);
+              }
+            }
+            this.items.update((all) => ({ ...all, [sessionId!]: items }));
+            if (this.loadingSessionId() === sessionId) {
+              this.clearLoadingSession();
+            }
+          });
           if (Array.isArray(data.turns)) {
             const restoredTurns: TurnState[] = data.turns.map((raw: Record<string, any>) => ({
               id: String(raw.id ?? ""),
@@ -5525,7 +5679,18 @@ export class AgentStore {
           });
         } else {
           if (item && item.kind !== "user") this.clearRetry(sessionId!);
-          this.updateItems(sessionId!, (items) => this.upsertConversationItems(items, item));
+          batch(() => {
+            if (item && item.kind === "user") {
+              const opt = this.optimisticUser();
+              if (opt && (opt.sessionId === sessionId || opt.sessionId === null)) {
+                if (item.id !== opt.tempId) {
+                  this.rowKeyAliases.set(`item-${item.id}`, `item-${opt.tempId}`);
+                }
+                this.optimisticUser.set(null);
+              }
+            }
+            this.updateItems(sessionId!, (items) => this.upsertConversationItems(items, item));
+          });
         }
         break;
       }
@@ -5668,7 +5833,13 @@ export class AgentStore {
         if (shouldFocus) {
           const configuredCwd = typeof data.cwd === "string" ? data.cwd : "";
           const isPrivateBotWs = !configuredRemote && AgentStore.isPrivateBotWorkspace(configuredCwd, configuredBotId);
-          this.current.set(sessionId);
+          batch(() => {
+            const opt = this.optimisticUser();
+            if (opt && opt.sessionId === null && this.pendingSubmission) {
+              this.optimisticUser.set({ ...opt, sessionId: sessionId! });
+            }
+            this.current.set(sessionId);
+          });
           if (configuredBotId && this.workMode() === "bot") {
             this.heroBotId.set(configuredBotId);
             if (data.global) {
@@ -5728,10 +5899,13 @@ export class AgentStore {
         const pending = this.pendingSubmission;
         this.pendingSubmission = null;
         if (pending && this.projectTrustRequired()) {
-          this.draft.set(pending.text);
-          this.draftFiles.set([...pending.files]);
-          this.draftSkills.set([...pending.skills]);
-          this.draftImages.set(pending.images.map((image) => composerImage(image)));
+          batch(() => {
+            this.optimisticUser.set(null);
+            this.draft.set(pending.text);
+            this.draftFiles.set([...pending.files]);
+            this.draftSkills.set([...pending.skills]);
+            this.draftImages.set(pending.images.map((image) => composerImage(image)));
+          });
           this.requestProjectTrust();
         } else if (pending) {
           if (pending.taskForBinding && sessionId) {
@@ -5758,6 +5932,11 @@ export class AgentStore {
         }
         break;
       }
+      case "SessionReplayComplete":
+        if (sessionId && this.loadingSessionId() === sessionId) {
+          this.clearLoadingSession();
+        }
+        break;
       case "SessionTitleChanged":
         this.sessions.update((sessions) =>
           sessions.map((item) =>
@@ -6059,6 +6238,9 @@ export class AgentStore {
         break;
       }
       case "TurnAborted":
+        if (this.optimisticUser()?.sessionId === sessionId) {
+          this.optimisticUser.set(null);
+        }
         this.finishTurn(sessionId!, "stopped");
         break;
       case "TurnFileChanges":
@@ -6156,6 +6338,12 @@ export class AgentStore {
         break;
       case "Error":
         if (sessionId) {
+          if (this.loadingSessionId() === sessionId) {
+            this.clearLoadingSession();
+          }
+          if (this.optimisticUser()?.sessionId === sessionId) {
+            this.optimisticUser.set(null);
+          }
           const message = errorMessage(data.error);
           const wasRunning = this.running()[sessionId] === true || this.currentTurn(sessionId)?.status === "running";
           if (data.fatal !== false) {
@@ -6187,6 +6375,22 @@ export class AgentStore {
             this.setError(sessionId, message);
           }
         } else {
+          if (this.loadingSessionId() !== null) {
+            this.clearLoadingSession();
+          }
+          const pending = this.pendingSubmission;
+          if (pending && this.optimisticUser()?.sessionId === null) {
+            this.pendingSubmission = null;
+            batch(() => {
+              this.optimisticUser.set(null);
+              this.draft.set(pending.text);
+              this.draftFiles.set([...pending.files]);
+              this.draftSkills.set([...pending.skills]);
+              this.draftImages.set(pending.images.map((image) => composerImage(image)));
+            });
+          } else if (this.optimisticUser()?.sessionId === null) {
+            this.optimisticUser.set(null);
+          }
           this.globalError.set(errorMessage(data.error));
         }
         break;
@@ -6648,6 +6852,10 @@ export class AgentStore {
       batch(() => {
         this.autoOpen = true;
         this.pendingSubmission = null;
+        this.optimisticUser.set(null);
+        this.clearLoadingSession();
+        this.bubbleLaunches.clear();
+        this.rowKeyAliases.clear();
         this.pendingOpenSessionId = null;
         this.pendingNewSessions = [];
         this.activeTurns.clear();

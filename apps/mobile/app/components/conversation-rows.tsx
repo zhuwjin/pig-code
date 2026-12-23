@@ -218,32 +218,46 @@ function UserRow(props: MobileRowContext & { item: Accessor<UserItem> }) {
           </View>
         </If>
 
-        <View class={`flex-row flex-wrap items-center overflow-hidden${long() && !open() ? " max-h-28" : ""}`}>
-          <Each of={segments()} key={(seg, idx) => `${seg.type}-${seg.text}-${seg.index ?? idx}`}>
-            {(seg) => (
-              <View class="flex-row items-center">
-                <If when={seg().type === "text"}>
-                  <Text style={{ userSelect: "text" }} class="text-sm leading-6 text-foreground">
-                    {seg().text}
-                  </Text>
-                </If>
-                <If when={seg().type === "skill"}>
-                  <View class="mr-1 flex-row items-center gap-1 rounded-md border border-primary/25 bg-background/70 px-1.5 py-0.5">
-                    <Icon name="sparkles" size={11} color={token("primary")} />
-                    <Text class="text-xs font-medium text-primary">{seg().text}</Text>
-                  </View>
-                </If>
-                <If when={seg().type === "file" || seg().type === "image"}>
-                  <View class="mr-1 flex-row items-center gap-1 rounded bg-background/60 px-1.5 py-0.5">
-                    <Icon name={seg().type === "file" ? "file-text" : "image"} size={11} color={token("muted-foreground")} />
-                    <Text class="text-xs text-foreground">
-                      {seg().type === "file" ? seg().text.split(/[\\/]/).pop() : seg().text}
-                    </Text>
-                  </View>
-                </If>
-              </View>
-            )}
-          </Each>
+        <View class={long() && !open() ? "max-h-28 overflow-hidden" : ""}>
+          <Text
+            testID={`mobile-user-text-${item().id}`}
+            style={{ userSelect: "text" }}
+            class="text-sm leading-6 text-foreground"
+          >
+            <Each of={segments()} key={(seg, idx) => `${seg.type}-${seg.text}-${seg.index ?? idx}`}>
+              {(seg) => (
+                <>
+                  <If when={seg().type === "text"}>
+                    <Text>{seg().text}</Text>
+                  </If>
+                  <If when={seg().type === "skill"}>
+                    <View
+                      copyText={`/${seg().text}`}
+                      class="px-0.5 align-middle"
+                    >
+                      <View class="flex-row items-center gap-1 rounded-md border border-primary/25 bg-background/70 px-1.5 py-0.5">
+                        <Icon name="sparkles" size={11} color={token("primary")} />
+                        <Text class="text-xs font-medium text-primary">{seg().text}</Text>
+                      </View>
+                    </View>
+                  </If>
+                  <If when={seg().type === "file" || seg().type === "image"}>
+                    <View
+                      copyText={seg().type === "file" ? `@${seg().text}` : seg().text}
+                      class="px-0.5 align-middle"
+                    >
+                      <View class="flex-row items-center gap-1 rounded bg-background/60 px-1.5 py-0.5">
+                        <Icon name={seg().type === "file" ? "file-text" : "image"} size={11} color={token("muted-foreground")} />
+                        <Text class="text-xs text-foreground">
+                          {seg().type === "file" ? seg().text.split(/[\\/]/).pop() : seg().text}
+                        </Text>
+                      </View>
+                    </View>
+                  </If>
+                </>
+              )}
+            </Each>
+          </Text>
         </View>
 
         <If when={long()}>

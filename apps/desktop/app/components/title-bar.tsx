@@ -133,6 +133,7 @@ function OrcaTabStrip(props: {
 
 export function TitleBar(props: UiContext & {
   sidebarVisible: boolean;
+  settingsVisible?: boolean;
   rightPanelShown: boolean;
   terminalVisible: boolean;
   onToggleSidebar: () => void;
@@ -141,10 +142,11 @@ export function TitleBar(props: UiContext & {
 }) {
   const { store, themeStore } = props;
   const branchMenuOpen = signal(false);
-  const tasksOpen = () => store.tasksWorkspaceOpen();
-  const routinesOpen = () => store.routinesWorkspaceOpen();
-  const needsYouOpen = () => store.needsYouOpen();
-  const activeChannel = () => (tasksOpen() || routinesOpen() || needsYouOpen() ? null : store.activeTeamChannel());
+  const inSettings = () => Boolean(props.settingsVisible);
+  const tasksOpen = () => !inSettings() && store.tasksWorkspaceOpen();
+  const routinesOpen = () => !inSettings() && store.routinesWorkspaceOpen();
+  const needsYouOpen = () => !inSettings() && store.needsYouOpen();
+  const activeChannel = () => (inSettings() || tasksOpen() || routinesOpen() || needsYouOpen() ? null : store.activeTeamChannel());
   const teamThreads = () => {
     const ch = activeChannel();
     return ch ? (store.teamThreads()[ch.channel_id] ?? []) : [];
@@ -154,7 +156,7 @@ export function TitleBar(props: UiContext & {
     if (!ch) return [];
     return ch.member_bot_ids.map((id) => store.botById(id) ?? { bot_id: id, name: id });
   };
-  const activeBot = () => (tasksOpen() || routinesOpen() || needsYouOpen() || activeChannel() ? null : store.activeBot());
+  const activeBot = () => (inSettings() || tasksOpen() || routinesOpen() || needsYouOpen() || activeChannel() ? null : store.activeBot());
   const botThreads = () => {
     const bot = activeBot();
     return bot ? store.botThreads(bot.bot_id) : [];
@@ -432,7 +434,14 @@ export function TitleBar(props: UiContext & {
             </Text>
           </View>
         </If>
-        <If when={!needsYouOpen() && !tasksOpen() && !routinesOpen() && activeChannel() === null && activeBot() === null}>
+        <If when={inSettings()}>
+          <View class="min-w-0 flex-1 flex-row items-center gap-2">
+            <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-foreground">
+              Pig Code v0.1.0
+            </Text>
+          </View>
+        </If>
+        <If when={!inSettings() && !needsYouOpen() && !tasksOpen() && !routinesOpen() && activeChannel() === null && activeBot() === null}>
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
             <If when={store.activeRemoteDevice() !== null}>
               <View
@@ -611,27 +620,29 @@ export function TitleBar(props: UiContext & {
           </View>
         </If>
       </View>
-      <View class="shrink-0 flex-row items-center gap-0.5">
-        <Button
-          testID="terminal-toggle"
-          selected={props.terminalVisible}
-          accessibilityLabel={t(props.terminalVisible ? "title_bar.close_terminal" : "title_bar.open_terminal")}
-          class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted selected:bg-accent active:bg-accent"
-          onPress={props.onToggleTerminal}
-        >
-          <Icon size={13} color={token("secondary-foreground")} name="square-terminal" />
-        </Button>
-        <If when={!props.rightPanelShown}>
+      <If when={!inSettings()}>
+        <View class="shrink-0 flex-row items-center gap-0.5">
           <Button
-            testID="right-panel-toggle"
-            accessibilityLabel={t("title_bar.open_right_panel")}
-            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
-            onPress={props.onToggleRight}
+            testID="terminal-toggle"
+            selected={props.terminalVisible}
+            accessibilityLabel={t(props.terminalVisible ? "title_bar.close_terminal" : "title_bar.open_terminal")}
+            class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted selected:bg-accent active:bg-accent"
+            onPress={props.onToggleTerminal}
           >
-            <Icon size={13} color={token("secondary-foreground")} name="panel-right-open" />
+            <Icon size={13} color={token("secondary-foreground")} name="square-terminal" />
           </Button>
-        </If>
-      </View>
+          <If when={!props.rightPanelShown}>
+            <Button
+              testID="right-panel-toggle"
+              accessibilityLabel={t("title_bar.open_right_panel")}
+              class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+              onPress={props.onToggleRight}
+            >
+              <Icon size={13} color={token("secondary-foreground")} name="panel-right-open" />
+            </Button>
+          </If>
+        </View>
+      </If>
       <If when={createBranchOpen()}>
         <Dialog
           open

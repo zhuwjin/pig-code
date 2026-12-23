@@ -410,7 +410,7 @@ function App(props: UiContext) {
     "mod+=": () => themeStore.stepFontScale(1),
     "mod+-": () => themeStore.stepFontScale(-1),
     "mod+0": () => themeStore.setFontScalePref(1),
-  }, { when: "always" }));
+  }, { when: "always", overFocused: true }));
   return (
     <View
       class={themeStore.classes(
@@ -454,6 +454,7 @@ function App(props: UiContext) {
               <TitleBar
                 {...props}
                 sidebarVisible={sidebarVisible()}
+                settingsVisible={settingsVisible()}
                 rightPanelShown={rightVisible() && !settingsVisible()}
                 terminalVisible={terminalVisible()}
                 onToggleSidebar={() => toggleSidebar(true)}
