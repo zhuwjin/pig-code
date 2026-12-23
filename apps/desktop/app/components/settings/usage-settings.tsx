@@ -146,13 +146,48 @@ function KpiCard(props: {
 function PlanQuotaStrip(props: {
   planProviders: ProviderUsageBreakdown[];
   quotas: ProviderQuotaSnapshot[];
+  canRefreshQuotas: boolean;
+  refreshing: boolean;
+  onRefreshQuotas: () => void;
 }) {
+  const sourceLabel = (source: string) =>
+    source === "http_headers"
+      ? t("settings.usage.quota.source_headers")
+      : source.startsWith("plugin:")
+        ? t("settings.usage.quota.source_plugin")
+        : source;
+
   return (
     <View testID="usage-quota-strip" class="gap-2.5 rounded-xl border border-border bg-card p-4">
-      <View class="flex-row items-center gap-2">
-        <Icon name="layers" size={14} color={token("primary")} />
-        <Text class="text-sm font-medium text-foreground">{t("settings.usage.quota.title")}</Text>
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row items-center gap-2">
+          <Icon name="layers" size={14} color={token("primary")} />
+          <Text class="text-sm font-medium text-foreground">{t("settings.usage.quota.title")}</Text>
+        </View>
+        <If when={props.canRefreshQuotas}>
+          <Button
+            testID="usage-refresh-quotas"
+            disabled={props.refreshing}
+            class="flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background/70 px-2.5 py-1 hover:bg-accent disabled:opacity-50"
+            onPress={props.onRefreshQuotas}
+          >
+            <Icon
+              name="refresh-cw"
+              size={12}
+              class={props.refreshing ? "animate-spin" : undefined}
+              color={token("foreground")}
+            />
+            <Text class="text-xs text-foreground">
+              {props.refreshing
+                ? t("settings.usage.quota.refreshing")
+                : t("settings.usage.quota.refresh_btn")}
+            </Text>
+          </Button>
+        </If>
       </View>
+      <If when={props.planProviders.length === 0 && props.quotas.length === 0}>
+        <Text class="text-xs text-muted-foreground">{t("settings.usage.quota.empty_hint")}</Text>
+      </If>
       <View class="flex-row flex-wrap gap-3">
         <Each of={props.planProviders} key={(item) => item.provider}>
           {(item) => {
@@ -202,7 +237,7 @@ function PlanQuotaStrip(props: {
                   {quota().plan_name || quota().provider}
                 </Text>
                 <Text class="text-[10px] text-muted-foreground">
-                  {quota().source === "http_headers" ? t("settings.usage.quota.source_headers") : quota().source}
+                  {sourceLabel(quota().source)}
                 </Text>
               </View>
               <If when={Boolean(quota().balance_text)}>
@@ -428,6 +463,16 @@ export function UsageSettings(props: UiContext) {
   const planProviders = computed(() =>
     (report()?.by_provider ?? []).filter((p) => p.billing_mode === "plan"),
   );
+  const hasQuotaPlugin = computed(() =>
+    store.pluginPackages().some(
+      (pkg) => pkg.id === "com.pigcode.ext.provider-quotas" && pkg.enabled,
+    ),
+  );
+  const handleRefreshQuotas = () => {
+    void store.refreshProviderQuotas().then((ok) => {
+      if (ok) reload(false);
+    });
+  };
   const maxProviderTokens = computed(() =>
     Math.max(1, ...(report()?.by_provider ?? []).map((p) => p.tokens)),
   );
@@ -636,10 +681,13 @@ export function UsageSettings(props: UiContext) {
         </View>
 
         {/* Live Plan & Rate-Limit Strip */}
-        <If when={planProviders().length > 0 || (report()?.quotas.length ?? 0) > 0}>
+        <If when={planProviders().length > 0 || (report()?.quotas.length ?? 0) > 0 || hasQuotaPlugin()}>
           <PlanQuotaStrip
             planProviders={planProviders()}
             quotas={report()?.quotas ?? []}
+            canRefreshQuotas={hasQuotaPlugin()}
+            refreshing={store.quotasRefreshing()}
+            onRefreshQuotas={handleRefreshQuotas}
           />
         </If>
 

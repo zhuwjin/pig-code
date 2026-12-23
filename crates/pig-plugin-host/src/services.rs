@@ -304,7 +304,10 @@ impl HostServiceGateway {
             std::process::id(),
             NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
         );
-        let network_bytes = if service == PluginService::HttpRequest {
+        let network_bytes = if matches!(
+            service,
+            PluginService::HttpRequest | PluginService::ProviderHttpRequest
+        ) {
             serde_json::to_vec(&request.payload).map_or(0, |bytes| bytes.len() as u64)
         } else {
             0
@@ -716,6 +719,35 @@ impl HostServiceGateway {
                     }
                 }
             }
+            PluginService::ProviderList => pig_protocol::Op::PluginProviderList {
+                request_id: internal_id.clone(),
+                package: package.id.clone(),
+                digest: package.digest.clone(),
+            },
+            PluginService::ProviderHttpRequest => {
+                match serde_json::from_value::<pig_protocol::PluginProviderHttpRequest>(
+                    request.payload.clone(),
+                ) {
+                    Ok(request) => pig_protocol::Op::PluginProviderHttpRequest {
+                        request_id: internal_id.clone(),
+                        package: package.id.clone(),
+                        digest: package.digest.clone(),
+                        request,
+                    },
+                    Err(error) => {
+                        return failure(protocol_error(
+                            PluginErrorCode::InvalidOperation,
+                            error.to_string(),
+                        ));
+                    }
+                }
+            }
+            PluginService::QuotaUpsert => pig_protocol::Op::PluginQuotaUpsert {
+                request_id: internal_id.clone(),
+                package: package.id.clone(),
+                digest: package.digest.clone(),
+                snapshot: request.payload.clone(),
+            },
             _ => {
                 return failure(protocol_error(
                     PluginErrorCode::UnsupportedCapability,
@@ -863,7 +895,10 @@ impl HostServiceGateway {
         let Some(pending) = self.take(internal_id) else {
             return Vec::new();
         };
-        if pending.service == PluginService::HttpRequest {
+        if matches!(
+            pending.service,
+            PluginService::HttpRequest | PluginService::ProviderHttpRequest
+        ) {
             let response_bytes = result
                 .as_ref()
                 .ok()
@@ -1494,6 +1529,9 @@ pub(super) fn authorize_service(
         PluginService::ModelRequest => payload_str(&request.payload, &["purpose"])
             .unwrap_or_default()
             .to_owned(),
+        PluginService::ProviderHttpRequest => payload_str(&request.payload, &["providerId"])
+            .unwrap_or("*")
+            .to_owned(),
         _ => "*".to_owned(),
     };
     let capability = match request.service {
@@ -1525,6 +1563,9 @@ pub(super) fn authorize_service(
         | PluginService::GitShow
         | PluginService::GitBranches => Some("git.read"),
         PluginService::WorkspaceFileRead => Some("files.read"),
+        PluginService::ProviderList
+        | PluginService::ProviderHttpRequest
+        | PluginService::QuotaUpsert => Some("provider.quota"),
         _ => None,
     };
     if let Some(capability) = capability

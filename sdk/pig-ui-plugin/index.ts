@@ -37,6 +37,15 @@ export interface UiExtensionInstalledPlugin {
   readonly enabled: boolean;
 }
 
+export interface UiExtensionActiveProvider {
+  readonly id: string;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly billingMode: "api" | "plan" | "free";
+  readonly planName?: string | null;
+  readonly modelId: string | null;
+}
+
 export interface UiTurnUsageStats {
   readonly input: number;
   readonly cache_read: number;
@@ -228,6 +237,7 @@ export interface PigUiApi {
   readonly currentSession: () => UiExtensionSessionSnapshot | null;
   readonly activeWorkspace: () => string | null;
   readonly installedPlugins: () => readonly UiExtensionInstalledPlugin[];
+  readonly activeProvider?: () => UiExtensionActiveProvider | null;
   readonly sessionStats: () => UiSessionStatsSnapshot;
 
   // Additive UI slots

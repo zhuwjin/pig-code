@@ -676,6 +676,25 @@ pub struct PluginHttpResponse {
     pub body: String,
 }
 
+/// Same-origin host-signed read-only GET request executed on behalf of a
+/// `provider.quota` plugin using the configured provider's API key. The host
+/// verifies the target URL shares the provider's domain, injects the auth
+/// header, and redacts the secret from responses and errors.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginProviderHttpRequest {
+    pub provider_id: String,
+    pub url: String,
+    #[serde(default)]
+    pub query: BTreeMap<String, String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_header: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_prefix: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginModelCapabilities {
     pub native_web_search: bool,

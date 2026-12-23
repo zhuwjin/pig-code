@@ -659,6 +659,23 @@ impl Manager {
                 digest,
                 request,
             } => self.plugin_http_request(event_tx, request_id, package, digest, request),
+            Op::PluginProviderList {
+                request_id,
+                package,
+                digest,
+            } => self.plugin_provider_list(event_tx, request_id, package, digest),
+            Op::PluginProviderHttpRequest {
+                request_id,
+                package,
+                digest,
+                request,
+            } => self.plugin_provider_http_request(event_tx, request_id, package, digest, request),
+            Op::PluginQuotaUpsert {
+                request_id,
+                package,
+                digest,
+                snapshot,
+            } => self.plugin_quota_upsert(event_tx, request_id, package, digest, snapshot),
             Op::SetPluginSecret {
                 request_id,
                 package,

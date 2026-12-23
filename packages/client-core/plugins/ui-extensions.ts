@@ -13,6 +13,7 @@ import {
   type PigUiExtensionActivate,
   type PigUiExtensionHost,
   type UiBackgroundContribution,
+  type UiExtensionActiveProvider,
   type UiExtensionInstalledPlugin,
   type UiExtensionSessionSnapshot,
   type UiHeroContribution,
@@ -91,6 +92,7 @@ export interface UiExtensionHostBindings {
   readonly currentSession: () => UiExtensionSessionSnapshot | null;
   readonly activeWorkspace: () => string | null;
   readonly installedPlugins: () => readonly UiExtensionInstalledPlugin[];
+  readonly activeProvider?: () => UiExtensionActiveProvider | null;
   readonly sessionStats: () => UiSessionStatsSnapshot;
   readonly invokeBackend: <T = unknown>(
     pluginId: string,
@@ -668,6 +670,7 @@ export class UiExtensionRegistry {
       currentSession: () => this.bindings?.currentSession() ?? null,
       activeWorkspace: () => this.bindings?.activeWorkspace() ?? null,
       installedPlugins: () => this.bindings?.installedPlugins() ?? [],
+      activeProvider: () => this.bindings?.activeProvider?.() ?? null,
       sessionStats: () =>
         this.bindings?.sessionStats() ?? {
           totals: {

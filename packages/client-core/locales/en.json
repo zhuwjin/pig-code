@@ -852,8 +852,12 @@
         "unpriced_note": "{tokens} tokens have no public rate match"
       },
       "quota": {
-        "title": "Plan & rate-limit status",
+        "title": "Plan & quota status",
         "source_headers": "From response headers",
+        "source_plugin": "Provider quota plugin",
+        "refresh_btn": "Refresh quotas",
+        "refreshing": "Refreshing…",
+        "empty_hint": "Click Refresh quotas to fetch live balance and rolling window limits from your configured providers.",
         "monthly_fee": "{currency} {fee}/mo",
         "equiv_ratio": "API equiv. {usd}",
         "window_requests": "Requests",

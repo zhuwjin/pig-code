@@ -9,7 +9,7 @@ mod themes;
 mod tools;
 pub(crate) mod workspace;
 
-pub use http::request_http;
+pub use http::{request_http, request_provider_http};
 pub use marketplace::{
     DEFAULT_MARKETPLACE_INDEX_URL, download_signed_package, fetch_catalog, fetch_root_public_key,
 };

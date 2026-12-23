@@ -26,6 +26,12 @@ test("usage settings separates API estimated spend from Coding Plan equivalent v
   expect(initialTexts).toContain("套餐");
   expect(initialTexts).toContain("免费");
 
+  // Refresh live quotas via provider-quotas plugin button
+  await app.waitFor("id:usage-refresh-quotas");
+  await app.press("id:usage-refresh-quotas");
+  await app.waitFor("text:¥41.80");
+  expect(app.texts()).toContain("供应商额度插件");
+
   // Switch daily chart metric from Tokens to API Ref ($)
   await app.press("id:usage-chart-metric-cost");
   expect(app.texts()).toContain("API 估算 ($)");

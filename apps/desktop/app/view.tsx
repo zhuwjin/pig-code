@@ -582,6 +582,25 @@ export function createDesktopExtensionBindings(
         version: pkg.version,
         enabled: pkg.enabled,
       })),
+    activeProvider: () => {
+      const cfg = store.config();
+      const providers = cfg?.providers ?? [];
+      const current = store.configuration();
+      const targetId = current.providerId ?? cfg?.default_provider ?? null;
+      const matched =
+        (targetId ? providers.find((p) => p.id === targetId && p.enabled) : null) ??
+        providers.find((p) => p.enabled) ??
+        null;
+      if (!matched) return null;
+      return {
+        id: matched.id,
+        name: matched.name,
+        baseUrl: matched.base_url,
+        billingMode: matched.billing?.mode ?? "api",
+        planName: matched.billing?.plan_name ?? null,
+        modelId: current.modelId ?? cfg?.default_model ?? null,
+      };
+    },
     sessionStats: () => ({
       totals: store.sessionTotals(),
       usage: store.currentUsage() ?? null,

@@ -208,9 +208,40 @@ const logPage: UsageRequestLogPage = {
 
 store.usageReport.set(report);
 store.usageRequestLog.set(logPage);
+store.pluginPackages.set([
+  {
+    id: "com.pigcode.ext.provider-quotas",
+    name: "Provider Quotas & Balances",
+    version: "1.0.0",
+    digest: "sha256:test",
+    enabled: true,
+    trusted: true,
+    state: "active",
+    source: { type: "user" },
+    capabilities: [],
+  } as never,
+]);
+let quotaRefreshCalls = 0;
+store.refreshProviderQuotas = async () => {
+  quotaRefreshCalls += 1;
+  store.usageReport.set({
+    ...report,
+    quotas: [
+      ...report.quotas,
+      {
+        provider: "DeepSeek",
+        source: "plugin:com.pigcode.ext.provider-quotas",
+        plan_name: null,
+        balance_text: `¥${(42.8 - quotaRefreshCalls).toFixed(2)}`,
+        windows: [],
+        updated_at_ms: Date.now(),
+      },
+    ],
+  });
+  return true;
+};
 store.fetchUsageReport = async () => {
-  store.usageReport.set(report);
-  return report;
+  return store.usageReport() ?? report;
 };
 store.fetchUsageRequestLog = async () => {
   store.usageRequestLog.set(logPage);

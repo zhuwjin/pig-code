@@ -543,6 +543,23 @@ pub enum Op {
         digest: String,
         request: PluginHttpRequest,
     },
+    PluginProviderList {
+        request_id: String,
+        package: String,
+        digest: String,
+    },
+    PluginProviderHttpRequest {
+        request_id: String,
+        package: String,
+        digest: String,
+        request: PluginProviderHttpRequest,
+    },
+    PluginQuotaUpsert {
+        request_id: String,
+        package: String,
+        digest: String,
+        snapshot: serde_json::Value,
+    },
     SetPluginSecret {
         request_id: String,
         package: String,

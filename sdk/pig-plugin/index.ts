@@ -257,7 +257,10 @@ export type PluginService =
   | "git_log"
   | "git_show"
   | "git_branches"
-  | "workspace_file_read";
+  | "workspace_file_read"
+  | "provider_list"
+  | "provider_http_request"
+  | "quota_upsert";
 
 export interface ServiceRequestOptions {
   sessionId?: string;
@@ -281,6 +284,49 @@ export interface PluginHttpRequest {
 export interface PluginHttpResponse {
   status: number;
   body: string;
+}
+
+export interface PluginProviderInfo {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiFormat: string;
+  billingMode: "api" | "plan" | "free";
+  planName?: string | null;
+  requiresApiKey: boolean;
+  hasApiKey: boolean;
+}
+
+export interface PluginProviderHttpRequest {
+  providerId: string;
+  url: string;
+  query?: Record<string, string>;
+  headers?: Record<string, string>;
+  authHeader?: string;
+  authPrefix?: string;
+}
+
+export interface PluginQuotaWindow {
+  label: string;
+  used_percent: number;
+  remaining?: number | null;
+  limit?: number | null;
+  reset_at?: string | null;
+}
+
+export interface PluginQuotaSnapshot {
+  provider: string;
+  source?: string;
+  plan_name?: string | null;
+  balance_text?: string | null;
+  windows: PluginQuotaWindow[];
+  updated_at_ms?: number;
+}
+
+export interface PluginProviderQuotaApi {
+  list(): Promise<PluginProviderInfo[]>;
+  http(request: PluginProviderHttpRequest): Promise<PluginHttpResponse>;
+  upsert(snapshot: PluginQuotaSnapshot): Promise<void>;
 }
 
 export interface GitChangedFile {
@@ -406,6 +452,9 @@ export interface ServicePayloads {
     endLine?: number;
     maxBytes?: number;
   };
+  provider_list: null;
+  provider_http_request: PluginProviderHttpRequest;
+  quota_upsert: PluginQuotaSnapshot;
 }
 
 /** What each service answers with. */
@@ -450,6 +499,9 @@ export interface ServiceResults {
   git_show: GitShowResult;
   git_branches: GitBranchesResult;
   workspace_file_read: WorkspaceFileReadResult;
+  provider_list: PluginProviderInfo[];
+  provider_http_request: PluginHttpResponse;
+  quota_upsert: null;
 }
 
 export interface ContextUsage {
@@ -711,6 +763,7 @@ export interface PluginServices {
   readonly agents: PluginAgentsApi;
   readonly git: PluginGitApi;
   readonly files: PluginFilesApi;
+  readonly providerQuota: PluginProviderQuotaApi;
 }
 
 // --- Context -----------------------------------------------------------------
@@ -1084,6 +1137,14 @@ class PluginRuntime {
             },
             { sessionId },
           ),
+      },
+      providerQuota: {
+        list: () => runtime.requestService<PluginProviderInfo[]>("provider_list", null),
+        http: (request) =>
+          runtime.requestService<PluginHttpResponse>("provider_http_request", request),
+        upsert: async (snapshot) => {
+          await runtime.requestService("quota_upsert", snapshot);
+        },
       },
     };
     const context: PluginContext = {

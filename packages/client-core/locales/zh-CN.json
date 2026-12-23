@@ -852,8 +852,12 @@
         "unpriced_note": "另有 {tokens} Token 无公开单价匹配"
       },
       "quota": {
-        "title": "套餐与限流状态",
+        "title": "套餐余额与限额状态",
         "source_headers": "来自响应头",
+        "source_plugin": "供应商额度插件",
+        "refresh_btn": "刷新额度",
+        "refreshing": "刷新中…",
+        "empty_hint": "点击「刷新额度」拉取已配置供应商的实时余额与周期窗口（5小时 / 周 / 月）额度。",
         "monthly_fee": "{currency} {fee}/月",
         "equiv_ratio": "等效 API {usd}",
         "window_requests": "请求额度",

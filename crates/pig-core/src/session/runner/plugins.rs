@@ -761,6 +761,134 @@ impl Manager {
         });
     }
 
+    pub(super) fn plugin_provider_list(
+        &mut self,
+        event_tx: async_channel::Sender<pig_protocol::Event>,
+        request_id: String,
+        package: String,
+        digest: String,
+    ) {
+        let credentials = &self.credentials;
+        let providers: Vec<serde_json::Value> = self
+            .config
+            .as_ref()
+            .map(|cfg| {
+                cfg.providers
+                    .iter()
+                    .filter(|p| p.enabled)
+                    .map(|p| {
+                        let has_api_key = credentials
+                            .is_configured(&crate::credentials::CredentialId::provider(&p.id));
+                        serde_json::json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "baseUrl": p.base_url,
+                            "apiFormat": p.api_format,
+                            "billingMode": p.billing.mode,
+                            "planName": p.billing.plan_name,
+                            "requiresApiKey": p.requires_api_key,
+                            "hasApiKey": has_api_key,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        emit(
+            &event_tx,
+            pig_protocol::Event::PluginServiceValue {
+                package,
+                digest,
+                request_id,
+                result: Ok(serde_json::Value::Array(providers)),
+            },
+        );
+    }
+
+    pub(super) fn plugin_provider_http_request(
+        &mut self,
+        event_tx: async_channel::Sender<pig_protocol::Event>,
+        request_id: String,
+        _package: String,
+        _digest: String,
+        request: pig_protocol::PluginProviderHttpRequest,
+    ) {
+        let config = self.config.clone();
+        let credentials = self.credentials.clone();
+        tokio::spawn(async move {
+            let result = plugins::request_provider_http(config.as_ref(), request, credentials).await;
+            emit(
+                &event_tx,
+                pig_protocol::Event::PluginHttpResponse { request_id, result },
+            );
+        });
+    }
+
+    pub(super) fn plugin_quota_upsert(
+        &mut self,
+        event_tx: async_channel::Sender<pig_protocol::Event>,
+        request_id: String,
+        package: String,
+        digest: String,
+        mut snapshot_value: serde_json::Value,
+    ) {
+        let result = (|| -> Result<serde_json::Value, pig_protocol::CoreError> {
+            let obj = snapshot_value.as_object_mut().ok_or_else(|| {
+                pig_protocol::CoreError::Internal {
+                    detail: "quota snapshot must be a JSON object".into(),
+                }
+            })?;
+            if obj
+                .get("source")
+                .and_then(|v| v.as_str())
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                obj.insert(
+                    "source".into(),
+                    serde_json::Value::String(format!("plugin:{package}")),
+                );
+            }
+            if obj.get("updated_at_ms").and_then(|v| v.as_u64()).unwrap_or(0) == 0 {
+                obj.insert(
+                    "updated_at_ms".into(),
+                    serde_json::Value::from(crate::model_io::now_ms()),
+                );
+            }
+            let mut snapshot: crate::usage::ProviderQuotaSnapshot =
+                serde_json::from_value(snapshot_value).map_err(|error| {
+                    pig_protocol::CoreError::Internal {
+                        detail: format!("invalid quota snapshot: {error}"),
+                    }
+                })?;
+            if snapshot.provider.trim().is_empty() {
+                return Err(pig_protocol::CoreError::Internal {
+                    detail: "quota snapshot requires a non-empty provider".into(),
+                });
+            }
+            for win in &mut snapshot.windows {
+                if !win.used_percent.is_finite() {
+                    win.used_percent = 0.0;
+                } else {
+                    win.used_percent = win.used_percent.clamp(0.0, 100.0);
+                }
+            }
+            self.store
+                .lock()
+                .expect("store lock")
+                .upsert_provider_quota_snapshot(&snapshot)
+                .map_err(|detail| pig_protocol::CoreError::Internal { detail })?;
+            Ok(serde_json::Value::Null)
+        })();
+        emit(
+            &event_tx,
+            pig_protocol::Event::PluginServiceValue {
+                package,
+                digest,
+                request_id,
+                result,
+            },
+        );
+    }
+
     pub(super) fn set_plugin_secret(
         &mut self,
         event_tx: async_channel::Sender<pig_protocol::Event>,

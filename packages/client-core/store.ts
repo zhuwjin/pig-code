@@ -425,6 +425,7 @@ export class AgentStore {
   readonly usageError = signal("");
   readonly usageRequestLog = signal<UsageRequestLogPage | null>(null);
   readonly usageLogLoading = signal(false);
+  readonly quotasRefreshing = signal(false);
   readonly optimisticUser = signal<OptimisticUserEntry | null>(null);
   readonly loadingSessionId = signal<string | null>(null);
   private cachedSwitchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4156,6 +4157,26 @@ export class AgentStore {
       return null;
     } finally {
       this.usageLogLoading.set(false);
+    }
+  }
+
+  async refreshProviderQuotas(providerId?: string): Promise<boolean> {
+    const installed = this.pluginPackages().some(
+      (pkg) => pkg.id === "com.pigcode.ext.provider-quotas" && pkg.enabled,
+    );
+    if (!installed) return false;
+    this.quotasRefreshing.set(true);
+    try {
+      await this.invokePluginUi("com.pigcode.ext.provider-quotas", "refreshQuotas", {
+        providerId: providerId ?? null,
+        force: true,
+      });
+      return true;
+    } catch (error) {
+      this.usageError.set(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      this.quotasRefreshing.set(false);
     }
   }
 

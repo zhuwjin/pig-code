@@ -437,6 +437,9 @@ impl PluginService {
             Self::GitShow => "git_show",
             Self::GitBranches => "git_branches",
             Self::WorkspaceFileRead => "workspace_file_read",
+            Self::ProviderList => "provider_list",
+            Self::ProviderHttpRequest => "provider_http_request",
+            Self::QuotaUpsert => "quota_upsert",
         }
     }
 }
@@ -485,6 +488,10 @@ pub enum PluginService {
     GitShow,
     GitBranches,
     WorkspaceFileRead,
+    // Provider quota & balance inspection (same-domain host-signed GET).
+    ProviderList,
+    ProviderHttpRequest,
+    QuotaUpsert,
 }
 
 pub const PLUGIN_HOST_NAVIGATION_TARGETS: &[&str] =
