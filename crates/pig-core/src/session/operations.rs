@@ -83,6 +83,22 @@ impl Session {
             && self.tool_allowed_by_bot(tool::DESKTOP_TOOL)
     }
 
+    pub(crate) fn code_mode(&self) -> pig_protocol::CodeMode {
+        self.runtime
+            .as_ref()
+            .map(|rt| rt.config().code_mode)
+            .unwrap_or_default()
+    }
+
+    /// Collect the tool specs exposed as `tools.<Name>` inside `RunCode`.
+    pub(crate) fn ptc_tool_specs(&self) -> Vec<crate::ptc::PtcToolSpec> {
+        self.root_tools()
+            .into_iter()
+            .filter(|tool| crate::ptc::is_nested_ptc_tool(tool.name()))
+            .map(|tool| crate::ptc::PtcToolSpec::from_tool(tool.as_ref()))
+            .collect()
+    }
+
     /// Root session tool set: built-ins + Agent/AgentSwarm + MCP + plugins,
     /// projected through the active Bot's capability boundaries and global-session
     /// workspace isolation.
@@ -203,21 +219,32 @@ impl Session {
                 .then(|| deferred.tool_search_schema())
         };
 
+        let code_mode = self.code_mode();
         let mut schemas: Vec<serde_json::Value> = Vec::new();
         for builtin in &builtins {
+            if code_mode == pig_protocol::CodeMode::CodeOnly
+                && crate::ptc::is_nested_ptc_tool(builtin.name())
+            {
+                continue;
+            }
             if builtin.name() == tool::TOOL_SEARCH_TOOL {
-                if let Some(enriched) = &tool_search_schema {
+                if code_mode != pig_protocol::CodeMode::CodeOnly
+                    && let Some(enriched) = &tool_search_schema
+                {
                     schemas.push(enriched.clone());
                 }
                 continue;
             }
             if builtin.name() == tool::CALL_TOOL {
-                if tool_search_schema.is_some() {
+                if code_mode != pig_protocol::CodeMode::CodeOnly && tool_search_schema.is_some() {
                     schemas.push(tool::schema_with_strict(builtin.as_ref()));
                 }
                 continue;
             }
             schemas.push(tool::schema_with_strict(builtin.as_ref()));
+        }
+        if code_mode != pig_protocol::CodeMode::Off {
+            schemas.push(crate::ptc::run_code_tool_schema());
         }
         schemas
     }

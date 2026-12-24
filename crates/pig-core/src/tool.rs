@@ -686,6 +686,12 @@ pub fn summarize(call: &ToolCall) -> String {
             }
         }
         TOOL_SEARCH_TOOL => args["query"].as_str().unwrap_or("?").to_string(),
+        crate::ptc::RUN_CODE_TOOL => args["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("run code")
+            .to_string(),
         CALL_TOOL => match unwrap_call_tool(call) {
             Some(Ok((target, target_args))) => {
                 if target_args == "{}" {

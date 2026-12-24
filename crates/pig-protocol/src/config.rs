@@ -601,9 +601,25 @@ pub struct AppConfig {
     /// Built-in Desktop / Computer Use settings (see DesktopConfig); disabled by default
     #[serde(default)]
     pub desktop: DesktopConfig,
+    /// Programmatic Tool Calling (PTC / Code Mode) policy: off, hybrid, or code_only.
+    #[serde(default)]
+    pub code_mode: CodeMode,
     /// Developer options (UI diagnostics); off by default
     #[serde(default)]
     pub developer: DeveloperConfig,
+}
+
+/// Programmatic Tool Calling (PTC / Code Mode) policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeMode {
+    /// Disabled: standard direct tool calling only.
+    #[default]
+    Off,
+    /// Hybrid: standard direct tools plus `RunCode` for multi-step orchestration.
+    Hybrid,
+    /// Code-only: standard tools are exposed as TypeScript SDK bindings inside `RunCode`.
+    CodeOnly,
 }
 
 /// Default launch/connection mode for the built-in CDP `Browser` tool.

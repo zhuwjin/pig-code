@@ -27,6 +27,7 @@ import {
   BotProfile,
   BotSkillInfo,
   BrowserConfig,
+  CodeMode,
   DesktopConfig,
   ChatItem,
   ComposerImage,
@@ -4793,6 +4794,11 @@ export class AgentStore {
   saveDesktopOptions(options: Partial<DesktopConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, desktop: { ...config.desktop, ...options } });
+  }
+
+  saveCodeMode(code_mode: CodeMode): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, code_mode });
   }
 
   saveSecurityOptions(options: Partial<SecurityConfig>): void {

@@ -318,25 +318,38 @@ impl Session {
             return self.root_result(crate::session::AgentRunStatus::Failed);
         }
         let skills_enabled = self.bot.as_ref().is_none_or(|b| b.capabilities.skills);
-        let skills_state = if skills_enabled {
-            let mut state = skills_state_with_trust(
-                &self.data_dir,
-                !self.global && self.trust.admits(&self.agent.cwd),
-            );
-            if let Some(bot) = self.bot.as_ref() {
-                let bot_skills_sig: Vec<String> =
-                    pig_utils::skills::discover_bot_root(&self.data_dir, &bot.bot_id)
-                        .into_iter()
-                        .map(|s| format!("{}:{}", s.name, s.description))
-                        .collect();
-                state.push_str(&format!(
-                    "\nbot={}:{:?}:{:?}:{:?}",
-                    bot.bot_id, bot.skill_mode, bot.allowed_skills, bot_skills_sig
-                ));
+        let code_mode = self.code_mode();
+        let ptc_specs = if code_mode != pig_protocol::CodeMode::Off {
+            self.ptc_tool_specs()
+        } else {
+            Vec::new()
+        };
+        let skills_state = {
+            let mut state = if skills_enabled {
+                let mut state = skills_state_with_trust(
+                    &self.data_dir,
+                    !self.global && self.trust.admits(&self.agent.cwd),
+                );
+                if let Some(bot) = self.bot.as_ref() {
+                    let bot_skills_sig: Vec<String> =
+                        pig_utils::skills::discover_bot_root(&self.data_dir, &bot.bot_id)
+                            .into_iter()
+                            .map(|s| format!("{}:{}", s.name, s.description))
+                            .collect();
+                    state.push_str(&format!(
+                        "\nbot={}:{:?}:{:?}:{:?}",
+                        bot.bot_id, bot.skill_mode, bot.allowed_skills, bot_skills_sig
+                    ));
+                }
+                state
+            } else {
+                "disabled".to_string()
+            };
+            if code_mode != pig_protocol::CodeMode::Off {
+                let ptc_names: Vec<&str> = ptc_specs.iter().map(|s| s.name.as_str()).collect();
+                state.push_str(&format!("\nptc={code_mode:?}:{}", ptc_names.join(",")));
             }
             state
-        } else {
-            "disabled".to_string()
         };
         let memory_enabled = self.memory_enabled;
         let prompt_text = match (
@@ -363,7 +376,7 @@ impl Session {
                     };
                 }
                 let bot_persona = self.bot_persona_prompt();
-                let text = prompt::system_prompt_with_bot(
+                let mut text = prompt::system_prompt_with_bot(
                     &self.agent.cwd,
                     true,
                     if self.global {
@@ -378,6 +391,10 @@ impl Session {
                     bot_persona.as_deref(),
                     self.global,
                 );
+                let ptc_section = crate::ptc::build_ptc_prompt_section(code_mode, &ptc_specs);
+                if !ptc_section.is_empty() {
+                    text.push_str(&ptc_section);
+                }
                 self.prompt_text = Some(text.clone());
                 self.prompt_memory_enabled = Some(memory_enabled);
                 self.prompt_skills_state = Some(skills_state);
@@ -1551,6 +1568,242 @@ impl Session {
             if call.name == "ReadMediaFile" && !media.any() {
                 let note =
                     "The current model supports neither image nor PDF input; switch the model or enable the media-input capability in Settings.".to_string();
+                self.agent
+                    .history
+                    .push(ChatMsg::tool_result(&call.id, note.clone()).with_error(true));
+                self.record(&RolloutRecord::ToolCall {
+                    execution_id: item_id.clone(),
+                    tool: call.name.clone(),
+                    summary,
+                    arguments: call.arguments.clone(),
+                    output: note.clone(),
+                    is_error: true,
+                    stopped: false,
+                    edit: None,
+                    agent_card: None,
+                    agent_cards: vec![],
+                    images: vec![],
+                    documents: vec![],
+                    delivered_notification_ids: vec![],
+                    recovery: None,
+                });
+                self.emit(
+                    |session_id| Event::ToolCallEnd {
+                        session_id,
+                        item_id,
+                        output: note,
+                        is_error: true,
+                        stopped: false,
+                        edit: None,
+                        image_nums: vec![],
+                    },
+                    tx,
+                );
+                continue;
+            }
+
+            // Programmatic Tool Calling (RunCode): executes a JS program in an
+            // isolated QuickJS sandbox; every nested `tools.<Name>(args)` call
+            // routes through the session's permission gate under a read-write
+            // barrier (parallel reads, strictly serial writes) and enforces
+            // Plan mode per nested call.
+            if call.name == crate::ptc::RUN_CODE_TOOL {
+                let code_mode = self.code_mode();
+                let (note, is_error, was_cancelled) = if code_mode == pig_protocol::CodeMode::Off {
+                    (
+                        "RunCode is disabled because Code Mode is set to Off.".to_string(),
+                        true,
+                        false,
+                    )
+                } else {
+                    let args: serde_json::Value =
+                        serde_json::from_str(&call.arguments).unwrap_or_default();
+                    let code = args["code"].as_str().unwrap_or_default().to_string();
+                    let timeout_ms = args["timeout_ms"].as_u64();
+                    if code.trim().is_empty() {
+                        (
+                            "Invalid RunCode arguments: `code` must be a non-empty JavaScript string."
+                                .to_string(),
+                            true,
+                            false,
+                        )
+                    } else {
+                        let available_tools = self.ptc_tool_specs();
+                        self.plugin_tools.dispatcher().set_event_sender(tx.clone());
+                        let gate = self.gate_snapshot();
+                        let shared_tracker = self.tracker.foreground_child();
+                        let root_tools = Arc::new(self.root_tools());
+                        let plan_enabled = self.plan_enabled;
+                        let cwd = self.agent.cwd.clone();
+                        let session_agent_id = self.agent.id.clone();
+                        let parent_call_id = call.id.clone();
+                        let parent_item_id = item_id.clone();
+                        let turn_id_owned = turn_id.to_string();
+                        let event_tx = tx.clone();
+                        let cancel_token = cancel.clone();
+                        let sub_seq = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+                        let dispatcher: crate::ptc::NestedToolDispatcher =
+                            Arc::new(move |tool_name, args_json| {
+                                let gate = gate.clone();
+                                let mut tracker = shared_tracker.foreground_child();
+                                let root_tools = root_tools.clone();
+                                let cwd = cwd.clone();
+                                let session_agent_id = session_agent_id.clone();
+                                let parent_call_id = parent_call_id.clone();
+                                let parent_item_id = parent_item_id.clone();
+                                let turn_id_owned = turn_id_owned.clone();
+                                let event_tx = event_tx.clone();
+                                let cancel_token = cancel_token.clone();
+                                let seq = sub_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                    + 1;
+                                Box::pin(async move {
+                                    let Some(tool_ref) =
+                                        root_tools.iter().find(|t| t.name() == tool_name)
+                                    else {
+                                        return crate::ptc::NestedToolOutcome {
+                                            output: format!("Unknown nested tool `{tool_name}`."),
+                                            is_error: true,
+                                            cancelled: false,
+                                        };
+                                    };
+                                    let nested_call = ToolCall {
+                                        id: format!("{parent_call_id}:ptc:{seq}"),
+                                        name: tool_name.clone(),
+                                        arguments: args_json.clone(),
+                                    };
+                                    if plan_enabled
+                                        && !tool_ref.read_only()
+                                        && !tool::is_plan_file_write(&cwd, &args_json)
+                                        && !tool::is_desktop_readonly_call(&nested_call)
+                                    {
+                                        return crate::ptc::NestedToolOutcome {
+                                            output: format!(
+                                                "Plan mode: modifying tool `{tool_name}` is disabled (only `.pigcode/plans/plan-{session_agent_id}.md` may be written)."
+                                            ),
+                                            is_error: true,
+                                            cancelled: false,
+                                        };
+                                    }
+                                    let nested_item_id = format!("{parent_item_id}:ptc:{seq}");
+                                    let gated = gate
+                                        .exec_tool_gated(
+                                            &nested_call,
+                                            Some(tool_ref.as_ref()),
+                                            &nested_item_id,
+                                            &turn_id_owned,
+                                            &event_tx,
+                                            &cancel_token,
+                                            &mut tracker,
+                                        )
+                                        .await;
+                                    match gated {
+                                        GatedToolOutcome::Executed {
+                                            output, is_error, ..
+                                        } => crate::ptc::NestedToolOutcome {
+                                            output,
+                                            is_error,
+                                            cancelled: false,
+                                        },
+                                        GatedToolOutcome::Rejected { note } => {
+                                            crate::ptc::NestedToolOutcome {
+                                                output: note,
+                                                is_error: true,
+                                                cancelled: false,
+                                            }
+                                        }
+                                        GatedToolOutcome::Cancelled => {
+                                            crate::ptc::NestedToolOutcome {
+                                                output: "Cancelled".to_string(),
+                                                is_error: true,
+                                                cancelled: true,
+                                            }
+                                        }
+                                    }
+                                })
+                            });
+
+                        let limits = crate::ptc::PtcLimits::default().with_timeout_ms(timeout_ms);
+                        let tool_started = Instant::now();
+                        let outcome = {
+                            let _tool_phase = self.run_state.timing.guard(TimingKind::ToolPhase);
+                            crate::ptc::run_code_program(
+                                code,
+                                available_tools,
+                                limits,
+                                cancel.clone(),
+                                dispatcher,
+                            )
+                            .await
+                        };
+                        self.run_state.tool_ms += tool_started.elapsed().as_millis() as u64;
+                        (outcome.output, outcome.is_error, outcome.cancelled)
+                    }
+                };
+
+                if was_cancelled {
+                    self.settle_cancelled_tool(
+                        CancelledTool {
+                            call,
+                            summary,
+                            item_id: &item_id,
+                            turn_id,
+                            rest: &tool_calls[call_ix + 1..],
+                            rest_item_ids: &item_ids[call_ix + 1..],
+                            card: None,
+                            cards: vec![],
+                        },
+                        tx,
+                    );
+                    self.emit_turn_aborted(tx);
+                    return engine::StepOutcome::Cancelled;
+                }
+
+                let mut final_note = note;
+                super::repeat::append_reminder(repeat_streak, &mut final_note);
+                self.agent
+                    .history
+                    .push(ChatMsg::tool_result(&call.id, final_note.clone()).with_error(is_error));
+                self.record(&RolloutRecord::ToolCall {
+                    execution_id: item_id.clone(),
+                    tool: call.name.clone(),
+                    summary,
+                    arguments: call.arguments.clone(),
+                    output: final_note.clone(),
+                    is_error,
+                    stopped: false,
+                    edit: None,
+                    agent_card: None,
+                    agent_cards: vec![],
+                    images: vec![],
+                    documents: vec![],
+                    delivered_notification_ids: vec![],
+                    recovery: None,
+                });
+                self.emit(
+                    |session_id| Event::ToolCallEnd {
+                        session_id,
+                        item_id,
+                        output: final_note,
+                        is_error,
+                        stopped: false,
+                        edit: None,
+                        image_nums: vec![],
+                    },
+                    tx,
+                );
+                continue;
+            }
+
+            // In Code-only mode, standard nested tools must be invoked via
+            // `await tools.<Name>(args)` inside `RunCode`.
+            if self.code_mode() == pig_protocol::CodeMode::CodeOnly
+                && crate::ptc::is_nested_ptc_tool(&call.name)
+            {
+                let note = format!(
+                    "Code-only mode is active: `{}` cannot be called directly. Invoke it via `await tools.{}(...)` inside `RunCode`.",
+                    call.name, call.name
+                );
                 self.agent
                     .history
                     .push(ChatMsg::tool_result(&call.id, note.clone()).with_error(true));

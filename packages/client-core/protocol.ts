@@ -1366,6 +1366,8 @@ export interface AgentsConfig {
 
 export type HeroEffectId = "chrome" | "aurora" | "glass" | "matrix" | "nebula";
 
+export type CodeMode = "off" | "hybrid" | "code_only";
+
 export interface AppConfig {
   agents?: AgentsConfig;
   default_provider?: string | null;
@@ -1381,6 +1383,7 @@ export interface AppConfig {
   hooks?: HooksConfig;
   browser?: BrowserConfig;
   desktop?: DesktopConfig;
+  code_mode?: CodeMode;
   developer?: DeveloperConfig;
   [key: string]: unknown;
 }

@@ -562,6 +562,17 @@
         "unknown_domain_deny": "直接拒绝",
         "unknown_domain_prompt": "弹窗审批"
       },
+      "code_mode": {
+        "title": "Code 模式（程序化工具调用）",
+        "description": "复用内置 QuickJS 沙箱执行模型编写的 JS 脚本，将多步检索、过滤聚合或批量修改压缩为更少轮次；所有嵌套调用依然严格走权限规则、审批与写操作串行屏障。",
+        "mode_label": "启用模式",
+        "mode_off": "不使用",
+        "mode_hybrid": "混合模式",
+        "mode_code_only": "仅 Code 模式",
+        "hint_off": "仅使用常规直接工具调用，不启用 RunCode 脚本沙箱。",
+        "hint_hybrid": "推荐：简单单步操作直接调原生工具，复杂多步检索、数据聚合或批量编辑可调用 RunCode 编排。",
+        "hint_code_only": "常规文件、搜索、终端与 MCP 工具全部收拢为 RunCode 内的 TypeScript SDK 绑定（仅交互提问与子 Agent 保留直调）。"
+      },
       "browser": {
         "title": "浏览器自动化",
         "description": "内置 CDP 浏览器工具的默认启动/连接方式，修改后立即对活跃会话生效。",
@@ -1282,6 +1293,8 @@
   "tools": {
     "running": "运行中",
     "terminal": "终端",
+    "run_code": "执行脚本",
+    "running_code": "执行脚本中",
     "writing_stdin": "发送输入中",
     "write_stdin": "终端输入",
     "read": "读取",

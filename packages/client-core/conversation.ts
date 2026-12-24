@@ -566,6 +566,7 @@ export function toolIcon(tool: string): IconName {
     case "FetchURL": return "globe";
     case "Browser": return "globe";
     case "Desktop": return "monitor";
+    case "RunCode": return "code";
     case "Worktree": return "git-branch";
     case "AskUserQuestion": return "message-circle-question-mark";
     case "MemoryUpdate": return "book-marked";
@@ -599,6 +600,7 @@ export function toolLabel(tool: string, running: boolean): string {
     case "FetchURL": return t("tools.fetch_url");
     case "Browser": return t("tools.browser");
     case "Desktop": return t("tools.desktop");
+    case "RunCode": return running ? t("tools.running_code") : t("tools.run_code");
     case "Worktree": return t("tools.worktree");
     case "JobWait": return t("tools.wait_for");
     case "JobList":

@@ -12,6 +12,7 @@ pig-provider = { path = "../pig-provider" }
 pig-utils = { path = "../pig-utils" }
 async-channel = "2"
 encoding_rs = "0.8"
+quickjs-jit = "0.14.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "time", "io-util", "sync"] }

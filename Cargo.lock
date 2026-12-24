@@ -2851,6 +2851,7 @@ dependencies = [
  "pig-provider",
  "pig-utils",
  "portable-pty",
+ "quickjs-jit",
  "regex",
  "reqwest",
  "rusqlite",

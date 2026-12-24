@@ -121,6 +121,21 @@ export function SecuritySettings(props: UiContext) {
     { value: "headed" as const, label: t("settings.developer.browser.mode_headed") },
   ];
 
+  const codeMode = () => config()?.code_mode ?? "off";
+
+  const codeModeOptions = () => [
+    { value: "off" as const, label: t("settings.developer.code_mode.mode_off") },
+    { value: "hybrid" as const, label: t("settings.developer.code_mode.mode_hybrid") },
+    { value: "code_only" as const, label: t("settings.developer.code_mode.mode_code_only") },
+  ];
+
+  const codeModeHintKey = () => {
+    const mode = codeMode();
+    if (mode === "hybrid") return "settings.developer.code_mode.hint_hybrid" as const;
+    if (mode === "code_only") return "settings.developer.code_mode.hint_code_only" as const;
+    return "settings.developer.code_mode.hint_off" as const;
+  };
+
   const guardianValue = () => {
     const provider = config()?.security?.guardian_provider_id?.trim() ?? "";
     const model = config()?.security?.guardian_model_id?.trim() ?? "";
@@ -466,6 +481,27 @@ export function SecuritySettings(props: UiContext) {
                   </View>
                 }
               />
+            </View>
+          </View>
+
+          <View testID="developer-code-mode-section" class="rounded-xl border border-border">
+            <View class="gap-1 border-b border-border p-4">
+              <Text class="text-sm font-medium text-foreground">{t("settings.developer.code_mode.title")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings.developer.code_mode.description")}</Text>
+            </View>
+            <View class="gap-3 p-4">
+              <View class="flex-row items-center justify-between gap-4">
+                <Text class="text-sm font-medium text-foreground">{t("settings.developer.code_mode.mode_label")}</Text>
+                <Segmented
+                  testID="developer-code-mode"
+                  options={codeModeOptions()}
+                  value={codeMode()}
+                  onChange={(mode) => props.store.saveCodeMode(mode)}
+                />
+              </View>
+              <Text testID="developer-code-mode-hint" class="text-xs leading-5 text-muted-foreground">
+                {t(codeModeHintKey())}
+              </Text>
             </View>
           </View>
 

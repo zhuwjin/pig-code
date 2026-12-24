@@ -562,6 +562,17 @@
         "unknown_domain_deny": "Deny",
         "unknown_domain_prompt": "Ask approval"
       },
+      "code_mode": {
+        "title": "Code Mode (PTC)",
+        "description": "Programmatic Tool Calling runs model-authored JavaScript in Pig Code's built-in QuickJS sandbox so multi-step search, filtering, and batch edits finish in fewer turns while every nested call still goes through the permission gate.",
+        "mode_label": "Execution mode",
+        "mode_off": "Off",
+        "mode_hybrid": "Hybrid",
+        "mode_code_only": "Code only",
+        "hint_off": "Standard direct tool calling only. The RunCode sandbox tool is disabled.",
+        "hint_hybrid": "Recommended: keep direct tools for quick single steps and add RunCode for multi-step orchestration, filtering, and batch workflows.",
+        "hint_code_only": "All standard file, search, shell, and MCP tools are exposed as TypeScript SDK bindings inside RunCode (only interactive and subagent tools stay direct)."
+      },
       "browser": {
         "title": "Browser automation",
         "description": "Default mode for the built-in CDP Browser tool. Changes apply immediately to active sessions.",
@@ -1282,6 +1293,8 @@
   "tools": {
     "running": "Running",
     "terminal": "Terminal",
+    "run_code": "Run Code",
+    "running_code": "Running Code",
     "writing_stdin": "Sending input",
     "write_stdin": "Terminal input",
     "read": "Read",

@@ -160,35 +160,48 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
   };
   const rewindConfirmOpen = signal(false);
 
-  // Curved arc launch from the bottom-left composer area up into the user bubble.
+  // Restrained vertical settle on the bubble itself (zero horizontal flight across the thread);
+  // metadata/actions fade in cleanly once the bubble lands.
   const launch = untracked(() => props.store.consumeBubbleLaunch(item().id));
-  let launchStyle: {
+  let bubbleLaunchStyle: {
     opacity: ReturnType<typeof createAnimatedValue>;
-    translate: [ReturnType<typeof createAnimatedValue>, ReturnType<typeof createAnimatedValue>];
+    translate: [number, ReturnType<typeof createAnimatedValue>];
     scale: ReturnType<typeof createAnimatedValue>;
+    transformOrigin: string;
+  } | undefined;
+  let metaLaunchStyle: {
+    opacity: ReturnType<typeof createAnimatedValue>;
   } | undefined;
   let launchAnim: CompositeAnimation | undefined;
   if (launch && !reduceMotion()) {
-    const width = untracked(() => props.viewportWidth?.() ?? 0) || 720;
-    const startX = -Math.min(Math.max(width * 0.34, 120), 250);
-    const startY = launch.fromHero ? 168 : 74;
-    const tx = createAnimatedValue(startX);
+    const startY = launch.fromHero ? 26 : 18;
     const ty = createAnimatedValue(startY);
-    const sc = createAnimatedValue(0.88);
+    const sc = createAnimatedValue(0.96);
     const op = createAnimatedValue(0);
-    launchStyle = { opacity: op, translate: [tx, ty], scale: sc };
+    const metaOp = createAnimatedValue(0);
+    bubbleLaunchStyle = {
+      opacity: op,
+      translate: [0, ty],
+      scale: sc,
+      transformOrigin: "bottom right",
+    };
+    metaLaunchStyle = { opacity: metaOp };
     launchAnim = Animated.parallel([
-      Animated.timing(op, { toValue: 1, duration: 150, easing: Easing.out(Easing.cubic) }),
-      Animated.spring(tx, { toValue: 0, stiffness: 220, damping: 24, mass: 0.9 }),
-      Animated.spring(ty, { toValue: 0, stiffness: 290, damping: 26, mass: 0.95 }),
-      Animated.spring(sc, { toValue: 1, stiffness: 300, damping: 24, mass: 0.9 }),
+      Animated.timing(op, { toValue: 1, duration: 130, easing: Easing.out(Easing.cubic) }),
+      Animated.spring(ty, { toValue: 0, stiffness: 380, damping: 36, mass: 0.85 }),
+      Animated.spring(sc, { toValue: 1, stiffness: 380, damping: 36, mass: 0.85 }),
+      Animated.sequence([
+        Animated.delay(85),
+        Animated.timing(metaOp, { toValue: 1, duration: 130, easing: Easing.out(Easing.cubic) }),
+      ]),
     ]);
     launchAnim.start();
     effect(() => () => launchAnim?.stop());
   }
 
   return (
-    <View class="group items-end gap-1 px-1" style={launchStyle}>
+    <View class="group items-end gap-1 px-1">
+      <View class="w-full items-end gap-1" style={bubbleLaunchStyle}>
       <If when={uiAction() !== null}>
         {() => {
           const action = () => uiAction()!;
@@ -426,6 +439,8 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
         </If>
       </View>
       </If>
+      </View>
+      <View style={metaLaunchStyle}>
       <View class="flex-row items-center gap-1 opacity-0 group-hover:opacity-100">
         <If when={item().sentAtMs > 0}>
           <Text class="mr-1 text-xs text-muted-foreground">{formatClock(item().sentAtMs)}</Text>
@@ -456,6 +471,7 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
             <Icon name="undo-2" size={12} color={token("muted-foreground")} />
           </Button>
         </If>
+      </View>
       </View>
       <If when={rewindConfirmOpen()}>
         <ConfirmDialog
