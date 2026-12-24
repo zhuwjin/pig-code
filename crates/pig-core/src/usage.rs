@@ -187,6 +187,20 @@ pub struct RequestLogIds {
 /// One recorded API request (`api_usage` row) for the request log table.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RequestLogRow {
+    pub id: i64,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_title: Option<String>,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub background: bool,
+    pub api_format: String,
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
@@ -196,6 +210,8 @@ pub struct RequestLogRow {
     pub finish: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default)]
+    pub retry_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_status: Option<i64>,
     pub ids: RequestLogIds,
@@ -204,6 +220,14 @@ pub struct RequestLogRow {
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub reasoning_output_tokens: u64,
+    #[serde(default)]
+    pub used_tokens: u64,
+    #[serde(default)]
+    pub context_window: u64,
+    #[serde(default)]
+    pub cache_hit_rate: f64,
     pub duration_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
@@ -219,11 +243,15 @@ pub struct RequestLogPage {
 }
 
 /// Filters and page window of the request log (newest first).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RequestLogQuery {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub workspace: Option<String>,
+    pub session_id: Option<String>,
+    pub source: Option<String>,
+    pub status: Option<String>,
+    pub search: Option<String>,
     pub range_start_ms: u64,
     pub page: usize,
     pub page_size: usize,
@@ -733,7 +761,26 @@ const LOG_FILTER: &str = "
     WHERE (?1 IS NULL OR a.provider = ?1)
       AND (?2 IS NULL OR a.model = ?2)
       AND (?3 IS NULL OR s.cwd = ?3)
-      AND a.started_at_ms >= ?4";
+      AND a.started_at_ms >= ?4
+      AND (?5 IS NULL OR a.session_id = ?5)
+      AND (?6 IS NULL OR a.source = ?6)
+      AND (
+          ?7 IS NULL
+          OR (?7 = 'error' AND (a.finish = 'error' OR (a.error IS NOT NULL AND a.error != '')))
+          OR (?7 = 'ok' AND a.finish != 'error' AND (a.error IS NULL OR a.error = ''))
+      )
+      AND (
+          ?8 IS NULL
+          OR INSTR(LOWER(a.session_id), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(s.title, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(a.request_id, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(a.trace_id, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(a.response_id, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(a.cf_ray, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(COALESCE(a.error, '')), LOWER(?8)) > 0
+          OR INSTR(LOWER(a.provider), LOWER(?8)) > 0
+          OR INSTR(LOWER(a.model), LOWER(?8)) > 0
+      )";
 
 pub(crate) fn request_log(
     conn: &Connection,
@@ -745,6 +792,14 @@ pub(crate) fn request_log(
     let provider = query.provider.as_deref();
     let model = query.model.as_deref();
     let workspace = query.workspace.as_deref();
+    let session_id = query.session_id.as_deref();
+    let source = query.source.as_deref();
+    let status = query.status.as_deref().filter(|s| matches!(*s, "ok" | "error"));
+    let search = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let page_size = query.page_size.clamp(1, MAX_LOG_PAGE_SIZE);
     let offset = query.page.saturating_mul(page_size);
     let page_size = i64::try_from(page_size).unwrap_or(MAX_LOG_PAGE_SIZE as i64);
@@ -759,19 +814,38 @@ pub(crate) fn request_log(
     let total: i64 = conn
         .query_row(
             &total_sql,
-            params![provider, model, workspace, query.range_start_ms],
+            params![
+                provider,
+                model,
+                workspace,
+                query.range_start_ms,
+                session_id,
+                source,
+                status,
+                search
+            ],
             |row| row.get(0),
         )
         .map_err(|error| format!("Failed to count request log: {error}"))?;
 
     let rows_sql = format!(
         "SELECT
+             a.id,
+             a.session_id,
+             s.title,
+             a.source,
+             a.turn_id,
+             a.step,
+             a.agent_id,
+             a.background,
+             a.api_format,
              a.started_at_ms,
              s.cwd,
              a.provider,
              a.model,
              a.finish,
              a.error,
+             a.retry_count,
              a.http_status,
              a.request_id,
              a.trace_id,
@@ -782,13 +856,16 @@ pub(crate) fn request_log(
              a.cache_read_tokens,
              a.cache_write_tokens,
              a.output_tokens,
+             a.reasoning_output_tokens,
+             a.used_tokens,
+             a.context_window,
              a.duration_ms,
              a.ttft_ms
          FROM api_usage AS a
          LEFT JOIN sessions AS s ON s.id = a.session_id
          {LOG_FILTER}
          ORDER BY a.started_at_ms DESC, a.id DESC
-         LIMIT ?5 OFFSET ?6"
+         LIMIT ?9 OFFSET ?10"
     );
     let mut stmt = conn
         .prepare(&rows_sql)
@@ -800,16 +877,20 @@ pub(crate) fn request_log(
                 model,
                 workspace,
                 query.range_start_ms,
+                session_id,
+                source,
+                status,
+                search,
                 page_size,
                 offset
             ],
             |row| {
-                let provider_name: String = row.get(2)?;
-                let model_id: String = row.get(3)?;
-                let input_tokens = non_negative(row.get::<_, i64>(12)?);
-                let cache_read_tokens = non_negative(row.get::<_, i64>(13)?);
-                let cache_write_tokens = non_negative(row.get::<_, i64>(14)?);
-                let output_tokens = non_negative(row.get::<_, i64>(15)?);
+                let provider_name: String = row.get(11)?;
+                let model_id: String = row.get(12)?;
+                let input_tokens = non_negative(row.get::<_, i64>(22)?);
+                let cache_read_tokens = non_negative(row.get::<_, i64>(23)?);
+                let cache_write_tokens = non_negative(row.get::<_, i64>(24)?);
+                let output_tokens = non_negative(row.get::<_, i64>(25)?);
                 let (billing, estimated_usd) = resolver.evaluate(
                     &provider_name,
                     &model_id,
@@ -819,27 +900,45 @@ pub(crate) fn request_log(
                     output_tokens,
                 );
                 Ok(RequestLogRow {
-                    started_at_ms: non_negative(row.get::<_, i64>(0)?),
-                    workspace: row.get::<_, Option<String>>(1)?,
+                    id: row.get::<_, i64>(0)?,
+                    session_id: row.get::<_, String>(1)?,
+                    session_title: row.get::<_, Option<String>>(2)?,
+                    source: row.get::<_, String>(3)?,
+                    turn_id: row.get::<_, Option<String>>(4)?,
+                    step: row.get::<_, Option<i64>>(5)?.and_then(|v| u32::try_from(v).ok()),
+                    agent_id: row.get::<_, Option<String>>(6)?,
+                    background: row.get::<_, bool>(7)?,
+                    api_format: row.get::<_, String>(8)?,
+                    started_at_ms: non_negative(row.get::<_, i64>(9)?),
+                    workspace: row.get::<_, Option<String>>(10)?,
                     provider: provider_name,
                     model: model_id,
                     billing_mode: billing.mode,
-                    finish: row.get::<_, String>(4)?,
-                    error: row.get::<_, Option<String>>(5)?,
-                    http_status: row.get::<_, Option<i64>>(6)?,
+                    finish: row.get::<_, String>(13)?,
+                    error: row.get::<_, Option<String>>(14)?,
+                    retry_count: u32::try_from(row.get::<_, i64>(15)?).unwrap_or(0),
+                    http_status: row.get::<_, Option<i64>>(16)?,
                     ids: RequestLogIds {
-                        request_id: row.get::<_, Option<String>>(7)?,
-                        trace_id: row.get::<_, Option<String>>(8)?,
-                        response_id: row.get::<_, Option<String>>(9)?,
-                        cf_ray: row.get::<_, Option<String>>(10)?,
+                        request_id: row.get::<_, Option<String>>(17)?,
+                        trace_id: row.get::<_, Option<String>>(18)?,
+                        response_id: row.get::<_, Option<String>>(19)?,
+                        cf_ray: row.get::<_, Option<String>>(20)?,
                     },
-                    usage_reported: row.get::<_, bool>(11)?,
+                    usage_reported: row.get::<_, bool>(21)?,
                     input_tokens,
                     cache_read_tokens,
                     cache_write_tokens,
                     output_tokens,
-                    duration_ms: non_negative(row.get::<_, i64>(16)?),
-                    ttft_ms: row.get::<_, Option<i64>>(17)?.map(non_negative),
+                    reasoning_output_tokens: non_negative(row.get::<_, i64>(26)?),
+                    used_tokens: non_negative(row.get::<_, i64>(27)?),
+                    context_window: non_negative(row.get::<_, i64>(28)?),
+                    cache_hit_rate: cache_hit_rate(
+                        input_tokens,
+                        cache_write_tokens,
+                        cache_read_tokens,
+                    ),
+                    duration_ms: non_negative(row.get::<_, i64>(29)?),
+                    ttft_ms: row.get::<_, Option<i64>>(30)?.map(non_negative),
                     estimated_usd,
                 })
             },
@@ -1058,6 +1157,10 @@ mod tests {
                     provider: None,
                     model: None,
                     workspace: None,
+                    session_id: None,
+                    source: None,
+                    status: None,
+                    search: None,
                     range_start_ms: 0,
                     page: 0,
                     page_size: 2,
@@ -1069,9 +1172,69 @@ mod tests {
         assert_eq!(log.total, 3);
         assert_eq!(log.rows.len(), 2);
         assert_eq!(log.rows[0].provider, "Ollama Local");
+        assert_eq!(log.rows[0].session_id, "s-local");
+        assert_eq!(log.rows[0].source, "main");
         assert_eq!(log.rows[0].billing_mode, ProviderBillingMode::Free);
         assert_eq!(log.rows[1].provider, "BigModel Coding Plan");
         assert_eq!(log.rows[1].cache_write_tokens, 100_000);
+
+        // Verify session_id, source, status, and search filters.
+        let mut err_rec = ApiUsageRecord {
+            session_id: "s-api".to_string(),
+            source: "guardian".to_string(),
+            provider: "OpenRouter".to_string(),
+            model: "claude-sonnet-4-6".to_string(),
+            api_format: "AnthropicMessages".to_string(),
+            started_at_ms: 1_700_000_030_000,
+            duration_ms: 90,
+            finish: "error".to_string(),
+            error: Some("rate limit 429".to_string()),
+            retry_count: 2,
+            ..Default::default()
+        };
+        err_rec.response.http_status = Some(429);
+        err_rec.response.request_id = Some("req-guardian-429".to_string());
+        store.record_api_usage(&err_rec);
+
+        let guardian_err = store
+            .request_log(
+                &RequestLogQuery {
+                    session_id: Some("s-api".to_string()),
+                    source: Some("guardian".to_string()),
+                    status: Some("error".to_string()),
+                    search: Some("req-guardian".to_string()),
+                    range_start_ms: 0,
+                    page: 0,
+                    page_size: 20,
+                    ..Default::default()
+                },
+                &providers,
+                &test_pricing(),
+            )
+            .expect("filtered request log");
+        assert_eq!(guardian_err.total, 1);
+        assert_eq!(guardian_err.rows[0].source, "guardian");
+        assert_eq!(guardian_err.rows[0].http_status, Some(429));
+        assert_eq!(guardian_err.rows[0].retry_count, 2);
+        assert_eq!(
+            guardian_err.rows[0].ids.request_id.as_deref(),
+            Some("req-guardian-429")
+        );
+
+        let ok_only = store
+            .request_log(
+                &RequestLogQuery {
+                    status: Some("ok".to_string()),
+                    range_start_ms: 0,
+                    page: 0,
+                    page_size: 20,
+                    ..Default::default()
+                },
+                &providers,
+                &test_pricing(),
+            )
+            .expect("ok request log");
+        assert_eq!(ok_only.total, 3);
 
         let _ = std::fs::remove_dir_all(dir);
     }

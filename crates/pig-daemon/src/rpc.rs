@@ -217,6 +217,10 @@ pub async fn handle_rpc(
                 .get("range_start_ms")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
+            let session_id = optional_non_empty_str(&params, "session_id");
+            let source = optional_non_empty_str(&params, "source");
+            let status = optional_non_empty_str(&params, "status");
+            let search = optional_non_empty_str(&params, "search");
             let page = params.get("page").and_then(Value::as_u64).unwrap_or(0) as usize;
             let page_size = params
                 .get("page_size")
@@ -234,6 +238,10 @@ pub async fn handle_rpc(
                     provider,
                     model,
                     workspace,
+                    session_id,
+                    source,
+                    status,
+                    search,
                     range_start_ms,
                     page,
                     page_size,

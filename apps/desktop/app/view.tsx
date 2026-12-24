@@ -68,6 +68,7 @@ import {
   type ExtensionsTabId,
   type HostsTabId,
   type SettingsPageId,
+  type UsageBreakdownTab,
 } from "./components/settings/settings-page";
 import { ConfirmDialog } from "./ui/dialog";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
@@ -231,6 +232,9 @@ function App(props: UiContext) {
   const settingsPage = signal<SettingsPageId>("models");
   const extensionsTab = signal<ExtensionsTabId>("mcp");
   const hostsTab = signal<HostsTabId>("devices");
+  const usageTab = signal<UsageBreakdownTab>("providers");
+  const usageSessionId = signal<string | null>(null);
+  const usageNavNonce = signal(0);
   const searchVisible = signal(false);
   const quickOpenVisible = signal(false);
   const shortcutsVisible = signal(false);
@@ -321,6 +325,11 @@ function App(props: UiContext) {
           settingsPage.set(resolved.page);
           if (resolved.extensionsTab) extensionsTab.set(resolved.extensionsTab);
           if (resolved.hostsTab) hostsTab.set(resolved.hostsTab);
+          if (resolved.usageTab) {
+            usageTab.set(resolved.usageTab);
+            usageSessionId.set(resolved.usageSessionId ?? null);
+            usageNavNonce.update((n) => n + 1);
+          }
           settingsVisible.set(true);
         }
       }
@@ -401,7 +410,12 @@ function App(props: UiContext) {
   });
   const openSettingsTarget = (
     page: SettingsPageId,
-    options?: { extensionsTab?: ExtensionsTabId; hostsTab?: HostsTabId },
+    options?: {
+      extensionsTab?: ExtensionsTabId;
+      hostsTab?: HostsTabId;
+      usageTab?: UsageBreakdownTab;
+      usageSessionId?: string | null;
+    },
   ) => {
     searchVisible.set(false);
     quickOpenVisible.set(false);
@@ -409,6 +423,11 @@ function App(props: UiContext) {
     settingsPage.set(page);
     if (options?.extensionsTab) extensionsTab.set(options.extensionsTab);
     if (options?.hostsTab) hostsTab.set(options.hostsTab);
+    if (options?.usageTab !== undefined || options?.usageSessionId !== undefined) {
+      if (options?.usageTab) usageTab.set(options.usageTab);
+      usageSessionId.set(options?.usageSessionId ?? null);
+      usageNavNonce.update((n) => n + 1);
+    }
     settingsVisible.set(true);
   };
 
@@ -522,6 +541,26 @@ function App(props: UiContext) {
         icon: "activity",
         run: () => openSettingsTarget("usage"),
       },
+      {
+        id: "settings-usage-logs",
+        title: t("search.actions.open_settings_usage_logs"),
+        keywords: "usage api logs request details trace tokens debug",
+        icon: "list",
+        run: () => openSettingsTarget("usage", { usageTab: "logs", usageSessionId: null }),
+      },
+      ...(store.current()
+        ? [{
+            id: "session-api-logs",
+            title: t("search.actions.inspect_session_api_logs"),
+            keywords: "session api calls usage logs request details trace",
+            icon: "file-text" as const,
+            run: () =>
+              openSettingsTarget("usage", {
+                usageTab: "logs",
+                usageSessionId: store.current(),
+              }),
+          }]
+        : []),
       {
         id: "settings-security",
         title: t("search.actions.open_settings_security"),
@@ -703,6 +742,9 @@ function App(props: UiContext) {
                         page={settingsPage()}
                         extensionsTab={extensionsTab()}
                         hostsTab={hostsTab()}
+                        usageTab={usageTab()}
+                        usageSessionId={usageSessionId()}
+                        usageNavNonce={usageNavNonce()}
                         onSelectExtensionsTab={(tab) => extensionsTab.set(tab)}
                         onSelectHostsTab={(tab) => hostsTab.set(tab)}
                         onCloseSettings={() => settingsVisible.set(false)}

@@ -344,6 +344,7 @@ impl ApprovalReviewer for PolicyApprovalReviewer {
 ///   for subagents).
 pub(crate) struct AgentApprovalReviewer {
     resolve_model: Arc<dyn Fn() -> Option<pig_provider::ResolvedModel> + Send + Sync>,
+    store: Option<Arc<std::sync::Mutex<crate::store::Store>>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -359,7 +360,18 @@ impl AgentApprovalReviewer {
     pub(crate) fn new(
         resolve_model: Arc<dyn Fn() -> Option<pig_provider::ResolvedModel> + Send + Sync>,
     ) -> Self {
-        Self { resolve_model }
+        Self {
+            resolve_model,
+            store: None,
+        }
+    }
+
+    pub(crate) fn with_store(
+        mut self,
+        store: Arc<std::sync::Mutex<crate::store::Store>>,
+    ) -> Self {
+        self.store = Some(store);
+        self
     }
 
     fn review_schema() -> serde_json::Value {
@@ -500,6 +512,7 @@ impl ApprovalReviewer for AgentApprovalReviewer {
         _events: async_channel::Sender<Event>,
     ) -> BoxFuture<'_, Result<ApprovalReply, ApprovalReviewError>> {
         let resolve_model = self.resolve_model.clone();
+        let store = self.store.clone();
         Box::pin(async move {
             let _review =
                 super::TurnTiming::optional_guard(&request.timing, super::TimingKind::Review);
@@ -562,18 +575,37 @@ impl ApprovalReviewer for AgentApprovalReviewer {
                     schema: Self::review_schema(),
                 });
             let cancel = tokio_util::sync::CancellationToken::new();
-            let call = pig_provider::complete_messages_structured(
+            let started_at_ms = crate::model_io::now_ms();
+            let started = std::time::Instant::now();
+            let outcome = pig_provider::complete_messages_structured(
                 &model,
                 &messages,
                 &[],
                 structured,
                 &cancel,
             )
-            .await
-            .map_err(|err| ApprovalReviewError {
-                detail: pig_provider::core_error_en(&err.error),
+            .await;
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let (mut usage_record, call_result) = crate::api_usage::ApiUsageRecord::from_sidecar(
+                &request.session_id,
+                "guardian",
+                &model,
+                started_at_ms,
+                duration_ms,
+                outcome,
+            );
+            usage_record.turn_id = request.turn_id.clone();
+            usage_record.agent_id = Some(request.agent_id.clone());
+            if let Some(store) = store.as_ref() {
+                store
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .record_api_usage(&usage_record);
+            }
+            let text = call_result.map_err(|error| ApprovalReviewError {
+                detail: pig_provider::core_error_en(&error),
             })?;
-            Ok(Self::parse_verdict(&call.text, &request))
+            Ok(Self::parse_verdict(&text, &request))
         })
     }
 }

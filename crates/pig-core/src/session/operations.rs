@@ -716,7 +716,7 @@ impl Session {
                     resolve_runtime_model(runtime.as_deref(), selection.as_ref(), None).ok()
                 });
                 Arc::new(FallbackApprovalReviewer::new(
-                    Arc::new(AgentApprovalReviewer::new(resolver)),
+                    Arc::new(AgentApprovalReviewer::new(resolver).with_store(self.store.clone())),
                     user,
                     std::time::Duration::from_secs(30),
                 ))

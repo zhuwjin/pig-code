@@ -39,7 +39,9 @@
     },
     "process": {
       "execute": [
-        "pig-daemon"
+        "pig-daemon",
+        "asset:/@pig-daemon/pig-daemon.exe",
+        "asset:/@pig-daemon/pig-daemon"
       ],
       "env": [
         "PIG_DAEMON_URL",

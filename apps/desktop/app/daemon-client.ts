@@ -21,18 +21,38 @@ function processCwdOption(): { cwd?: string } {
   return {};
 }
 
+function localDaemonCandidates(): string[] {
+  const bundled =
+    process.platform === "windows"
+      ? "asset:/@pig-daemon/pig-daemon.exe"
+      : "asset:/@pig-daemon/pig-daemon";
+  return [bundled, "pig-daemon"];
+}
+
+function isMissingExecutableError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    code === "ENOENT" ||
+    message.includes("was not found in the host PATH") ||
+    message.includes("the app ships no") ||
+    message.includes("resolves no asset paths") ||
+    message.includes("served over HTTP")
+  );
+}
+
 export function createDesktopLocalDaemonHost(): LocalDaemonHost {
   let child: ChildProcess | null = null;
 
   const readEndpoint = async (): Promise<DaemonEndpoint | null> => readLocalEndpointFile();
 
-  const spawnAndReadEndpoint = (args: string[]): Promise<DaemonEndpoint> =>
+  const spawnCommandAndReadEndpoint = (command: string, args: string[]): Promise<DaemonEndpoint> =>
     new Promise<DaemonEndpoint>((resolve, reject) => {
       let settled = false;
       let stderr = "";
       let spawned: ChildProcess;
       try {
-        spawned = process.spawn("pig-daemon", args, { ...processCwdOption(), lines: true });
+        spawned = process.spawn(command, args, { ...processCwdOption(), lines: true });
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
@@ -70,6 +90,37 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
       });
     });
 
+  const spawnAndReadEndpoint = async (args: string[]): Promise<DaemonEndpoint> => {
+    let lastError: unknown = null;
+    for (const command of localDaemonCandidates()) {
+      try {
+        return await spawnCommandAndReadEndpoint(command, args);
+      } catch (error) {
+        lastError = error;
+        if (isMissingExecutableError(error)) continue;
+        throw error;
+      }
+    }
+    throw lastError ?? new Error("pig-daemon executable not found");
+  };
+
+  const runDaemonCommand = async (args: string[], timeoutMs: number) => {
+    let lastError: unknown = null;
+    for (const command of localDaemonCandidates()) {
+      try {
+        return await process.run(command, args, {
+          ...processCwdOption(),
+          timeoutMs,
+        });
+      } catch (error) {
+        lastError = error;
+        if (isMissingExecutableError(error)) continue;
+        throw error;
+      }
+    }
+    throw lastError ?? new Error("pig-daemon executable not found");
+  };
+
   return {
     readEndpoint,
     async connectLocal({ selftest, selftestUntrusted, openEndpoint }): Promise<WebSocketConnection> {
@@ -98,12 +149,9 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
           // Stale endpoint.json from a previous daemon: fall through to launch.
         }
       }
-      // 2. Ask `pig-daemon --discover` (handles custom data dirs when on PATH).
+      // 2. Ask `pig-daemon --discover` (bundled asset first, then host PATH).
       try {
-        const discovered = await process.run("pig-daemon", ["--discover"], {
-          ...processCwdOption(),
-          timeoutMs: 5000,
-        });
+        const discovered = await runDaemonCommand(["--discover"], 5000);
         if (discovered.code === 0) {
           const endpoint = parseEndpointLine(discovered.stdout);
           if (endpoint) return await openEndpoint(endpoint);
@@ -114,10 +162,7 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
       // 3. Launch pig-daemon automatically.
       try {
         if (process.platform !== "windows") {
-          const out = await process.run("pig-daemon", ["--daemonize"], {
-            ...processCwdOption(),
-            timeoutMs: 15000,
-          });
+          const out = await runDaemonCommand(["--daemonize"], 15000);
           if (out.code !== 0) {
             throw new Error(out.stderr.trim() || `pig-daemon --daemonize failed (${out.code ?? "signal"})`);
           }
@@ -131,11 +176,9 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
         const endpoint = await spawnAndReadEndpoint(["--print-endpoint"]);
         return await openEndpoint(endpoint);
       } catch (error) {
-        const code = (error as { code?: string } | null)?.code;
-        const message = error instanceof Error ? error.message : String(error);
-        if (code === "ENOENT" || message.includes("was not found in the host PATH")) {
+        if (isMissingExecutableError(error)) {
           throw new Error(
-            'pig-daemon is not running and was not found in PATH. Start it with "cargo run -p pig-daemon" or install it with "cargo install --path crates/pig-daemon".',
+            'pig-daemon is not running and was not found in the app bundle or PATH. Start it with "cargo run -p pig-daemon" or install it with "cargo install --path crates/pig-daemon".',
           );
         }
         throw error;
@@ -227,19 +270,23 @@ export async function probeRunningLocalDaemon(): Promise<DaemonEndpoint | null> 
   if (fileEndpoint && (await canReachEndpoint(fileEndpoint))) {
     return fileEndpoint;
   }
-  try {
-    const discovered = await process.run("pig-daemon", ["--discover"], {
-      ...processCwdOption(),
-      timeoutMs: 1200,
-    });
-    if (discovered.code === 0) {
-      const endpoint = parseEndpointLine(discovered.stdout);
-      if (endpoint && endpoint.protocol === DAEMON_PROTOCOL_VERSION) {
-        return endpoint;
+  for (const command of localDaemonCandidates()) {
+    try {
+      const discovered = await process.run(command, ["--discover"], {
+        ...processCwdOption(),
+        timeoutMs: 1200,
+      });
+      if (discovered.code === 0) {
+        const endpoint = parseEndpointLine(discovered.stdout);
+        if (endpoint && endpoint.protocol === DAEMON_PROTOCOL_VERSION) {
+          return endpoint;
+        }
       }
+      break;
+    } catch (error) {
+      if (isMissingExecutableError(error)) continue;
+      break;
     }
-  } catch {
-    // pig-daemon binary may not be installed on client-only desktops.
   }
   return null;
 }

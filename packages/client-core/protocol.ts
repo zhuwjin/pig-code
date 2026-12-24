@@ -919,6 +919,15 @@ export interface UsageRequestLogIds {
 }
 
 export interface UsageRequestLogRow {
+  id?: number;
+  session_id?: string;
+  session_title?: string | null;
+  source?: string;
+  turn_id?: string | null;
+  step?: number | null;
+  agent_id?: string | null;
+  background?: boolean;
+  api_format?: string;
   started_at_ms: number;
   workspace?: string | null;
   provider: string;
@@ -926,6 +935,7 @@ export interface UsageRequestLogRow {
   billing_mode: ProviderBillingMode;
   finish: string;
   error?: string | null;
+  retry_count?: number;
   http_status?: number | null;
   ids: UsageRequestLogIds;
   usage_reported: boolean;
@@ -933,6 +943,10 @@ export interface UsageRequestLogRow {
   cache_read_tokens: number;
   cache_write_tokens: number;
   output_tokens: number;
+  reasoning_output_tokens?: number;
+  used_tokens?: number;
+  context_window?: number;
+  cache_hit_rate?: number;
   duration_ms: number;
   ttft_ms?: number | null;
   estimated_usd?: number | null;
@@ -958,6 +972,10 @@ export interface UsageRequestLogQueryParams {
   provider?: string | null;
   model?: string | null;
   workspace?: string | null;
+  session_id?: string | null;
+  source?: string | null;
+  status?: "ok" | "error" | null;
+  search?: string | null;
   range_start_ms?: number;
   page?: number;
   page_size?: number;

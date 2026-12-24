@@ -4148,17 +4148,25 @@ export class AgentStore {
     }
   }
 
+  async queryUsageRequestLog(params: UsageRequestLogQueryParams = {}): Promise<UsageRequestLogPage> {
+    return (await this.agent.usageRequestLog({
+      ...(params.provider ? { provider: params.provider } : {}),
+      ...(params.model ? { model: params.model } : {}),
+      ...(params.workspace ? { workspace: params.workspace } : {}),
+      ...(params.session_id ? { session_id: params.session_id } : {}),
+      ...(params.source ? { source: params.source } : {}),
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.search?.trim() ? { search: params.search.trim() } : {}),
+      range_start_ms: params.range_start_ms ?? 0,
+      page: params.page ?? 0,
+      page_size: params.page_size ?? 20,
+    })) as UsageRequestLogPage;
+  }
+
   async fetchUsageRequestLog(params: UsageRequestLogQueryParams = {}): Promise<UsageRequestLogPage | null> {
     this.usageLogLoading.set(true);
     try {
-      const page = (await this.agent.usageRequestLog({
-        ...(params.provider ? { provider: params.provider } : {}),
-        ...(params.model ? { model: params.model } : {}),
-        ...(params.workspace ? { workspace: params.workspace } : {}),
-        range_start_ms: params.range_start_ms ?? 0,
-        page: params.page ?? 0,
-        page_size: params.page_size ?? 20,
-      })) as UsageRequestLogPage;
+      const page = await this.queryUsageRequestLog(params);
       this.usageRequestLog.set(page);
       return page;
     } catch (error) {

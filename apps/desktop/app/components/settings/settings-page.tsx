@@ -8,10 +8,11 @@ import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings"
 import { HostsSettings, type HostsTabId } from "./hosts-settings";
 import { ModelSettings } from "./model-settings";
 import { SecuritySettings } from "./security-settings";
-import { UsageSettings } from "./usage-settings";
+import { UsageSettings, type UsageBreakdownTab } from "./usage-settings";
 
 export type { ExtensionsTabId } from "./extensions-settings";
 export type { HostsTabId } from "./hosts-settings";
+export type { UsageBreakdownTab } from "./usage-settings";
 
 export type SettingsPageId =
   | "models"
@@ -26,6 +27,8 @@ export interface SettingsTarget {
   page: SettingsPageId;
   extensionsTab?: ExtensionsTabId;
   hostsTab?: HostsTabId;
+  usageTab?: UsageBreakdownTab;
+  usageSessionId?: string | null;
 }
 
 export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: IconName }[] = [
@@ -44,6 +47,8 @@ export function resolveSettingsTarget(raw: string): SettingsTarget | null {
       return { page: "models" };
     case "usage":
       return { page: "usage" };
+    case "usage_logs":
+      return { page: "usage", usageTab: "logs" };
     case "security":
     case "developer":
       return { page: "security" };
@@ -78,6 +83,9 @@ export function SettingsPage(props: UiContext & {
   page: SettingsPageId;
   extensionsTab: ExtensionsTabId;
   hostsTab: HostsTabId;
+  usageTab?: UsageBreakdownTab;
+  usageSessionId?: string | null;
+  usageNavNonce?: number;
   onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
   onSelectHostsTab: (tab: HostsTabId) => void;
   onCloseSettings?: () => void;
@@ -121,7 +129,14 @@ export function SettingsPage(props: UiContext & {
     <View testID="settings-page" class={props.themeStore.classes("settings.root", "min-w-0 flex-1 bg-background")}>
       <View class="min-w-0 flex-1">
         <If when={props.page === "models"}><ModelSettings {...props} /></If>
-        <If when={props.page === "usage"}><UsageSettings {...props} /></If>
+        <If when={props.page === "usage"}>
+          <UsageSettings
+            {...props}
+            initialTab={props.usageTab}
+            initialSessionId={props.usageSessionId}
+            navNonce={props.usageNavNonce}
+          />
+        </If>
         <If when={props.page === "security"}><SecuritySettings {...props} /></If>
         <If when={props.page === "extensions"}>
           <ExtensionsSettings
