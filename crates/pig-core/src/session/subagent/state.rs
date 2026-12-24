@@ -56,6 +56,12 @@ pub(crate) struct SubagentState {
     pub(in crate::session) tool_edits: HashMap<String, pig_protocol::EditDiff>,
     /// Tool-call id -> nested Agent cards captured by the session-layer driver.
     pub(in crate::session) tool_agents: HashMap<String, Vec<crate::rollout::AgentCardRecord>>,
+    /// Inherited `human-instruction` entries from the root session (read-only
+    /// authorization context for the Guardian reviewer).
+    pub(in crate::session) inherited_human_instructions: Vec<ReviewEvidenceEntry>,
+    /// Inherited project instructions (`AGENTS.md`) from the root session for
+    /// Guardian review constraints (kept separate from the child system prompt).
+    pub(in crate::session) inherited_project_instructions: String,
 }
 
 impl SubagentState {

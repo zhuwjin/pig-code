@@ -65,8 +65,8 @@ pub use responses::{
 };
 pub use session::ProviderSession;
 pub use sidecar::{
-    CompleteCall, CompleteCallError, StructuredOutput, complete_messages, complete_text,
-    test_provider,
+    CompleteCall, CompleteCallError, StructuredOutput, complete_messages,
+    complete_messages_structured, complete_text, test_provider,
 };
 pub use stream::{stream_chat, stream_chat_with_registry};
 pub use tool_settings::ToolCallSettings;

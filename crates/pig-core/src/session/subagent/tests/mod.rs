@@ -138,12 +138,15 @@ pub(super) fn make_child_session(
             emitted_up_to,
             tool_edits: HashMap::new(),
             tool_agents: HashMap::new(),
+            inherited_human_instructions: Vec::new(),
+            inherited_project_instructions: String::new(),
         })),
         user_ixs: Vec::new(),
         io_last_input: Vec::new(),
         tracker: crate::tool::ChangeTracker::default(),
         state,
         always_allowed: Arc::new(Mutex::new(HashSet::new())),
+        approval_outcomes: Arc::new(Mutex::new(HashMap::new())),
         permission_rules: Arc::new(Mutex::new(crate::permissions::PermissionRules::default())),
         plan_enabled: false,
         reviewer: Arc::new(UserApprovalReviewer::new(test_pending())),
@@ -602,6 +605,7 @@ async fn child_todo_write_stays_out_of_root_state_and_events() {
     let reviewer = UserApprovalReviewer::new(test_pending());
     let rules = Arc::new(Mutex::new(crate::permissions::PermissionRules::default()));
     let always_allowed = Arc::new(Mutex::new(HashSet::new()));
+    let approval_outcomes: ApprovalOutcomes = Arc::new(Mutex::new(HashMap::new()));
     let hooks = crate::hooks::HookSet::load(&root, None);
     let (tx, rx) = async_channel::unbounded();
     let cancel = CancellationToken::new();
@@ -626,12 +630,17 @@ async fn child_todo_write_stays_out_of_root_state_and_events() {
         reviewer: &reviewer,
         permission_rules: &rules,
         always_allowed: &always_allowed,
+        approval_outcomes: &approval_outcomes,
         session_id: "s-child-todo",
         plan_enabled: false,
         store: &store,
         extra_tools: &[],
         hooks: &hooks,
         history: &[],
+        user_ixs: &[],
+        project_instructions: None,
+        inherited_human_instructions: &[],
+        is_subagent: true,
         timing: None,
         bot_capabilities: None,
         global_session: false,
@@ -692,6 +701,7 @@ async fn child_gate_refuses_new_scope_widening() {
     let reviewer = UserApprovalReviewer::new(test_pending());
     let rules = Arc::new(Mutex::new(crate::permissions::PermissionRules::default()));
     let always_allowed = Arc::new(Mutex::new(HashSet::new()));
+    let approval_outcomes: ApprovalOutcomes = Arc::new(Mutex::new(HashMap::new()));
     let hooks = crate::hooks::HookSet::load(&root, None);
     let (tx, rx) = async_channel::unbounded();
     let cancel = CancellationToken::new();
@@ -720,12 +730,17 @@ async fn child_gate_refuses_new_scope_widening() {
         reviewer: &reviewer,
         permission_rules: &rules,
         always_allowed: &always_allowed,
+        approval_outcomes: &approval_outcomes,
         session_id: "s-child-fixed-scope",
         plan_enabled: false,
         store: &store,
         extra_tools: &[],
         hooks: &hooks,
         history: &[],
+        user_ixs: &[],
+        project_instructions: None,
+        inherited_human_instructions: &[],
+        is_subagent: true,
         timing: None,
         bot_capabilities: None,
         global_session: false,

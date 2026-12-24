@@ -878,6 +878,14 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
                     .collect()
             })
             .unwrap_or_default();
+        let review_context = Some(build_review_context(
+            ctx.history,
+            ctx.user_ixs,
+            ctx.project_instructions,
+            ctx.inherited_human_instructions,
+            ctx.is_subagent,
+            Some(ctx.approval_outcomes),
+        ));
         let review = ctx.reviewer.review(
             ApprovalRequest {
                 session_id: ctx.session_id.to_string(),
@@ -896,12 +904,14 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
                 requested_write_roots,
                 available_decisions,
                 timing: ctx.timing.clone(),
+                review_context,
             },
             tx.clone(),
         );
         let ApprovalReply {
             decision,
-            feedback: _,
+            feedback,
+            source,
         } = tokio::select! {
             result = review => match result {
                 Ok(reply) => reply,
@@ -911,6 +921,45 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
             },
             _ = cancel.cancelled() => return GatedToolOutcome::Cancelled,
         };
+        let recorded_outcome = match (source, decision) {
+            (ApprovalSource::User, ApprovalDecision::Allow) => {
+                Some(RecordedApprovalOutcome::UserApproved)
+            }
+            (ApprovalSource::User, ApprovalDecision::ApprovedForSession) => {
+                Some(RecordedApprovalOutcome::UserApprovedForSession)
+            }
+            (ApprovalSource::User, ApprovalDecision::ApprovedForProject) => {
+                Some(RecordedApprovalOutcome::UserApprovedForProject)
+            }
+            (ApprovalSource::User, ApprovalDecision::Reject) => {
+                Some(RecordedApprovalOutcome::UserRejected)
+            }
+            (
+                ApprovalSource::Automated,
+                ApprovalDecision::Allow
+                | ApprovalDecision::ApprovedForSession
+                | ApprovalDecision::ApprovedForProject,
+            ) => Some(RecordedApprovalOutcome::AutoAllowed),
+            (ApprovalSource::Automated, ApprovalDecision::Reject) => {
+                Some(RecordedApprovalOutcome::ReviewDenied)
+            }
+            (ApprovalSource::Automated, ApprovalDecision::DeferToUser) => {
+                Some(RecordedApprovalOutcome::ReviewEscalated)
+            }
+            _ => None,
+        };
+        if let Some(outcome) = recorded_outcome {
+            ctx.approval_outcomes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(
+                    call.id.clone(),
+                    RecordedApprovalDecision {
+                        outcome,
+                        feedback: feedback.clone(),
+                    },
+                );
+        }
         match decision {
             ApprovalDecision::Abort => return GatedToolOutcome::Cancelled,
             ApprovalDecision::DeferToUser => {
@@ -946,11 +995,14 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
                 }
             }
             ApprovalDecision::Reject => {
-                let note = if let Some((access, path)) = &fs_outside {
+                let mut note = if let Some((access, path)) = &fs_outside {
                     format!(
                         "The user declined {} outside the workspace ({path}). Respect their decision; do not route around it via the shell, and continue within the workspace.",
                         fs_access_verb(*access)
                     )
+                } else if source == ApprovalSource::Automated {
+                    "Automated review rejected this action. Do not retry the same action without new explicit user authorization; use a safer alternative or ask the user."
+                        .to_string()
                 } else {
                     match danger_reason {
                         Some(reason) => format!(
@@ -961,6 +1013,9 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
                             .to_string(),
                     }
                 };
+                if let Some(reason) = feedback.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    note.push_str(&format!(" Reason: {reason}"));
+                }
                 return GatedToolOutcome::Rejected { note };
             }
         }

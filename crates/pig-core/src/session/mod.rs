@@ -62,8 +62,10 @@ mod turn;
 mod usage;
 
 pub(crate) use reviewer::{
-    AgentApprovalReviewer, ApprovalReply, ApprovalRequest, ApprovalReviewer,
-    FallbackApprovalReviewer, PolicyApprovalReviewer, UserApprovalReviewer,
+    AgentApprovalReviewer, ApprovalOutcomes, ApprovalReply, ApprovalRequest, ApprovalReviewer,
+    ApprovalSource, FallbackApprovalReviewer, PolicyApprovalReviewer, RecordedApprovalDecision,
+    RecordedApprovalOutcome, ReviewEvidenceEntry, UserApprovalReviewer, build_review_context,
+    extract_human_authorizations,
 };
 use run_state::SessionRunState;
 
@@ -143,6 +145,11 @@ pub struct Session {
     /// Shared by the root session and every child agent it owns: an approval
     /// answered in a child applies to the whole session, and vice versa.
     always_allowed: Arc<Mutex<HashSet<(String, String)>>>,
+    /// Per-call approval decisions recorded in this session (keyed by
+    /// `tool_call_id`) so the Guardian reviewer sees whether earlier calls were
+    /// explicitly approved/rejected by the human vs auto-allowed. Shared with
+    /// child agents just like `always_allowed`.
+    approval_outcomes: ApprovalOutcomes,
     /// Allow/deny rules: the user level (`{data_dir}/permissions.toml`) unioned
     /// with the project level (`.pigcode/permissions.toml`), loaded at session
     /// creation/replay and reloaded on a trust change. An

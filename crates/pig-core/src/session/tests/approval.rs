@@ -62,6 +62,7 @@ async fn registered_policy_receives_the_execution_permission_snapshot() {
         Ok(ApprovalReply {
             decision: ApprovalDecision::Allow,
             feedback: None,
+            source: ApprovalSource::Automated,
         })
     }));
 
@@ -87,6 +88,7 @@ async fn deferred_policy_reaches_the_real_user_fallback() {
         policy(Ok(ApprovalReply {
             decision: ApprovalDecision::DeferToUser,
             feedback: None,
+            source: ApprovalSource::Automated,
         })),
         Arc::new(UserApprovalReviewer::new(session.pending.clone())),
         std::time::Duration::from_secs(1),
@@ -141,6 +143,7 @@ async fn policy_rejection_and_abort_have_distinct_gate_outcomes() {
         session.reviewer = policy(Ok(ApprovalReply {
             decision,
             feedback: None,
+            source: ApprovalSource::Automated,
         }));
         let outcome = run_write(&mut session, "must-not-exist.txt").await;
         assert_eq!(
@@ -199,4 +202,114 @@ async fn cancelling_the_real_gate_removes_the_pending_user_review() {
     assert!(matches!(outcome, GatedToolOutcome::Cancelled));
     assert!(pending.lock().expect("pending approvals").is_empty());
     assert!(!fixture.workspace.join("must-not-exist.txt").exists());
+}
+
+#[tokio::test]
+async fn gate_records_approval_outcomes_and_conversation_context_for_reviewer() {
+    let fixture = TrustFixture::new("approval-guardian-context");
+    let mut session = fixture.create(None);
+    session.permissions = ExecMode::ReadOnly.permissions();
+    session.agents_prompt = "Never touch production configs.".to_string();
+    session.agent.history.push(ChatMsg::user("Please update notes.txt".into()));
+    let human_ix = session.agent.history.len() - 1;
+    session.user_ixs.push(Some(human_ix));
+
+    // First call: rejected by the user with feedback.
+    let first_call = write_call("first.txt");
+    session.reviewer = Arc::new(PolicyApprovalReviewer::new(|_| {
+        Ok(ApprovalReply {
+            decision: ApprovalDecision::Reject,
+            feedback: Some("do not touch first.txt".into()),
+            source: ApprovalSource::User,
+        })
+    }));
+    let tools = tool::all();
+    let write = tools
+        .iter()
+        .find(|tool| tool.name() == "Write")
+        .expect("Write tool");
+    let (events, _rx) = async_channel::unbounded();
+    let first_outcome = session
+        .exec_tool_gated(
+            &first_call,
+            Some(write.as_ref()),
+            "item-1",
+            "turn-1",
+            &events,
+            &CancellationToken::new(),
+        )
+        .await;
+    let GatedToolOutcome::Rejected { note } = first_outcome else {
+        panic!("expected rejected first write");
+    };
+    assert!(note.contains("do not touch first.txt"));
+
+    // Record the first call in history as the turn loop does.
+    session
+        .agent
+        .history
+        .push(ChatMsg::assistant(String::new(), vec![first_call.clone()], None));
+    session
+        .agent
+        .history
+        .push(ChatMsg::tool_result(&first_call.id, note));
+
+    // Second call: verify the reviewer receives human instruction, project
+    // instructions, and the recorded UserRejected outcome from call 1.
+    let captured = Arc::new(Mutex::new(None));
+    let captured_clone = captured.clone();
+    session.reviewer = Arc::new(PolicyApprovalReviewer::new(move |req| {
+        *captured_clone.lock().expect("capture") = req.review_context.clone();
+        Ok(ApprovalReply {
+            decision: ApprovalDecision::Allow,
+            feedback: None,
+            source: ApprovalSource::Automated,
+        })
+    }));
+    let second_call = ToolCall {
+        id: "call-second".into(),
+        name: "Write".into(),
+        arguments: serde_json::json!({"path": "notes.txt", "content": "ok"}).to_string(),
+    };
+    let second_outcome = session
+        .exec_tool_gated(
+            &second_call,
+            Some(write.as_ref()),
+            "item-2",
+            "turn-2",
+            &events,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(matches!(second_outcome, GatedToolOutcome::Executed { .. }));
+
+    let review_ctx = captured
+        .lock()
+        .expect("capture")
+        .clone()
+        .expect("review_context populated");
+    assert!(!review_ctx.is_subagent);
+    assert_eq!(
+        review_ctx.project_instructions.as_deref(),
+        Some("Never touch production configs.")
+    );
+    assert!(review_ctx.history.iter().any(|entry| matches!(
+        entry,
+        ReviewEvidenceEntry::Instruction { text, .. } if text == "Please update notes.txt"
+    )));
+    assert!(review_ctx.history.iter().any(|entry| matches!(
+        entry,
+        ReviewEvidenceEntry::ToolCall {
+            id,
+            outcome: Some(RecordedApprovalOutcome::UserRejected),
+            feedback: Some(fb),
+            ..
+        } if id == &first_call.id && fb == "do not touch first.txt"
+    )));
+    // Second call's automated allow is recorded as AutoAllowed (never UserApproved).
+    let outcomes = session.approval_outcomes.lock().expect("outcomes");
+    assert_eq!(
+        outcomes.get("call-second").map(|r| r.outcome),
+        Some(RecordedApprovalOutcome::AutoAllowed)
+    );
 }

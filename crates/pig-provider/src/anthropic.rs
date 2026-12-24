@@ -618,7 +618,7 @@ pub(crate) fn apply_anthropic_cache_control(body: &mut serde_json::Value, policy
     strip_cache_control(body);
     // 1. The last custom (untyped) tool. A hosted web_search definition is
     // small and toggle-sensitive, so it never carries the breakpoint.
-    if let Some(tools) = body["tools"].as_array_mut()
+    if let Some(tools) = body.get_mut("tools").and_then(|v| v.as_array_mut())
         && let Some(tool) = tools
             .iter_mut()
             .rev()
@@ -647,7 +647,7 @@ pub(crate) fn apply_anthropic_cache_control(body: &mut serde_json::Value, policy
         _ => {}
     }
     // 3. The selected message's last cacheable block.
-    let Some(messages) = body["messages"].as_array_mut() else {
+    let Some(messages) = body.get_mut("messages").and_then(|v| v.as_array_mut()) else {
         return;
     };
     let target = match policy {

@@ -244,6 +244,7 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         io_last_input: Vec::new(),
         tracker: parts.tracker,
         always_allowed: Arc::new(Mutex::new(HashSet::new())),
+        approval_outcomes: Arc::new(Mutex::new(HashMap::new())),
         plan_enabled: false,
         reviewer: Arc::new(UserApprovalReviewer::new(parts.pending.clone())),
         pending: parts.pending,

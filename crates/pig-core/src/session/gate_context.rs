@@ -29,6 +29,7 @@ pub(crate) struct GateCtx<'a> {
     /// learned by one agent governs the root and every other child.
     pub permission_rules: &'a Mutex<crate::permissions::PermissionRules>,
     pub always_allowed: &'a Mutex<HashSet<(String, String)>>,
+    pub approval_outcomes: &'a ApprovalOutcomes,
     pub session_id: &'a str,
     /// Plan mode toggle: when Write/Edit writes the plan file (kimi
     /// writesOnlyPlanFile), the approval gate passes it through approval-free
@@ -45,6 +46,18 @@ pub(crate) struct GateCtx<'a> {
     /// Conversation history for the hooks' transcript_path snapshot (parent
     /// session's history; background drives carry a detach-time snapshot)
     pub history: &'a [ChatMsg],
+    /// Indices of genuine human user messages inside `history` (root sessions
+    /// only). Empty for child subagents so parent delegation prompts never
+    /// spoof human authorization in the Guardian reviewer.
+    pub user_ixs: &'a [Option<usize>],
+    /// Frozen project instructions (e.g. `AGENTS.md`) passed as `constraint`
+    /// evidence to the Guardian reviewer.
+    pub project_instructions: Option<&'a str>,
+    /// Inherited human authorization entries from the root session (populated
+    /// for child subagents).
+    pub inherited_human_instructions: &'a [ReviewEvidenceEntry],
+    /// True when executing inside a child subagent.
+    pub is_subagent: bool,
     pub timing: Option<Arc<TurnTiming>>,
     /// Explicit Bot capability boundary (None = default coding capabilities,
     /// which still enforces `control_plane = false`).

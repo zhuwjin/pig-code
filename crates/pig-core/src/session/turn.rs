@@ -1208,15 +1208,17 @@ impl Session {
                                 ApprovalDecision::Reject,
                             ],
                             timing: Some(self.run_state.timing.clone()),
+                            review_context: None,
                         },
                         tx.clone(),
                     );
-                    let ApprovalReply { decision, feedback } = tokio::select! {
+                    let ApprovalReply { decision, feedback, .. } = tokio::select! {
                             result = review => match result {
                                 Ok(reply) => reply,
                                 Err(error) => ApprovalReply {
                                     decision: ApprovalDecision::Reject,
                                     feedback: Some(format!("Approval review failed: {}", error.detail)),
+                                    source: ApprovalSource::Automated,
                                 },
                             },
                             _ = cancel.cancelled() => {

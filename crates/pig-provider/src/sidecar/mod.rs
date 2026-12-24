@@ -534,11 +534,26 @@ pub async fn complete_messages(
     tools: &[serde_json::Value],
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<CompleteCall, Box<CompleteCallError>> {
+    complete_messages_structured(config, messages, tools, None, cancel).await
+}
+
+/// Non-streaming multi-message sidecar completion with optional structured JSON
+/// schema output. Uses the same per-format body builders and prompt-cache
+/// routing as the main turn path so append-only sidecar requests (such as
+/// Guardian approval review) reuse KV cache prefixes across calls.
+pub async fn complete_messages_structured(
+    config: &ResolvedModel,
+    messages: &[ChatMsg],
+    tools: &[serde_json::Value],
+    structured: Option<StructuredOutput<'_>>,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<CompleteCall, Box<CompleteCallError>> {
     let mut details = CompleteCallDetails::default();
     let result = complete_messages_inner(
         config,
         messages,
         tools,
+        structured,
         cancel,
         &mut details,
         crate::transport::DEFAULT_IDLE_TIMEOUT,
@@ -570,6 +585,7 @@ async fn complete_messages_inner(
     config: &ResolvedModel,
     messages: &[ChatMsg],
     tools: &[serde_json::Value],
+    structured: Option<StructuredOutput<'_>>,
     cancel: &tokio_util::sync::CancellationToken,
     details: &mut CompleteCallDetails,
     idle: std::time::Duration,
@@ -579,7 +595,10 @@ async fn complete_messages_inner(
         ApiFormat::OpenAiChat => {
             // The same builder as the streaming path, so the tool/system bytes
             // and the session cache key align with the previous turn.
-            let body = crate::openai::build_chat_body(config, messages, tools, false)?;
+            let mut body = crate::openai::build_chat_body(config, messages, tools, false)?;
+            if let Some(output) = &structured {
+                apply_structured(&mut body, config.api_format, output);
+            }
             let url = crate::endpoint::chat_completions_url(&config.base_url);
             let mut api =
                 crate::api_log::ApiCall::new("openai.chat", &config.provider_name, &config.model);
@@ -655,13 +674,16 @@ async fn complete_messages_inner(
         ApiFormat::AnthropicMessages => {
             // Sidecar policy keeps the previous turn's tail breakpoint (the
             // last original message) and never marks the appended instruction.
-            let body = crate::anthropic::build_anthropic_body(
+            let mut body = crate::anthropic::build_anthropic_body(
                 config,
                 messages,
                 tools,
                 false,
                 crate::anthropic::CachePolicy::Sidecar,
             )?;
+            if let Some(output) = &structured {
+                apply_structured(&mut body, config.api_format, output);
+            }
             let pdf = messages.iter().any(|message| !message.documents.is_empty());
             let thinking = body.get("thinking").and_then(|t| t.get("type"))
                 == Some(&serde_json::json!("enabled"));
@@ -746,7 +768,10 @@ async fn complete_messages_inner(
         ApiFormat::OpenAiResponses => {
             // The same builder as the streaming path, so the input/tool bytes
             // and the session cache key align with the previous turn.
-            let body = crate::responses::build_responses_body(config, messages, tools, false)?;
+            let mut body = crate::responses::build_responses_body(config, messages, tools, false)?;
+            if let Some(output) = &structured {
+                apply_structured(&mut body, config.api_format, output);
+            }
             let url = crate::endpoint::responses_url(&config.base_url);
             let mut api = crate::api_log::ApiCall::new(
                 "openai.responses",
