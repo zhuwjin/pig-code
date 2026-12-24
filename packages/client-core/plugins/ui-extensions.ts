@@ -106,7 +106,7 @@ export interface UiExtensionHostBindings {
 }
 
 export interface UiExtensionInstallResult {
-  readonly status: "downloaded" | "up_to_date" | "unavailable";
+  readonly status: "installed" | "downloaded" | "up_to_date" | "unavailable";
   readonly version?: string;
   readonly build?: number;
 }
@@ -350,30 +350,58 @@ export class UiExtensionRegistry {
   }
 
   /**
-   * Uninstalls a UI extension: deletes its `.nshpkg` directory & trust build
-   * entry on disk, hides all of its live slots immediately, and removes it
-   * from the installed list.
+   * Uninstalls a UI extension: uses NSH 0.11's hot `Extensions.uninstall()`
+   * when available (removing files and invoking cleanup without a restart),
+   * falling back to the legacy native helper on older hosts.
    */
   async uninstallExtension(id: string): Promise<UiExtensionUninstallResult> {
     this.lastError.set("");
     const existing = this.installed().find((ext) => ext.id === id);
     const isNsh = existing?.source === "nsh";
     let removed = false;
+    let hotUninstalled = false;
     if (this.devExtensions.has(id)) {
       this.disposeExtension(id);
       this.devExtensions.delete(id);
       removed = true;
     }
     if (isNsh || !removed) {
-      try {
-        removed = removeNativeExtension(id) || removed;
-      } catch (error) {
-        const message = formatExtensionError(error);
-        this.lastError.set(message);
-        throw new Error(message);
+      if (typeof Extensions.uninstall === "function") {
+        try {
+          await Extensions.uninstall(id);
+          this.disposeExtension(id);
+          removed = true;
+          hotUninstalled = true;
+        } catch (error) {
+          // Fall back to legacy storage cleanup if the host doesn't support
+          // hot uninstall for this entry.
+          try {
+            removed = removeNativeExtension(id) || removed;
+          } catch {
+            const message = formatExtensionError(error);
+            this.lastError.set(message);
+            throw new Error(message);
+          }
+        }
+      } else {
+        try {
+          removed = removeNativeExtension(id) || removed;
+        } catch (error) {
+          const message = formatExtensionError(error);
+          this.lastError.set(message);
+          throw new Error(message);
+        }
       }
     }
-    this.uninstalledIds.update((all) => ({ ...all, [id]: true }));
+    if (hotUninstalled) {
+      if (this.uninstalledIds()[id]) {
+        const nextUninstalled = { ...this.uninstalledIds() };
+        delete nextUninstalled[id];
+        this.uninstalledIds.set(nextUninstalled);
+      }
+    } else {
+      this.uninstalledIds.update((all) => ({ ...all, [id]: true }));
+    }
     if (this.disabledIds()[id]) {
       const nextDisabled = { ...this.disabledIds() };
       delete nextDisabled[id];
@@ -389,7 +417,7 @@ export class UiExtensionRegistry {
     this.refreshInstalledList();
     return {
       removed: removed || Boolean(existing),
-      restartRecommended: Boolean(isNsh),
+      restartRecommended: Boolean(isNsh) && !hotUninstalled,
     };
   }
 
@@ -614,6 +642,28 @@ export class UiExtensionRegistry {
       }
       if (feedUrl) {
         this.rememberCatalogMetadata({ [extensionId]: { feedUrl } });
+      }
+      // On NSH 0.11+, activate the staged extension immediately without restart.
+      if (typeof Extensions.install === "function") {
+        try {
+          this.disposeExtension(extensionId);
+          const activation = await Extensions.install(extensionId);
+          if (activation.ok) {
+            if (this.pendingRestart()[extensionId]) {
+              const nextPending = { ...this.pendingRestart() };
+              delete nextPending[extensionId];
+              this.pendingRestart.set(nextPending);
+            }
+            this.refreshInstalledList();
+            return {
+              status: "installed",
+              version: update.version,
+              build: update.build,
+            };
+          }
+        } catch {
+          // Fall back to restart-to-apply if hot activation is unavailable.
+        }
       }
       this.pendingRestart.update((all) => ({ ...all, [extensionId]: true }));
       this.refreshInstalledList();

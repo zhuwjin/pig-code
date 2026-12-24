@@ -40,7 +40,7 @@ import {
   NshFlowMiniMap,
   NshFlowView,
 } from "nsh-flow";
-import { currentWindow } from "nsh/desktop";
+import { Application, currentWindow } from "nsh/desktop";
 import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
 import { ThemeStore } from "./theme";
@@ -295,6 +295,15 @@ function App(props: UiContext) {
   effect(() => {
     const foreground = lifecycle() === "active" && !settingsVisible();
     queueMicrotask(() => store.setAppForeground(foreground));
+  });
+  effect(() => {
+    try {
+      return Application.on("quit", () => {
+        store.agent.dispose();
+      });
+    } catch {
+      return undefined;
+    }
   });
   effect(() => {
     store.notifications.syncBadge(store.totalBadgeCount());

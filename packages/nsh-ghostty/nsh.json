@@ -1,0 +1,6 @@
+{
+  "nsh": ">=0.10.0",
+  "exports": {
+    "nsh-ghostty": "src/index.ts"
+  }
+}

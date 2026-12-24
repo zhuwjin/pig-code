@@ -1,0 +1,21 @@
+nsh-ghostty
+Copyright 2026 nsh-ghostty contributors (https://github.com/richerfu/nsh-ghostty)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product integrates and builds upon the following open-source projects
+(see THIRD_PARTY_LICENSES.md for complete license attributions):
+
+- Ghostty & libghostty-vt (https://ghostty.org)
+  Copyright (c) Mitchell Hashimoto and Ghostty contributors
+  Licensed under the MIT License.
+
+- ghostty-vt / ghostty-vt-sys Rust bindings (https://crates.io/crates/ghostty-vt)
+  Licensed under the Apache License, Version 2.0 or the MIT License.
+
+- Native Shell (NSH) (https://github.com/longbridge/nsh)
+  Copyright (c) Longbridge and Native Shell contributors
+  Licensed under the Apache License, Version 2.0.
+
+- wgpu, swash, fontdb, bytemuck, raw-window-handle, portable-pty, and vte
+  Licensed under their respective permissive open-source licenses (MIT / Apache-2.0 / Zlib).

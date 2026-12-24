@@ -349,7 +349,9 @@ export function PluginMarketplace(props: UiContext) {
                       target.feedUrl ?? null,
                       appLocale(),
                     );
-                    if (result.status === "downloaded") {
+                    if (result.status === "installed") {
+                      uiNotice.set(t("ui_extensions.installed_active"));
+                    } else if (result.status === "downloaded") {
                       uiNotice.set(t("ui_extensions.restart_to_apply"));
                     } else if (result.status === "up_to_date") {
                       uiNotice.set(t("ui_extensions.up_to_date"));

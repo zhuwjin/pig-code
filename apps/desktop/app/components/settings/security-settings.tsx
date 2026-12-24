@@ -527,6 +527,7 @@ export function SecuritySettings(props: UiContext) {
                     testID="developer-browser-cdp-url"
                     value={cdpUrl()}
                     placeholder={t("settings.developer.browser.cdp_url_placeholder")}
+                    autoCorrect={false}
                     onChange={({ value }) => cdpUrl.set(value)}
                     onBlur={saveCdpUrl}
                     onSubmit={saveCdpUrl}
@@ -541,6 +542,7 @@ export function SecuritySettings(props: UiContext) {
                   testID="developer-browser-executable"
                   value={executable()}
                   placeholder={t("settings.developer.browser.executable_placeholder")}
+                  autoCorrect={false}
                   onChange={({ value }) => executable.set(value)}
                   onBlur={saveExecutable}
                   onSubmit={saveExecutable}
@@ -642,6 +644,7 @@ export function SecuritySettings(props: UiContext) {
                   testID="permissions-pattern-input"
                   value={rulePattern()}
                   placeholder={t("settings.security.permissions.pattern_placeholder")}
+                  autoCorrect={false}
                   onChange={({ value }) => rulePattern.set(value)}
                   onSubmit={() => addPermissionRule("allow")}
                   class="h-9 min-w-48 flex-1 rounded-(--radius) border border-border bg-background px-3 font-mono text-xs text-foreground"
@@ -774,6 +777,7 @@ export function SecuritySettings(props: UiContext) {
                   testID="sandbox-deny-read-input"
                   value={newDenyRead()}
                   placeholder={t("settings.security.deny_read.placeholder")}
+                  autoCorrect={false}
                   onChange={({ value }) => newDenyRead.set(value)}
                   onSubmit={addDenyReadRule}
                   class="h-9 min-w-0 flex-1 rounded-(--radius) border border-border bg-background px-3 font-mono text-xs text-foreground"

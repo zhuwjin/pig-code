@@ -1,0 +1,68 @@
+[workspace]
+
+[package]
+name = "nsh-ghostty"
+version = "0.10.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/richerfu/nsh-ghostty"
+readme = "README.md"
+description = "Ghostty (libghostty-vt) native terminal engine and component for Native Shell (NSH)"
+keywords = ["nshm", "nsh", "ghostty", "terminal", "libghostty"]
+categories = ["gui", "command-line-interface"]
+include = [
+    "/Cargo.toml",
+    "/nsh.json",
+    "/README.md",
+    "/README.zh-CN.md",
+    "/LICENSE",
+    "/NOTICE",
+    "/THIRD_PARTY_LICENSES.md",
+    "/docs/**/*.md",
+    "/src/**/*.ts",
+    "/src/**/*.tsx",
+    "/native/src/**/*.rs",
+]
+
+[lib]
+path = "native/src/lib.rs"
+
+[features]
+default = ["gpu"]
+gpu = [
+    "dep:wgpu",
+    "dep:pollster",
+    "dep:bytemuck",
+    "dep:swash",
+    "dep:fontdb",
+    "dep:raw-window-handle",
+    "dep:log",
+]
+pty = ["dep:portable-pty"]
+
+[dependencies]
+nsh-core = "0.11.0"
+nsh-base = { version = "0.11.0", default-features = false, features = ["term"] }
+serde_json = "1"
+unicode-width = "0.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ghostty-vt = { version = "0.9.0", features = ["kitty-graphics", "png"] } # resolves to 0.9.0+ghostty-vt.1.0.1 (official libghostty-vt 1.0.1)
+portable-pty = { version = "0.9", optional = true }
+wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "metal", "vulkan", "gles"], optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+swash = { version = "0.2", optional = true }
+fontdb = { version = "0.24", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+log = { version = "0.4", optional = true }
+
+[dev-dependencies]
+nsh-core = { version = "0.11.0", features = ["declarations"] }
+nsh-engine = { version = "0.11.0", default-features = false }
+nsh-testing = { version = "0.11.0", default-features = false }
+
+[profile.dev]
+opt-level = 2

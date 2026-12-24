@@ -294,7 +294,7 @@ function UnifiedPluginCard(props: {
     const b = backend();
     uiActionMessage.set("");
     let backendStatus: "updated" | "up_to_date" | "not_found" | null = null;
-    let uiStatus: "downloaded" | "up_to_date" | "unavailable" | null = null;
+    let uiStatus: "installed" | "downloaded" | "up_to_date" | "unavailable" | null = null;
     const errors: string[] = [];
 
     if (b && props.onUpdateBackend) {
@@ -321,8 +321,10 @@ function UnifiedPluginCard(props: {
       }
     }
 
-    if (errors.length > 0 && backendStatus !== "updated" && uiStatus !== "downloaded") {
+    if (errors.length > 0 && backendStatus !== "updated" && uiStatus !== "downloaded" && uiStatus !== "installed") {
       uiActionMessage.set(errors.join(" · "));
+    } else if (uiStatus === "installed") {
+      uiActionMessage.set(t("ui_extensions.installed_active"));
     } else if (uiStatus === "downloaded") {
       uiActionMessage.set(t("ui_extensions.restart_to_apply"));
     } else if (backendStatus === "updated") {

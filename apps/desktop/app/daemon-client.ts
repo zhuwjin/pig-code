@@ -22,11 +22,18 @@ function processCwdOption(): { cwd?: string } {
 }
 
 function localDaemonCandidates(): string[] {
-  const bundled =
-    process.platform === "windows"
-      ? "asset:/@pig-daemon/pig-daemon.exe"
-      : "asset:/@pig-daemon/pig-daemon";
-  return [bundled, "pig-daemon"];
+  if (process.platform === "windows") {
+    return [
+      "asset:/pig-daemon/pig-daemon.exe",
+      "asset:/@pig-daemon/pig-daemon.exe",
+      "pig-daemon",
+    ];
+  }
+  return [
+    "asset:/pig-daemon/pig-daemon",
+    "asset:/@pig-daemon/pig-daemon",
+    "pig-daemon",
+  ];
 }
 
 function isMissingExecutableError(error: unknown): boolean {
@@ -160,19 +167,11 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
         // Fall through to launch pig-daemon.
       }
       // 3. Launch pig-daemon automatically.
+      // Unified across Windows, macOS, and Linux: when the desktop client
+      // launches pig-daemon itself, it owns that child process and shuts it
+      // down cleanly in `dispose()` on app quit (externally started daemons
+      // attached in steps 1-2 are never terminated by the client).
       try {
-        if (process.platform !== "windows") {
-          const out = await runDaemonCommand(["--daemonize"], 15000);
-          if (out.code !== 0) {
-            throw new Error(out.stderr.trim() || `pig-daemon --daemonize failed (${out.code ?? "signal"})`);
-          }
-          const endpoint = parseEndpointLine(out.stdout);
-          if (!endpoint) throw new Error("pig-daemon --daemonize did not emit a valid endpoint");
-          return await openEndpoint(endpoint);
-        }
-        // On Windows NSH places `process.run` children in a non-breakaway Job Object
-        // that terminates descendants on exit, so launch the foreground daemon with
-        // `process.spawn` when no daemon is already running.
         const endpoint = await spawnAndReadEndpoint(["--print-endpoint"]);
         return await openEndpoint(endpoint);
       } catch (error) {

@@ -1,6 +1,8 @@
+import fs from "fs/promises";
 import { Clipboard, computed, effect, Scroll, signal, Text, token, View } from "nsh";
 import { Button, Input, Select } from "nsh/base";
 import { Bar, Grid, Plot, PlotAxis } from "nsh/base/plot";
+import { FileDialog } from "nsh/desktop";
 import { t } from "../../i18n";
 import type {
   DailyUsageRow,
@@ -626,7 +628,7 @@ export function UsageSettings(props: UiContext & {
     exporting.set(true);
     void store
       .queryUsageRequestLog({ ...logQueryParams(), page: 0, page_size: LOG_EXPORT_LIMIT })
-      .then((page) => {
+      .then(async (page) => {
         if (!page.rows.length) {
           setExportNotice(t("settings.usage.log.export_empty"));
           return;
@@ -635,9 +637,33 @@ export function UsageSettings(props: UiContext & {
           format === "csv"
             ? requestLogsToCsv(page.rows)
             : JSON.stringify(page.rows, null, 2);
-        return Clipboard.writeText(payload).then(() => {
-          setExportNotice(t("settings.usage.log.exported", { count: page.rows.length }));
-        });
+        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const fileName = `pig-code-api-logs-${stamp}.${format}`;
+        try {
+          const targetPath = await FileDialog.saveFile({
+            fileName,
+            filters: [
+              {
+                name: format === "csv" ? "CSV" : "JSON",
+                extensions: [format],
+              },
+            ],
+          });
+          if (!targetPath) return;
+          await fs.writeFile(targetPath, payload);
+          setExportNotice(t("settings.usage.log.saved_file", { count: page.rows.length }));
+          return;
+        } catch (dialogError) {
+          const code = (dialogError as { code?: string } | null)?.code;
+          if (code !== "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") {
+            // Fall back to clipboard if saveFile is unavailable in headless/test hosts.
+            await Clipboard.writeText(payload);
+            setExportNotice(t("settings.usage.log.exported", { count: page.rows.length }));
+            return;
+          }
+        }
+        await Clipboard.writeText(payload);
+        setExportNotice(t("settings.usage.log.exported", { count: page.rows.length }));
       })
       .catch((error) => {
         store.usageError.set(error instanceof Error ? error.message : String(error));
@@ -1163,6 +1189,7 @@ export function UsageSettings(props: UiContext & {
                     testID="usage-log-search"
                     value={logSearchInput()}
                     placeholder={t("settings.usage.log.search_placeholder")}
+                    autoCorrect={false}
                     onChange={({ value }) => handleLogSearchChange(value)}
                     onSubmit={handleLogSearchSubmit}
                     class="h-8 min-w-0 flex-1 bg-transparent text-xs text-foreground"

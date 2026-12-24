@@ -485,8 +485,10 @@ export class AgentStore {
     this.cwd = signal(this.agent.cwd);
     if (this.agent.cwd && this.agent.cwd !== ".") this.localCwd.set(this.agent.cwd);
     this.agent.onConnectionChange((state, error) => {
-      this.connectionState.set(state);
-      this.connectionError.set(error ?? "");
+      queueMicrotask(() => {
+        this.connectionState.set(state);
+        this.connectionError.set(error ?? "");
+      });
     });
     this.agent.onCwdChange((next) => {
       if (next && next !== ".") {

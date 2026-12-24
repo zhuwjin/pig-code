@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "nsh-flow",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "source": "crates.io",
-      "checksum": "sha256-3619ae2b496373b15cd320c293e31ebea950f19ad8e395d2ebf77b4a6de99e53",
-      "dir": "nsh-flow/0.2.0",
+      "checksum": "sha256-fb7d4b0086b240cd780e55e2553afe554d36930da13b0f59837819ef3fa881a7",
+      "dir": "nsh-flow/0.2.1",
       "module": "nsh-flow"
     },
     {
@@ -20,9 +20,7 @@
     {
       "name": "nsh-ghostty",
       "version": "0.10.0",
-      "source": "crates.io",
-      "checksum": "sha256-12febb1fc05f4a7d6f3a13e445cdb5475a9b061a741110d0a101bd8765fc8aac",
-      "dir": "nsh-ghostty/0.10.0",
+      "path": "../../packages/nsh-ghostty",
       "module": "nsh-ghostty/native",
       "exports": {
         "nsh-ghostty": "src/index.ts"
@@ -60,10 +58,10 @@
     },
     {
       "name": "nsh-secure-storage",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "source": "crates.io",
-      "checksum": "sha256-751c0bdbc2562aad963285c8ada1858e3b6a62c805728b56d743d67b24cbe7ba",
-      "dir": "nsh-secure-storage/0.3.0",
+      "checksum": "sha256-e922df69ebc13f9b1c38161384fa6d7a3016e874decb7175e8bb491eb78a76e0",
+      "dir": "nsh-secure-storage/0.4.0",
       "module": "nsh-secure-storage/native",
       "exports": {
         "nsh-secure-storage": "tsx/index.ts",
