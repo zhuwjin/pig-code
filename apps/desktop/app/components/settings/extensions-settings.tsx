@@ -388,6 +388,8 @@ export function ExtensionsSettings(props: UiContext & {
       options?: Parameters<UiContext["store"]["installPlugin"]>[2],
     ) => props.store.installPlugin(packagePath, rootPath, options),
     onUninstallPlugin: (plugin: Parameters<UiContext["store"]["uninstallPlugin"]>[0]) => props.store.uninstallPlugin(plugin),
+    onUpdateBackendPlugin: (plugin: Parameters<UiContext["store"]["updateBackendPluginFromMarketplace"]>[0]) =>
+      props.store.updateBackendPluginFromMarketplace(plugin),
     conflicts: () => props.store.pluginConflicts(),
     readPluginConfig: (
       plugin: Parameters<UiContext["store"]["readPluginConfig"]>[0],

@@ -838,7 +838,9 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
             />
           </If>
         </View>
-        <SessionStatusBar {...props} />
+        <If when={!isHero()}>
+          <SessionStatusBar {...props} />
+        </If>
       </View>
       <ImageViewer
         images={store.draftImages().map((image, index) => ({

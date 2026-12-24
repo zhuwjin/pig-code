@@ -5441,6 +5441,40 @@ export class AgentStore {
     }
   }
 
+  async updateBackendPluginFromMarketplace(
+    plugin: PluginPackageInfo,
+  ): Promise<"updated" | "up_to_date" | "not_found"> {
+    const sources = this.pluginMarketplaces();
+    if (sources.length === 0) return "not_found";
+    for (const source of sources) {
+      let packages: PluginMarketplacePackage[] = [];
+      try {
+        const catalog = (await this.agent.marketplaceCatalog(
+          source.index_url,
+        )) as PluginMarketplaceCatalog;
+        if (Array.isArray(catalog?.packages)) {
+          packages = catalog.packages;
+          this.pluginCatalog.update((all) => ({ ...all, [source.id]: packages }));
+        }
+      } catch {
+        continue;
+      }
+      const match = packages.find((pkg) => pkg.id === plugin.id);
+      if (!match) continue;
+      const hasPigpkg = (match.files ?? []).some((file) =>
+        file.path.toLowerCase().endsWith(".pigpkg"),
+      );
+      if (!hasPigpkg) return "not_found";
+      if (match.digest && match.digest === plugin.digest) {
+        return "up_to_date";
+      }
+      await this.agent.installMarketplacePlugin(JSON.stringify(match), source.index_url, null);
+      this.syncPlugins();
+      return "updated";
+    }
+    return "not_found";
+  }
+
   readPluginConfig(
     plugin: PluginPackageInfo,
     key: string,

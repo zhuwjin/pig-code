@@ -211,6 +211,7 @@ function UnifiedPluginCard(props: {
   runtime: () => PluginRuntimeState | undefined;
   onToggleBackend: (plugin: PluginPackageInfo) => void;
   onRetry?: () => void;
+  onUpdateBackend?: (plugin: PluginPackageInfo) => Promise<"updated" | "up_to_date" | "not_found">;
   onRemove: (entry: UnifiedPluginEntry) => void;
   onReadConfig?: (
     plugin: PluginPackageInfo,
@@ -254,6 +255,8 @@ function UnifiedPluginCard(props: {
 
   const detailsOpen = signal(false);
   const uiActionMessage = signal("");
+  const backendUpdating = signal(false);
+  const isUpdating = () => uiDownloading() || backendUpdating();
 
   const extensionSettingsSections = () => {
     const sections = props.uiExtensions?.settingsSectionsFor("plugins") ?? [];
@@ -288,23 +291,46 @@ function UnifiedPluginCard(props: {
 
   const installOrUpdateUi = async () => {
     const id = uiId();
-    if (!id || !props.uiExtensions) return;
+    const b = backend();
     uiActionMessage.set("");
-    try {
-      const result = await props.uiExtensions.installOrUpdateExtension(
-        id,
-        uiFeedUrl(),
-        appLocale(),
-      );
-      if (result.status === "downloaded") {
-        uiActionMessage.set(t("ui_extensions.restart_to_apply"));
-      } else if (result.status === "up_to_date") {
-        uiActionMessage.set(t("ui_extensions.up_to_date"));
-      } else {
-        uiActionMessage.set(t("ui_extensions.dev_unavailable"));
+    let backendStatus: "updated" | "up_to_date" | "not_found" | null = null;
+    let uiStatus: "downloaded" | "up_to_date" | "unavailable" | null = null;
+    const errors: string[] = [];
+
+    if (b && props.onUpdateBackend) {
+      backendUpdating.set(true);
+      try {
+        backendStatus = await props.onUpdateBackend(b);
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      } finally {
+        backendUpdating.set(false);
       }
-    } catch (error) {
-      uiActionMessage.set(error instanceof Error ? error.message : String(error));
+    }
+
+    if (id && props.uiExtensions && (uiFeedUrl() || !uiInstalled())) {
+      try {
+        const result = await props.uiExtensions.installOrUpdateExtension(
+          id,
+          uiFeedUrl(),
+          appLocale(),
+        );
+        uiStatus = result.status;
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+
+    if (errors.length > 0 && backendStatus !== "updated" && uiStatus !== "downloaded") {
+      uiActionMessage.set(errors.join(" · "));
+    } else if (uiStatus === "downloaded") {
+      uiActionMessage.set(t("ui_extensions.restart_to_apply"));
+    } else if (backendStatus === "updated") {
+      uiActionMessage.set(t("ui_extensions.backend_updated"));
+    } else if (uiStatus === "up_to_date" || backendStatus === "up_to_date") {
+      uiActionMessage.set(t("ui_extensions.up_to_date"));
+    } else if (uiStatus === "unavailable") {
+      uiActionMessage.set(t("ui_extensions.dev_unavailable"));
     }
   };
 
@@ -439,15 +465,15 @@ function UnifiedPluginCard(props: {
             </Button>
           </If>
 
-          <If when={!uiPendingRestart() && runtime()?.state !== "failed" && Boolean(props.uiExtensions && uiInstalled() && uiFeedUrl())}>
+          <If when={!uiPendingRestart() && runtime()?.state !== "failed" && Boolean((props.uiExtensions && uiInstalled() && uiFeedUrl()) || (backend() && props.onUpdateBackend))}>
             <Button
               testID={`plugin-ui-ext-update-${entry().id}`}
-              disabled={uiDownloading()}
+              disabled={isUpdating()}
               class="rounded-(--radius) border border-border px-2.5 py-1 hover:bg-accent disabled:opacity-40"
               onPress={() => void installOrUpdateUi()}
             >
               <Text class="text-xs text-foreground">
-                {t(uiDownloading() ? "ui_extensions.downloading" : "ui_extensions.check_update")}
+                {t(isUpdating() ? "ui_extensions.downloading" : "ui_extensions.check_update")}
               </Text>
             </Button>
           </If>
@@ -626,6 +652,7 @@ interface ThemePickerProps {
   onLanguageChange: (language: LanguagePreference) => void;
   onTogglePackage: (plugin: PluginPackageInfo) => void;
   onRefreshPackages: () => void;
+  onUpdateBackendPlugin?: (plugin: PluginPackageInfo) => Promise<"updated" | "up_to_date" | "not_found">;
   onInstallPlugin: (
     packagePath: string,
     rootPath: string,
@@ -1466,6 +1493,7 @@ export function ThemePicker(props: ThemePickerProps) {
                         const backend = entry().backend;
                         if (backend) props.onRetryPackage?.(backend);
                       }}
+                      onUpdateBackend={props.onUpdateBackendPlugin}
                       onRemove={(target) => pendingUninstall.set(target)}
                       onReadConfig={props.readPluginConfig}
                       onWriteConfig={props.writePluginConfig}
