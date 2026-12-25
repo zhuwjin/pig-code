@@ -511,22 +511,9 @@
     "developer": {
       "title": "Developer options",
       "description": "Diagnostics and instrumentation for development and troubleshooting.",
-      "hud": {
-        "fps": "FPS",
-        "interval": "INTERVAL",
-        "p95": "P95",
-        "drop": "DROP",
-        "gpu": "GPU",
-        "cpu": "CPU",
-        "memory": "MEM",
-        "ms": "{value} ms",
-        "percent": "{value}%",
-        "mb": "{value} MB",
-        "unavailable": "—"
-      },
       "show_fps": {
         "label": "Show performance HUD",
-        "description": "Overlay this process' CPU and memory use in the corner of the window."
+        "description": "Show the native FPS, frame-time, CPU, and memory performance overlay in the corner of the window."
       },
       "sandbox": {
         "label": "Enable OS sandbox",
@@ -1308,6 +1295,7 @@
     "reset_one": "Reset",
     "reset_all": "Reset all defaults",
     "conflict": "Already assigned to \"{name}\" — press again or clear the other first.",
+    "modifier_required": "Include a modifier key (Ctrl/Cmd/Alt) or use a function key.",
     "group_navigation": "Navigation & Panels",
     "group_session": "Session & Search",
     "group_view": "View & Display",
@@ -1902,6 +1890,10 @@
       "tools": {
         "one": "Used {count} tool",
         "other": "Used {count} tools"
+      },
+      "calls_in_group": {
+        "one": "{count} call",
+        "other": "{count} calls"
       },
       "failures": {
         "one": " ({count} failure)",

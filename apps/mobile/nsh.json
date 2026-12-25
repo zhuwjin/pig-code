@@ -53,9 +53,6 @@
     "pig-media": {
       "path": "../../packages/pig-media"
     },
-    "pig-nsh-updater-fix": {
-      "path": "../../packages/pig-nsh-updater-fix"
-    },
     "nsh-icon": "^0.2.5",
     "nsh-icon-lucide": "^0.2.5",
     "nsh-secure-storage": "^0.4.0",

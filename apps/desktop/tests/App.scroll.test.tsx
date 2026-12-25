@@ -19,7 +19,7 @@ test("opens long history at the latest, preserves an upward position and resumes
   await app.keyboard.press("enter");
   await app.keyboard.press("escape");
   await app.waitFor("Message 1");
-  expect(app.shows("Message 249")).toBe(false);
+  await app.waitUntil(() => !app.shows("Message 249"));
 
   await app.waitFor("id:latest-messages", { timeout: 10000 });
   expect(app.shows("Message 250")).toBe(false);
@@ -85,9 +85,9 @@ test("stays visible until reaching the latest messages", async () => {
   expect(log).toBeDefined();
   const samples = JSON.parse(log!.slice("LATEST_LOG".length)) as { visible: boolean; distance: number }[];
   expect(samples.some((sample) => sample.visible)).toBe(true);
-  expect(samples.every((sample) => sample.visible || sample.distance <= 24)).toBe(true);
+  expect(samples.every((sample) => sample.visible || sample.distance <= 72)).toBe(true);
   expect(samples[samples.length - 1]?.visible).toBe(false);
-  expect(samples[samples.length - 1]?.distance).toBeLessThanOrEqual(24);
+  expect(samples[samples.length - 1]?.distance).toBeLessThanOrEqual(72);
 });
 
 test("keeps short conversations at the bottom", async () => {
@@ -109,7 +109,7 @@ test("collapses long work and inner cards without hiding the final answer", asyn
   });
   await app.waitFor("当前状态");
   await app.keyboard.press("mod+f");
-  await app.type("id:thread-search-input", "module-1");
+  await app.type("id:thread-search-input", "Explain this project");
   await app.keyboard.press("enter");
   await app.keyboard.press("escape");
   await app.waitFor("id:work-turn-1");
@@ -144,7 +144,7 @@ test("keeps long nested content and siblings consistent through reveals", async 
   });
   await app.waitFor("当前状态");
   await app.keyboard.press("mod+f");
-  await app.type("id:thread-search-input", "module-1");
+  await app.type("id:thread-search-input", "Explain this project");
   await app.keyboard.press("enter");
   await app.keyboard.press("escape");
   await app.waitFor("id:work-turn-1");

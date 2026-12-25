@@ -217,6 +217,11 @@ pub fn parse_patch(raw: &str) -> Result<Vec<PatchHunk>, String> {
                 } else if let Some(ctx) = line.strip_prefix("@@ ") {
                     index += 1;
                     let trimmed = ctx.trim();
+                    if looks_like_unified_diff_hunk_header(trimmed) {
+                        return Err(format!(
+                            "Invalid Update File hunk for `{path}`: ApplyPatch uses Codex patch syntax, not unified diff line-number headers (`@@ {trimmed}`). Use `@@` alone or `@@ <exact context line from the file>` instead; for repetitive files without unique context, use ExecCommand or Write."
+                        ));
+                    }
                     (!trimmed.is_empty()).then(|| trimmed.to_string())
                 } else if chunks.is_empty() {
                     // Allow implicit first chunk when the model omits `@@`.
@@ -305,6 +310,49 @@ fn is_file_header(line: &str) -> bool {
     trimmed.starts_with(ADD_FILE)
         || trimmed.starts_with(DELETE_FILE)
         || trimmed.starts_with(UPDATE_FILE)
+}
+
+/// Detect standard unified-diff line-number hunk headers after `@@ `, such as
+/// `-10,5 +10,5 @@` or `-1 +1 @@ fn foo()`, which are not valid Codex patch
+/// context anchors.
+fn looks_like_unified_diff_hunk_header(after_at: &str) -> bool {
+    fn parse_range(input: &str, prefix: char) -> Option<&str> {
+        let rest = input.strip_prefix(prefix)?;
+        let digits_end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if digits_end == 0 {
+            return None;
+        }
+        let rest = &rest[digits_end..];
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            let count_end = after_comma
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(after_comma.len());
+            if count_end == 0 {
+                return None;
+            }
+            Some(&after_comma[count_end..])
+        } else {
+            Some(rest)
+        }
+    }
+
+    let Some(after_old) = parse_range(after_at, '-') else {
+        return false;
+    };
+    let rest = after_old.trim_start();
+    if rest.len() == after_old.len() {
+        return false;
+    }
+    let Some(after_new) = parse_range(rest, '+') else {
+        return false;
+    };
+    let tail = after_new.trim_start();
+    if tail.len() == after_new.len() {
+        return false;
+    }
+    tail == "@@" || tail.starts_with("@@ ")
 }
 
 /// Apply ordered update chunks to LF-normalized text, returning the updated LF
@@ -661,13 +709,13 @@ impl Tool for ApplyPatchTool {
             "type": "function",
             "function": {
                 "name": APPLY_PATCH_TOOL,
-                "description": "Apply a multi-file, multi-hunk patch atomically using the standard patch envelope (`*** Begin Patch` ... `*** End Patch`). Supports `*** Add File: <path>`, `*** Update File: <path>` (with optional `*** Move to: <new_path>` and one or more `@@` hunks), and `*** Delete File: <path>`. All paths, policy checks, and hunk matches are verified before writing any file; original encoding and line endings are preserved. Hunks must match each file as it is on disk now: read its current content first (with Read or a shell command) unless you have already seen it, and give enough context to place each hunk.",
+                "description": "Apply a multi-file, multi-hunk patch atomically using Codex patch syntax (`*** Begin Patch` ... `*** End Patch`). Supports `*** Add File: <path>` (`+` lines), `*** Update File: <path>` (optional `*** Move to: <new_path>`, `@@` or `@@ <context line>` headers with space-prefixed context, `-` removed, and `+` added lines, plus optional `*** End of File`), and `*** Delete File: <path>`. Do NOT use unified diff line-number headers (`@@ -line,count +line,count @@`). Combine multiple hunks for the same file in one patch instead of issuing parallel patches. All paths, policy checks, and hunk matches are verified before writing any file; original encoding and line endings are preserved. Read a file first unless you have already seen it, and give enough unique context to place each hunk (for repetitive files without unique context, use ExecCommand or Write).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "patch": {
                             "type": "string",
-                            "description": "Patch text starting with `*** Begin Patch` and ending with `*** End Patch`."
+                            "description": "Patch text starting with `*** Begin Patch` and ending with `*** End Patch`, using `@@` or `@@ <context line>` headers (not unified diff `@@ -a,b +c,d @@` line numbers)."
                         }
                     },
                     "required": ["patch"]
@@ -1123,5 +1171,30 @@ mod tests {
             .expect("patch crlf file");
         assert_eq!(std::fs::read(&f).unwrap(), b"line1\r\nLINE2\r\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_unified_diff_line_number_hunk_headers() {
+        for header in ["@@ -10,5 +10,5 @@", "@@ -1 +1 @@", "@@ -12,3 +12,4 @@ fn demo()"] {
+            let patch = format!(
+                "*** Begin Patch\n*** Update File: a.txt\n{header}\n 1\n-1\n+2\n*** End Patch"
+            );
+            let err = parse_patch(&patch).expect_err("unified diff line-number header must fail");
+            assert!(
+                err.contains("unified diff line-number headers"),
+                "expected clear guidance for `{header}`, got: {err}"
+            );
+        }
+
+        // Normal code context anchors (even starting with `-`) remain accepted.
+        for header in ["@@ fn demo()", "@@ -1 + 2"] {
+            let patch = format!(
+                "*** Begin Patch\n*** Update File: a.txt\n{header}\n a\n-b\n+c\n*** End Patch"
+            );
+            assert!(
+                parse_patch(&patch).is_ok(),
+                "context header `{header}` should still parse"
+            );
+        }
     }
 }

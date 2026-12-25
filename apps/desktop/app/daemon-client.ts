@@ -21,6 +21,17 @@ function processCwdOption(): { cwd?: string } {
   return {};
 }
 
+function daemonEnvOption(): { env?: Record<string, string> } {
+  const forwarded: Record<string, string> = {};
+  for (const key of ["PIG_LOG_API", "RUST_LOG", "PIG_DATA_DIR", "PIG_BROWSER_CDP_URL", "PIG_BROWSER_HEADED", "PIG_BROWSER_EXECUTABLE"]) {
+    const value = process.env[key];
+    if (typeof value === "string" && value.length > 0) {
+      forwarded[key] = value;
+    }
+  }
+  return Object.keys(forwarded).length > 0 ? { env: forwarded } : {};
+}
+
 function localDaemonCandidates(): string[] {
   if (process.platform === "windows") {
     return [
@@ -59,7 +70,7 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
       let stderr = "";
       let spawned: ChildProcess;
       try {
-        spawned = process.spawn(command, args, { ...processCwdOption(), lines: true });
+        spawned = process.spawn(command, args, { ...processCwdOption(), ...daemonEnvOption(), lines: true });
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;

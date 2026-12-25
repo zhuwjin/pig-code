@@ -29,7 +29,9 @@ import { t, tCount } from "../i18n";
 import type { ChatItem, ExpertItem, MarkdownItem, NoteItem, NotificationItem, SessionNotification, UserItem } from "../protocol";
 import { toggleExpanded, toggleTurnExpanded, toggleUserExpanded, type UiContext } from "../ui-context";
 import {
+  activeActivityPreviewItem,
   activitySummary,
+  activityToolCount,
   buildConversationRows,
   conversationRowsEqual,
   effectiveToolName,
@@ -51,6 +53,10 @@ import { ActivityOrb } from "./activity-orb";
 import { BotAvatar } from "./bot-avatar";
 import { SessionImageTile } from "./session-image";
 import { Disclosure, DisclosureTrigger } from "./disclosure";
+import {
+  applyTrailingFadeToDocument,
+  createSmoothStreamingCursor,
+} from "../../../../packages/client-core/smooth-stream";
 import { Icon } from "./icon";
 import { FLOATING_GLASS_STYLE, FLOATING_INTERACTIVE_GLASS_STYLE } from "../ui/glass";
 import { ImageViewer } from "./image-viewer";
@@ -66,7 +72,7 @@ import { ShimmerText } from "./shimmer-text";
 import { ToolRow } from "./tool-card";
 import { TurnActionsRow, TurnChangesRow } from "./turn-rows";
 
-const FOLLOW_THRESHOLD = 24;
+const FOLLOW_THRESHOLD = 72;
 const ACTIVITY_MAX_HEIGHT = 420;
 
 interface ThreadSearchContext {
@@ -694,6 +700,22 @@ function ReasoningRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
 function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
   const item = () => props.item();
   const { themeStore } = props;
+  const stream = createSmoothStreamingCursor(
+    () => props.textFor(item()),
+    () => item().streaming,
+  );
+  const fadingDoc = computed(() => {
+    const fade = stream.fadeChars();
+    if (fade <= 0 || !item().streaming || reduceMotion()) return null;
+    const source = stream.text();
+    if (!source) return null;
+    try {
+      const parsed = TextView.parse(source, { streaming: true });
+      return applyTrailingFadeToDocument(parsed, fade, themeStore.foregroundColor());
+    } catch {
+      return null;
+    }
+  });
   const searchMatches = () => props.search?.matchesForItem(item().id) ?? [];
   const currentSearchMatch = () => props.search?.currentMatchForItem(item().id) ?? null;
   effect(() => {
@@ -704,7 +726,8 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
     <View class="gap-1 py-1">
       <TextView
         ref={(node) => props.search?.registerTextView(item().id, node)}
-        markdown={props.textFor(item())}
+        markdown={fadingDoc() ? undefined : stream.text()}
+        document={fadingDoc()}
         options={{ streaming: item().streaming }}
         selectable
         searchMatches={searchMatches()}
@@ -1046,10 +1069,8 @@ function ExpertRow(props: MessageProps & { item: Accessor<ExpertItem> }) {
 function ActivityRow(props: MessageProps & { row: Accessor<Extract<ConversationRow, { type: "activity" }>> }) {
   const row = () => props.row();
   const open = () => props.store.isExpanded(row().id);
-  const active = () => row().items.findLast((item) =>
-    (item.kind === "reasoning" && item.streaming)
-    || (item.kind === "tool" && (item.status === "input" || item.status === "running") && !item.approvalPending)
-  );
+  const active = () => activeActivityPreviewItem(row().items);
+  const toolCount = () => activityToolCount(row().items);
   const preview = () => open() ? undefined : active();
   const toggle = () => toggleExpanded(props, row().id);
   const header = () => (
@@ -1100,8 +1121,18 @@ function ActivityRow(props: MessageProps & { row: Accessor<Extract<ConversationR
     >
       <If when={preview()} else={header()}>
         {(item) => (
-          <View class="w-full min-w-0" style={{ pointerEvents: "none" }}>
-            <ItemMessageRow {...props} item={item} activityPreview />
+          <View class="w-full min-w-0 flex-row items-center gap-2" style={{ pointerEvents: "none" }}>
+            <View class="min-w-0 flex-1">
+              <ItemMessageRow {...props} item={item} activityPreview />
+            </View>
+            <If when={item().kind === "tool" && toolCount() > 1}>
+              <Text
+                testID={`${row().id}-call-count`}
+                class="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-xs text-muted-foreground"
+              >
+                {tCount("messages.activity.calls_in_group", toolCount())}
+              </Text>
+            </If>
           </View>
         )}
       </If>
@@ -1398,7 +1429,17 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
       }
       return next;
     },
-    { equals: () => false },
+    {
+      equals: (a, b) => {
+        const keysA = Object.keys(a);
+        const keysB = Object.keys(b);
+        if (keysA.length !== keysB.length) return false;
+        for (const key of keysA) {
+          if (a[key] !== b[key]) return false;
+        }
+        return true;
+      },
+    },
   );
   const textFor = (item: MarkdownItem): string => itemTextById()[item.id] ?? item.text;
   const userRows = () => rows().flatMap((row, index) => row.type === "item" && row.item.kind === "user"
@@ -1754,13 +1795,17 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
           lastContentHeight = event.contentSize.height;
           lastViewportHeight = event.size.height;
           distanceFromEnd = event.contentSize.height - event.offset.y - event.size.height;
+          const last = rows().length - 1;
+          const scrollable = lastContentHeight > lastViewportHeight + 4;
+          setLatestVisible(last >= 0 && scrollable && distanceFromEnd > FOLLOW_THRESHOLD);
         }}
         viewabilityConfig={{ itemVisibleThreshold: 1 }}
         onViewableItemsChange={({ viewableItems }) => {
           visibleRowIndices = viewableItems.filter((item) => item.isViewable).map((item) => item.index);
           const last = rows().length - 1;
-          const latestVisible = last >= 0 && viewableItems.some((item) => item.index === last && item.isViewable);
-          setLatestVisible(last >= 0 && !latestVisible);
+          const latestItemVisible = last >= 0 && viewableItems.some((item) => item.index === last && item.isViewable);
+          const nearBottom = lastContentHeight <= lastViewportHeight + 4 || distanceFromEnd <= FOLLOW_THRESHOLD;
+          setLatestVisible(last >= 0 && !latestItemVisible && !nearBottom);
           updateActiveTurn();
         }}
       >

@@ -64,6 +64,15 @@ export class ThemeStore {
     return colorScheme() === "dark" ? "dark" : "light";
   }
 
+  foregroundColor(): string {
+    const mode = this.resolvedMode();
+    for (let i = this.activeLayers().length - 1; i >= 0; i -= 1) {
+      const value = this.activeLayers()[i].cssVars?.[mode]?.foreground;
+      if (typeof value === "string" && value.trim()) return value;
+    }
+    return mode === "dark" ? "#d4d4d4" : "#262626";
+  }
+
   selectableThemes(): ThemeDefinition[] {
     return this.catalog().filter((theme) => theme.kind !== "style");
   }

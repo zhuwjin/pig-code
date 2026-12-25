@@ -38,12 +38,9 @@ nsh publish Entry.tsx --extension \
   --cert keys/release.cert
 ```
 
-## Optional Runtime Parts & NSH 0.10.0 Notes
+## Optional Runtime Parts
 
-NSH extensions that import optional heavy runtime parts listed in `nsh_engine::host_profile::HOST_PARTS` (such as `nsh/base/plot`, `editor`, `diff`, `rich-editor`, `term`, `emoji-picker`, `zlib`, `crypto`, or `extra-*`) require the packaged host runner to both:
-
-1. **Link the part** — `nsh package` tree-shakes optional `nsh/base` features that the host bundle does not reference, so Pig Code Desktop explicitly retains supported extension parts (such as `nsh/base/plot`) in `apps/desktop/app/view.tsx`.
-2. **Report `HostProfile` during OTA checks** — On NSH `0.10.0`, `nsh-platform-{windows,ios,android}` omit `"nsh-engine/updater"` from their `updater` feature, causing `UpdaterOverNetwork::host_profile()` to return an empty `parts` set. Pig Code works around this via the minimal `packages/pig-nsh-updater-fix` Cargo feature bridge referenced from `apps/desktop/nsh.json` and `apps/mobile/nsh.json` (tracked in [docs/NSH_UPSTREAM_PENDING.md](../../docs/NSH_UPSTREAM_PENDING.md)).
+NSH extensions that import optional heavy runtime parts listed in `nsh_engine::host_profile::HOST_PARTS` (such as `nsh/base/plot`, `editor`, `diff`, `rich-editor`, `term`, `emoji-picker`, `zlib`, `crypto`, or `extra-*`) require the packaged host runner to link the part. Because `nsh package` tree-shakes optional `nsh/base` features that the host bundle does not reference, Pig Code Desktop explicitly retains supported extension parts (such as `nsh/base/plot`) in `apps/desktop/app/view.tsx`. (NSH `0.11.0+` natively enables `nsh-engine/updater` on all platforms and supports hot `Extensions.install()` / `Extensions.uninstall()`.)
 
 ## Security Boundary
 

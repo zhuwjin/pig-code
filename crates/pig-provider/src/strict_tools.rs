@@ -151,16 +151,17 @@ fn strict_node(node: &Value) -> Option<Value> {
             };
             strict_properties.insert(key.clone(), strict_property);
         }
-        // Every property is required, nothing extra allowed. The list is
-        // sorted explicitly: serde_json Map iteration order depends on the
-        // preserve_order feature (workspace builds unify it on), and stable
-        // bytes keep the tools prefix deterministic
-        let mut keys: Vec<&String> = properties.keys().collect();
-        keys.sort();
-        out.insert(
-            "required".to_string(),
-            Value::Array(keys.into_iter().map(|k| Value::String(k.clone())).collect()),
-        );
+        // Every property is required, nothing extra allowed. Preserve the
+        // schema's property declaration order (backed by serde_json's
+        // `preserve_order` feature) so strict/constrained decoders emit
+        // leading summary keys like `path` or `description` before large body
+        // fields (`content`, `old_string`, `new_string`, `code`), while
+        // keeping the serialized tools prefix deterministic.
+        let required_keys: Vec<Value> = properties
+            .keys()
+            .map(|k| Value::String(k.clone()))
+            .collect();
+        out.insert("required".to_string(), Value::Array(required_keys));
         out.insert("additionalProperties".to_string(), Value::Bool(false));
         out.insert("properties".to_string(), Value::Object(strict_properties));
     }
@@ -203,7 +204,7 @@ mod tests {
             "required": ["path"]
         });
         let strict = strictify_tool_schema(&schema).expect("expressible");
-        assert_eq!(required(&strict), ["limit", "offset", "path"]);
+        assert_eq!(required(&strict), ["path", "offset", "limit"]);
         assert_eq!(strict["additionalProperties"], false);
         // path stays plain; the optional two become anyOf[T, null]
         assert_eq!(strict["properties"]["path"]["type"], "string");
@@ -293,5 +294,39 @@ mod tests {
             }))
             .is_none()
         );
+    }
+
+    /// Leading summary keys (`path`, `description`) stay ahead of large body
+    /// fields (`old_string`, `new_string`, `content`) in both `properties`
+    /// and `required` when serialized.
+    #[test]
+    fn preserves_property_declaration_order_for_edit_and_write() {
+        let edit = json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"},
+                "replace_all": {"type": "boolean"}
+            },
+            "required": ["path", "old_string", "new_string"]
+        });
+        let strict = strictify_tool_schema(&edit).expect("expressible");
+        assert_eq!(
+            required(&strict),
+            ["path", "old_string", "new_string", "replace_all"]
+        );
+        let prop_keys: Vec<&str> = strict["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            prop_keys,
+            ["path", "old_string", "new_string", "replace_all"]
+        );
+        let wire = serde_json::to_string(&strict).unwrap();
+        assert!(wire.find("\"path\"").unwrap() < wire.find("\"new_string\"").unwrap());
     }
 }

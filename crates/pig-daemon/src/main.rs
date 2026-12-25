@@ -489,6 +489,7 @@ async fn main() {
         }
         return;
     }
+    pig_daemon::logging::init(&config.data_dir);
     let ready_tx = if print_endpoint {
         let (tx, rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {

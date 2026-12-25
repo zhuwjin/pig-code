@@ -184,7 +184,7 @@ the background with run_in_background.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "command": { "type": "string", "description": "The command to execute" },
+                        "command": { "type": "string", "description": "The command to execute. Provide `command` first in the arguments." },
                         "shell": {
                             "type": "string",
                             "enum": choices,

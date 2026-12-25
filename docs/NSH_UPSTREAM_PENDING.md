@@ -107,17 +107,11 @@ updater = ["nsh-core/updater", "nsh-engine/updater"]
 
 或者在 `nsh-engine/src/lib.rs` 中将 `UpdaterOverNetwork::host_profile` 的 `#[cfg]` 与同文件的 `verify_extension` / `host` 字段对齐，移除多余的 `feature = "updater"` 条件。
 
-**当前规避**
+**状态（已在 NSH `0.11.0` 修复并清理）**
 
-- 新增极简桥接 crate `packages/pig-nsh-updater-fix`（位于根 Rust workspace 之外，仅包含 `nsh-core` 与 `nsh-engine = { default-features = false, features = ["updater"] }`，并导出一个空的 `#[native_module("pig-nsh-updater-fix")]`）。
-- 在 `apps/desktop/nsh.json` 和 `apps/mobile/nsh.json` 的 `dependencies` 中引用 `pig-nsh-updater-fix`，借由 Cargo feature unification 自动为生成的各平台 runner 开启 `nsh-engine/updater`。
-- 同时，宿主应用仍需显式保留希望开放给扩展的可选运行部件（如 `apps/desktop/app/view.tsx` 中通过 `RETAINED_EXTENSION_RUNTIME_PARTS` 引用 `nsh/base/plot`），防止 `nsh package` 裁剪掉宿主自身未直接渲染的部件。
-
-**升级后的处理与验收**
-
-- 升级 NSH 后检查 `nsh-platform-*/Cargo.toml` 或 `nsh-engine/src/lib.rs` 是否已修复。
-- 修复后删除 `packages/pig-nsh-updater-fix` 及 `apps/desktop/nsh.json`、`apps/mobile/nsh.json` 中对应的依赖项。
-- 重新执行 `nsh package --target windows`，确认依赖 `nsh/base/plot` 的 `com.pigcode.ext.token-stats` 仍可通过插件市场在线下载、安装并重启生效。
+- NSH `0.11.0` 的 `nsh-platform-{windows,ios,android}` 已在 `updater` feature 中原生包含 `nsh-engine/updater`，且提供原生 `Extensions.uninstall(id)`。
+- 已删除 `packages/pig-nsh-updater-fix` 及 `apps/desktop/nsh.json`、`apps/mobile/nsh.json`、`packages/client-core/plugins/ui-extensions.ts` 中的对应桥接代码。
+- 宿主应用仍需显式保留希望开放给扩展的可选运行部件（如 `apps/desktop/app/view.tsx` 中通过 `RETAINED_EXTENSION_RUNTIME_PARTS` 引用 `nsh/base/plot`），防止 `nsh package` 裁剪掉宿主自身未直接渲染的部件。
 
 ### 4. Android `Box.onInterceptTouchEvent` 拦截子视图双指捏合时未启动变换且导致 `velocity` 空指针闪退
 

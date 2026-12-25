@@ -19,7 +19,9 @@ import {
   pathParts,
   readFirstLine,
   readLineCount,
+  streamingDiffCounts,
   streamingDiffRows,
+  streamingToolInputPreview,
   toolIcon,
   toolLabel,
 } from "../conversation";
@@ -221,9 +223,25 @@ function GenericBody(props: UiContext & { item: Accessor<ToolItem> }) {
   );
 }
 
+type StreamingDiffListRow = { kind: "added" | "deleted"; text: string; id: number };
+
 function StreamingDiffBody(props: UiContext & { item: Accessor<ToolItem> }) {
-  const rows = () => streamingDiffRows(props.item().tool, props.item().detail)
-    .map((row, index) => ({ ...row, id: index }));
+  let previousRows: StreamingDiffListRow[] = [];
+  const rows = computed((): StreamingDiffListRow[] => {
+    const next = streamingDiffRows(props.item().tool, props.item().detail);
+    const reused: StreamingDiffListRow[] = new Array(next.length);
+    for (let index = 0; index < next.length; index += 1) {
+      const prev = previousRows[index];
+      const row = next[index];
+      if (prev && prev.kind === row.kind && prev.text === row.text) {
+        reused[index] = prev;
+      } else {
+        reused[index] = { kind: row.kind, text: row.text, id: index };
+      }
+    }
+    previousRows = reused;
+    return reused;
+  });
   return (
     <View class="max-h-60 overflow-hidden rounded-xl border border-border bg-tool-surface">
       <View style={{ height: Math.max(24, Math.min(rows().length * 24 + 16, 240)) }}>
@@ -965,9 +983,22 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
   const item = () => props.item();
   const open = () => !props.activityPreview && props.store.isExpanded(item().id);
   const running = () => (item().status === "input" || item().status === "running") && !item().approvalPending;
-  const streamRows = () => streamingDiffRows(item().tool, item().detail);
-  const streamAdditions = () => streamRows().filter((row) => row.kind === "added").length;
-  const streamDeletions = () => streamRows().filter((row) => row.kind === "deleted").length;
+  const streamCounts = computed(
+    () => {
+      const current = item();
+      if (current.edit || !running()) return { additions: 0, deletions: 0 };
+      return streamingDiffCounts(current.tool, current.detail);
+    },
+    { equals: (a, b) => a.additions === b.additions && a.deletions === b.deletions },
+  );
+  const streamAdditions = () => streamCounts().additions;
+  const streamDeletions = () => streamCounts().deletions;
+  const streamingPath = computed(() => {
+    const current = item();
+    if (current.tool !== "Write" && current.tool !== "Edit") return "";
+    if (current.summary || current.edit) return "";
+    return partialJsonField(current.detail, "path");
+  });
   const taskWaitIds = (): string[] | null => {
     const parse = (source: string): string[] | null => {
       try {
@@ -1017,17 +1048,21 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
       return ids.length > 0 ? ids.join(", ") : t("tools.wait_any");
     }
     if (item().summary) return item().summary.split(/\s+/).join(" ");
-    if ((item().tool === "Write" || item().tool === "Edit") && !item().summary) {
-      const path = partialJsonField(item().detail, "path");
+    if (item().tool === "Write" || item().tool === "Edit") {
+      const path = streamingPath();
       if (path) return path;
+      if (item().status === "input") return "";
     }
-    if (item().status === "input" && !item().detail) return "…";
-    return item().detail.split(/\s+/).join(" ") || "…";
+    if (item().status === "input") {
+      return streamingToolInputPreview(item().tool, item().detail);
+    }
+    const preview = item().detail.length > 256 ? item().detail.slice(0, 256) : item().detail;
+    return preview.split(/\s+/).join(" ") || "…";
   };
   const fileChip = () => {
     if (item().edit) return pathParts(summary());
     if (running() && (item().tool === "Write" || item().tool === "Edit")) {
-      const path = partialJsonField(item().detail, "path");
+      const path = streamingPath();
       return path ? pathParts(path) : null;
     }
     return null;
@@ -1164,7 +1199,7 @@ export function ToolRow(props: ToolContext & { item: Accessor<ToolItem> }) {
                         </View>
                       )}
                     </If>
-                    <If when={!fileChip()}>
+                    <If when={!fileChip() && Boolean(summary())}>
                       <Text style={{ numberOfLines: 1 }} class={hovered() ? "min-w-0 shrink text-sm leading-5 text-foreground" : "min-w-0 shrink text-sm leading-5 text-muted-foreground"}>{summary()}</Text>
                     </If>
                   </If>

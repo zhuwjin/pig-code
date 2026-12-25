@@ -74,13 +74,13 @@ pub fn run_code_tool_schema() -> Value {
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "description": {
+                        "type": "string",
+                        "description": "Concise 5-10 word summary of what this program does (shown in the UI). Provide `description` before `code` in the arguments."
+                    },
                     "code": {
                         "type": "string",
                         "description": "Raw JavaScript source for the body of an async function (top-level `await` and `return` work). Do not wrap in markdown fences."
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Concise 5-10 word summary of what this program does (shown in the UI)."
                     },
                     "timeout_ms": {
                         "type": "integer",
@@ -89,7 +89,7 @@ pub fn run_code_tool_schema() -> Value {
                         "description": "Optional execution timeout in milliseconds (default 120000, max 300000)."
                     }
                 },
-                "required": ["code", "description"],
+                "required": ["description", "code"],
                 "additionalProperties": false
             }
         }

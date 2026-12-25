@@ -1,14 +1,12 @@
 import { effect, keymap, signal, Text, token, View } from "nsh";
-import { Button, Dialog } from "nsh/base";
+import { Button, Dialog, ShortcutInput } from "nsh/base";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
 import { t, type MessageKey } from "../i18n";
 import {
   SHORTCUT_ACTIONS,
   appShortcuts,
   formatShortcutTokens,
-  keyEventToCombo,
   type ShortcutActionDef,
-  type ShortcutActionId,
   type ShortcutGroupId,
 } from "../shortcuts";
 import { Icon } from "./icon";
@@ -32,22 +30,7 @@ export function ShortcutBadge(props: { combo: string }) {
 }
 
 export function ShortcutsSettingsSection() {
-  const conflictMessage = signal("");
-  const recordingId = () => appShortcuts.recording();
-
-  const stopRecording = () => {
-    appShortcuts.recording.set(null);
-    conflictMessage.set("");
-  };
-
-  const startRecording = (id: ShortcutActionId) => {
-    if (recordingId() === id) {
-      stopRecording();
-      return;
-    }
-    conflictMessage.set("");
-    appShortcuts.recording.set(id);
-  };
+  const feedbackMessage = signal("");
 
   return (
     <View testID="appearance-shortcuts-section" class="gap-3">
@@ -61,7 +44,7 @@ export function ShortcutsSettingsSection() {
             testID="shortcuts-reset-all"
             class="shrink-0 rounded-(--radius) border border-border px-2.5 py-1.5 hover:bg-accent"
             onPress={() => {
-              stopRecording();
+              feedbackMessage.set("");
               appShortcuts.resetAll();
             }}
           >
@@ -70,9 +53,9 @@ export function ShortcutsSettingsSection() {
         </If>
       </View>
 
-      <If when={Boolean(conflictMessage())}>
+      <If when={Boolean(feedbackMessage())}>
         <View testID="shortcuts-conflict-banner" class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
-          <Text class="text-xs text-destructive">{conflictMessage()}</Text>
+          <Text class="text-xs text-destructive">{feedbackMessage()}</Text>
         </View>
       </If>
 
@@ -90,7 +73,6 @@ export function ShortcutsSettingsSection() {
                 </View>
                 <Each of={actions()} key={(def) => def.id}>
                   {(def) => {
-                    const isRecording = () => recordingId() === def().id;
                     const combo = () => appShortcuts.bindingFor(def().id);
                     const customized = () => appShortcuts.isCustomized(def().id);
                     return (
@@ -102,59 +84,54 @@ export function ShortcutsSettingsSection() {
                           {t(def().labelKey)}
                         </Text>
                         <View class="flex-row items-center gap-2">
-                          <If when={customized() && !isRecording()}>
+                          <If when={customized()}>
                             <Button
                               testID={`shortcut-reset-${def().id}`}
                               class="rounded-(--radius) px-2 py-1 hover:bg-accent"
-                              onPress={() => appShortcuts.resetBinding(def().id)}
+                              onPress={() => {
+                                feedbackMessage.set("");
+                                appShortcuts.resetBinding(def().id);
+                              }}
                             >
                               <Text class="text-[11px] text-muted-foreground">
                                 {t("shortcuts.reset_one")}
                               </Text>
                             </Button>
                           </If>
-                          <If when={isRecording()}>
-                            <View
-                              ref={(el) => {
-                                if (el) queueMicrotask(() => el.focus());
-                              }}
-                              testID={`shortcut-recorder-${def().id}`}
-                              focusable
-                              captureKeys="all"
-                              onBlur={stopRecording}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                  stopRecording();
-                                  return;
-                                }
-                                const nextCombo = keyEventToCombo(e);
-                                if (!nextCombo) return;
-                                const outcome = appShortcuts.setBinding(def().id, nextCombo);
-                                if (!outcome.ok) {
-                                  conflictMessage.set(
-                                    t("shortcuts.conflict", { name: t(outcome.conflict.labelKey) }),
-                                  );
-                                  return;
-                                }
-                                stopRecording();
-                              }}
-                              class="rounded-(--radius) border border-primary bg-primary/15 px-2.5 py-1"
-                            >
-                              <Text class="text-xs font-medium" style={{ color: token("primary") }}>
-                                {t("shortcuts.recording")}
-                              </Text>
-                            </View>
-                          </If>
-                          <If when={!isRecording()}>
-                            <Button
-                              testID={`shortcut-bind-${def().id}`}
-                              accessibilityLabel={t(def().labelKey)}
-                              class="rounded-(--radius) border border-border/80 bg-card px-2 py-1 hover:bg-accent"
-                              onPress={() => startRecording(def().id)}
-                            >
-                              <ShortcutBadge combo={combo()} />
-                            </Button>
-                          </If>
+                          <ShortcutInput
+                            testID={`shortcut-input-${def().id}`}
+                            value={combo()}
+                            placeholder={t("shortcuts.recording")}
+                            accessibilityLabel={t(def().labelKey)}
+                            onFocus={() => {
+                              feedbackMessage.set("");
+                              appShortcuts.recording.set(def().id);
+                            }}
+                            onBlur={() => {
+                              if (appShortcuts.recording() === def().id) {
+                                appShortcuts.recording.set(null);
+                              }
+                            }}
+                            onChange={({ value }) => {
+                              const trimmed = value.trim();
+                              if (!trimmed) {
+                                feedbackMessage.set("");
+                                appShortcuts.resetBinding(def().id);
+                                return;
+                              }
+                              const outcome = appShortcuts.setBinding(def().id, trimmed);
+                              if (!outcome.ok) {
+                                feedbackMessage.set(
+                                  outcome.reason === "conflict"
+                                    ? t("shortcuts.conflict", { name: t(outcome.conflict.labelKey) })
+                                    : t("shortcuts.modifier_required"),
+                                );
+                                return;
+                              }
+                              feedbackMessage.set("");
+                            }}
+                            class="min-w-[88px] items-center justify-center rounded-(--radius) border border-border/80 bg-card px-2.5 py-1 font-mono text-xs font-medium text-foreground hover:bg-accent focus:border-primary focus:bg-primary/15 focus:text-primary"
+                          />
                         </View>
                       </View>
                     );

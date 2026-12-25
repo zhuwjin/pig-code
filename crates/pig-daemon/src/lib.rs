@@ -3,6 +3,7 @@ pub mod code_highlight;
 pub mod control_plane;
 pub mod expert;
 pub mod lan;
+pub mod logging;
 pub mod process_sample;
 pub mod provider_presets;
 mod protocol;

@@ -172,6 +172,33 @@ export function activitySummary(items: ChatItem[]): string {
   }).join(" · ");
 }
 
+/**
+ * Pick the active preview item for a collapsed activity group.
+ * Actively executing tools (`running`) and streaming reasoning take precedence
+ * over queued `input` calls so serial execution tracks the tool actually
+ * running rather than staying pinned on the last queued call.
+ */
+export function activeActivityPreviewItem(items: readonly ChatItem[]): ChatItem | undefined {
+  const running = items.findLast(
+    (item) =>
+      (item.kind === "reasoning" && item.streaming)
+      || (item.kind === "tool" && item.status === "running" && !item.approvalPending),
+  );
+  if (running) return running;
+  return items.findLast(
+    (item) => item.kind === "tool" && item.status === "input" && !item.approvalPending,
+  );
+}
+
+/** Count all tool calls (queued, running, or settled) inside an activity group. */
+export function activityToolCount(items: readonly ChatItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (item.kind === "tool") count += 1;
+  }
+  return count;
+}
+
 function turnIdOf(item: ChatItem): string | undefined {
   return item.kind === "markdown" || item.kind === "reasoning" || item.kind === "tool"
     ? item.turnId
@@ -1032,48 +1059,156 @@ export function lastNonEmptyLine(text: string): string {
   return "";
 }
 
-export function partialJsonField(text: string, key: string): string {
+function locateJsonStringStart(text: string, key: string): number {
   const marker = `"${key}"`;
   const keyIndex = text.indexOf(marker);
-  if (keyIndex < 0) return "";
+  if (keyIndex < 0) return -1;
   const colon = text.indexOf(":", keyIndex + marker.length);
-  if (colon < 0) return "";
+  if (colon < 0) return -1;
   let index = colon + 1;
-  while (text[index] === " " || text[index] === "\n" || text[index] === "\r" || text[index] === "\t") index += 1;
-  if (text[index] !== '"') return "";
-  index += 1;
-  let value = "";
   while (index < text.length) {
-    const char = text[index];
-    if (char === '"') return value;
-    if (char !== "\\") {
-      value += char;
+    const code = text.charCodeAt(index);
+    if (code === 32 || code === 10 || code === 13 || code === 9) {
+      index += 1;
+    } else {
+      break;
+    }
+  }
+  return index < text.length && text.charCodeAt(index) === 34 ? index + 1 : -1;
+}
+
+const SIMPLE_JSON_ESCAPES: Record<number, string> = {
+  110: "\n", // n
+  114: "\r", // r
+  116: "\t", // t
+  98: "\b",  // b
+  102: "\f", // f
+};
+
+export function partialJsonField(text: string, key: string): string {
+  const start = locateJsonStringStart(text, key);
+  if (start < 0) return "";
+  let index = start;
+  let chunkStart = start;
+  let parts: string[] | null = null;
+  const len = text.length;
+  while (index < len) {
+    const code = text.charCodeAt(index);
+    if (code === 34) {
+      // '"'
+      if (!parts) return text.slice(chunkStart, index);
+      if (index > chunkStart) parts.push(text.slice(chunkStart, index));
+      return parts.join("");
+    }
+    if (code !== 92) {
+      // not '\\'
+      index += 1;
+      continue;
+    }
+    if (!parts) parts = [];
+    if (index > chunkStart) parts.push(text.slice(chunkStart, index));
+    index += 1;
+    if (index >= len) {
+      chunkStart = len;
+      break;
+    }
+    const escaped = text.charCodeAt(index);
+    const simple = SIMPLE_JSON_ESCAPES[escaped];
+    if (simple !== undefined) {
+      parts.push(simple);
+      index += 1;
+      chunkStart = index;
+      continue;
+    }
+    if (escaped === 117) {
+      // 'u'
+      if (index + 5 > len) {
+        chunkStart = len;
+        break;
+      }
+      const hex = text.slice(index + 1, index + 5);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+        chunkStart = len;
+        break;
+      }
+      parts.push(String.fromCharCode(Number.parseInt(hex, 16)));
+      index += 5;
+      chunkStart = index;
+      continue;
+    }
+    parts.push(text[index]);
+    index += 1;
+    chunkStart = index;
+  }
+  if (!parts) return text.slice(chunkStart);
+  if (chunkStart < len) parts.push(text.slice(chunkStart));
+  return parts.join("");
+}
+
+/**
+ * Counts decoded lines in a partial JSON string field without allocating the
+ * decoded string or an array of lines (matches `partialJsonField().split("\n").length`,
+ * returning 0 when the field is absent or empty).
+ */
+export function partialJsonFieldLineCount(text: string, key: string): number {
+  let index = locateJsonStringStart(text, key);
+  if (index < 0) return 0;
+  const len = text.length;
+  let hasContent = false;
+  let newlines = 0;
+  while (index < len) {
+    const code = text.charCodeAt(index);
+    if (code === 34) {
+      // '"'
+      break;
+    }
+    if (code !== 92) {
+      hasContent = true;
+      if (code === 10) newlines += 1;
       index += 1;
       continue;
     }
     index += 1;
-    if (index >= text.length) break;
-    const escaped = text[index];
-    const simple: Record<string, string> = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" };
-    if (simple[escaped]) {
-      value += simple[escaped];
+    if (index >= len) break;
+    const escaped = text.charCodeAt(index);
+    if (escaped === 110) {
+      // '\n'
+      hasContent = true;
+      newlines += 1;
       index += 1;
       continue;
     }
-    if (escaped === "u") {
+    if (escaped === 117) {
+      // '\uXXXX'
+      if (index + 5 > len) break;
       const hex = text.slice(index + 1, index + 5);
       if (!/^[0-9a-fA-F]{4}$/.test(hex)) break;
-      value += String.fromCharCode(Number.parseInt(hex, 16));
+      hasContent = true;
+      if (Number.parseInt(hex, 16) === 10) newlines += 1;
       index += 5;
       continue;
     }
-    value += escaped;
+    hasContent = true;
     index += 1;
   }
-  return value;
+  return hasContent ? newlines + 1 : 0;
 }
 
 export type StreamingDiffRow = { kind: "added" | "deleted"; text: string };
+export type StreamingDiffCounts = { additions: number; deletions: number };
+
+export function streamingDiffCounts(tool: string, detail: string): StreamingDiffCounts {
+  if (tool === "Write") {
+    return { additions: partialJsonFieldLineCount(detail, "content"), deletions: 0 };
+  }
+  if (tool === "Edit") {
+    return {
+      additions: partialJsonFieldLineCount(detail, "new_string"),
+      deletions: partialJsonFieldLineCount(detail, "old_string"),
+    };
+  }
+  return { additions: 0, deletions: 0 };
+}
 
 export function streamingDiffRows(tool: string, detail: string): StreamingDiffRow[] {
   const lines = (value: string, kind: StreamingDiffRow["kind"]) => value
@@ -1089,6 +1224,29 @@ export function streamingDiffRows(tool: string, detail: string): StreamingDiffRo
     ];
   }
   return [];
+}
+
+/**
+ * Extract a clean single-line header preview while a tool call's JSON
+ * arguments are still streaming (`status === "input"`). Returns `""` when the
+ * leading display key (`path`, `description`, `command`) has not arrived yet,
+ * so raw JSON fragments like `{"new_string":"...` never leak into the header.
+ */
+export function streamingToolInputPreview(tool: string, detail: string): string {
+  if (!detail) return "";
+  if (tool === "Write" || tool === "Edit" || tool === "Read" || tool === "ApplyPatch") {
+    return partialJsonField(detail, "path").split(/\s+/).join(" ");
+  }
+  if (tool === "RunCode") {
+    return partialJsonField(detail, "description").split(/\s+/).join(" ");
+  }
+  if (tool === "Bash" || tool === "ExecCommand") {
+    return partialJsonField(detail, "command").split(/\s+/).join(" ");
+  }
+  const trimmed = detail.trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "";
+  const preview = detail.length > 256 ? detail.slice(0, 256) : detail;
+  return preview.split(/\s+/).join(" ");
 }
 
 export type TaskMessageKind = "dispatch" | "comment";

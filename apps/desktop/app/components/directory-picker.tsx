@@ -149,6 +149,7 @@ export function DirectoryPicker(props: UiContext & {
           </Button>
           <Input
             testID="directory-picker-input"
+            autoCorrect={false}
             value={pathInput()}
             onChange={({ value }) => pathInput.set(value)}
             onSubmit={() => {

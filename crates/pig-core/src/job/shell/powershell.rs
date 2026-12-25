@@ -18,9 +18,13 @@ use super::{
 /// only produce a command that fails inside the sandbox.
 const ALLOWED: &[&str] = &["powershell", "pwsh", "cmd"];
 
-/// Codex's prefix: force UTF-8 console output so the decoder sees one encoding.
+/// Force BOM-less UTF-8 for both native-command pipes (`$OutputEncoding`) and
+/// console streams (`[Console]::OutputEncoding` / `InputEncoding`). Setting
+/// `$OutputEncoding` outside the `try` guarantees piped stdin to native tools
+/// (e.g. `... | python -`) stays UTF-8 even in console-less processes where
+/// `[Console]::InputEncoding` can throw `IOException`.
 const POWERSHELL_UTF8_PREFIX: &str =
-    "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n";
+    "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); try { [Console]::OutputEncoding = $OutputEncoding; [Console]::InputEncoding = $OutputEncoding } catch {}\n";
 
 fn normalize(request: &str) -> String {
     let path = Path::new(request.trim());
@@ -192,5 +196,39 @@ mod tests {
         );
         assert!(error.contains("Git Bash"), "{error}");
         assert!(error.contains("powershell"), "{error}");
+    }
+
+    #[test]
+    fn powershell_command_sets_bomless_utf8_for_pipes_and_console() {
+        let shell = default_shell();
+        if shell.kind != ShellKind::PowerShell {
+            return;
+        }
+        let dir = std::env::temp_dir();
+        let args = command_args(
+            &shell,
+            &dir,
+            "Write-Output (\"out=\" + $OutputEncoding.WebName + \",bom=\" + $OutputEncoding.GetPreamble().Length + \",cjk=\u{4e2d}\u{6587}\")",
+        );
+        let script = args.last().unwrap().to_string_lossy();
+        assert!(script.contains("$OutputEncoding = [System.Text.UTF8Encoding]::new($false)"));
+        assert!(script.contains("[Console]::OutputEncoding = $OutputEncoding"));
+
+        let output = std::process::Command::new(&shell.program)
+            .no_console()
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("spawn powershell");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).expect("valid utf-8 stdout");
+        assert!(
+            stdout.contains("out=utf-8,bom=0,cjk=\u{4e2d}\u{6587}"),
+            "unexpected stdout: {stdout:?}"
+        );
     }
 }

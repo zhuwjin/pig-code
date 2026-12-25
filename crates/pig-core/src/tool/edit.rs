@@ -18,7 +18,7 @@ impl Tool for EditFile {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "File path relative to the working directory" },
+                        "path": { "type": "string", "description": "File path relative to the working directory. Provide `path` before `old_string` and `new_string` in the arguments." },
                         "old_string": { "type": "string", "description": "The original text to replace (must appear exactly once; with replace_all=true every occurrence is replaced)" },
                         "new_string": { "type": "string", "description": "The replacement text; when empty and old_string spans whole lines, the trailing newline is deleted along with the match, leaving no blank line" },
                         "replace_all": { "type": "boolean", "description": "true replaces every match (default false, which requires a unique occurrence)" }

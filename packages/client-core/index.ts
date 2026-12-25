@@ -7,6 +7,7 @@ export * from "./icon-types";
 export * from "./icons";
 export * from "./provider-icons";
 export * from "./conversation";
+export * from "./smooth-stream";
 export * from "./themes";
 export * from "./notifications";
 export * from "./daemon-client";

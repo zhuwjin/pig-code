@@ -511,22 +511,9 @@
     "developer": {
       "title": "开发者选项",
       "description": "用于开发与排查问题的诊断和性能选项。",
-      "hud": {
-        "fps": "FPS",
-        "interval": "INTERVAL",
-        "p95": "P95",
-        "drop": "DROP",
-        "gpu": "GPU",
-        "cpu": "CPU",
-        "memory": "MEM",
-        "ms": "{value} ms",
-        "percent": "{value}%",
-        "mb": "{value} MB",
-        "unavailable": "—"
-      },
       "show_fps": {
         "label": "显示性能 HUD",
-        "description": "在窗口角落实时显示本进程的 CPU 和内存占用。"
+        "description": "在窗口右上角开启原生 FPS、帧耗时、CPU 和内存性能浮窗（点击可折叠）。"
       },
       "sandbox": {
         "label": "启用系统沙盒",
@@ -1308,6 +1295,7 @@
     "reset_one": "重置",
     "reset_all": "全部恢复默认",
     "conflict": "该组合键已被「{name}」占用，请换一个组合键。",
+    "modifier_required": "请包含修饰键（Ctrl/Cmd/Alt）或使用功能键（F1–F12）。",
     "group_navigation": "导航与面板",
     "group_session": "会话与搜索",
     "group_view": "界面与显示",
@@ -1902,6 +1890,10 @@
       "tools": {
         "one": "执行了 {count} 次工具调用",
         "other": "执行了 {count} 次工具调用"
+      },
+      "calls_in_group": {
+        "one": "{count} 个调用",
+        "other": "{count} 个调用"
       },
       "failures": {
         "one": "（{count} 失败）",

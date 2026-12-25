@@ -1,12 +1,28 @@
 import { expect, open, test } from "nsh/test";
-import { ShortcutStore } from "../app/shortcuts";
+import { ShortcutStore, canonicalizeRecordedCombo, effectiveCombo } from "../app/shortcuts";
 
-test("ShortcutStore detects conflicts, applies overrides, and resets cleanly", () => {
+test("ShortcutStore detects conflicts, applies overrides, validates modifiers, and resets cleanly", () => {
   const shortcuts = new ShortcutStore();
   expect(shortcuts.bindingFor("quick_open")).toBe("mod+p");
 
   const conflict = shortcuts.setBinding("quick_open", "mod+k");
   expect(conflict.ok).toBe(false);
+  if (!conflict.ok) expect(conflict.reason).toBe("conflict");
+
+  // Platform-equivalent conflict: ctrl+k on Windows/Linux and cmd+k on macOS match mod+k.
+  expect(effectiveCombo("ctrl+k", "windows")).toBe(effectiveCombo("mod+k", "windows"));
+  expect(effectiveCombo("cmd+k", "macos")).toBe(effectiveCombo("mod+k", "macos"));
+  expect(canonicalizeRecordedCombo("ctrl+shift+p", "windows")).toBe("mod+shift+p");
+  expect(canonicalizeRecordedCombo("cmd+shift+p", "macos")).toBe("mod+shift+p");
+
+  // Bare letters without a modifier are rejected; function keys are allowed.
+  const bare = shortcuts.setBinding("quick_open", "a");
+  expect(bare.ok).toBe(false);
+  if (!bare.ok) expect(bare.reason).toBe("invalid");
+
+  const fnKey = shortcuts.setBinding("quick_open", "f6");
+  expect(fnKey.ok).toBe(true);
+  expect(shortcuts.bindingFor("quick_open")).toBe("f6");
 
   const ok = shortcuts.setBinding("quick_open", "mod+shift+p");
   expect(ok.ok).toBe(true);

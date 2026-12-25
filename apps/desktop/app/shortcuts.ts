@@ -1,4 +1,4 @@
-import { Storage, platform, signal, type KeyEvent } from "nsh";
+import { Storage, platform, signal } from "nsh";
 import type { MessageKey } from "./i18n";
 
 const STORAGE_KEY = "pig.shortcuts.v1";
@@ -105,20 +105,6 @@ const DEFAULT_MAP: Record<ShortcutActionId, string> = Object.fromEntries(
   SHORTCUT_ACTIONS.map((def) => [def.id, def.defaultCombo]),
 ) as Record<ShortcutActionId, string>;
 
-const MODIFIER_ONLY_KEYS = new Set([
-  "Shift",
-  "Control",
-  "Alt",
-  "Meta",
-  "Super",
-  "AltGraph",
-  "CapsLock",
-  "NumLock",
-  "ScrollLock",
-  "Unidentified",
-  "",
-]);
-
 /** Canonicalize a key combo string for comparison & NSH `keymap.bind`. */
 export function normalizeCombo(raw: string): string {
   const parts = raw
@@ -143,51 +129,60 @@ export function normalizeCombo(raw: string): string {
   return [...mods, key].join("+");
 }
 
-function normalizeLogicalKey(e: KeyEvent): string | null {
-  if (MODIFIER_ONLY_KEYS.has(e.key)) return null;
-  if (e.key === " ") return "space";
-  if (e.key === "Escape") return "escape";
-  if (e.key === "Enter") return "enter";
-  if (e.key === "Tab") return "tab";
-  if (e.key === "Backspace") return "backspace";
-  if (e.key === "Delete") return "delete";
-  if (e.key.startsWith("Arrow")) return e.key.slice(5).toLowerCase();
-  if (/^F\d{1,2}$/i.test(e.key)) return e.key.toLowerCase();
-  if (e.code === "Backquote") return "`";
-  if (e.code === "Slash") return "/";
-  if (e.code === "Comma") return ",";
-  if (e.code === "Period") return ".";
-  if (e.code === "Minus") return "-";
-  if (e.code === "Equal") return "=";
-  if (/^Digit(\d)$/.test(e.code)) return e.code.slice(5);
-  if (/^Key([A-Z])$/.test(e.code)) return e.code.slice(3).toLowerCase();
-  if (e.key.length === 1) return e.key.toLowerCase();
-  return e.key.toLowerCase();
+/**
+ * Expands platform-abstract `mod` into the active platform's concrete modifier
+ * (`cmd` on macOS, `ctrl` elsewhere) so conflict detection matches equivalent
+ * bindings such as `mod+k` and `ctrl+k` on Windows/Linux or `cmd+k` on macOS.
+ */
+export function effectiveCombo(raw: string, os: string = platform.os): string {
+  const normalized = normalizeCombo(raw);
+  if (!normalized) return "";
+  const isMac = os === "macos";
+  const parts = normalized.split("+");
+  const key = parts[parts.length - 1] ?? "";
+  const mods = parts.slice(0, -1).map((mod) => {
+    if (mod === "mod") return isMac ? "cmd" : "ctrl";
+    if (mod === "meta") return "cmd";
+    return mod;
+  });
+  const uniqueMods = Array.from(new Set(mods));
+  const order = ["ctrl", "alt", "shift", "cmd"];
+  uniqueMods.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return [...uniqueMods, key].join("+");
 }
 
 /**
- * Converts an NSH `KeyEvent` into a canonical `keymap.bind` combo string, or
- * `null` if the press is modifier-only or lacks a modifier (except F-keys).
+ * Returns whether a combo is safe to register as a global application shortcut
+ * (requires Ctrl/Cmd/Alt/Mod, or a function key F1-F24 so bare letters do not
+ * hijack text editing).
  */
-export function keyEventToCombo(e: KeyEvent): string | null {
-  const key = normalizeLogicalKey(e);
-  if (!key || key === "escape") return null;
-  const isMac = platform.os === "macos";
-  const hasPrimaryMod = isMac ? e.modifiers.platform : e.modifiers.control;
-  const hasExplicitCtrl = isMac && e.modifiers.control;
-  const hasAlt = e.modifiers.alt;
-  const hasShift = e.modifiers.shift;
-  const isFunctionKey = /^f\d{1,2}$/.test(key);
-  if (!hasPrimaryMod && !hasExplicitCtrl && !hasAlt && !isFunctionKey) {
-    return null;
-  }
-  const parts: string[] = [];
-  if (hasPrimaryMod) parts.push("mod");
-  if (hasExplicitCtrl) parts.push("ctrl");
-  if (hasAlt) parts.push("alt");
-  if (hasShift) parts.push("shift");
-  parts.push(key);
-  return normalizeCombo(parts.join("+"));
+export function isValidGlobalShortcut(raw: string): boolean {
+  const normalized = normalizeCombo(raw);
+  if (!normalized) return false;
+  const parts = normalized.split("+");
+  const key = parts[parts.length - 1] ?? "";
+  if (!key || key === "escape") return false;
+  const mods = parts.slice(0, -1);
+  if (/^f([1-9]|1\d|2[0-4])$/.test(key)) return true;
+  return mods.some((mod) => mod === "mod" || mod === "ctrl" || mod === "cmd" || mod === "meta" || mod === "alt");
+}
+
+/**
+ * Normalizes a keystroke emitted by NSH `ShortcutInput` into our portable
+ * storage representation (mapping the platform's primary modifier to `mod`).
+ */
+export function canonicalizeRecordedCombo(raw: string, os: string = platform.os): string | null {
+  const normalized = normalizeCombo(raw);
+  if (!normalized || !isValidGlobalShortcut(normalized)) return null;
+  const isMac = os === "macos";
+  const parts = normalized.split("+");
+  const key = parts[parts.length - 1] ?? "";
+  const mods = parts.slice(0, -1).map((mod) => {
+    if (isMac && (mod === "cmd" || mod === "meta")) return "mod";
+    if (!isMac && mod === "ctrl") return "mod";
+    return mod;
+  });
+  return normalizeCombo([...mods, key].join("+"));
 }
 
 /** Formats a combo string into platform-appropriate display key tokens (e.g. `["Ctrl", "K"]` or `["⌘", "K"]`). */
@@ -261,26 +256,31 @@ export class ShortcutStore {
   }
 
   findConflict(actionId: ShortcutActionId, rawCombo: string): ShortcutActionDef | null {
-    const combo = normalizeCombo(rawCombo);
-    if (!combo) return null;
+    const target = effectiveCombo(rawCombo);
+    if (!target) return null;
     for (const def of SHORTCUT_ACTIONS) {
       if (def.id === actionId) continue;
-      if (normalizeCombo(this.bindingFor(def.id)) === combo) {
+      if (effectiveCombo(this.bindingFor(def.id)) === target) {
         return def;
       }
     }
     return null;
   }
 
-  setBinding(actionId: ShortcutActionId, rawCombo: string): { ok: true } | { ok: false; conflict: ShortcutActionDef } {
-    const combo = normalizeCombo(rawCombo);
-    if (!combo) return { ok: true };
+  setBinding(
+    actionId: ShortcutActionId,
+    rawCombo: string,
+  ): { ok: true } | { ok: false; reason: "conflict"; conflict: ShortcutActionDef } | { ok: false; reason: "invalid" } {
+    const combo = canonicalizeRecordedCombo(rawCombo);
+    if (!combo) {
+      return { ok: false, reason: "invalid" };
+    }
     const conflict = this.findConflict(actionId, combo);
     if (conflict) {
-      return { ok: false, conflict };
+      return { ok: false, reason: "conflict", conflict };
     }
     const next = { ...this.overrides() };
-    if (combo === DEFAULT_MAP[actionId]) {
+    if (effectiveCombo(combo) === effectiveCombo(DEFAULT_MAP[actionId])) {
       delete next[actionId];
     } else {
       next[actionId] = combo;

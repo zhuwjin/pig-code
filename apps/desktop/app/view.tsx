@@ -1,4 +1,4 @@
-import { Animated, Canvas, Clipboard, Easing, Image, LayoutAnimation, Path2D, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setTheme, signal, untracked } from "nsh";
+import { Animated, Canvas, Clipboard, Easing, Image, LayoutAnimation, Path2D, View, createAnimatedValue, effect, keymap, lifecycle, linkedSignal, mount, platform, reduceMotion, setFpsEnabled, setTheme, signal, untracked } from "nsh";
 import type { JSX, Signal, Theme } from "nsh";
 import {
   Button,
@@ -60,7 +60,6 @@ import { SearchPopup, type AppPaletteAction } from "./components/search-popup";
 import { QuickOpenPopup } from "./components/quick-open-popup";
 import { ShortcutsCheatSheetDialog } from "./components/shortcuts-ui";
 import { appShortcuts } from "./shortcuts";
-import { FpsMeter } from "./components/fps-meter";
 import { TITLE_BAR_HEIGHT, WindowControls, WindowResizeEdges } from "./components/window-controls";
 import {
   resolveSettingsTarget,
@@ -375,6 +374,21 @@ function App(props: UiContext) {
       void themeStore.hydrateDisplayPrefs();
       void appShortcuts.hydrate();
     });
+  });
+  let appliedShowFps: boolean | null = null;
+  effect(() => {
+    const cfg = store.config();
+    if (!cfg) return;
+    const showFps = Boolean(cfg.developer?.show_fps);
+    if (appliedShowFps === null) {
+      appliedShowFps = showFps;
+      if (showFps) setFpsEnabled(true);
+      return;
+    }
+    if (showFps !== appliedShowFps) {
+      appliedShowFps = showFps;
+      setFpsEnabled(showFps);
+    }
   });
   const nativeWindowGlass = () =>
     themeStore.windowGlass() &&
@@ -837,9 +851,6 @@ function App(props: UiContext) {
       </If>
       <If when={Boolean(props.desktopConn && props.desktopConn.pickerOpen())}>
         <StartupConnectDialog controller={props.desktopConn!} />
-      </If>
-      <If when={store.config()?.developer?.show_fps}>
-        <FpsMeter sample={() => store.processSample()} />
       </If>
       <WindowResizeEdges />
       <WindowControls />

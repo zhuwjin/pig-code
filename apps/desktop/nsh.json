@@ -22,6 +22,9 @@
   "schemes": [
     "pigcode"
   ],
+  "assets": [
+    "pig-daemon"
+  ],
   "capabilities": {
     "fs": {
       "read": [
@@ -40,6 +43,8 @@
     "process": {
       "execute": [
         "pig-daemon",
+        "asset:/pig-daemon/pig-daemon.exe",
+        "asset:/pig-daemon/pig-daemon",
         "asset:/@pig-daemon/pig-daemon.exe",
         "asset:/@pig-daemon/pig-daemon"
       ],
@@ -51,6 +56,8 @@
         "PIG_BROWSER_CDP_URL",
         "PIG_BROWSER_HEADED",
         "PIG_BROWSER_EXECUTABLE",
+        "PIG_LOG_API",
+        "RUST_LOG",
         "LOCALAPPDATA",
         "XDG_DATA_HOME"
       ]
@@ -63,9 +70,6 @@
     "notifications": true
   },
   "dependencies": {
-    "pig-nsh-updater-fix": {
-      "path": "../../packages/pig-nsh-updater-fix"
-    },
     "nsh-icon": "^0.2.5",
     "nsh-icon-lucide": "^0.2.5",
     "nsh-secure-storage": "^0.4.0",

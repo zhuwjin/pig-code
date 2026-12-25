@@ -1,15 +1,37 @@
-import { openUrl } from "nsh";
+import { colorScheme, computed, openUrl, reduceMotion } from "nsh";
 import { TextView } from "nsh/base";
-import { t } from "../../../../packages/client-core";
+import {
+  applyTrailingFadeToDocument,
+  createSmoothStreamingCursor,
+  t,
+} from "../../../../packages/client-core";
 
 export function MarkdownView(props: {
   markdown: string;
   streaming?: boolean;
   onImagePress?: (src: string, alt?: string) => void;
 }) {
+  const stream = createSmoothStreamingCursor(
+    () => props.markdown,
+    () => Boolean(props.streaming),
+  );
+  const fadingDoc = computed(() => {
+    const fade = stream.fadeChars();
+    if (fade <= 0 || !props.streaming || reduceMotion()) return null;
+    const source = stream.text();
+    if (!source) return null;
+    try {
+      const parsed = TextView.parse(source, { streaming: true });
+      const fg = colorScheme() === "dark" ? "#d4d4d4" : "#262626";
+      return applyTrailingFadeToDocument(parsed, fade, fg);
+    } catch {
+      return null;
+    }
+  });
   return (
     <TextView
-      markdown={props.markdown}
+      markdown={fadingDoc() ? undefined : stream.text()}
+      document={fadingDoc()}
       options={{ streaming: Boolean(props.streaming) }}
       selectable
       onLinkPress={({ url }) => {

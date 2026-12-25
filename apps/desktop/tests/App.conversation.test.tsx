@@ -15,7 +15,9 @@ import {
   parseSearchOutput,
   parseUiActionEnvelope,
   partialJsonField,
+  partialJsonFieldLineCount,
   resolveActiveUserRow,
+  streamingDiffCounts,
   streamingDiffRows,
   turnDurationMs,
   turnSpeed,
@@ -23,6 +25,12 @@ import {
   userMessageIsLong,
 } from "../app/conversation";
 import type { ChatItem, ToolItem, TurnState } from "../app/protocol";
+import {
+  advanceSmoothStream,
+  applyTrailingFadeToDocument,
+  createInitialSmoothStreamState,
+  hexWithAlpha,
+} from "../../../packages/client-core/smooth-stream";
 import { setLanguagePreference } from "../app/i18n";
 
 const turn: TurnState = {
@@ -549,11 +557,80 @@ test("materializes Write and Edit previews from incomplete streaming JSON", () =
     { kind: "added", text: "line" },
     { kind: "added", text: "second" },
   ]);
+  expect(streamingDiffCounts("Edit", partial)).toEqual({ additions: 3, deletions: 2 });
   expect(streamingDiffRows("Write", '{"content":"first\\nsecond')).toEqual([
     { kind: "added", text: "first" },
     { kind: "added", text: "second" },
   ]);
+  expect(streamingDiffCounts("Write", '{"content":"first\\nsecond')).toEqual({ additions: 2, deletions: 0 });
   expect(streamingDiffRows("Write", '{"path":"src/a.ts"}')).toEqual([]);
+  expect(streamingDiffCounts("Write", '{"path":"src/a.ts"}')).toEqual({ additions: 0, deletions: 0 });
+  const escaped = '{"content":"a\\\\nb\\u000ac\\n\\"quoted\\"';
+  expect(partialJsonField(escaped, "content")).toBe('a\\nb\nc\n"quoted"');
+  expect(partialJsonFieldLineCount(escaped, "content")).toBe(3);
+  expect(streamingDiffCounts("Write", escaped)).toEqual({ additions: 3, deletions: 0 });
+});
+
+test("smooth streaming paces bursts adaptively, preserves surrogate pairs, and snaps on completion", () => {
+  // Fresh short initial chunk starts smoothly from 0; already-long mounted text starts fully shown.
+  expect(createInitialSmoothStreamState("Hello", true).shown).toBe(0);
+  expect(createInitialSmoothStreamState("x".repeat(100), true).shown).toBe(100);
+  expect(createInitialSmoothStreamState("Hello", false).shown).toBe(5);
+
+  // Small burst advances steadily frame-by-frame without dumping all at once.
+  let state = createInitialSmoothStreamState("", true);
+  const burst = "Hello streaming world! 😀✨";
+  const step1 = advanceSmoothStream(state, burst, true, 16.67, false);
+  expect(step1.active).toBe(true);
+  expect(step1.state.shown).toBeGreaterThan(0);
+  expect(step1.state.shown).toBeLessThan(burst.length);
+
+  // Surrogate pair guard: stepping onto a high surrogate advances past both code units.
+  const emojiText = "ab😀cd";
+  const beforeEmoji = { shown: 2, settled: 2, carry: 0, settleCarry: 0, lastTarget: emojiText };
+  const emojiStep = advanceSmoothStream(beforeEmoji, emojiText, true, 12, false);
+  expect(emojiStep.state.shown).not.toBe(3);
+
+  // Leading edge settles smoothly even while target pauses, then stops active loop.
+  let settleState = { shown: 12, settled: 0, carry: 0, settleCarry: 0, lastTarget: "Hello world!" };
+  for (let i = 0; i < 40; i += 1) {
+    const next = advanceSmoothStream(settleState, "Hello world!", true, 16.67, false);
+    settleState = next.state;
+    if (!next.active) break;
+  }
+  expect(settleState.settled).toBe(12);
+
+  // AST trailing fade wraps only the trailing characters in stepped textStyle spans.
+  expect(hexWithAlpha("#d4d4d4", 0.5)).toBe("#d4d4d480");
+  const faded = applyTrailingFadeToDocument(
+    {
+      blocks: [
+        { type: "paragraph", content: [{ type: "text", text: "Completed block" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Hello streaming world" }] },
+      ],
+    },
+    10,
+    "#d4d4d4",
+  );
+  expect(faded.blocks[0]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Completed block" }] });
+  const tailBlock = faded.blocks[1];
+  expect(tailBlock.type).toBe("paragraph");
+  if (tailBlock.type === "paragraph") {
+    expect(tailBlock.content[0]).toEqual({ type: "text", text: "Hello strea" });
+    expect(tailBlock.content.length).toBeGreaterThan(2);
+    expect(tailBlock.content[tailBlock.content.length - 1].type).toBe("textStyle");
+  }
+
+  // Ending streaming or enabling reducedMotion snaps immediately to full text.
+  const finished = advanceSmoothStream(step1.state, burst, false, 16.67, false);
+  expect(finished.active).toBe(false);
+  expect(finished.state.shown).toBe(burst.length);
+  expect(finished.state.settled).toBe(burst.length);
+
+  const reduced = advanceSmoothStream(step1.state, burst, true, 16.67, true);
+  expect(reduced.active).toBe(false);
+  expect(reduced.state.shown).toBe(burst.length);
+  expect(reduced.state.settled).toBe(burst.length);
 });
 
 test("searches within the transcript", async () => {

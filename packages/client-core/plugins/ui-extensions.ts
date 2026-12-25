@@ -1,4 +1,4 @@
-import { Storage, computed, nativeModule, signal } from "nsh";
+import { Storage, computed, signal } from "nsh";
 import { Extensions, type ExtensionActivation, type ExtensionInfo } from "nsh/extensions";
 import {
   checkForExtension,
@@ -151,20 +151,6 @@ function inferCallerExtensionId(fallback: string): string {
     // Ignore stack inspection errors on runtimes without Error.stack.
   }
   return fallback;
-}
-
-function removeNativeExtension(id: string): boolean {
-  try {
-    const mod = nativeModule<{
-      ExtensionStorage?: { removeExtension?: (extensionId: string) => boolean };
-    }>("pig-nsh-updater-fix");
-    if (typeof mod?.ExtensionStorage?.removeExtension === "function") {
-      return Boolean(mod.ExtensionStorage.removeExtension(id));
-    }
-  } catch {
-    // Web or test runtimes without the native updater bridge.
-  }
-  return false;
 }
 
 /**
@@ -350,9 +336,8 @@ export class UiExtensionRegistry {
   }
 
   /**
-   * Uninstalls a UI extension: uses NSH 0.11's hot `Extensions.uninstall()`
-   * when available (removing files and invoking cleanup without a restart),
-   * falling back to the legacy native helper on older hosts.
+   * Uninstalls a UI extension via NSH's native `Extensions.uninstall()`
+   * (running cleanup and removing installed files without requiring a restart).
    */
   async uninstallExtension(id: string): Promise<UiExtensionUninstallResult> {
     this.lastError.set("");
@@ -372,20 +357,6 @@ export class UiExtensionRegistry {
           this.disposeExtension(id);
           removed = true;
           hotUninstalled = true;
-        } catch (error) {
-          // Fall back to legacy storage cleanup if the host doesn't support
-          // hot uninstall for this entry.
-          try {
-            removed = removeNativeExtension(id) || removed;
-          } catch {
-            const message = formatExtensionError(error);
-            this.lastError.set(message);
-            throw new Error(message);
-          }
-        }
-      } else {
-        try {
-          removed = removeNativeExtension(id) || removed;
         } catch (error) {
           const message = formatExtensionError(error);
           this.lastError.set(message);

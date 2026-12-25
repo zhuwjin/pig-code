@@ -60,7 +60,7 @@ impl Tool for WriteFile {
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "File path relative to the working directory" },
+                        "path": { "type": "string", "description": "File path relative to the working directory. Provide `path` before `content` in the arguments." },
                         "content": { "type": "string", "description": "The complete file content" }
                     },
                     "required": ["path", "content"]

@@ -1,9 +1,8 @@
 //! Model API wire logging (opt-in diagnostic): every model API call's full
 //! request body and accumulated response, emitted under the `pig_api` target.
-//! Enabled by `PIG_LOG_API=1/true/on/yes` (read once at first use). pig-app
+//! Enabled by `PIG_LOG_API=1/true/on/yes` (read once at first use). `pig-daemon`
 //! routes the target to its own daily rolling file `pig-api.log.*` under
-//! `{data_dir}/logs` and excludes it from the main log (`pig_api=off` is
-//! always appended to the main filter).
+//! `{data_dir}/logs` and excludes it from the main log.
 //!
 //! Privacy: base64 media inside request bodies is redacted
 //! (`data:{mime};base64,<N bytes>` for data URLs, `<N bytes>` for bare
@@ -12,6 +11,7 @@
 //! part of what is recorded).
 
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use crate::chat::ToolCall;
 
@@ -30,6 +30,7 @@ pub fn enabled() -> bool {
 /// only cost (two string clones).
 pub struct ApiCall {
     enabled: bool,
+    started: Instant,
     /// Endpoint label, e.g. "openai.chat" / "anthropic.messages"
     api: &'static str,
     provider: String,
@@ -49,6 +50,7 @@ impl ApiCall {
     pub fn new(api: &'static str, provider: &str, model: &str) -> Self {
         Self {
             enabled: enabled(),
+            started: Instant::now(),
             api,
             provider: provider.to_string(),
             model: model.to_string(),
@@ -113,11 +115,13 @@ impl ApiCall {
     }
 
     /// Accumulate one raw wire line/body verbatim (SSE `event:`/`data:` lines,
-    /// or the whole response body of one-shot calls).
+    /// or the whole response body of one-shot calls), prefixed with the elapsed
+    /// millisecond offset since the request started so streaming stalls and
+    /// burst arrivals are visible in the wire log.
     pub fn raw_line(&mut self, line: &str) {
         if self.enabled {
-            self.raw.push_str(line);
-            self.raw.push('\n');
+            let elapsed_ms = self.started.elapsed().as_millis();
+            self.raw.push_str(&format!("[+{elapsed_ms}ms] {line}\n"));
         }
     }
 
@@ -128,8 +132,9 @@ impl ApiCall {
         if !self.enabled {
             return;
         }
+        let elapsed_ms = self.started.elapsed().as_millis();
         let mut out = format!(
-            "<== {} provider={} model={} outcome={outcome}",
+            "<== {} provider={} model={} outcome={outcome} elapsed_ms={elapsed_ms}",
             self.api, self.provider, self.model
         );
         if let Some(usage) = &self.usage {
@@ -271,5 +276,23 @@ mod tests {
         call.reasoning("think");
         call.finish("stop", &[]);
         ApiCall::new("openai.chat", "p", "m").fail("boom");
+    }
+
+    #[test]
+    fn raw_line_records_millisecond_offset_when_enabled() {
+        let mut call = ApiCall {
+            enabled: true,
+            started: Instant::now(),
+            api: "anthropic.messages",
+            provider: "deepseek".into(),
+            model: "deepseek-v4.1-flash".into(),
+            text: String::new(),
+            reasoning: String::new(),
+            usage: None,
+            raw: String::new(),
+        };
+        call.raw_line("data: {\"type\":\"ping\"}");
+        assert!(call.raw.starts_with("[+"), "{}", call.raw);
+        assert!(call.raw.contains("ms] data: {\"type\":\"ping\"}\n"), "{}", call.raw);
     }
 }

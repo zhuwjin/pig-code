@@ -15,7 +15,9 @@ import {
 } from "nsh";
 import { Button } from "nsh/base";
 import {
+  activeActivityPreviewItem,
   activitySummary,
+  activityToolCount,
   changeTotals,
   effectiveToolName,
   formatClock,
@@ -34,8 +36,10 @@ import {
   partialJsonField,
   pathParts,
   readLineCount,
-  streamingDiffRows,
+  streamingDiffCounts,
+  streamingToolInputPreview,
   t,
+  tCount,
   taskStatusLabel,
   toolIcon,
   toolLabel,
@@ -93,11 +97,13 @@ function formatToolSummary(item: ToolItem): string {
     return [ref, taskParsed.task.title].filter(Boolean).join(" · ");
   }
   if (item.summary) return item.summary.split(/\s+/).join(" ");
+  if (item.status === "input") {
+    return streamingToolInputPreview(item.tool, item.detail);
+  }
   if ((item.tool === "Write" || item.tool === "Edit" || item.tool === "ApplyPatch") && !item.summary) {
     const path = partialJsonField(item.detail, "path");
     if (path) return path;
   }
-  if (item.status === "input" && !item.detail) return "…";
   return item.detail.split(/\s+/).join(" ") || "…";
 }
 
@@ -401,13 +407,26 @@ function ToolRow(props: MobileRowContext & { item: Accessor<ToolItem> }) {
   const { store } = props.controller;
   const running = () => (item().status === "input" || item().status === "running") && !item().approvalPending;
   const summary = () => formatToolSummary(item());
-  const streamRows = () => running() ? streamingDiffRows(item().tool, item().detail) : [];
-  const streamAdditions = () => streamRows().filter((r) => r.kind === "added").length;
-  const streamDeletions = () => streamRows().filter((r) => r.kind === "deleted").length;
+  const streamCounts = computed(
+    () => {
+      const current = item();
+      if (current.edit || !running()) return { additions: 0, deletions: 0 };
+      return streamingDiffCounts(current.tool, current.detail);
+    },
+    { equals: (a, b) => a.additions === b.additions && a.deletions === b.deletions },
+  );
+  const streamAdditions = () => streamCounts().additions;
+  const streamDeletions = () => streamCounts().deletions;
+  const streamingPath = computed(() => {
+    const current = item();
+    if (current.edit || !running()) return "";
+    if (current.tool !== "Write" && current.tool !== "Edit" && current.tool !== "ApplyPatch") return "";
+    return partialJsonField(current.detail, "path");
+  });
   const fileChip = () => {
     if (item().edit) return pathParts(summary());
     if (running() && (item().tool === "Write" || item().tool === "Edit" || item().tool === "ApplyPatch")) {
-      const path = partialJsonField(item().detail, "path");
+      const path = streamingPath();
       return path ? pathParts(path) : null;
     }
     return null;
@@ -752,10 +771,8 @@ function ActivityRow(props: MobileRowContext & { row: Accessor<Extract<Conversat
   const row = () => props.row();
   const { store } = props.controller;
   const open = () => store.isExpanded(row().id);
-  const active = () => row().items.findLast((item) =>
-    (item.kind === "reasoning" && item.streaming)
-    || (item.kind === "tool" && (item.status === "input" || item.status === "running") && !item.approvalPending)
-  );
+  const active = () => activeActivityPreviewItem(row().items);
+  const toolCount = () => activityToolCount(row().items);
   const preview = () => open() ? undefined : active();
 
   return (
@@ -795,8 +812,18 @@ function ActivityRow(props: MobileRowContext & { row: Accessor<Extract<Conversat
           </View>
         }
       >
-        <View class="w-full min-w-0" style={{ pointerEvents: "none" }}>
-          <ItemMessageRow {...props} item={() => preview()!} activityPreview />
+        <View class="w-full min-w-0 flex-row items-center gap-2" style={{ pointerEvents: "none" }}>
+          <View class="min-w-0 flex-1">
+            <ItemMessageRow {...props} item={() => preview()!} activityPreview />
+          </View>
+          <If when={preview()?.kind === "tool" && toolCount() > 1}>
+            <Text
+              testID={`${row().id}-call-count`}
+              class="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] text-muted-foreground"
+            >
+              {tCount("messages.activity.calls_in_group", toolCount())}
+            </Text>
+          </If>
         </View>
       </If>
     </MobileDisclosure>

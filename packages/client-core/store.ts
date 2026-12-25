@@ -484,12 +484,20 @@ export class AgentStore {
     this.notifications = new DesktopNotificationBridge(!selftest, options?.onCriticalAttention);
     this.cwd = signal(this.agent.cwd);
     if (this.agent.cwd && this.agent.cwd !== ".") this.localCwd.set(this.agent.cwd);
+    let registeringConnectionListener = true;
     this.agent.onConnectionChange((state, error) => {
+      const nextError = error ?? "";
+      if (registeringConnectionListener) {
+        this.connectionState.set(state);
+        this.connectionError.set(nextError);
+        return;
+      }
       queueMicrotask(() => {
         this.connectionState.set(state);
-        this.connectionError.set(error ?? "");
+        this.connectionError.set(nextError);
       });
     });
+    registeringConnectionListener = false;
     this.agent.onCwdChange((next) => {
       if (next && next !== ".") {
         if (!this.localCwd()) this.localCwd.set(next);
