@@ -90,24 +90,52 @@
     }
   },
   "settings": {
+    "search": {
+      "placeholder": "搜索设置…",
+      "clear": "清空设置搜索",
+      "empty": "没有匹配的设置项"
+    },
     "nav": {
+      "group": {
+        "general": "基础设置",
+        "ai": "AI 与能力",
+        "security": "安全与连接"
+      },
+      "general": "通用",
+      "appearance": "外观",
+      "shortcuts": "快捷键",
       "models": "模型设置",
       "usage": "用量与费用",
-      "security": "安全与沙箱",
+      "tools": "内置工具",
+      "security": "安全与权限",
       "extensions": "扩展能力",
       "bots": "Bots",
       "hosts": "主机与同步",
       "skills": "技能",
-      "appearance": "外观与快捷键",
       "plugins": "插件管理",
       "marketplace": "插件市场",
       "remote_devices": "远程设备",
       "remote": "远程控制",
       "developer": "开发者选项"
     },
+    "general": {
+      "title": "通用",
+      "description": "设置界面语言、字体缩放、对话过程展示与诊断选项。",
+      "conversation": {
+        "title": "对话与展示"
+      }
+    },
+    "tools": {
+      "title": "内置工具",
+      "description": "配置 Code 模式、浏览器自动化与桌面控制等 Agent 内置能力。"
+    },
     "security": {
-      "title": "安全与沙箱",
-      "description": "配置系统级进程沙箱、网络出口白名单、Guardian 自动审批模型、内置浏览器模式与受信任工作区。",
+      "title": "安全与权限",
+      "description": "配置系统级进程沙盒、网络出口策略、Guardian 自动审批、权限规则与受信任工作区。",
+      "tab": {
+        "sandbox": "沙盒与审批",
+        "rules": "规则与信任"
+      },
       "guardian": {
         "title": "Guardian 自动审批审查器",
         "description": "在 Guardian 模式下，无工具权限的审查模型会在沙箱内评估常规请求；高危命令或危险操作始终强制交由你手动确认。",
@@ -587,6 +615,9 @@
     "appearance": {
       "title": "主题",
       "description": "选择配色主题，立即生效并保存。",
+      "window_material": {
+        "title": "窗口材质"
+      },
       "search": "搜索主题…",
       "no_matches": "没有匹配的主题",
       "select": "选择主题 {name}",
@@ -1264,14 +1295,17 @@
       "toggle_terminal": "显示 / 隐藏底部终端",
       "open_git_changes": "打开 Git 变更与 Diff",
       "toggle_theme_mode": "切换亮色 / 暗色模式",
+      "open_settings_general": "打开设置：通用",
+      "open_settings_appearance": "打开设置：外观",
+      "open_settings_shortcuts": "打开设置：快捷键",
       "open_settings_models": "打开设置：模型与供应商",
       "open_settings_usage": "打开设置：用量与费用",
       "open_settings_usage_logs": "打开设置：API 调用明细",
       "inspect_session_api_logs": "查看当前会话的 API 调用明细",
-      "open_settings_security": "打开设置：安全与沙箱",
+      "open_settings_tools": "打开设置：内置工具",
+      "open_settings_security": "打开设置：安全与权限",
       "open_settings_hooks": "打开设置：生命周期 Hooks",
       "open_settings_plugins": "打开设置：插件与市场",
-      "open_settings_appearance": "打开设置：外观与快捷键",
       "open_shortcuts": "打开快捷键速查表",
       "refresh_quotas": "刷新供应商余额与额度",
       "switch_model": "切换模型：{model}",

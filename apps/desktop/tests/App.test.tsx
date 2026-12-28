@@ -298,13 +298,13 @@ test("locale catalogs keep the same keys", () => {
   expect(catalogKeys(en)).toEqual(catalogKeys(zhCN));
 });
 
-test("switches language and applies fonts from appearance settings", async () => {
+test("switches language and applies fonts from general settings", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
-  await app.press("id:settings-appearance");
+  await app.press("id:settings-general");
   await app.press("id:language-select");
   await app.press("id:language-option-en");
-  expect(app.texts()).toContain("Theme");
+  expect(app.texts()).toContain("General");
   expect(app.texts()).toContain("Language & fonts");
 
   await app.press("id:ui-font-select");
@@ -329,7 +329,7 @@ test("switches language and applies fonts from appearance settings", async () =>
 
   await app.press("id:language-select");
   await app.press("id:language-option-zh-CN");
-  expect(app.texts()).toContain("主题");
+  expect(app.texts()).toContain("通用");
   expect(app.texts()).toContain("语言与字体");
 });
 
@@ -350,12 +350,15 @@ test("renders the main shell in English for en-US", async () => {
 
   await app.press("id:settings-open");
   const settings = app.texts();
+  expect(settings).toContain("General");
+  expect(settings).toContain("Appearance");
+  expect(settings).toContain("Shortcuts");
   expect(settings).toContain("Models");
-  expect(settings).toContain("Security & Sandbox");
+  expect(settings).toContain("Built-in Tools");
+  expect(settings).toContain("Security & Permissions");
   expect(settings).toContain("Extensions");
   expect(settings).toContain("Bots");
   expect(settings).toContain("Hosts & Sync");
-  expect(settings).toContain("Appearance");
 });
 
 test("renders the theme page in English for en-US", async () => {

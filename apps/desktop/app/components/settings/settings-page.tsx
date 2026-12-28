@@ -5,53 +5,107 @@ import type { IconName } from "../icon";
 import { ThemePicker } from "../../theme-picker";
 import { BotSettings } from "./bot-settings";
 import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings";
+import { GeneralSettings } from "./general-settings";
 import { HostsSettings, type HostsTabId } from "./hosts-settings";
 import { ModelSettings } from "./model-settings";
-import { SecuritySettings } from "./security-settings";
+import { SecuritySettings, type SecurityTabId } from "./security-settings";
+import type { SettingsFocusRequest } from "./settings-search";
+import { ShortcutsSettings } from "./shortcuts-settings";
+import { ToolsSettings } from "./tools-settings";
 import { UsageSettings, type UsageBreakdownTab } from "./usage-settings";
 
 export type { ExtensionsTabId } from "./extensions-settings";
 export type { HostsTabId } from "./hosts-settings";
+export type { SecurityTabId } from "./security-settings";
 export type { UsageBreakdownTab } from "./usage-settings";
 
 export type SettingsPageId =
+  | "general"
+  | "appearance"
+  | "shortcuts"
   | "models"
   | "usage"
-  | "security"
-  | "extensions"
+  | "tools"
   | "bots"
-  | "hosts"
-  | "appearance";
+  | "extensions"
+  | "security"
+  | "hosts";
 
 export interface SettingsTarget {
   page: SettingsPageId;
   extensionsTab?: ExtensionsTabId;
   hostsTab?: HostsTabId;
+  securityTab?: SecurityTabId;
   usageTab?: UsageBreakdownTab;
   usageSessionId?: string | null;
 }
 
-export const SETTINGS_PAGES: { id: SettingsPageId; titleKey: MessageKey; icon: IconName }[] = [
-  { id: "models", titleKey: "settings.nav.models", icon: "settings" },
-  { id: "usage", titleKey: "settings.nav.usage", icon: "activity" },
-  { id: "security", titleKey: "settings.nav.security", icon: "shield-check" },
-  { id: "extensions", titleKey: "settings.nav.extensions", icon: "sliders-horizontal" },
-  { id: "bots", titleKey: "settings.nav.bots", icon: "bot" },
-  { id: "hosts", titleKey: "settings.nav.hosts", icon: "server" },
-  { id: "appearance", titleKey: "settings.nav.appearance", icon: "sun" },
+export interface SettingsNavItem {
+  id: SettingsPageId;
+  titleKey: MessageKey;
+  icon: IconName;
+}
+
+export interface SettingsNavGroup {
+  id: "general" | "ai" | "security";
+  titleKey: MessageKey;
+  items: SettingsNavItem[];
+}
+
+export const SETTINGS_GROUPS: SettingsNavGroup[] = [
+  {
+    id: "general",
+    titleKey: "settings.nav.group.general",
+    items: [
+      { id: "general", titleKey: "settings.nav.general", icon: "settings" },
+      { id: "appearance", titleKey: "settings.nav.appearance", icon: "palette" },
+      { id: "shortcuts", titleKey: "settings.nav.shortcuts", icon: "keyboard" },
+    ],
+  },
+  {
+    id: "ai",
+    titleKey: "settings.nav.group.ai",
+    items: [
+      { id: "models", titleKey: "settings.nav.models", icon: "cpu" },
+      { id: "usage", titleKey: "settings.nav.usage", icon: "activity" },
+      { id: "tools", titleKey: "settings.nav.tools", icon: "terminal" },
+      { id: "bots", titleKey: "settings.nav.bots", icon: "bot" },
+      { id: "extensions", titleKey: "settings.nav.extensions", icon: "sliders-horizontal" },
+    ],
+  },
+  {
+    id: "security",
+    titleKey: "settings.nav.group.security",
+    items: [
+      { id: "security", titleKey: "settings.nav.security", icon: "shield-check" },
+      { id: "hosts", titleKey: "settings.nav.hosts", icon: "server" },
+    ],
+  },
 ];
+
+export const SETTINGS_PAGES: SettingsNavItem[] = SETTINGS_GROUPS.flatMap((group) => group.items);
 
 export function resolveSettingsTarget(raw: string): SettingsTarget | null {
   switch (raw) {
+    case "general":
+      return { page: "general" };
+    case "appearance":
+      return { page: "appearance" };
+    case "shortcuts":
+      return { page: "shortcuts" };
     case "models":
       return { page: "models" };
     case "usage":
       return { page: "usage" };
     case "usage_logs":
       return { page: "usage", usageTab: "logs" };
-    case "security":
+    case "tools":
     case "developer":
+      return { page: "tools" };
+    case "security":
       return { page: "security" };
+    case "security_rules":
+      return { page: "security", securityTab: "rules" };
     case "extensions":
       return { page: "extensions" };
     case "mcp":
@@ -72,8 +126,6 @@ export function resolveSettingsTarget(raw: string): SettingsTarget | null {
       return { page: "hosts", hostsTab: "devices" };
     case "remote":
       return { page: "hosts", hostsTab: "sync" };
-    case "appearance":
-      return { page: "appearance" };
     default:
       return null;
   }
@@ -83,17 +135,22 @@ export function SettingsPage(props: UiContext & {
   page: SettingsPageId;
   extensionsTab: ExtensionsTabId;
   hostsTab: HostsTabId;
+  securityTab?: SecurityTabId;
   usageTab?: UsageBreakdownTab;
   usageSessionId?: string | null;
   usageNavNonce?: number;
+  diagnosticsOpenNonce?: number;
+  settingsFocus?: SettingsFocusRequest | null;
   onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
   onSelectHostsTab: (tab: HostsTabId) => void;
+  onSelectSecurityTab?: (tab: SecurityTabId) => void;
   onCloseSettings?: () => void;
 }) {
   effect(() => {
     void props.page;
     void props.extensionsTab;
     void props.hostsTab;
+    void props.securityTab;
     queueMicrotask(() => {
       if (props.store.globalError()) props.store.globalError.set("");
       if (props.store.relayError()) props.store.relayError.set("");
@@ -120,14 +177,22 @@ export function SettingsPage(props: UiContext & {
     onRefreshPackages: () => props.store.syncPlugins(),
     onInstallPlugin: (packagePath: string, rootPath: string) => props.store.installPlugin(packagePath, rootPath),
     onUninstallPlugin: (plugin: Parameters<UiContext["store"]["uninstallPlugin"]>[0]) => props.store.uninstallPlugin(plugin),
-    showFps: () => props.store.config()?.developer?.show_fps ?? false,
-    onShowFpsChange: (checked: boolean) => props.store.saveDeveloperOptions({ show_fps: checked }),
     uiExtensions: props.uiExtensions,
+    focus: () => props.settingsFocus ?? null,
   });
 
   return (
     <View testID="settings-page" class={props.themeStore.classes("settings.root", "min-w-0 flex-1 bg-background")}>
       <View class="min-w-0 flex-1">
+        <If when={props.page === "general"}>
+          <GeneralSettings
+            {...props}
+            diagnosticsOpenNonce={props.diagnosticsOpenNonce}
+            focus={() => props.settingsFocus ?? null}
+          />
+        </If>
+        <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
+        <If when={props.page === "shortcuts"}><ShortcutsSettings /></If>
         <If when={props.page === "models"}><ModelSettings {...props} /></If>
         <If when={props.page === "usage"}>
           <UsageSettings
@@ -137,7 +202,10 @@ export function SettingsPage(props: UiContext & {
             navNonce={props.usageNavNonce}
           />
         </If>
-        <If when={props.page === "security"}><SecuritySettings {...props} /></If>
+        <If when={props.page === "tools"}>
+          <ToolsSettings {...props} focus={() => props.settingsFocus ?? null} />
+        </If>
+        <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
         <If when={props.page === "extensions"}>
           <ExtensionsSettings
             {...props}
@@ -145,7 +213,14 @@ export function SettingsPage(props: UiContext & {
             onSelectTab={props.onSelectExtensionsTab}
           />
         </If>
-        <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
+        <If when={props.page === "security"}>
+          <SecuritySettings
+            {...props}
+            tab={props.securityTab}
+            focus={() => props.settingsFocus ?? null}
+            onSelectTab={props.onSelectSecurityTab}
+          />
+        </If>
         <If when={props.page === "hosts"}>
           <HostsSettings
             {...props}
@@ -153,7 +228,6 @@ export function SettingsPage(props: UiContext & {
             onSelectTab={props.onSelectHostsTab}
           />
         </If>
-        <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
       </View>
     </View>
   );

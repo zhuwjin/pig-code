@@ -14,7 +14,12 @@ import { BotQuickCreateDialog } from "./bot-quick-create";
 import { DirectoryPicker } from "./directory-picker";
 import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
-import { SETTINGS_PAGES, type SettingsPageId } from "./settings/settings-page";
+import { SETTINGS_GROUPS, type SettingsPageId } from "./settings/settings-page";
+import {
+  formatSettingsBreadcrumb,
+  searchSettingsEntries,
+  type SettingsSearchTarget,
+} from "./settings/settings-search";
 import { taskRefLabel, taskStatusClass, taskStatusLabelKey } from "./task-dialog";
 import { TeamCreateDialog } from "./team-workspace";
 import { TITLE_BAR_HEIGHT } from "./window-controls";
@@ -240,12 +245,14 @@ export function Sidebar(props: UiContext & {
   mode: "workspace" | "settings";
   settingsPage: SettingsPageId;
   onNavigateSettings: (page: SettingsPageId) => void;
+  onNavigateSettingsTarget?: (target: SettingsSearchTarget) => void;
   onBackSettings: () => void;
   onToggle: () => void;
   onOpenSettings: () => void;
   onOpenSearch: () => void;
 }) {
   const { store, themeStore } = props;
+  const settingsQuery = signal("");
   const manageOpen = signal(false);
   const deviceMenuOpen = signal(false);
   const openWorkspaceMenuKey = signal<string | null>(null);
@@ -1578,24 +1585,109 @@ export function Sidebar(props: UiContext & {
         </View>
       </If>
       <If when={props.mode === "settings"}>
-        <View testID="settings-navigation" class="flex-1">
-          <View class="gap-1 p-2">
-            <Text class="px-2 pb-2 pt-1 text-xs font-medium text-muted-foreground">{t("sidebar.settings")}</Text>
-            <Each of={SETTINGS_PAGES} key={(item) => item.id}>
-              {(item) => (
+        <View testID="settings-navigation" class="min-h-0 flex-1">
+          <View class="px-2 pb-1 pt-2">
+            <View class="relative flex-row items-center">
+              <Icon
+                name="search"
+                size={13}
+                color={token("muted-foreground")}
+                class="absolute left-2.5 top-1/2 -translate-y-1/2"
+              />
+              <Input
+                testID="settings-search-input"
+                value={settingsQuery()}
+                placeholder={t("settings.search.placeholder")}
+                accessibilityLabel={t("settings.search.placeholder")}
+                onChange={({ value }) => settingsQuery.set(value)}
+                onSubmit={() => {
+                  const first = searchSettingsEntries(settingsQuery())[0];
+                  if (!first) return;
+                  if (props.onNavigateSettingsTarget) {
+                    props.onNavigateSettingsTarget(first.target);
+                  } else {
+                    props.onNavigateSettings(first.target.page);
+                  }
+                  settingsQuery.set("");
+                }}
+                class="h-8 w-full rounded-(--radius) border border-sidebar-border bg-background/70 pl-8 pr-7 selection:bg-foreground text-xs text-sidebar-foreground placeholder:text-muted-foreground"
+              />
+              <If when={settingsQuery().trim().length > 0}>
                 <Button
-                  testID={`settings-${item().id}`}
-                  selected={props.settingsPage === item().id}
-                  accessibilityLabel={t("sidebar.open_page", { name: t(item().titleKey) })}
-                  class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-sidebar-accent selected:bg-sidebar-accent"
-                  onPress={() => props.onNavigateSettings(item().id)}
+                  testID="settings-search-clear"
+                  accessibilityLabel={t("settings.search.clear")}
+                  class="absolute right-1.5 top-1/2 h-5 w-5 -translate-y-1/2 items-center justify-center rounded hover:bg-sidebar-accent"
+                  onPress={() => settingsQuery.set("")}
                 >
-                  <Icon name={item().icon} size={15} />
-                  <Text class="text-sm text-sidebar-foreground">{t(item().titleKey)}</Text>
+                  <Icon name="x" size={12} color={token("muted-foreground")} />
                 </Button>
-              )}
-            </Each>
+              </If>
+            </View>
           </View>
+          <Scroll class="min-h-0 flex-1" fadingEdgeLength={{ start: 6, end: 12 }}>
+            <If when={settingsQuery().trim().length > 0}>
+              <View testID="settings-search-results" class="gap-1 p-2">
+                <If when={searchSettingsEntries(settingsQuery()).length === 0}>
+                  <Text class="px-2 py-4 text-center text-xs text-muted-foreground">
+                    {t("settings.search.empty")}
+                  </Text>
+                </If>
+                <Each of={searchSettingsEntries(settingsQuery())} key={(entry) => entry.id}>
+                  {(entry) => (
+                    <Button
+                      testID={`settings-search-result-${entry().id}`}
+                      class="flex-row items-start gap-2 rounded-(--radius) px-2.5 py-2 hover:bg-sidebar-accent"
+                      onPress={() => {
+                        if (props.onNavigateSettingsTarget) {
+                          props.onNavigateSettingsTarget(entry().target);
+                        } else {
+                          props.onNavigateSettings(entry().target.page);
+                        }
+                        settingsQuery.set("");
+                      }}
+                    >
+                      <Icon name={entry().icon} size={14} class="mt-0.5 shrink-0" />
+                      <View class="min-w-0 flex-1 gap-0.5">
+                        <Text style={{ numberOfLines: 1 }} class="text-sm text-sidebar-foreground">
+                          {t(entry().titleKey)}
+                        </Text>
+                        <Text style={{ numberOfLines: 1 }} class="text-[11px] text-muted-foreground">
+                          {formatSettingsBreadcrumb(entry())}
+                        </Text>
+                      </View>
+                    </Button>
+                  )}
+                </Each>
+              </View>
+            </If>
+            <If when={settingsQuery().trim().length === 0}>
+              <View class="gap-4 p-2">
+                <Each of={SETTINGS_GROUPS} key={(group) => group.id}>
+                  {(group) => (
+                    <View testID={`settings-group-${group().id}`} class="gap-1">
+                      <Text class="px-2 pb-1 pt-1 text-[11px] font-medium text-muted-foreground">
+                        {t(group().titleKey)}
+                      </Text>
+                      <Each of={group().items} key={(item) => item.id}>
+                        {(item) => (
+                          <Button
+                            testID={`settings-${item().id}`}
+                            selected={props.settingsPage === item().id}
+                            accessibilityLabel={t("sidebar.open_page", { name: t(item().titleKey) })}
+                            class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-sidebar-accent selected:bg-sidebar-accent"
+                            onPress={() => props.onNavigateSettings(item().id)}
+                          >
+                            <Icon name={item().icon} size={15} />
+                            <Text class="text-sm text-sidebar-foreground">{t(item().titleKey)}</Text>
+                          </Button>
+                        )}
+                      </Each>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </Scroll>
         </View>
       </If>
       <If when={props.mode === "workspace" && (props.uiExtensions?.sidebarSections().length ?? 0) > 0}>

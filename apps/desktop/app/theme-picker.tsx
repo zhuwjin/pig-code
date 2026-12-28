@@ -1,6 +1,6 @@
 import { Buffer } from "buffer";
-import { colorScheme, computed, Picker, platform, Scroll, Text, token, View, signal } from "nsh";
-import { Button, Collapsible, Dialog, Input, Select, Switch } from "nsh/base";
+import { colorScheme, computed, Picker, Scroll, Text, token, View, signal } from "nsh";
+import { Button, Collapsible, Dialog, Input, Switch } from "nsh/base";
 import { Application } from "nsh/desktop";
 import { errorMessage, HeroEffectId, PluginConfigItem, PluginContributionConflict, PluginPackageInfo, PluginRuntimeState, PluginUiExtensionTarget } from "./protocol";
 import { ActiveBorderBeam, ActivityOrb } from "./components/activity-orb";
@@ -8,21 +8,20 @@ import { ExtensionBoundary } from "./components/extension-boundary";
 import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
-import { ShortcutsSettingsSection } from "./components/shortcuts-ui";
-import { appLocale, languagePreference, setLanguagePreference, t } from "./i18n";
+import { appLocale, t } from "./i18n";
 import type { LanguagePreference, MessageKey } from "./i18n";
-import { FONT_SCALE_PRESETS, ThemeStore } from "./theme";
+import { ThemeStore } from "./theme";
 import {
   BORDER_BEAM_OPTIONS,
   ORB_PREFERENCE_OPTIONS,
   type BorderBeamPreference,
   type OrbPreference,
   type OrbVariant,
-  type TurnFoldMode,
 } from "./conversation";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
-import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
+import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "./ui/glass";
 import { switchClasses } from "./ui/switch";
+import { createSettingsAnchors, type SettingsFocusRequest } from "./components/settings/settings-search";
 import { pluginInstance } from "./plugins/runtime";
 import type { UiExtensionRegistry, UiInstalledExtension } from "../../../packages/client-core/plugins/ui-extensions";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
@@ -41,11 +40,6 @@ const THEME_FILTERS: { value: ThemeFilter; label: MessageKey }[] = [
   { value: "dark", label: "settings.appearance.filter.dark" },
 ];
 
-const TURN_FOLD_OPTIONS: { value: TurnFoldMode; labelKey: MessageKey }[] = [
-  { value: "compact", labelKey: "settings.appearance.display.turn_fold_compact" },
-  { value: "timeline", labelKey: "settings.appearance.display.turn_fold_timeline" },
-];
-
 const AUTO_PREVIEW_ORBS: readonly OrbVariant[] = ["solving", "searching", "working", "composing"];
 
 function orbLabelKey(pref: OrbPreference): MessageKey {
@@ -54,17 +48,6 @@ function orbLabelKey(pref: OrbPreference): MessageKey {
 
 function beamLabelKey(pref: BorderBeamPreference): MessageKey {
   return `settings.appearance.activity_motion.beam.${pref}` as MessageKey;
-}
-
-const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: MessageKey }[] = [
-  { value: "system", labelKey: "settings.appearance.language.system" },
-  { value: "zh-CN", labelKey: "settings.appearance.language.zh_cn" },
-  { value: "en", labelKey: "settings.appearance.language.en" },
-];
-
-function languageLabel(value: LanguagePreference): string {
-  const option = LANGUAGE_OPTIONS.find((item) => item.value === value);
-  return t(option?.labelKey ?? "settings.appearance.language.system");
 }
 
 function themeModeOf(theme: ThemeDefinition): "light" | "dark" {
@@ -90,63 +73,6 @@ function MiniWindow(props: { dark: boolean }) {
         </View>
       </View>
     </View>
-  );
-}
-
-function FontSelect(props: {
-  testID: string;
-  value: () => string;
-  fonts: () => string[];
-  onChange: (family: string | null) => void;
-}) {
-  const items = () => [
-    { value: "", title: t("settings.appearance.fonts.system_default") },
-    ...props.fonts().map((font) => ({ value: font, title: font })),
-  ];
-  return (
-    <Select
-      items={items()}
-      value={props.value()}
-      onChange={({ value }) => props.onChange(value || null)}
-      accessibilityLabel={t("settings.appearance.fonts.ui")}
-      placement="bottom"
-      align="end"
-      {...popupGlassProps("popover")}
-      popupClass={`max-h-72 w-72 rounded-xl border border-border bg-popover/85 p-2 shadow-xl ${POPUP_MOTION_CLASS}`}
-      searchable
-      searchPlaceholder={t("settings.appearance.fonts.search")}
-      searchAccessibilityLabel={t("settings.appearance.fonts.search")}
-      searchTestID={`${props.testID}-search`}
-      searchClass="mx-1 mb-1 rounded-(--radius) border border-border bg-background px-3 py-2 text-sm"
-      empty={<Text class="px-2 py-3 text-center text-xs text-muted-foreground">{t("settings.appearance.fonts.no_matches")}</Text>}
-      itemClass="group rounded-(--radius) px-2 py-1.5 hover:bg-accent selected:bg-accent/60"
-      renderItem={(item) => (
-        <View
-          testID={item.value === "" ? `${props.testID}-system` : `${props.testID}-option-${item.value}`}
-          class="flex-row items-center gap-2"
-        >
-          <Text
-            class="min-w-0 flex-1 text-sm text-foreground"
-            style={item.value ? { numberOfLines: 1, fontFamily: item.value } : { numberOfLines: 1 }}
-          >
-            {item.title}
-          </Text>
-          <If when={props.value() === item.value}><Icon name="check" size={13} color={token("muted-foreground")} /></If>
-        </View>
-      )}
-      cleanable
-      clearButton={<Icon name="x" size={12} color={token("muted-foreground")} />}
-      clearButtonClass="absolute right-2 top-2 z-10 rounded-full p-1 hover:bg-accent"
-      clearButtonAccessibilityLabel={t("settings.appearance.fonts.system_default")}
-      trigger={
-        <View role="button" testID={props.testID} class="h-9 w-64 cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent">
-          <Text class="min-w-0 flex-1 text-sm text-foreground" style={props.value() ? { numberOfLines: 1, fontFamily: props.value() } : { numberOfLines: 1 }}>
-            {props.value() || t("settings.appearance.fonts.system_default")}
-          </Text>
-          <Icon name="chevron-down" size={12} />
-        </View>
-      }
-    />
   );
 }
 
@@ -689,10 +615,12 @@ interface ThemePickerProps {
   showFps?: () => boolean;
   onShowFpsChange?: (checked: boolean) => void;
   uiExtensions?: UiExtensionRegistry;
+  focus?: () => SettingsFocusRequest | null;
 }
 
 export function ThemePicker(props: ThemePickerProps) {
   const store = props.store;
+  const anchors = createSettingsAnchors(() => props.focus?.() ?? null);
   const pendingUninstall = signal<UnifiedPluginEntry | null>(null);
   const uninstallNotice = signal<{ message: string; restart: boolean } | null>(null);
   const manualInstallOpen = signal(false);
@@ -813,32 +741,8 @@ export function ThemePicker(props: ThemePickerProps) {
       installing.set(false);
     }
   };
-  const uiFont = () => store.fonts().ui ?? "";
-  const monoFont = () => store.fonts().mono ?? "";
   const themeFilter = signal<ThemeFilter>("all");
   const themeQuery = signal("");
-  const diagnosticsOpen = signal(false);
-  const modKey = platform.os === "macos" ? "⌘" : "Ctrl+";
-  const shortcuts: { keys: string; labelKey: MessageKey }[] = [
-    { keys: `${modKey}K`, labelKey: "settings.appearance.shortcuts.search" },
-    { keys: `${modKey}N`, labelKey: "settings.appearance.shortcuts.new_task" },
-    { keys: `${modKey}B`, labelKey: "settings.appearance.shortcuts.toggle_sidebar" },
-    { keys: `${modKey}J`, labelKey: "settings.appearance.shortcuts.toggle_right_panel" },
-    { keys: "Ctrl+`", labelKey: "settings.appearance.shortcuts.toggle_terminal" },
-    { keys: `${modKey},`, labelKey: "settings.appearance.shortcuts.toggle_settings" },
-    { keys: `${modKey}+ / ${modKey}-`, labelKey: "settings.appearance.shortcuts.font_scale" },
-    { keys: `${modKey}0`, labelKey: "settings.appearance.shortcuts.font_scale_reset" },
-  ];
-  const chooseUiFont = (family: string | null) => {
-    store.setFonts(family ?? "", monoFont());
-  };
-  const chooseMonoFont = (family: string | null) => {
-    store.setFonts(uiFont(), family ?? "");
-  };
-  const chooseLanguage = (value: LanguagePreference) => {
-    setLanguagePreference(value);
-    props.onLanguageChange(value);
-  };
   const filteredThemes = () => {
     const query = themeQuery().trim().toLowerCase();
     const filter = themeFilter();
@@ -961,7 +865,7 @@ export function ThemePicker(props: ThemePickerProps) {
                   </If>
                 </View>
               </View>
-              <View class="gap-3">
+              <View ref={anchors.bind("theme-mode")} class={anchors.isHighlighted("theme-mode") ? "gap-3 rounded-xl border border-primary bg-accent/20 p-3" : "gap-3"}>
                 <View class="gap-1">
                   <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.mode.title")}</Text>
                   <Text class="text-sm text-muted-foreground">{t("settings.appearance.mode.description")}</Text>
@@ -979,7 +883,7 @@ export function ThemePicker(props: ThemePickerProps) {
                 </View>
               </View>
               <If when={props.heroEffect && props.onHeroEffectChange}>
-                <View class="gap-3">
+                <View ref={anchors.bind("hero-effect")} class={anchors.isHighlighted("hero-effect") ? "gap-3 rounded-xl border border-primary bg-accent/20 p-3" : "gap-3"}>
                   <View class="gap-1">
                     <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.hero_effect.title")}</Text>
                     <Text class="text-sm text-muted-foreground">{t("settings.appearance.hero_effect.description")}</Text>
@@ -1044,7 +948,7 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 </View>
               </If>
-              <View testID="settings-activity-motion" class="gap-3">
+              <View ref={anchors.bind("activity-motion")} testID="settings-activity-motion" class={anchors.isHighlighted("activity-motion") ? "gap-3 rounded-xl border border-primary bg-accent/20 p-3" : "gap-3"}>
                 <View class="gap-1">
                   <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.activity_motion.title")}</Text>
                   <Text class="text-sm text-muted-foreground">{t("settings.appearance.activity_motion.description")}</Text>
@@ -1161,7 +1065,6 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 </View>
               </View>
-              <ShortcutsSettingsSection />
               <If when={(props.uiExtensions?.backgrounds().length ?? 0) > 0}>
                 <View testID="extension-backgrounds-section" class="gap-3">
                   <View class="gap-1">
@@ -1239,99 +1142,9 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 )}
               </Each>
-              <View class="gap-3">
-                <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.localization.title")}</Text>
-                <View class="rounded-xl border border-border">
-                  <View class="flex-row items-center gap-4 border-b border-border p-4">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.language.label")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.language.description")}</Text>
-                    </View>
-                    <Select
-                      items={LANGUAGE_OPTIONS.map((option) => ({ value: option.value, title: t(option.labelKey) }))}
-                      value={languagePreference()}
-                      onChange={({ value }) => {
-                        if (value !== null) chooseLanguage(value as LanguagePreference);
-                      }}
-                      accessibilityLabel={t("settings.appearance.language.label")}
-                      placement="bottom"
-                      align="end"
-                      {...popupGlassProps("menu")}
-                      popupClass={`w-64 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
-                      itemClass="rounded-(--radius) px-3 py-2 hover:bg-accent selected:bg-accent/60"
-                      renderItem={(item) => (
-                        <View testID={`language-option-${item.value}`}>
-                          <Text class="text-sm text-foreground">{item.title}</Text>
-                        </View>
-                      )}
-                      trigger={
-                        <View role="button" testID="language-select" class="h-9 w-64 cursor-pointer flex-row items-center rounded-(--radius) border border-border bg-background px-3 hover:bg-accent">
-                          <Text class="flex-1 text-sm text-foreground">{languageLabel(languagePreference())}</Text>
-                          <Icon name="chevron-down" size={12} />
-                        </View>
-                      }
-                    />
-                  </View>
-                  <View class="flex-row items-center gap-4 border-b border-border p-4">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.fonts.ui")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.fonts.ui_description")}</Text>
-                    </View>
-                    <FontSelect testID="ui-font-select" value={() => uiFont()} fonts={() => store.fontFamilies()} onChange={chooseUiFont} />
-                  </View>
-                  <View class="flex-row items-center gap-4 border-b border-border p-4">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.fonts.mono")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.fonts.mono_description")}</Text>
-                    </View>
-                    <FontSelect testID="mono-font-select" value={() => monoFont()} fonts={() => store.fontFamilies()} onChange={chooseMonoFont} />
-                  </View>
-                  <View class="flex-row items-center gap-4 border-b border-border p-4">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.font_scale")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.display.font_scale_description")}</Text>
-                    </View>
-                    <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
-                      <Each of={FONT_SCALE_PRESETS} key={(preset) => String(preset)}>
-                        {(preset) => {
-                          const selected = () => Math.abs(store.fontScalePref() - preset()) < 0.01;
-                          return (
-                            <Button
-                              testID={`appearance-font-scale-${Math.round(preset() * 100)}`}
-                              selected={selected()}
-                              class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
-                              onPress={() => store.setFontScalePref(preset())}
-                            >
-                              <Text class="text-xs font-medium">{`${Math.round(preset() * 100)}%`}</Text>
-                            </Button>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </View>
-                  <View class="flex-row items-center gap-4 border-b border-border p-4">
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.turn_fold")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.display.turn_fold_description")}</Text>
-                    </View>
-                    <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
-                      <Each of={TURN_FOLD_OPTIONS} key={(option) => option.value}>
-                        {(option) => {
-                          const selected = () => store.turnFoldMode() === option().value;
-                          return (
-                            <Button
-                              testID={`appearance-turn-fold-${option().value}`}
-                              selected={selected()}
-                              class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
-                              onPress={() => store.setTurnFoldMode(option().value)}
-                            >
-                              <Text class="text-xs font-medium">{t(option().labelKey)}</Text>
-                            </Button>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </View>
+              <View ref={anchors.bind("window-glass")} class="gap-3">
+                <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.window_material.title")}</Text>
+                <View class={anchors.cardClass("window-glass")}>
                   <View class="flex-row items-center gap-4 p-4">
                     <View class="min-w-0 flex-1 gap-0.5">
                       <Text class="text-sm font-medium text-foreground">{t("settings.appearance.display.window_glass")}</Text>
@@ -1361,51 +1174,6 @@ export function ThemePicker(props: ThemePickerProps) {
               <Text class="text-xs leading-5 text-muted-foreground">
                 {t("settings.appearance.style_packs.note")}
               </Text>
-              <View testID="appearance-shortcuts" class="gap-3">
-                <Text class="text-lg font-semibold text-foreground">{t("settings.appearance.shortcuts.title")}</Text>
-                <View class="rounded-xl border border-border">
-                  <Each of={shortcuts} key={(item) => item.labelKey}>
-                    {(item) => (
-                      <View class="flex-row items-center justify-between gap-4 border-b border-border px-4 py-2.5 last:border-b-0">
-                        <Text class="text-sm text-foreground">{t(item().labelKey)}</Text>
-                        <Text class="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
-                          {item().keys}
-                        </Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </View>
-              <If when={Boolean(props.showFps && props.onShowFpsChange)}>
-                <View testID="appearance-diagnostics" class="rounded-xl border border-border">
-                  <Button
-                    testID="appearance-diagnostics-toggle"
-                    class="flex-row items-center justify-between gap-3 px-4 py-3 hover:bg-accent/50"
-                    onPress={() => diagnosticsOpen.update((open) => !open)}
-                  >
-                    <View class="min-w-0 flex-1 gap-0.5">
-                      <Text class="text-sm font-medium text-foreground">{t("settings.appearance.diagnostics.title")}</Text>
-                      <Text class="text-xs text-muted-foreground">{t("settings.appearance.diagnostics.description")}</Text>
-                    </View>
-                    <Icon name={diagnosticsOpen() ? "chevron-down" : "chevron-right"} size={14} color={token("muted-foreground")} />
-                  </Button>
-                  <If when={diagnosticsOpen()}>
-                    <View class="flex-row items-center gap-4 border-t border-border p-4">
-                      <View class="min-w-0 flex-1 gap-0.5">
-                        <Text class="text-sm font-medium text-foreground">{t("settings.developer.show_fps.label")}</Text>
-                        <Text class="text-xs text-muted-foreground">{t("settings.developer.show_fps.description")}</Text>
-                      </View>
-                      <Switch
-                        testID="developer-show-fps"
-                        checked={props.showFps!()}
-                        accessibilityLabel={t("settings.developer.show_fps.label")}
-                        onChange={({ checked }) => props.onShowFpsChange!(checked)}
-                        {...switchClasses("md")}
-                      />
-                    </View>
-                  </If>
-                </View>
-              </If>
             </View>
           </If>
           <If when={props.section === "plugins"}>

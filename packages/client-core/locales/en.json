@@ -90,24 +90,52 @@
     }
   },
   "settings": {
+    "search": {
+      "placeholder": "Search settings…",
+      "clear": "Clear settings search",
+      "empty": "No matching settings"
+    },
     "nav": {
+      "group": {
+        "general": "General",
+        "ai": "AI & Capabilities",
+        "security": "Security & Hosts"
+      },
+      "general": "General",
+      "appearance": "Appearance",
+      "shortcuts": "Shortcuts",
       "models": "Models",
       "usage": "Usage & Billing",
-      "security": "Security & Sandbox",
+      "tools": "Built-in Tools",
+      "security": "Security & Permissions",
       "extensions": "Extensions",
       "bots": "Bots",
       "hosts": "Hosts & Sync",
       "skills": "Skills",
-      "appearance": "Appearance",
       "plugins": "Plugins",
       "marketplace": "Marketplace",
       "remote_devices": "Remote Devices",
       "remote": "Remote",
       "developer": "Developer"
     },
+    "general": {
+      "title": "General",
+      "description": "Configure language, fonts, text scale, conversation display, and diagnostics.",
+      "conversation": {
+        "title": "Conversation"
+      }
+    },
+    "tools": {
+      "title": "Built-in Tools",
+      "description": "Configure built-in agent capabilities including Code Mode, browser automation, and desktop control."
+    },
     "security": {
-      "title": "Security & Sandbox",
-      "description": "Configure OS process sandboxing, outbound network allowlists, Guardian automated review, built-in browser mode, and trusted workspaces.",
+      "title": "Security & Permissions",
+      "description": "Configure OS process sandboxing, outbound network policies, Guardian review, permission rules, and trusted workspaces.",
+      "tab": {
+        "sandbox": "Sandbox & Approvals",
+        "rules": "Rules & Trust"
+      },
       "guardian": {
         "title": "Guardian automated approval reviewer",
         "description": "When Guardian mode is active, a tool-free reviewer evaluates routine requests inside the sandbox. High-risk or dangerous commands always escalate to your manual approval.",
@@ -587,6 +615,9 @@
     "appearance": {
       "title": "Theme",
       "description": "Choose a color theme. Changes apply and save immediately.",
+      "window_material": {
+        "title": "Window material"
+      },
       "search": "Search themes...",
       "no_matches": "No matching themes",
       "select": "Select theme {name}",
@@ -1264,14 +1295,17 @@
       "toggle_terminal": "Toggle terminal",
       "open_git_changes": "Open Git changes & diff",
       "toggle_theme_mode": "Toggle Light / Dark mode",
+      "open_settings_general": "Settings: General",
+      "open_settings_appearance": "Settings: Appearance",
+      "open_settings_shortcuts": "Settings: Shortcuts",
       "open_settings_models": "Settings: Models & Providers",
       "open_settings_usage": "Settings: Usage & Billing",
       "open_settings_usage_logs": "Settings: API Request Logs",
       "inspect_session_api_logs": "Inspect Current Session API Calls",
-      "open_settings_security": "Settings: Security & Sandbox",
+      "open_settings_tools": "Settings: Built-in Tools",
+      "open_settings_security": "Settings: Security & Permissions",
       "open_settings_hooks": "Settings: Lifecycle Hooks",
       "open_settings_plugins": "Settings: Plugins & Marketplace",
-      "open_settings_appearance": "Settings: Appearance & Shortcuts",
       "open_shortcuts": "Keyboard shortcuts cheat sheet",
       "refresh_quotas": "Refresh provider balances & quotas",
       "switch_model": "Switch model: {model}",

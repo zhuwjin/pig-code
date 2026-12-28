@@ -66,9 +66,11 @@ import {
   SettingsPage,
   type ExtensionsTabId,
   type HostsTabId,
+  type SecurityTabId,
   type SettingsPageId,
   type UsageBreakdownTab,
 } from "./components/settings/settings-page";
+import type { SettingsFocusRequest } from "./components/settings/settings-search";
 import { ConfirmDialog } from "./ui/dialog";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
@@ -228,12 +230,16 @@ function App(props: UiContext) {
   const terminalHeight = signal(300);
   const terminalAnimating = signal(false);
   const terminalStarted = signal(false);
-  const settingsPage = signal<SettingsPageId>("models");
+  const settingsPage = signal<SettingsPageId>("general");
   const extensionsTab = signal<ExtensionsTabId>("mcp");
   const hostsTab = signal<HostsTabId>("devices");
+  const securityTab = signal<SecurityTabId>("sandbox");
   const usageTab = signal<UsageBreakdownTab>("providers");
   const usageSessionId = signal<string | null>(null);
   const usageNavNonce = signal(0);
+  const diagnosticsOpenNonce = signal(0);
+  const settingsFocus = signal<SettingsFocusRequest | null>(null);
+  let settingsFocusNonce = 0;
   const searchVisible = signal(false);
   const quickOpenVisible = signal(false);
   const shortcutsVisible = signal(false);
@@ -333,6 +339,7 @@ function App(props: UiContext) {
           settingsPage.set(resolved.page);
           if (resolved.extensionsTab) extensionsTab.set(resolved.extensionsTab);
           if (resolved.hostsTab) hostsTab.set(resolved.hostsTab);
+          if (resolved.securityTab) securityTab.set(resolved.securityTab);
           if (resolved.usageTab) {
             usageTab.set(resolved.usageTab);
             usageSessionId.set(resolved.usageSessionId ?? null);
@@ -436,8 +443,11 @@ function App(props: UiContext) {
     options?: {
       extensionsTab?: ExtensionsTabId;
       hostsTab?: HostsTabId;
+      securityTab?: SecurityTabId;
       usageTab?: UsageBreakdownTab;
       usageSessionId?: string | null;
+      anchor?: string;
+      expandDiagnostics?: boolean;
     },
   ) => {
     searchVisible.set(false);
@@ -446,10 +456,18 @@ function App(props: UiContext) {
     settingsPage.set(page);
     if (options?.extensionsTab) extensionsTab.set(options.extensionsTab);
     if (options?.hostsTab) hostsTab.set(options.hostsTab);
+    if (options?.securityTab) securityTab.set(options.securityTab);
     if (options?.usageTab !== undefined || options?.usageSessionId !== undefined) {
       if (options?.usageTab) usageTab.set(options.usageTab);
       usageSessionId.set(options?.usageSessionId ?? null);
       usageNavNonce.update((n) => n + 1);
+    }
+    if (options?.expandDiagnostics) {
+      diagnosticsOpenNonce.update((n) => n + 1);
+    }
+    if (options?.anchor) {
+      settingsFocusNonce += 1;
+      settingsFocus.set({ anchor: options.anchor, nonce: settingsFocusNonce });
     }
     settingsVisible.set(true);
   };
@@ -550,11 +568,32 @@ function App(props: UiContext) {
         run: () => shortcutsVisible.set(true),
       },
       {
+        id: "settings-general",
+        title: t("search.actions.open_settings_general"),
+        keywords: "settings general language fonts scale fps diagnostics",
+        shortcut: appShortcuts.bindingFor("open_settings"),
+        icon: "settings",
+        run: () => openSettingsTarget("general"),
+      },
+      {
+        id: "settings-appearance",
+        title: t("search.actions.open_settings_appearance"),
+        keywords: "appearance theme dark light motion background glass",
+        icon: "palette",
+        run: () => openSettingsTarget("appearance"),
+      },
+      {
+        id: "settings-shortcuts",
+        title: t("search.actions.open_settings_shortcuts"),
+        keywords: "shortcuts keybindings hotkeys keyboard",
+        icon: "keyboard",
+        run: () => openSettingsTarget("shortcuts"),
+      },
+      {
         id: "settings-models",
         title: t("search.actions.open_settings_models"),
         keywords: "settings models providers api key",
-        shortcut: appShortcuts.bindingFor("open_settings"),
-        icon: "settings",
+        icon: "cpu",
         run: () => openSettingsTarget("models"),
       },
       {
@@ -585,9 +624,16 @@ function App(props: UiContext) {
           }]
         : []),
       {
+        id: "settings-tools",
+        title: t("search.actions.open_settings_tools"),
+        keywords: "tools code mode browser automation cdp desktop computer use",
+        icon: "terminal",
+        run: () => openSettingsTarget("tools"),
+      },
+      {
         id: "settings-security",
         title: t("search.actions.open_settings_security"),
-        keywords: "security sandbox permissions guardian trust",
+        keywords: "security sandbox permissions guardian trust rules",
         icon: "shield-check",
         run: () => openSettingsTarget("security"),
       },
@@ -604,13 +650,6 @@ function App(props: UiContext) {
         keywords: "plugins extensions marketplace",
         icon: "blocks",
         run: () => openSettingsTarget("extensions", { extensionsTab: "plugins" }),
-      },
-      {
-        id: "settings-appearance",
-        title: t("search.actions.open_settings_appearance"),
-        keywords: "appearance theme fonts shortcuts",
-        icon: "sun",
-        run: () => openSettingsTarget("appearance"),
       },
     ];
 
@@ -730,6 +769,9 @@ function App(props: UiContext) {
                 settingsPage.set(page);
                 settingsVisible.set(true);
               }}
+              onNavigateSettingsTarget={(target) => {
+                openSettingsTarget(target.page, target);
+              }}
               onBackSettings={() => settingsVisible.set(false)}
               onToggle={() => toggleSidebar(false)}
               onOpenSettings={() => settingsVisible.set(true)}
@@ -765,11 +807,15 @@ function App(props: UiContext) {
                         page={settingsPage()}
                         extensionsTab={extensionsTab()}
                         hostsTab={hostsTab()}
+                        securityTab={securityTab()}
                         usageTab={usageTab()}
                         usageSessionId={usageSessionId()}
                         usageNavNonce={usageNavNonce()}
+                        diagnosticsOpenNonce={diagnosticsOpenNonce()}
+                        settingsFocus={settingsFocus()}
                         onSelectExtensionsTab={(tab) => extensionsTab.set(tab)}
                         onSelectHostsTab={(tab) => hostsTab.set(tab)}
+                        onSelectSecurityTab={(tab) => securityTab.set(tab)}
                         onCloseSettings={() => settingsVisible.set(false)}
                       />
                     </If>
@@ -830,7 +876,7 @@ function App(props: UiContext) {
       <If when={shortcutsVisible()}>
         <ShortcutsCheatSheetDialog
           onClose={() => shortcutsVisible.set(false)}
-          onOpenSettings={() => openSettingsTarget("appearance")}
+          onOpenSettings={() => openSettingsTarget("shortcuts")}
         />
       </If>
       <If when={projectTrust()}>

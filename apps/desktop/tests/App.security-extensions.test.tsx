@@ -23,7 +23,11 @@ test("maps guardian exec mode and resolves legacy settings navigation targets", 
   expect(modeForPermissions(perms)).toBe("guardian");
   expect(modeForPermissions(permissionsForMode("auto"))).toBe("auto");
 
-  expect(resolveSettingsTarget("developer")).toEqual({ page: "security" });
+  expect(resolveSettingsTarget("general")).toEqual({ page: "general" });
+  expect(resolveSettingsTarget("shortcuts")).toEqual({ page: "shortcuts" });
+  expect(resolveSettingsTarget("tools")).toEqual({ page: "tools" });
+  expect(resolveSettingsTarget("developer")).toEqual({ page: "tools" });
+  expect(resolveSettingsTarget("security_rules")).toEqual({ page: "security", securityTab: "rules" });
   expect(resolveSettingsTarget("plugins")).toEqual({ page: "extensions", extensionsTab: "plugins" });
   expect(resolveSettingsTarget("marketplace")).toEqual({ page: "extensions", extensionsTab: "marketplace" });
   expect(resolveSettingsTarget("skills")).toEqual({ page: "extensions", extensionsTab: "skills" });
@@ -46,12 +50,14 @@ test("exposes guardian mode, visual MCP CRUD, hooks toggle, and Context & MCP ri
   await app.press("id:exec-mode-guardian");
   await app.waitUntil(() => app.texts().includes("安全自治 (Guardian)"), { timeout: 10000 });
 
-  // 2. Open Settings -> Security & Sandbox and verify Guardian reviewer model section.
+  // 2. Open Settings -> Security & Permissions and verify Guardian + Rules tabs.
   await app.press("id:settings-open");
   await app.waitFor("id:settings-security", { timeout: 10000 });
   await app.press("id:settings-security");
   await app.waitFor("id:security-guardian-section", { timeout: 10000 });
   expect(app.shows("id:security-guardian-model")).toBe(true);
+  await app.press("id:security-tab-rules");
+  await app.waitFor("id:security-trusted-projects", { timeout: 10000 });
   expect(app.shows("id:security-trusted-projects")).toBe(true);
 
   // 3. Open Extensions -> MCP Servers and add, toggle, and delete a stdio MCP server.

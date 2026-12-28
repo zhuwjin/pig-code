@@ -18,6 +18,7 @@ test("opens model settings, lists models and tests the connection", async () => 
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-page");
+  await app.press("id:settings-models");
   await app.waitFor("id:provider-edit-mock", { timeout: 10000 });
   expect(app.texts()).toContain("模型设置");
   expect(app.texts()).toContain("Mock");
@@ -99,8 +100,8 @@ test("toggles the native developer performance HUD", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-navigation");
-  await app.waitFor("id:settings-appearance");
-  await app.press("id:settings-appearance");
+  await app.waitFor("id:settings-general");
+  await app.press("id:settings-general");
   await app.waitFor("id:appearance-diagnostics-toggle");
   await app.press("id:appearance-diagnostics-toggle");
   await app.waitFor("id:developer-show-fps");
@@ -184,7 +185,8 @@ test("toggles the OS sandbox switch in developer settings", async () => {
   await app.press("id:developer-sandbox-network-mode-allow");
   await app.waitFor("id:developer-sandbox-allowed-domains", { state: "gone", timeout: 10000 });
 
-  // Desktop control (Computer Use) defaults to disabled and reveals app policy inputs when enabled.
+  // Desktop control (Computer Use) lives in Built-in Tools, defaults to disabled, and reveals app policy inputs when enabled.
+  await app.press("id:settings-tools");
   await app.waitFor("id:developer-desktop-section", { timeout: 10000 });
   expect(app.accessibility("id:developer-desktop-enabled")?.checked).toBe("false");
   expect(app.count("id:developer-desktop-denied-apps")).toBe(0);
@@ -199,6 +201,7 @@ test("toggles the OS sandbox switch in developer settings", async () => {
 test("creates, edits and deletes providers and models through real config", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
+  await app.press("id:settings-models");
   await app.press("id:provider-add");
   await app.press("id:preset-custom");
   await app.waitFor("id:model-add-custom-1");
@@ -253,6 +256,7 @@ test("creates, edits and deletes providers and models through real config", asyn
 test("adds a preset provider and maintains models in the fleet table", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
+  await app.press("id:settings-models");
   await app.press("id:provider-add");
   await app.waitFor("id:preset-picker");
   await app.type("id:preset-search", "DeepSeek");
@@ -292,6 +296,7 @@ test("adds a preset provider and maintains models in the fleet table", async () 
 test("stores and clears provider keys without exposing them in the page", async () => {
   const app = await openApp();
   await app.press("id:settings-open");
+  await app.press("id:settings-models");
   await app.waitFor("id:provider-edit-mock", { timeout: 10000 });
   await app.press("id:provider-edit-mock");
   await app.press("id:provider-toggle-mask");
@@ -365,8 +370,8 @@ test("configures browser automation defaults in developer settings", async () =>
   const app = await openApp();
   await app.press("id:settings-open");
   await app.waitFor("id:settings-navigation");
-  await app.waitFor("id:settings-security");
-  await app.press("id:settings-security");
+  await app.waitFor("id:settings-tools");
+  await app.press("id:settings-tools");
   await app.waitFor("id:developer-browser-section");
   expect(app.texts()).toContain("浏览器自动化");
   expect(app.count("id:developer-browser-cdp-url")).toBe(0);
@@ -572,3 +577,42 @@ test("bot private workspace chats do not prompt to trust an untrusted startup pr
   await app.waitFor("Conclusion: MOCK_REPLY_OK", { timeout: 20000 });
   expect(app.count("id:project-trust-dialog")).toBe(0);
 }, 60000);
+
+test("searches settings by Chinese and English keywords and jumps to deep tabs", async () => {
+  const app = await openApp();
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-search-input");
+
+  // Search "fps" -> jump to General and auto-expand Diagnostics.
+  await app.press("id:settings-appearance");
+  await app.waitFor("id:theme-picker");
+  await app.type("id:settings-search-input", "fps");
+  await app.waitFor("id:settings-search-result-diagnostics-fps");
+  await app.press("id:settings-search-result-diagnostics-fps");
+  await app.waitFor("id:developer-show-fps", { timeout: 10000 });
+  expect(app.value("id:settings-search-input")).toBe("");
+
+  // Search "权限" -> jump directly to Security -> Rules & Trust tab.
+  await app.type("id:settings-search-input", "权限");
+  await app.waitFor("id:settings-search-result-permissions");
+  await app.press("id:settings-search-result-permissions");
+  await app.waitFor("id:security-permissions-section", { timeout: 10000 });
+
+  // Search "cdp" -> jump directly to Built-in Tools -> Browser Automation.
+  await app.type("id:settings-search-input", "cdp");
+  await app.waitFor("id:settings-search-result-browser-automation");
+  await app.press("id:settings-search-result-browser-automation");
+  await app.waitFor("id:developer-browser-section", { timeout: 10000 });
+
+  // Search "毛玻璃" -> jump to Appearance and scroll/reveal Window Material at the bottom.
+  await app.type("id:settings-search-input", "毛玻璃");
+  await app.waitFor("id:settings-search-result-window-glass");
+  await app.press("id:settings-search-result-window-glass");
+  await app.waitFor("id:appearance-window-glass", { timeout: 10000 });
+
+  // Unmatched query displays empty state and clear button restores grouped nav.
+  await app.type("id:settings-search-input", "no-such-setting-xyz");
+  await app.waitFor("text:没有匹配的设置项");
+  await app.press("id:settings-search-clear");
+  await app.waitFor("id:settings-group-general");
+});

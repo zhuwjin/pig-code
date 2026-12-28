@@ -80,6 +80,8 @@ test("Command Palette actions, Quick File Open, Hooks CRUD, and Permissions/Deny
 
   // 4. Security settings: permissions.toml allow/deny rules + sandbox.deny_read
   await app.press("id:nav-security");
+  await app.waitFor("id:security-tab-rules");
+  await app.press("id:security-tab-rules");
   await app.waitFor("id:permissions-pattern-input");
   await app.type("id:permissions-pattern-input", "cargo *");
   await app.press("id:permissions-add-allow");

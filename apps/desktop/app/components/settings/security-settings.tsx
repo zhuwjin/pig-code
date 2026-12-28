@@ -1,8 +1,7 @@
 import { Scroll, Text, View, effect, linkedSignal, signal, token } from "nsh";
-import { Button, Input, Select, Switch } from "nsh/base";
-import { t } from "../../i18n";
+import { Button, Input, Select, Switch, Tab, Tabs } from "nsh/base";
+import { t, type MessageKey } from "../../i18n";
 import type {
-  BrowserMode,
   SandboxNetworkMode,
   SandboxUnknownDomainPolicy,
 } from "../../protocol";
@@ -11,6 +10,14 @@ import { switchClasses } from "../../ui/switch";
 import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
 import { Segmented } from "../segmented";
+import { createSettingsAnchors, type SettingsFocusRequest } from "./settings-search";
+
+export type SecurityTabId = "sandbox" | "rules";
+
+const SECURITY_TABS: { id: SecurityTabId; labelKey: MessageKey }[] = [
+  { id: "sandbox", labelKey: "settings.security.tab.sandbox" },
+  { id: "rules", labelKey: "settings.security.tab.rules" },
+];
 
 function parseDomainList(raw: string): string[] {
   const seen = new Set<string>();
@@ -19,19 +26,6 @@ function parseDomainList(raw: string): string[] {
     const cleaned = part.trim().toLowerCase();
     if (!cleaned || seen.has(cleaned)) continue;
     seen.add(cleaned);
-    out.push(cleaned);
-  }
-  return out;
-}
-
-function parseAppList(raw: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of raw.split(/[,;\n]+/)) {
-    const cleaned = part.trim();
-    const key = cleaned.toLowerCase();
-    if (!cleaned || seen.has(key)) continue;
-    seen.add(key);
     out.push(cleaned);
   }
   return out;
@@ -46,7 +40,18 @@ const PERMISSION_TOOLS = [
   { value: "WebFetch", title: "WebFetch" },
 ];
 
-export function SecuritySettings(props: UiContext) {
+export function SecuritySettings(props: UiContext & {
+  tab?: SecurityTabId;
+  focus?: () => SettingsFocusRequest | null;
+  onSelectTab?: (tab: SecurityTabId) => void;
+}) {
+  const anchors = createSettingsAnchors(() => props.focus?.() ?? null);
+  const localTab = signal<SecurityTabId>(props.tab ?? "sandbox");
+  const activeTab = () => props.tab ?? localTab();
+  const selectTab = (tab: SecurityTabId) => {
+    localTab.set(tab);
+    props.onSelectTab?.(tab);
+  };
   const config = () => props.store.config();
   const sandboxEnabled = () => config()?.sandbox?.enabled ?? true;
   const allowDegraded = () => config()?.sandbox?.allow_degraded ?? false;
@@ -62,28 +67,6 @@ export function SecuritySettings(props: UiContext) {
   const unknownDomainPolicy = (): SandboxUnknownDomainPolicy =>
     config()?.sandbox?.unknown_domain_policy === "prompt" ? "prompt" : "deny";
   const allowedDomainsInput = linkedSignal(() => (config()?.sandbox?.allowed_domains ?? []).join(", "));
-  const browserMode = (): BrowserMode => config()?.browser?.mode ?? "headless";
-  const cdpUrl = linkedSignal(() => config()?.browser?.cdp_url ?? "");
-  const executable = linkedSignal(() => config()?.browser?.executable ?? "");
-  const desktopEnabled = () => config()?.desktop?.enabled ?? false;
-  const desktopDeniedInput = linkedSignal(() => (config()?.desktop?.denied_apps ?? []).join(", "));
-  const desktopAllowedInput = linkedSignal(() => (config()?.desktop?.allowed_apps ?? []).join(", "));
-
-  const saveDesktopDeniedApps = () => {
-    const next = parseAppList(desktopDeniedInput());
-    const saved = config()?.desktop?.denied_apps ?? [];
-    if (next.length !== saved.length || next.some((item, index) => item !== saved[index])) {
-      props.store.saveDesktopOptions({ denied_apps: next });
-    }
-  };
-
-  const saveDesktopAllowedApps = () => {
-    const next = parseAppList(desktopAllowedInput());
-    const saved = config()?.desktop?.allowed_apps ?? [];
-    if (next.length !== saved.length || next.some((item, index) => item !== saved[index])) {
-      props.store.saveDesktopOptions({ allowed_apps: next });
-    }
-  };
 
   const saveAllowedDomains = () => {
     const next = parseDomainList(allowedDomainsInput());
@@ -91,18 +74,6 @@ export function SecuritySettings(props: UiContext) {
     if (next.length !== saved.length || next.some((item, index) => item !== saved[index])) {
       props.store.saveSandboxOptions({ allowed_domains: next });
     }
-  };
-
-  const saveCdpUrl = () => {
-    const next = cdpUrl().trim() || null;
-    const saved = config()?.browser?.cdp_url?.trim() || null;
-    if (next !== saved) props.store.saveBrowserOptions({ cdp_url: next });
-  };
-
-  const saveExecutable = () => {
-    const next = executable().trim() || null;
-    const saved = config()?.browser?.executable?.trim() || null;
-    if (next !== saved) props.store.saveBrowserOptions({ executable: next });
   };
 
   const networkModeOptions = () => [
@@ -115,27 +86,6 @@ export function SecuritySettings(props: UiContext) {
     { value: "deny" as const, label: t("settings.developer.sandbox.unknown_domain_deny") },
     { value: "prompt" as const, label: t("settings.developer.sandbox.unknown_domain_prompt") },
   ];
-
-  const browserModeOptions = () => [
-    { value: "headless" as const, label: t("settings.developer.browser.mode_headless") },
-    { value: "attach" as const, label: t("settings.developer.browser.mode_attach") },
-    { value: "headed" as const, label: t("settings.developer.browser.mode_headed") },
-  ];
-
-  const codeMode = () => config()?.code_mode ?? "off";
-
-  const codeModeOptions = () => [
-    { value: "off" as const, label: t("settings.developer.code_mode.mode_off") },
-    { value: "hybrid" as const, label: t("settings.developer.code_mode.mode_hybrid") },
-    { value: "code_only" as const, label: t("settings.developer.code_mode.mode_code_only") },
-  ];
-
-  const codeModeHintKey = () => {
-    const mode = codeMode();
-    if (mode === "hybrid") return "settings.developer.code_mode.hint_hybrid" as const;
-    if (mode === "code_only") return "settings.developer.code_mode.hint_code_only" as const;
-    return "settings.developer.code_mode.hint_off" as const;
-  };
 
   const guardianValue = () => {
     const provider = config()?.security?.guardian_provider_id?.trim() ?? "";
@@ -260,15 +210,38 @@ export function SecuritySettings(props: UiContext) {
       : "rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground/70";
 
   return (
-    <View testID="security-settings" class="relative min-w-0 flex-1 bg-background">
-      <Scroll class="flex-1">
+    <View testID="security-settings" class="relative min-h-0 min-w-0 flex-1 bg-background">
+      <View class="border-b border-border px-6 pt-4">
+        <Tabs class="flex-row items-center gap-1">
+          <Each of={SECURITY_TABS} key={(item) => item.id}>
+            {(item) => {
+              const selected = () => activeTab() === item().id;
+              return (
+                <Tab
+                  testID={`security-tab-${item().id}`}
+                  selected={selected()}
+                  class={`border-b-2 px-3 pb-2.5 pt-1 ${selected() ? "border-primary" : "border-transparent hover:border-border"}`}
+                  onPress={() => selectTab(item().id)}
+                >
+                  <Text class={selected() ? "text-sm text-foreground" : "text-sm text-muted-foreground"}>
+                    {t(item().labelKey)}
+                  </Text>
+                </Tab>
+              );
+            }}
+          </Each>
+        </Tabs>
+      </View>
+      <Scroll class="min-h-0 flex-1" fadingEdgeLength={{ start: 10, end: 18 }}>
         <View class="w-full max-w-[960px] gap-6 p-6">
           <View class="gap-2 border-b border-border pb-4">
             <Text class="text-xl font-semibold text-foreground">{t("settings.security.title")}</Text>
             <Text class="text-sm text-muted-foreground">{t("settings.security.description")}</Text>
           </View>
 
-          <View class="rounded-xl border border-border">
+          <If when={activeTab() === "sandbox"}>
+            <View class="gap-6">
+          <View ref={anchors.bind("sandbox")} class={anchors.cardClass("sandbox")}>
             <View class="gap-3 border-b border-border p-4">
               <View class="flex-row items-center gap-4">
                 <View class="min-w-0 flex-1 gap-1">
@@ -424,7 +397,7 @@ export function SecuritySettings(props: UiContext) {
             </If>
           </View>
 
-          <View testID="security-guardian-section" class="rounded-xl border border-border">
+          <View ref={anchors.bind("guardian")} testID="security-guardian-section" class={anchors.cardClass("guardian")}>
             <View class="gap-1 border-b border-border p-4">
               <Text class="text-sm font-medium text-foreground">{t("settings.security.guardian.title")}</Text>
               <Text class="text-xs leading-5 text-muted-foreground">{t("settings.security.guardian.description")}</Text>
@@ -482,123 +455,12 @@ export function SecuritySettings(props: UiContext) {
               />
             </View>
           </View>
+            </View>
+          </If>
 
-          <View testID="developer-code-mode-section" class="rounded-xl border border-border">
-            <View class="gap-1 border-b border-border p-4">
-              <Text class="text-sm font-medium text-foreground">{t("settings.developer.code_mode.title")}</Text>
-              <Text class="text-xs text-muted-foreground">{t("settings.developer.code_mode.description")}</Text>
-            </View>
-            <View class="gap-3 p-4">
-              <View class="flex-row items-center justify-between gap-4">
-                <Text class="text-sm font-medium text-foreground">{t("settings.developer.code_mode.mode_label")}</Text>
-                <Segmented
-                  testID="developer-code-mode"
-                  options={codeModeOptions()}
-                  value={codeMode()}
-                  onChange={(mode) => props.store.saveCodeMode(mode)}
-                />
-              </View>
-              <Text testID="developer-code-mode-hint" class="text-xs leading-5 text-muted-foreground">
-                {t(codeModeHintKey())}
-              </Text>
-            </View>
-          </View>
-
-          <View testID="developer-browser-section" class="rounded-xl border border-border">
-            <View class="gap-1 border-b border-border p-4">
-              <Text class="text-sm font-medium text-foreground">{t("settings.developer.browser.title")}</Text>
-              <Text class="text-xs text-muted-foreground">{t("settings.developer.browser.description")}</Text>
-            </View>
-            <View class="gap-4 p-4">
-              <View class="flex-row items-center justify-between gap-4">
-                <Text class="text-sm font-medium text-foreground">{t("settings.developer.browser.mode_label")}</Text>
-                <Segmented
-                  testID="developer-browser-mode"
-                  options={browserModeOptions()}
-                  value={browserMode()}
-                  onChange={(mode) => props.store.saveBrowserOptions({ mode })}
-                />
-              </View>
-              <If when={browserMode() === "attach"}>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.browser.cdp_url_label")}</Text>
-                  <Input
-                    testID="developer-browser-cdp-url"
-                    value={cdpUrl()}
-                    placeholder={t("settings.developer.browser.cdp_url_placeholder")}
-                    autoCorrect={false}
-                    onChange={({ value }) => cdpUrl.set(value)}
-                    onBlur={saveCdpUrl}
-                    onSubmit={saveCdpUrl}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                  />
-                  <Text class="text-xs text-muted-foreground">{t("settings.developer.browser.cdp_url_hint")}</Text>
-                </View>
-              </If>
-              <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.browser.executable_label")}</Text>
-                <Input
-                  testID="developer-browser-executable"
-                  value={executable()}
-                  placeholder={t("settings.developer.browser.executable_placeholder")}
-                  autoCorrect={false}
-                  onChange={({ value }) => executable.set(value)}
-                  onBlur={saveExecutable}
-                  onSubmit={saveExecutable}
-                  class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                />
-              </View>
-            </View>
-          </View>
-
-          <View testID="developer-desktop-section" class="rounded-xl border border-border">
-            <View class="flex-row items-center gap-4 border-b border-border p-4">
-              <View class="min-w-0 flex-1 gap-1">
-                <Text class="text-sm font-medium text-foreground">{t("settings.developer.desktop.title")}</Text>
-                <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.description")}</Text>
-              </View>
-              <Switch
-                testID="developer-desktop-enabled"
-                checked={desktopEnabled()}
-                disabled={!config()}
-                accessibilityLabel={t("settings.developer.desktop.title")}
-                onChange={({ checked }) => props.store.saveDesktopOptions({ enabled: checked })}
-                {...switchClasses("md")}
-              />
-            </View>
-            <If when={desktopEnabled()}>
-              <View class="gap-4 p-4">
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.desktop.denied_apps_label")}</Text>
-                  <Input
-                    testID="developer-desktop-denied-apps"
-                    value={desktopDeniedInput()}
-                    placeholder={t("settings.developer.desktop.denied_apps_placeholder")}
-                    onChange={({ value }) => desktopDeniedInput.set(value)}
-                    onBlur={saveDesktopDeniedApps}
-                    onSubmit={saveDesktopDeniedApps}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                  />
-                  <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.denied_apps_hint")}</Text>
-                </View>
-                <View class="gap-1.5">
-                  <Text class="text-xs font-medium text-muted-foreground">{t("settings.developer.desktop.allowed_apps_label")}</Text>
-                  <Input
-                    testID="developer-desktop-allowed-apps"
-                    value={desktopAllowedInput()}
-                    placeholder={t("settings.developer.desktop.allowed_apps_placeholder")}
-                    onChange={({ value }) => desktopAllowedInput.set(value)}
-                    onBlur={saveDesktopAllowedApps}
-                    onSubmit={saveDesktopAllowedApps}
-                    class="rounded-(--radius) border border-border bg-background px-3 py-2 font-mono text-sm text-foreground"
-                  />
-                  <Text class="text-xs text-muted-foreground">{t("settings.developer.desktop.allowed_apps_hint")}</Text>
-                </View>
-              </View>
-            </If>
-          </View>
-
-          <View testID="security-permissions-section" class="rounded-xl border border-border">
+          <If when={activeTab() === "rules"}>
+            <View class="gap-6">
+          <View ref={anchors.bind("permissions")} testID="security-permissions-section" class={anchors.cardClass("permissions")}>
             <View class="gap-1 border-b border-border p-4">
               <Text class="text-sm font-medium text-foreground">
                 {t("settings.security.permissions.title")}
@@ -760,7 +622,7 @@ export function SecuritySettings(props: UiContext) {
             </View>
           </View>
 
-          <View testID="security-deny-read-section" class="rounded-xl border border-border">
+          <View ref={anchors.bind("deny-read")} testID="security-deny-read-section" class={anchors.cardClass("deny-read")}>
             <View class="gap-1 border-b border-border p-4">
               <Text class="text-sm font-medium text-foreground">
                 {t("settings.security.deny_read.title")}
@@ -817,7 +679,7 @@ export function SecuritySettings(props: UiContext) {
             </View>
           </View>
 
-          <View testID="security-trusted-projects" class="rounded-xl border border-border">
+          <View ref={anchors.bind("trusted-projects")} testID="security-trusted-projects" class={anchors.cardClass("trusted-projects")}>
             <View class="gap-1 border-b border-border p-4">
               <Text class="text-sm font-medium text-foreground">{t("settings.security.trusted_projects.title")}</Text>
               <Text class="text-xs text-muted-foreground">{t("settings.security.trusted_projects.description")}</Text>
@@ -849,6 +711,8 @@ export function SecuritySettings(props: UiContext) {
               </View>
             </If>
           </View>
+            </View>
+          </If>
         </View>
       </Scroll>
       <If when={degradedConfirmOpen()}>
