@@ -3,6 +3,7 @@ import { Button, Input, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { McpServerRecord } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { Icon } from "../icon";
 import { Segmented } from "../segmented";
 
@@ -179,8 +180,7 @@ export function McpSettings(props: UiContext) {
                 checked={!record().disabled}
                 accessibilityLabel={record().name}
                 onChange={({ checked }) => void store.setMcpServerDisabled(record().name, !checked)}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                {...switchClasses("md")}
               />
               <Button
                 testID={`mcp-edit-${record().name}`}

@@ -1,6 +1,7 @@
 import { Clipboard, Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
+import { switchClasses } from "../ui/switch";
 import { t, type MessageKey } from "../i18n";
 import type { Routine, RoutineChannel, RoutineRun, RoutineRunStatus, RoutineSchedule } from "../protocol";
 import type { UiContext } from "../ui-context";
@@ -926,8 +927,7 @@ export function RoutineEditorDialog(props: UiContext & {
               checked={quiet()}
               accessibilityLabel={t("routines.field.quiet")}
               onChange={({ checked }) => quiet.set(checked)}
-              trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-              thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+              {...switchClasses("md")}
             />
           </View>
         </Scroll>
@@ -1156,8 +1156,7 @@ export function RoutinesPanel(props: UiContext & {
                     checked={routine().enabled}
                     accessibilityLabel={routine().name}
                     onChange={({ checked }) => void store.toggleRoutine(routine().routine_id, checked, scope())}
-                    trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                    thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                    {...switchClasses("md")}
                   />
                 </View>
 

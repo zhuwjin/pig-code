@@ -7,6 +7,7 @@ import type {
   SandboxUnknownDomainPolicy,
 } from "../../protocol";
 import { ConfirmDialog } from "../../ui/dialog";
+import { switchClasses } from "../../ui/switch";
 import type { UiContext } from "../../ui-context";
 import { Icon } from "../icon";
 import { Segmented } from "../segmented";
@@ -297,8 +298,7 @@ export function SecuritySettings(props: UiContext) {
                   disabled={!config()}
                   accessibilityLabel={t("settings.developer.sandbox.label")}
                   onChange={({ checked }) => props.store.saveSandboxOptions({ enabled: checked })}
-                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  {...switchClasses("md")}
                 />
               </View>
               <If when={sandboxEnabled() && sandboxStatus() !== null}>
@@ -375,8 +375,7 @@ export function SecuritySettings(props: UiContext) {
                       props.store.saveSandboxOptions({ allow_degraded: false });
                     }
                   }}
-                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  {...switchClasses("md")}
                 />
               </View>
               <View testID="developer-sandbox-network-section" class="gap-4 p-4">
@@ -564,8 +563,7 @@ export function SecuritySettings(props: UiContext) {
                 disabled={!config()}
                 accessibilityLabel={t("settings.developer.desktop.title")}
                 onChange={({ checked }) => props.store.saveDesktopOptions({ enabled: checked })}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                {...switchClasses("md")}
               />
             </View>
             <If when={desktopEnabled()}>

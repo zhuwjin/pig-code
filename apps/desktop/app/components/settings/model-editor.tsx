@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import type { ModelConfig, ModelRegistryInfo, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { Icon } from "../icon";
 import { defaultReasoningParams, defaultWebSearchTool } from "./provider-presets";
 
@@ -543,8 +544,7 @@ export function ModelEditor(props: UiContext & {
                 testID="model-enabled"
                 checked={enabled()}
                 onChange={({ checked }) => enabled.set(checked)}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                {...switchClasses("md")}
               />
             </View>
             <Collapsible open={advanced()} reveal content={

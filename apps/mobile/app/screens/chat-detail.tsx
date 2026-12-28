@@ -818,8 +818,8 @@ export function ChatDetailScreen(props: {
                   accessibilityLabel={t("mobile.chat.plan_mode")}
                   checked={store.configuration().planEnabled}
                   hitSlop={10}
-                  trackClass="h-6 w-11 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-5 w-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-5"
+                  trackClass="h-6 w-11 shrink-0 rounded-full bg-muted transition-colors checked:bg-primary motion-reduce:transition-none"
+                  thumbClass="size-6 translate-x-0 scale-[0.8333] rounded-full bg-background shadow-sm transition-transform checked:translate-x-5 motion-reduce:transition-none"
                   onChange={({ checked }) => {
                     controller.hapticSelect();
                     store.setPlanMode(checked);

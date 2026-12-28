@@ -22,6 +22,7 @@ import {
 } from "./conversation";
 import { DEFAULT_THEME_ID, ThemeDefinition, ThemeMode, themePreviewColor } from "./themes";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "./ui/glass";
+import { switchClasses } from "./ui/switch";
 import { pluginInstance } from "./plugins/runtime";
 import type { UiExtensionRegistry, UiInstalledExtension } from "../../../packages/client-core/plugins/ui-extensions";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
@@ -489,8 +490,7 @@ function UnifiedPluginCard(props: {
               { name: entry().name },
             )}
             onChange={({ checked }) => toggleEnabled(checked)}
-            trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-            thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+            {...switchClasses("md")}
           />
 
           <If when={hasDetails()}>
@@ -1342,8 +1342,7 @@ export function ThemePicker(props: ThemePickerProps) {
                       checked={store.windowGlass()}
                       accessibilityLabel={t("settings.appearance.display.window_glass")}
                       onChange={({ checked }) => store.setWindowGlass(checked)}
-                      trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                      {...switchClasses("md")}
                     />
                   </View>
                 </View>
@@ -1401,8 +1400,7 @@ export function ThemePicker(props: ThemePickerProps) {
                         checked={props.showFps!()}
                         accessibilityLabel={t("settings.developer.show_fps.label")}
                         onChange={({ checked }) => props.onShowFpsChange!(checked)}
-                        trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                        thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                        {...switchClasses("md")}
                       />
                     </View>
                   </If>

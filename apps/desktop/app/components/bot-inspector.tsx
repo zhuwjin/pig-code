@@ -1,6 +1,7 @@
 import { Scroll, Text, View, effect, signal, token } from "nsh";
 import { Button, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
+import { switchClasses } from "../ui/switch";
 import { t, type MessageKey } from "../i18n";
 import type {
   BotCapabilities,
@@ -845,8 +846,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                       checked={Boolean(bot()!.capabilities[item().key])}
                       accessibilityLabel={t(item().labelKey)}
                       onChange={({ checked }) => toggleCapability(item().key, checked)}
-                      trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                      {...switchClasses("md")}
                     />
                   </View>
                 )}
@@ -897,8 +897,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                                   checked={checked()}
                                   accessibilityLabel={item().name}
                                   onChange={({ checked: next }) => toggleAllowedSkill(item().name, next)}
-                                  trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                                  thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                                  {...switchClasses("sm")}
                                 />
                               </View>
                             );
@@ -1001,8 +1000,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                                 checked={item().enabled}
                                 accessibilityLabel={t("settings.skills.toggle", { name: item().name })}
                                 onChange={({ checked }) => void toggleBotSkill(item(), checked)}
-                                trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                                {...switchClasses("sm")}
                               />
                             </View>
                             <View class="flex-row items-center justify-end gap-1.5">
@@ -1072,8 +1070,7 @@ export function BotInspectorContent(props: UiContext & { botId: string }) {
                                 checked={checked()}
                                 accessibilityLabel={srv().name}
                                 onChange={({ checked: next }) => toggleAllowedMcp(srv().name, next)}
-                                trackClass="h-4 w-8 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                                {...switchClasses("sm")}
                               />
                             </View>
                           );

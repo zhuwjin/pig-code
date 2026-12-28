@@ -3,6 +3,7 @@ import { Button, Input, Link, Select, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { ApiFormat, ConnectionTestResult, ModelConfig, ProviderBillingConfig, ProviderBillingMode, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { Icon } from "../icon";
 import { ProviderIconButton } from "./provider-icon";
 
@@ -97,8 +98,7 @@ function ModelRow(props: UiContext & {
         accessibilityLabel={t(model().enabled ? "settings.models.disable_model" : "settings.models.enable_model", { id: model().id })}
         checked={model().enabled}
         onChange={({ checked }) => store.setModelEnabled(provider().id, model().id, checked)}
-        trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-        thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+        {...switchClasses("md")}
       />
     </View>
   );
@@ -300,8 +300,7 @@ function ConnectionCard(props: UiContext & { provider: () => ProviderConfig }) {
                   accessibilityLabel={t("settings.provider.requires_key")}
                   checked={provider().requires_api_key ?? true}
                   onChange={({ checked }) => save({ requires_api_key: checked })}
-                  trackClass="h-4 w-7 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-3"
+                  {...switchClasses("sm")}
                 />
                 <View class="flex-1" />
                 <Button
@@ -501,18 +500,17 @@ export function ProviderDetail(props: UiContext & {
           accessibilityLabel={t(provider().enabled ? "settings.provider.disable" : "settings.provider.enable", { name: provider().name })}
           checked={provider().enabled}
           onChange={({ checked }) => store.setProviderEnabled(provider().id, checked)}
-          trackClass="h-6 w-10 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-          thumbClass="h-5 w-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+          {...switchClasses("lg")}
         />
         <Button
           testID={`provider-delete-${provider().id}`}
-          class="rounded-(--radius) border border-destructive/30 px-3 py-1.5 hover:bg-destructive/10"
+          class="shrink-0 rounded-(--radius) border border-destructive/30 px-3 py-1.5 hover:bg-destructive/10"
           onPress={() => {
             if (deleteArmed()) store.deleteProvider(provider().id);
             else deleteArmed.set(true);
           }}
         >
-          <Text class="text-xs text-destructive">{deleteArmed() ? t("common.confirm_delete") : t("common.delete")}</Text>
+          <Text class="whitespace-nowrap text-xs text-destructive">{deleteArmed() ? t("common.confirm_delete") : t("common.delete")}</Text>
         </Button>
       </View>
       <ConnectionCard {...props} />

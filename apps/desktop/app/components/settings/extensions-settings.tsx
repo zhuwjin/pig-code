@@ -5,6 +5,7 @@ import type { MessageKey } from "../../i18n";
 import type { HookEntryConfig, HooksConfig } from "../../protocol";
 import { ThemePicker } from "../../theme-picker";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { Icon } from "../icon";
 import { PluginMarketplace } from "./marketplace";
 import { McpSettings } from "./mcp-settings";
@@ -150,8 +151,7 @@ function HooksSettings(props: UiContext) {
                 disabled={!config()}
                 accessibilityLabel={t("settings.hooks.enable.label")}
                 onChange={({ checked }) => props.store.saveHooksOptions({ enabled: checked })}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                {...switchClasses("md")}
               />
             </View>
           </View>
@@ -235,8 +235,7 @@ function HooksSettings(props: UiContext) {
                                     checked={isEnabled()}
                                     accessibilityLabel={t("settings.hooks.enabled_label")}
                                     onChange={({ checked }) => toggleEntryEnabled(ev().key, index(), checked)}
-                                    trackClass="h-4 w-7 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                                    thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-3"
+                                    {...switchClasses("sm")}
                                   />
                                   <Button
                                     testID={`hook-edit-${ev().key}-${index()}`}
@@ -317,8 +316,7 @@ function HooksSettings(props: UiContext) {
                                 onChange={({ checked }) =>
                                   draft.update((cur) => (cur ? { ...cur, background: checked } : cur))
                                 }
-                                trackClass="h-4 w-7 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                                thumbClass="h-3 w-3 rounded-full bg-background shadow-sm transition-transform checked:translate-x-3"
+                                {...switchClasses("sm")}
                               />
                               <Text class="text-xs text-muted-foreground">
                                 {t("settings.hooks.background_label")}

@@ -564,8 +564,8 @@ export function SettingsScreen(props: {
                 accessibilityLabel={t("mobile.settings.haptics")}
                 checked={controller.hapticsEnabled()}
                 hitSlop={10}
-                trackClass="h-6 w-11 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                thumbClass="h-5 w-5 rounded-full bg-background shadow-sm transition-transform checked:translate-x-5"
+                trackClass="h-6 w-11 shrink-0 rounded-full bg-muted transition-colors checked:bg-primary motion-reduce:transition-none"
+                thumbClass="size-6 translate-x-0 scale-[0.8333] rounded-full bg-background shadow-sm transition-transform checked:translate-x-5 motion-reduce:transition-none"
                 onChange={({ checked }) => controller.setHapticsEnabled(checked)}
               />
             </View>
@@ -633,8 +633,8 @@ export function SettingsScreen(props: {
                                 controller.uiExtensions.setExtensionEnabled(current.ui.id, checked);
                               }
                             }}
-                            trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                            thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                            trackClass="h-5 w-9 shrink-0 rounded-full bg-muted transition-colors checked:bg-primary motion-reduce:transition-none"
+                            thumbClass="size-5 translate-x-0 scale-[0.8] rounded-full bg-background shadow-sm transition-transform checked:translate-x-4 motion-reduce:transition-none"
                           />
                           <Button
                             testID={`mobile-plugin-uninstall-${item().id}`}

@@ -9,6 +9,7 @@ import {
   type PluginWorkspace,
 } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { workspaceName, workspaceOptions } from "../../ui-context";
 import { Icon } from "../icon";
 import { Segmented } from "../segmented";
@@ -475,8 +476,7 @@ export function SkillsSettings(props: UiContext) {
                 disabled={mutating() || !trusted()}
                 accessibilityLabel={t("settings.skills.toggle", { name: skill().name })}
                 onChange={({ checked }) => toggleSkill(skill(), checked)}
-                trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40 motion-reduce:transition-none"
-                thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4 motion-reduce:transition-none"
+                {...switchClasses("md")}
               />
             </View>
 

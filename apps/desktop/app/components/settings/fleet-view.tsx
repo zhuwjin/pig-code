@@ -3,6 +3,7 @@ import { Button, Input, Switch } from "nsh/base";
 import { t, tCount } from "../../i18n";
 import type { ModelConfig, ProviderConfig } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { ProviderIcon, ProviderIconButton } from "./provider-icon";
 
 function formatTokens(value: number): string {
@@ -60,8 +61,7 @@ function FleetModelRow(props: UiContext & {
           accessibilityLabel={t(model().enabled ? "settings.models.disable_model" : "settings.models.enable_model", { id: model().id })}
           checked={model().enabled}
           onChange={({ checked }) => store.setModelEnabled(provider.id, model().id, checked)}
-          trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-          thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+          {...switchClasses("md")}
         />
       </View>
       <View class="w-20 shrink-0 flex-row justify-end gap-1">
@@ -152,8 +152,7 @@ export function FleetView(props: UiContext & {
                       testID={`provider-toggle-${provider().id}`}
                       checked={provider().enabled}
                       onChange={({ checked }) => store.setProviderEnabled(provider().id, checked)}
-                      trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                      {...switchClasses("md")}
                     />
                   </View>
                   <View class="w-20 flex-row justify-end">

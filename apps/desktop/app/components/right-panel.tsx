@@ -9,6 +9,7 @@ import { formatDiskBytes, type AgentStore } from "../store";
 import { type UiContext } from "../ui-context";
 import { buildConversationRows, conversationRowsEqual, formatDuration, pathParts, taskStatusLabel, turnDurationMs, type ConversationRow } from "../conversation";
 import { ConfirmDialog } from "../ui/dialog";
+import { switchClasses } from "../ui/switch";
 import {
   diffViewClasses,
   extractSnippet,
@@ -1318,8 +1319,7 @@ function ChangesContent(props: UiContext) {
                   accessibilityLabel={t("right_panel.git.create_pr_draft_option")}
                   checked={prDraftMode()}
                   onChange={({ checked }) => prDraftMode.set(checked)}
-                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  {...switchClasses("md")}
                 />
               </View>
               <View class="flex-row items-center justify-between gap-2">
@@ -1329,8 +1329,7 @@ function ChangesContent(props: UiContext) {
                   accessibilityLabel={t("right_panel.git.create_pr_push_option")}
                   checked={prAutoPush()}
                   onChange={({ checked }) => prAutoPush.set(checked)}
-                  trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  {...switchClasses("md")}
                 />
               </View>
             </View>

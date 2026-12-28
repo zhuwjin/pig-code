@@ -3,6 +3,7 @@ import { Button, Input, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { BotCapabilities, BotProfile } from "../../protocol";
 import type { UiContext } from "../../ui-context";
+import { switchClasses } from "../../ui/switch";
 import { BotAvatar, BotAvatarPicker } from "../bot-avatar";
 import { Icon } from "../icon";
 
@@ -418,8 +419,7 @@ export function BotSettings(props: UiContext & { onCloseSettings?: () => void })
                           checked={Boolean(capabilities()[item().key])}
                           accessibilityLabel={t(item().labelKey)}
                           onChange={({ checked }) => toggleCapability(item().key, checked)}
-                          trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary disabled:opacity-40"
-                          thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                          {...switchClasses("md")}
                         />
                       </View>
                     )}

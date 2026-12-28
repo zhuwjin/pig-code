@@ -2,6 +2,7 @@ import { Clipboard, Image, Scroll, Text, View, effect, openUrl, reduceMotion, si
 import { Button, Dialog, Input, Switch } from "nsh/base";
 import { DEFAULT_RELAY_URL } from "../../../../packages/client-core/relay-client";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE } from "../ui/glass";
+import { switchClasses } from "../ui/switch";
 import { t } from "../i18n";
 import type { DesktopConnectionController } from "../desktop-connection";
 import { Icon } from "./icon";
@@ -213,8 +214,7 @@ export function StartupConnectDialog(props: {
                   accessibilityLabel={t("settings.remote.startup_local_remember")}
                   checked={rememberLocal()}
                   onChange={({ checked }) => rememberLocal.set(checked)}
-                  trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                  thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                  {...switchClasses("md")}
                 />
               </View>
               <Button

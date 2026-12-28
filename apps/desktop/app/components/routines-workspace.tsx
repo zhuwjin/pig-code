@@ -4,6 +4,7 @@ import { formatClock } from "../conversation";
 import { t } from "../i18n";
 import type { Routine } from "../protocol";
 import type { UiContext } from "../ui-context";
+import { switchClasses } from "../ui/switch";
 import { Icon } from "./icon";
 import {
   RoutineEditorDialog,
@@ -321,8 +322,7 @@ export function RoutinesWorkspace(props: UiContext) {
                       checked={routine().enabled}
                       accessibilityLabel={routine().name}
                       onChange={({ checked }) => void store.toggleRoutine(routine().routine_id, checked)}
-                      trackClass="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                      thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                      {...switchClasses("md")}
                     />
                   </View>
 

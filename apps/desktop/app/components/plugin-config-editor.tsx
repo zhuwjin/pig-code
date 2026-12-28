@@ -1,6 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Button, Input, Select, Switch } from "nsh/base";
 import { appLocale, t } from "../i18n";
+import { switchClasses } from "../ui/switch";
 import {
   errorMessage,
   type PluginConfigItem,
@@ -149,8 +150,7 @@ export function PluginConfigEditor(props: {
                         onChange={({ checked }) =>
                           values.update((all) => ({ ...all, [item().key]: checked }))
                         }
-                        trackClass="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors checked:bg-primary"
-                        thumbClass="h-4 w-4 rounded-full bg-background shadow-sm transition-transform checked:translate-x-4"
+                        {...switchClasses("md")}
                       />
                       <Text class="text-[10px] text-foreground">
                         {t(Boolean(current()) ? "settings.plugins.config.on" : "settings.plugins.config.off")}
