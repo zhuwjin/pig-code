@@ -120,9 +120,41 @@
     },
     "general": {
       "title": "通用",
-      "description": "设置界面语言、字体缩放、对话过程展示与诊断选项。",
+      "description": "设置界面语言、字体缩放、对话过程展示、本地服务端与诊断选项。",
       "conversation": {
         "title": "对话与展示"
+      },
+      "daemon": {
+        "title": "本地服务端（pig-daemon）",
+        "description": "管理独立的本地 pig-daemon 服务端程序，支持直接从 GitHub Releases 下载安装或在线更新。",
+        "status_installed": "已安装",
+        "status_missing": "未安装",
+        "status_running": "运行中",
+        "status_loading": "正在检测本地服务端…",
+        "version_label": "版本",
+        "version_unknown": "未知",
+        "source_label": "来源",
+        "source_sibling": "应用同级目录",
+        "source_sibling_subdir": "应用子目录",
+        "source_bundled": "内置目录",
+        "source_user_bin": "用户目录（~/.pigcode/bin）",
+        "source_path": "系统 PATH",
+        "path_label": "程序路径",
+        "install_dir_hint": "将安装到：{dir}",
+        "missing_hint": "当前尚未安装本地 pig-daemon。你可以直接点击下方按钮下载安装，或手动将服务端放入与 Pig Code 同级的目录中。",
+        "check_update": "检查更新",
+        "checking": "检查中…",
+        "download_install": "下载并安装",
+        "downloading": "正在下载并安装…",
+        "update_to": "更新到 v{version}",
+        "updating": "正在更新…",
+        "refresh": "刷新",
+        "up_to_date": "已是最新版本（v{version}）。",
+        "update_available": "发现新版本 v{version}（{size}）。",
+        "update_available_nosize": "发现新版本 v{version}。",
+        "installed_success": "已将 pig-daemon {version} 安装到 {dir}。",
+        "installed_restarted": "已更新 pig-daemon {version} 并重新连接。",
+        "view_release": "查看发布说明"
       }
     },
     "tools": {

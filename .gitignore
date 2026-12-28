@@ -1,4 +1,5 @@
 .nsh/
 target/
+dist/
 apps/desktop/pig-daemon/
 .DS_Store

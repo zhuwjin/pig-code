@@ -1,0 +1,234 @@
+name: Release pig-daemon
+
+on:
+  push:
+    tags:
+      - "daemon-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. daemon-v0.1.0)"
+        required: true
+        default: "daemon-v0.1.0"
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-daemon-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS ARM64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            asset_base: pig-daemon-macos-arm64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_linux: false
+          - label: macOS Intel
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            asset_base: pig-daemon-macos-x64
+            archive: tar.gz
+            cross: true
+            is_windows: false
+            is_linux: false
+          - label: Windows x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_base: pig-daemon-windows-x64
+            archive: zip
+            cross: false
+            is_windows: true
+            is_linux: false
+          - label: Windows ARM64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset_base: pig-daemon-windows-arm64
+            archive: zip
+            cross: false
+            is_windows: true
+            is_linux: false
+          - label: Linux x86_64 (glibc)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_base: pig-daemon-linux-x64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_linux: true
+          - label: Linux ARM64 (glibc)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_base: pig-daemon-linux-arm64
+            archive: tar.gz
+            cross: false
+            is_windows: false
+            is_linux: true
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: daemon-${{ matrix.target }}
+
+      - name: Install Linux system libraries
+        if: matrix.is_linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libfontconfig-dev libssl-dev
+
+      - name: Build pig-daemon (macOS)
+        if: "!matrix.is_windows && !matrix.is_linux"
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-daemon --bin pig-daemon
+
+      - name: Build pig-daemon and Linux sandbox helper
+        if: matrix.is_linux
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-daemon --bin pig-daemon
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-core --bin pig-linux-sandbox
+
+      - name: Build pig-daemon and Windows sandbox helper
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-daemon --bin pig-daemon
+          cargo build --release --locked --target ${{ matrix.target }} -p pig-core --bin pig-windows-sandbox
+
+      - name: Smoke test binary (native Unix)
+        if: "!matrix.is_windows && !matrix.cross"
+        run: |
+          BIN="target/${{ matrix.target }}/release/pig-daemon"
+          "$BIN" --version
+
+      - name: Smoke test binary (native Windows)
+        if: matrix.is_windows && !matrix.cross
+        shell: pwsh
+        run: |
+          $bin = "target\${{ matrix.target }}\release\pig-daemon.exe"
+          & $bin --version
+
+      - name: Package release archive (macOS)
+        if: "!matrix.is_windows && !matrix.is_linux"
+        run: |
+          mkdir -p dist/stage
+          cp "target/${{ matrix.target }}/release/pig-daemon" dist/stage/pig-daemon
+          chmod +x dist/stage/pig-daemon
+          tar -C dist/stage -czf "dist/${{ matrix.asset_base }}.tar.gz" pig-daemon
+
+      - name: Package release archive (Linux)
+        if: matrix.is_linux
+        run: |
+          mkdir -p dist/stage
+          cp "target/${{ matrix.target }}/release/pig-daemon" dist/stage/pig-daemon
+          cp "target/${{ matrix.target }}/release/pig-linux-sandbox" dist/stage/pig-linux-sandbox
+          chmod +x dist/stage/pig-daemon dist/stage/pig-linux-sandbox
+          tar -C dist/stage -czf "dist/${{ matrix.asset_base }}.tar.gz" pig-daemon pig-linux-sandbox
+
+      - name: Package release archive (Windows)
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\pig-daemon.exe" "dist\stage\pig-daemon.exe"
+          Copy-Item "target\${{ matrix.target }}\release\pig-windows-sandbox.exe" "dist\stage\pig-windows-sandbox.exe"
+          Compress-Archive -Path "dist\stage\*" -DestinationPath "dist\${{ matrix.asset_base }}.zip" -Force
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_base }}
+          path: dist/${{ matrix.asset_base }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate pig-daemon-SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum pig-daemon-* | sort -k2 > pig-daemon-SHA256SUMS.txt
+          cat pig-daemon-SHA256SUMS.txt
+
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          cat > release-notes.md << 'EOF'
+          ## Pig Daemon (`pig-daemon`)
+
+          Standalone local backend daemon for Pig Code Desktop and headless remote hosts.
+          Place `pig-daemon` (and the OS sandbox helper on Windows/Linux) in the same directory as `pig-code`, install it into `~/.pigcode/bin`, or download/update it directly from Pig Code Desktop.
+
+          ### Platforms
+          | Platform | Architecture | Asset |
+          | :--- | :--- | :--- |
+          | macOS | Apple Silicon (`aarch64-apple-darwin`) | `pig-daemon-macos-arm64.tar.gz` |
+          | macOS | Intel (`x86_64-apple-darwin`) | `pig-daemon-macos-x64.tar.gz` |
+          | Windows | x86_64 (`x86_64-pc-windows-msvc`) | `pig-daemon-windows-x64.zip` |
+          | Windows | ARM64 (`aarch64-pc-windows-msvc`) | `pig-daemon-windows-arm64.zip` |
+          | Linux | x86_64 (`x86_64-unknown-linux-gnu`) | `pig-daemon-linux-x64.tar.gz` |
+          | Linux | ARM64 (`aarch64-unknown-linux-gnu`) | `pig-daemon-linux-arm64.tar.gz` |
+
+          > Windows archives include `pig-windows-sandbox.exe`, and Linux archives include `pig-linux-sandbox`.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/* \
+              --title "Pig Daemon $TAG" \
+              --notes-file release-notes.md \
+              --target "${{ github.sha }}" \
+              "${EXTRA_ARGS[@]}"
+          fi

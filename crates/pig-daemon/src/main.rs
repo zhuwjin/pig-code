@@ -198,6 +198,7 @@ fn print_help() {
            --print-endpoint        Print endpoint JSON on startup\n  \
            --selftest              Start isolated self-test daemon with mock provider\n  \
            --selftest-untrusted    Start a self-test daemon without workspace trust\n  \
+           -V, --version           Print version information\n  \
            -h, --help              Show this help message\n\n\
          RELAY SUBCOMMANDS:\n  \
            pig-daemon relay pair <RELAY_URL> [--name <DEVICE_NAME>] [--data-dir <PATH>]\n  \
@@ -412,6 +413,10 @@ async fn main() {
     }
     if raw_args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_help();
+        return;
+    }
+    if raw_args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("pig-daemon {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 

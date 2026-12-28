@@ -133,6 +133,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "turn fold compact timeline conversation chat 回合 折叠 时间线 对话过程",
   },
   {
+    id: "local-daemon",
+    titleKey: "settings.general.daemon.title",
+    descriptionKey: "settings.general.daemon.description",
+    pageTitleKey: "settings.nav.general",
+    icon: "server",
+    target: { page: "general", anchor: "local-daemon" },
+    keywords: "daemon server backend download update install pig-daemon 本地服务端 服务端 下载 更新 安装",
+  },
+  {
     id: "diagnostics-fps",
     titleKey: "settings.developer.show_fps.label",
     descriptionKey: "settings.developer.show_fps.description",

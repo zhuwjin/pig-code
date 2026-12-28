@@ -120,9 +120,41 @@
     },
     "general": {
       "title": "General",
-      "description": "Configure language, fonts, text scale, conversation display, and diagnostics.",
+      "description": "Configure language, fonts, text scale, conversation display, local daemon, and diagnostics.",
       "conversation": {
         "title": "Conversation"
+      },
+      "daemon": {
+        "title": "Local daemon (pig-daemon)",
+        "description": "Manage the standalone local pig-daemon binary, check for updates, or download it directly from GitHub Releases.",
+        "status_installed": "Installed",
+        "status_missing": "Not installed",
+        "status_running": "Running",
+        "status_loading": "Checking local daemon…",
+        "version_label": "Version",
+        "version_unknown": "Unknown",
+        "source_label": "Location",
+        "source_sibling": "App directory",
+        "source_sibling_subdir": "App subfolder",
+        "source_bundled": "Bundled",
+        "source_user_bin": "User directory (~/.pigcode/bin)",
+        "source_path": "System PATH",
+        "path_label": "Binary path",
+        "install_dir_hint": "Will install to: {dir}",
+        "missing_hint": "Local pig-daemon is not installed yet. Download it below or place pig-daemon next to the Pig Code executable.",
+        "check_update": "Check for updates",
+        "checking": "Checking…",
+        "download_install": "Download & install",
+        "downloading": "Downloading & installing…",
+        "update_to": "Update to v{version}",
+        "updating": "Updating…",
+        "refresh": "Refresh",
+        "up_to_date": "Already up to date (v{version}).",
+        "update_available": "New version v{version} available ({size}).",
+        "update_available_nosize": "New version v{version} available.",
+        "installed_success": "Installed pig-daemon {version} to {dir}.",
+        "installed_restarted": "Updated pig-daemon {version} and reconnected.",
+        "view_release": "Release notes"
       }
     },
     "tools": {

@@ -22,9 +22,6 @@
   "schemes": [
     "pigcode"
   ],
-  "assets": [
-    "pig-daemon"
-  ],
   "capabilities": {
     "fs": {
       "read": [
@@ -41,13 +38,6 @@
       ]
     },
     "process": {
-      "execute": [
-        "pig-daemon",
-        "asset:/pig-daemon/pig-daemon.exe",
-        "asset:/pig-daemon/pig-daemon",
-        "asset:/@pig-daemon/pig-daemon.exe",
-        "asset:/@pig-daemon/pig-daemon"
-      ],
       "env": [
         "PIG_DAEMON_URL",
         "PIG_DAEMON_TOKEN",
@@ -76,6 +66,9 @@
     "nsh-oauth2": "^0.3.0",
     "nsh-ghostty": {
       "path": "../../packages/nsh-ghostty"
+    },
+    "pig-daemon-launcher": {
+      "path": "../../packages/pig-daemon-launcher"
     },
     "nsh-fonts": "^0.4.0",
     "nsh-thinking-orbs": {

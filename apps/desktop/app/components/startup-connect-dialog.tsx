@@ -6,6 +6,7 @@ import { switchClasses } from "../ui/switch";
 import { t } from "../i18n";
 import type { DesktopConnectionController } from "../desktop-connection";
 import { Icon } from "./icon";
+import { LocalDaemonCard } from "./local-daemon-card";
 
 export function StartupConnectDialog(props: {
   controller: DesktopConnectionController;
@@ -205,6 +206,7 @@ export function StartupConnectDialog(props: {
                 <Text class="text-sm font-semibold text-foreground">{t("settings.remote.startup_local_title")}</Text>
                 <Text class="text-xs leading-5 text-muted-foreground">{t("settings.remote.startup_local_desc")}</Text>
               </View>
+              <LocalDaemonCard compact desktopConn={controller} />
               <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/60 px-3 py-2.5">
                 <Text class="min-w-0 flex-1 text-xs text-foreground">
                   {t("settings.remote.startup_local_remember")}

@@ -3,14 +3,19 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DESKTOP_DIR="${REPO_ROOT}/apps/desktop"
-STAGE_DIR="${DESKTOP_DIR}/pig-daemon"
+LEGACY_STAGE_DIR="${DESKTOP_DIR}/pig-daemon"
 
+WITH_DAEMON=0
 SKIP_RUST=0
 TARGET=""
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --with-daemon)
+      WITH_DAEMON=1
+      shift
+      ;;
     --skip-rust)
       SKIP_RUST=1
       shift
@@ -34,25 +39,17 @@ if [[ -z "${TARGET}" ]]; then
   esac
 fi
 
-if [[ "${SKIP_RUST}" -eq 0 ]]; then
-  (
-    cd "${REPO_ROOT}"
-    cargo build --release --locked --bin pig-daemon
-    if [[ "${TARGET}" == "linux" ]]; then
-      cargo build --release --locked -p pig-core --bin pig-linux-sandbox
-    fi
-  )
+rm -rf "${LEGACY_STAGE_DIR}"
+
+(
+  cd "${DESKTOP_DIR}"
+  nsh package --target "${TARGET}" "${EXTRA_ARGS[@]}"
+)
+
+if [[ "${WITH_DAEMON}" -eq 1 ]]; then
+  DAEMON_ARGS=()
+  if [[ "${SKIP_RUST}" -eq 1 ]]; then
+    DAEMON_ARGS+=(--skip-rust)
+  fi
+  "${REPO_ROOT}/scripts/package-daemon.sh" --target "${TARGET}" "${DAEMON_ARGS[@]}"
 fi
-
-rm -rf "${STAGE_DIR}"
-mkdir -p "${STAGE_DIR}"
-cp "${REPO_ROOT}/target/release/pig-daemon" "${STAGE_DIR}/pig-daemon"
-chmod +x "${STAGE_DIR}/pig-daemon"
-
-if [[ "${TARGET}" == "linux" && -f "${REPO_ROOT}/target/release/pig-linux-sandbox" ]]; then
-  cp "${REPO_ROOT}/target/release/pig-linux-sandbox" "${STAGE_DIR}/pig-linux-sandbox"
-  chmod +x "${STAGE_DIR}/pig-linux-sandbox"
-fi
-
-cd "${DESKTOP_DIR}"
-exec nsh package --target "${TARGET}" "${EXTRA_ARGS[@]}"

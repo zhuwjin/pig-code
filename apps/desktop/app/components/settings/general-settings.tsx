@@ -8,6 +8,7 @@ import type { UiContext } from "../../ui-context";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "../../ui/glass";
 import { switchClasses } from "../../ui/switch";
 import { Icon } from "../icon";
+import { LocalDaemonCard } from "../local-daemon-card";
 import { createSettingsAnchors, type SettingsFocusRequest } from "./settings-search";
 
 const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: MessageKey }[] = [
@@ -213,6 +214,16 @@ export function GeneralSettings(props: UiContext & {
                   </Each>
                 </View>
               </View>
+            </View>
+          </View>
+
+          <View ref={anchors.bind("local-daemon")} class="gap-3">
+            <View class="gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">{t("settings.general.daemon.title")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings.general.daemon.description")}</Text>
+            </View>
+            <View class={anchors.cardClass("local-daemon")}>
+              <LocalDaemonCard desktopConn={props.desktopConn} />
             </View>
           </View>
 
