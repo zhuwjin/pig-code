@@ -151,7 +151,11 @@ jobs:
         if: runner.os != 'Windows'
         working-directory: apps/desktop
         run: |
-          nsh package --target ${{ matrix.nsh_target }} ${{ matrix.arch_flag }} --out .nsh/out
+          SIGN_ARGS=()
+          if [ "${{ matrix.nsh_target }}" = "macos" ]; then
+            SIGN_ARGS=(--sign -)
+          fi
+          nsh package --target ${{ matrix.nsh_target }} ${{ matrix.arch_flag }} "${SIGN_ARGS[@]}" --out .nsh/out
           mkdir -p ../../dist/upload
           cp .nsh/out/pig-code-${{ needs.prepare.outputs.version }}-*.tar.gz ../../dist/upload/ 2>/dev/null || true
           cp .nsh/out/pig-code-${{ needs.prepare.outputs.version }}-*.zip ../../dist/upload/ 2>/dev/null || true
