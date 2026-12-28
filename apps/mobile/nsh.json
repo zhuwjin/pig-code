@@ -1,7 +1,7 @@
 {
   "name": "Pig Code",
   "id": "com.pigcode.mobile",
-  "version": "1.0.0",
+  "version": "0.1.1",
   "build": 1,
   "theme": "theme.json",
   "appearance": "system",

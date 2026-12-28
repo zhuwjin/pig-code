@@ -2873,7 +2873,7 @@ dependencies = [
 
 [[package]]
 name = "pig-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "flate2",
@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "pig-exec-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "pig-core",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "pig-relay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
