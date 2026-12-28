@@ -110,6 +110,7 @@ struct Harness {
     events: VecDeque<(Event, EventCursor)>,
     snapshots: VecDeque<SessionStateSnapshot>,
     seen: HashSet<(String, u64)>,
+    subscribed_cursor: Option<EventCursor>,
 }
 
 impl Harness {
@@ -123,6 +124,7 @@ impl Harness {
             events: VecDeque::new(),
             snapshots: VecDeque::new(),
             seen: HashSet::new(),
+            subscribed_cursor: None,
         }
     }
 
@@ -131,8 +133,10 @@ impl Harness {
             eprintln!("{}: {message:?}", self.name);
         }
         match message {
-            DaemonMessage::Subscription { .. }
-            | DaemonMessage::RpcResult { .. }
+            DaemonMessage::Subscription { cursor, .. } => {
+                self.subscribed_cursor = Some(cursor);
+            }
+            DaemonMessage::RpcResult { .. }
             | DaemonMessage::PluginEvent { .. }
             | DaemonMessage::RoutineRunFinished { .. }
             | DaemonMessage::RoutinesUpdated
@@ -143,11 +147,20 @@ impl Harness {
             | DaemonMessage::TerminalOutput { .. }
             | DaemonMessage::TerminalExit { .. } => {}
             DaemonMessage::Batch(batch) => {
-                assert!(
-                    self.seen.insert((batch.epoch.clone(), batch.sequence)),
-                    "duplicate daemon cursor {}",
-                    batch.sequence
-                );
+                // Initial subscribe hydration batches (e.g. cached PluginSnapshot and
+                // pending approval/question hydration) intentionally reuse the
+                // subscription cursor sequence; assert strict uniqueness for live and
+                // replayed journal batches beyond the subscription cursor.
+                let is_initial_hydration = self.subscribed_cursor.as_ref().is_some_and(|sub| {
+                    sub.epoch == batch.epoch && batch.sequence <= sub.sequence
+                });
+                if !is_initial_hydration {
+                    assert!(
+                        self.seen.insert((batch.epoch.clone(), batch.sequence)),
+                        "duplicate daemon cursor {}",
+                        batch.sequence
+                    );
+                }
                 let cursor = batch.cursor();
                 self.events.extend(
                     batch
@@ -590,10 +603,18 @@ async fn websocket_ping_frames_stay_connected_and_client_reconnects_after_daemon
         .expect("respawn pig-daemon");
     let _ = daemon.endpoint(&data_dir);
 
-    let reconnected = tokio::time::timeout(Duration::from_secs(10), client.recv())
-        .await
-        .expect("reconnect subscription timeout")
-        .expect("client stream remained open across reconnect");
+    let reconnect_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let reconnected = loop {
+        let remaining = reconnect_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "reconnect subscription timeout");
+        let msg = tokio::time::timeout(remaining, client.recv())
+            .await
+            .expect("reconnect subscription timeout")
+            .expect("client stream remained open across reconnect");
+        if matches!(msg, DaemonMessage::Subscription { .. }) {
+            break msg;
+        }
+    };
     assert!(matches!(
         reconnected,
         DaemonMessage::Subscription {
@@ -1623,7 +1644,9 @@ async fn dispatched_question_triage_escalation_and_human_takeover_loop() {
         "Architect"
     );
 
-    // Human answers directly via Op::QuestionReply -> triggers human_taken_over=true!
+    // Human answers the escalated question directly via Op::QuestionReply ->
+    // clears escalation and finishes the turn while preserving Bot supervision
+    // (`human_taken_over == false`).
     send_request(
         &mut ws,
         &DaemonRequest::Op {
@@ -1635,30 +1658,130 @@ async fn dispatched_question_triage_escalation_and_human_takeover_loop() {
     )
     .await;
 
-    // Wait for TurnComplete and verify human takeover flipped state cleanly.
-    let take_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    let mut saw_human_takeover_state = false;
+    let esc_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut saw_escalation_cleared = false;
     let mut saw_turn_complete = false;
-    while !(saw_human_takeover_state && saw_turn_complete) {
-        let remaining = take_deadline.saturating_duration_since(tokio::time::Instant::now());
+    while !(saw_escalation_cleared && saw_turn_complete) {
+        let remaining = esc_deadline.saturating_duration_since(tokio::time::Instant::now());
         assert!(
             !remaining.is_zero(),
-            "timed out waiting for takeover={saw_human_takeover_state}, complete={saw_turn_complete}"
+            "timed out waiting for escalation_cleared={saw_escalation_cleared}, complete={saw_turn_complete}"
         );
         let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
             .await
-            .expect("human takeover ws msg");
+            .expect("escalated question reply ws msg");
         match msg {
-            DaemonMessage::DispatchState(ds)
-                if ds.session_id == wt_sid_2 && ds.human_taken_over =>
-            {
-                saw_human_takeover_state = true;
+            DaemonMessage::DispatchState(ds) if ds.session_id == wt_sid_2 => {
+                assert!(
+                    !ds.human_taken_over,
+                    "answering an escalated question must preserve Bot supervision"
+                );
+                if ds.escalated_question_id.is_none() {
+                    saw_escalation_cleared = true;
+                }
             }
             DaemonMessage::Batch(batch) => {
                 if batch.events.iter().any(|ev| {
                     matches!(ev, Event::TurnComplete { session_id, .. } if session_id == &wt_sid_2)
                 }) {
                     saw_turn_complete = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 7. Architect dispatches a third worktree session; before Architect escalates its question,
+    // human preempts the bot-triaged question directly via Op::QuestionReply ->
+    // triggers human_taken_over=true!
+    let created3 = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q8a",
+        "control_plane.session_create",
+        serde_json::json!({
+            "cwd": repo.display().to_string(),
+            "worktree": true,
+            "branch_name": "wt-question-preempt",
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("create third worktree session");
+    let wt_sid_3 = created3["session_id"].as_str().expect("wt_sid_3").to_string();
+
+    let _ = call_rpc_raw(
+        &mut ws,
+        &mut buffered,
+        "q8",
+        "control_plane.session_send",
+        serde_json::json!({
+            "session_id": wt_sid_3,
+            "content": pig_provider::mock::SCENARIO_Q_TRIGGER,
+            "notify_on_complete": true,
+            "caller_bot_id": "pig-architect",
+            "caller_session_id": arch_sid,
+        }),
+    )
+    .await
+    .expect("dispatch third question turn");
+
+    let q3_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let q3_req_id = loop {
+        let remaining = q3_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "timed out waiting for third QuestionRequested");
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .expect("third QuestionRequested ws msg");
+        if let DaemonMessage::Batch(batch) = msg
+            && let Some(req_id) = batch.events.iter().find_map(|ev| match ev {
+                Event::QuestionRequested {
+                    session_id,
+                    request_id,
+                    ..
+                } if session_id == &wt_sid_3 => Some(request_id.clone()),
+                _ => None,
+            })
+        {
+            break req_id;
+        }
+    };
+
+    send_request(
+        &mut ws,
+        &DaemonRequest::Op {
+            op: Op::QuestionReply {
+                request_id: q3_req_id,
+                answers: Some(vec![vec!["PostgreSQL".to_string()]]),
+            },
+        },
+    )
+    .await;
+
+    let take_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut saw_human_takeover_state = false;
+    let mut saw_takeover_turn_complete = false;
+    while !(saw_human_takeover_state && saw_takeover_turn_complete) {
+        let remaining = take_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for takeover={saw_human_takeover_state}, complete={saw_takeover_turn_complete}"
+        );
+        let msg = tokio::time::timeout(remaining, next_message(&mut ws, &mut buffered))
+            .await
+            .expect("human takeover ws msg");
+        match msg {
+            DaemonMessage::DispatchState(ds)
+                if ds.session_id == wt_sid_3 && ds.human_taken_over =>
+            {
+                saw_human_takeover_state = true;
+            }
+            DaemonMessage::Batch(batch) => {
+                if batch.events.iter().any(|ev| {
+                    matches!(ev, Event::TurnComplete { session_id, .. } if session_id == &wt_sid_3)
+                }) {
+                    saw_takeover_turn_complete = true;
                 }
             }
             _ => {}

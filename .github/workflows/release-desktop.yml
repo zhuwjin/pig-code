@@ -58,21 +58,25 @@ jobs:
           - label: Windows x86_64
             runner: windows-latest
             nsh_target: windows
+            rust_target: ""
             arch_flag: ""
             artifact_name: desktop-windows-x86_64
           - label: macOS ARM64
             runner: macos-latest
             nsh_target: macos
+            rust_target: ""
             arch_flag: "--arch arm64"
             artifact_name: desktop-macos-arm64
           - label: macOS Intel
             runner: macos-latest
             nsh_target: macos
+            rust_target: x86_64-apple-darwin
             arch_flag: "--arch x86_64"
             artifact_name: desktop-macos-x86_64
           - label: Linux x86_64
             runner: ubuntu-latest
             nsh_target: linux
+            rust_target: ""
             arch_flag: ""
             artifact_name: desktop-linux-x86_64
     runs-on: ${{ matrix.runner }}
@@ -80,6 +84,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
