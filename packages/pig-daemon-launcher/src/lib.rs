@@ -48,7 +48,7 @@ pub struct DaemonBinaryStatus {
     pub installed: bool,
     /// Resolved absolute path to the `pig-daemon` executable, if installed.
     pub path: Option<String>,
-    /// Discovery source: `"sibling"`, `"sibling_subdir"`, `"bundled"`, `"user_bin"`, or `"path"`.
+    /// Discovery source: `"user_bin"` (`~/.pigcode/bin`) or `"path"`.
     pub source: Option<String>,
     /// Installed daemon version string when available.
     pub version: Option<String>,
@@ -331,27 +331,18 @@ mod tests {
     }
 
     #[test]
-    fn binary_lookup_prefers_sibling_over_user_bin_and_path() {
+    fn binary_lookup_prefers_user_bin_over_path() {
         let root = make_temp_dir("pig-daemon-resolve");
-        let exe_dir = root.join("app");
         let user_bin = root.join("user-bin");
         let path_dir = root.join("path-dir");
 
         write_dummy_exe(&path_dir.join(daemon_binary_name()));
-        let r1 = find_daemon_binary_with(Some(&exe_dir), &user_bin, Some(path_dir.as_os_str().to_os_string()));
+        let r1 = find_daemon_binary_with(&user_bin, Some(path_dir.as_os_str().to_os_string()));
         assert_eq!(r1.as_ref().map(|r| r.source), Some("path"));
 
         write_dummy_exe(&user_bin.join(daemon_binary_name()));
-        let r2 = find_daemon_binary_with(Some(&exe_dir), &user_bin, Some(path_dir.as_os_str().to_os_string()));
+        let r2 = find_daemon_binary_with(&user_bin, Some(path_dir.as_os_str().to_os_string()));
         assert_eq!(r2.as_ref().map(|r| r.source), Some("user_bin"));
-
-        write_dummy_exe(&exe_dir.join("pig-daemon").join(daemon_binary_name()));
-        let r3 = find_daemon_binary_with(Some(&exe_dir), &user_bin, Some(path_dir.as_os_str().to_os_string()));
-        assert_eq!(r3.as_ref().map(|r| r.source), Some("sibling_subdir"));
-
-        write_dummy_exe(&exe_dir.join(daemon_binary_name()));
-        let r4 = find_daemon_binary_with(Some(&exe_dir), &user_bin, Some(path_dir.as_os_str().to_os_string()));
-        assert_eq!(r4.as_ref().map(|r| r.source), Some("sibling"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

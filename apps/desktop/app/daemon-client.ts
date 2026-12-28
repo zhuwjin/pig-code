@@ -68,7 +68,7 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
     if (!result.ok || !result.endpointJson) {
       if (result.notFound) {
         throw new Error(
-          "pig-daemon is not installed on this machine. Download it from Pig Code (Local Daemon tab or Settings -> General), place pig-daemon next to pig-code, or connect to a remote host.",
+          "pig-daemon is not installed on this machine. Download it from Pig Code (Local Daemon tab or Settings -> General), install it into ~/.pigcode/bin, or connect to a remote host.",
         );
       }
       throw new Error(result.error || "Failed to launch local pig-daemon");

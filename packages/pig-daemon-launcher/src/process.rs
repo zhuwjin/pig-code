@@ -344,7 +344,7 @@ pub(crate) fn start_daemon(options: Option<DaemonStartOptions>) -> DaemonStartRe
             source: None,
             not_found: true,
             error: Some(
-                "pig-daemon is not installed. Download it from Pig Code or place pig-daemon next to the desktop executable."
+                "pig-daemon is not installed. Download it from Pig Code or install pig-daemon into ~/.pigcode/bin (or PATH)."
                     .to_string(),
             ),
         };

@@ -18,7 +18,23 @@
     "minimize": "Minimize",
     "maximize": "Maximize",
     "restore": "Restore",
-    "close": "Close"
+    "close": "Close",
+    "tray": {
+      "tooltip": "Pig Code",
+      "tooltip_running": "Pig Code · {count} task(s) running",
+      "status_running": "Running: {count} task(s)",
+      "status_idle": "Idle",
+      "show": "Show Pig Code",
+      "check_updates": "Check for Updates…",
+      "quit": "Quit Pig Code"
+    },
+    "quit_confirm": {
+      "title": "Tasks are still running",
+      "description": "{count} task(s) are currently running in the local pig-daemon started by this app. Quitting directly will stop the daemon and interrupt running tasks.",
+      "minimize": "Minimize to Tray",
+      "quit": "Quit Directly",
+      "cancel": "Cancel"
+    }
   },
   "sidebar": {
     "collapse": "Collapse sidebar",
@@ -120,13 +136,37 @@
     },
     "general": {
       "title": "General",
-      "description": "Configure language, fonts, text scale, conversation display, local daemon, and diagnostics.",
+      "description": "Configure language, fonts, text scale, window close behavior, app updates, local daemon, and diagnostics.",
       "conversation": {
         "title": "Conversation"
       },
+      "window": {
+        "title": "Window & Tray",
+        "close_action_label": "When closing the main window",
+        "close_action_description": "Choose whether clicking the close button minimizes Pig Code to the system tray or quits the application directly.",
+        "close_action_minimize": "Minimize to tray",
+        "close_action_quit": "Quit directly"
+      },
+      "updater": {
+        "title": "Desktop app updates",
+        "description": "Check for signed Pig Code Desktop updates published on GitHub Releases and install them in place.",
+        "check_button": "Check for updates",
+        "checking": "Checking…",
+        "up_to_date": "Pig Code Desktop is up to date (v{version}).",
+        "available_title": "Pig Code Desktop v{version} is available",
+        "download_button": "Download v{version}",
+        "open_download": "Open download page",
+        "downloading": "Downloading update…",
+        "download_cancelled": "Update download cancelled.",
+        "downloaded_ready": "Pig Code v{version} downloaded and verified. Ready to install.",
+        "install_and_restart": "Install & restart",
+        "install_on_quit": "Install on quit",
+        "install_on_quit_ready": "Update staged — it will be installed automatically when you quit Pig Code.",
+        "installing": "Installing…"
+      },
       "daemon": {
         "title": "Local daemon (pig-daemon)",
-        "description": "Manage the standalone local pig-daemon binary, check for updates, or download it directly from GitHub Releases.",
+        "description": "Manage the standalone local pig-daemon binary in ~/.pigcode/bin, check for updates, or download it directly from GitHub Releases.",
         "status_installed": "Installed",
         "status_missing": "Not installed",
         "status_running": "Running",
@@ -134,14 +174,11 @@
         "version_label": "Version",
         "version_unknown": "Unknown",
         "source_label": "Location",
-        "source_sibling": "App directory",
-        "source_sibling_subdir": "App subfolder",
-        "source_bundled": "Bundled",
         "source_user_bin": "User directory (~/.pigcode/bin)",
         "source_path": "System PATH",
         "path_label": "Binary path",
         "install_dir_hint": "Will install to: {dir}",
-        "missing_hint": "Local pig-daemon is not installed yet. Download it below or place pig-daemon next to the Pig Code executable.",
+        "missing_hint": "Local pig-daemon is not installed yet. Download it below or place pig-daemon in ~/.pigcode/bin (or PATH).",
         "check_update": "Check for updates",
         "checking": "Checking…",
         "download_install": "Download & install",

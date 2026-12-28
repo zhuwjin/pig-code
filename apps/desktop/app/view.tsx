@@ -40,9 +40,16 @@ import {
   NshFlowMiniMap,
   NshFlowView,
 } from "nsh-flow";
-import { Application, currentWindow } from "nsh/desktop";
+import { Application, Tray, currentWindow } from "nsh/desktop";
+import pigTrayIcon from "../assets/icons/pig.svg";
 import { AgentStore } from "./store";
 import { DesktopConnectionController } from "./desktop-connection";
+import {
+  countRunningTasks,
+  hydrateWindowCloseBehavior,
+  shouldPromptBeforeQuit,
+  windowCloseBehavior,
+} from "./desktop-lifecycle";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
 import {
@@ -72,6 +79,7 @@ import {
 } from "./components/settings/settings-page";
 import type { SettingsFocusRequest } from "./components/settings/settings-search";
 import { ConfirmDialog } from "./ui/dialog";
+import { QuitConfirmDialog } from "./components/quit-confirm-dialog";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
 function ThemeBackground(props: UiContext) {
@@ -212,8 +220,9 @@ function AnimatedResizablePanel(props: {
 const HANDLE_THUMB = "h-11 w-[3px] rounded-full bg-muted-foreground opacity-0 scale-y-0 transition duration-150 ease-out group-hover:opacity-40 group-hover:scale-y-[0.45] group-active:opacity-90 group-active:scale-y-100";
 const HANDLE_THUMB_HIDDEN = "h-11 w-[3px] rounded-full bg-muted-foreground opacity-0 scale-y-0";
 
-function App(props: UiContext) {
+function App(props: UiContext & { selftest?: boolean }) {
   const { store, themeStore } = props;
+  const isSelftest = Boolean(props.selftest || !props.desktopConn);
   const sidebarVisible = signal(true);
   const sidebarWidth = signal(220);
   const sidebarAnimating = signal(false);
@@ -243,6 +252,89 @@ function App(props: UiContext) {
   const searchVisible = signal(false);
   const quickOpenVisible = signal(false);
   const shortcutsVisible = signal(false);
+  const quitConfirmOpen = signal(false);
+  const quitConfirmCount = signal(0);
+  const mainWindow = (() => {
+    try {
+      return currentWindow();
+    } catch {
+      return null;
+    }
+  })();
+  let quittingNow = false;
+
+  const restoreMainWindow = () => {
+    try {
+      mainWindow?.show();
+      mainWindow?.focus();
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  };
+
+  const hideToTray = () => {
+    try {
+      mainWindow?.hide();
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  };
+
+  const performQuit = () => {
+    if (quittingNow) return;
+    quittingNow = true;
+    quitConfirmOpen.set(false);
+    try {
+      Tray.set(null);
+    } catch {
+      // Ignore teardown races.
+    }
+    store.agent.dispose();
+    try {
+      Application.quit();
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  };
+
+  const requestAppQuit = async () => {
+    if (quittingNow) return;
+    if (isSelftest) {
+      performQuit();
+      return;
+    }
+    const { prompt, runningCount } = await shouldPromptBeforeQuit(store);
+    if (prompt) {
+      restoreMainWindow();
+      quitConfirmCount.set(runningCount);
+      quitConfirmOpen.set(true);
+      return;
+    }
+    performQuit();
+  };
+
+  const handleWindowClosePress = () => {
+    if (isSelftest) {
+      performQuit();
+      return;
+    }
+    if (windowCloseBehavior() === "minimize_to_tray") {
+      hideToTray();
+      return;
+    }
+    void requestAppQuit();
+  };
+
+  const openAppUpdatesFromTray = () => {
+    restoreMainWindow();
+    searchVisible.set(false);
+    quickOpenVisible.set(false);
+    shortcutsVisible.set(false);
+    settingsPage.set("general");
+    settingsFocusNonce += 1;
+    settingsFocus.set({ anchor: "app-update", nonce: settingsFocusNonce });
+    settingsVisible.set(true);
+  };
   const projectTrust = () => {
     const hooks = store.projectHooks();
     const channelId = store.activeTeamChannelId();
@@ -302,6 +394,101 @@ function App(props: UiContext) {
     queueMicrotask(() => store.setAppForeground(foreground));
   });
   effect(() => {
+    if (isSelftest) return;
+    queueMicrotask(() => {
+      void hydrateWindowCloseBehavior();
+    });
+    try {
+      Application.setQuitMode("explicit");
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+    const stops: (() => void)[] = [];
+    try {
+      stops.push(Application.on("quit", () => {
+        store.agent.dispose();
+      }));
+    } catch {
+      // Ignore.
+    }
+    try {
+      stops.push(Application.on("quitRequest", () => {
+        void requestAppQuit();
+      }));
+    } catch {
+      // Ignore.
+    }
+    try {
+      stops.push(Application.on("reopen", () => {
+        restoreMainWindow();
+      }));
+    } catch {
+      // Ignore.
+    }
+    try {
+      if (mainWindow) {
+        stops.push(mainWindow.on("closePress", () => {
+          handleWindowClosePress();
+        }));
+      }
+    } catch {
+      // Ignore.
+    }
+    return () => {
+      for (const stop of stops) {
+        try {
+          stop();
+        } catch {
+          // Ignore teardown errors.
+        }
+      }
+      try {
+        Tray.set(null);
+      } catch {
+        // Ignore.
+      }
+    };
+  });
+  effect(() => {
+    if (isSelftest) return;
+    void appLocale();
+    const runningCount = countRunningTasks(store);
+    try {
+      Tray.set({
+        icon: pigTrayIcon,
+        tooltip: runningCount > 0
+          ? t("window.tray.tooltip_running", { count: runningCount })
+          : t("window.tray.tooltip"),
+        onClick: () => restoreMainWindow(),
+        menu: [
+          {
+            label: runningCount > 0
+              ? t("window.tray.status_running", { count: runningCount })
+              : t("window.tray.status_idle"),
+            disabled: true,
+          },
+          { type: "separator" },
+          {
+            label: t("window.tray.show"),
+            onSelect: () => restoreMainWindow(),
+          },
+          {
+            label: t("window.tray.check_updates"),
+            onSelect: () => openAppUpdatesFromTray(),
+          },
+          { type: "separator" },
+          {
+            label: t("window.tray.quit"),
+            onSelect: () => void requestAppQuit(),
+          },
+        ],
+      });
+    } catch {
+      // Ignore in headless tests or unsupported hosts.
+    }
+  });
+  effect(() => {
+    if (!isSelftest) return;
     try {
       return Application.on("quit", () => {
         store.agent.dispose();
@@ -898,6 +1085,29 @@ function App(props: UiContext) {
       <If when={Boolean(props.desktopConn && props.desktopConn.pickerOpen())}>
         <StartupConnectDialog controller={props.desktopConn!} />
       </If>
+      <If when={quitConfirmOpen()}>
+        <QuitConfirmDialog
+          runningCount={quitConfirmCount()}
+          onMinimize={() => {
+            quitConfirmOpen.set(false);
+            try {
+              Application.cancelQuitRequest();
+            } catch {
+              // Ignore.
+            }
+            hideToTray();
+          }}
+          onQuit={() => performQuit()}
+          onCancel={() => {
+            quitConfirmOpen.set(false);
+            try {
+              Application.cancelQuitRequest();
+            } catch {
+              // Ignore.
+            }
+          }}
+        />
+      </If>
       <WindowResizeEdges />
       <WindowControls />
     </View>
@@ -1032,6 +1242,7 @@ export function mountApp(selftest = false, selftestUntrusted = false): void {
   mount(() => {
     currentWindow().set({
       title: "Pig Code",
+      ...(!selftest ? { closeOnPress: false } : {}),
       ...(platform.os === "windows" ? { frame: "none" as const } : {}),
       titleBar: { style: "hidden" as const, height: TITLE_BAR_HEIGHT },
     });
@@ -1041,6 +1252,7 @@ export function mountApp(selftest = false, selftestUntrusted = false): void {
         themeStore={themeStore}
         desktopConn={desktopConn}
         uiExtensions={uiExtensions}
+        selftest={selftest}
       />
     );
   });

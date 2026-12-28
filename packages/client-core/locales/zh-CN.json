@@ -18,7 +18,23 @@
     "minimize": "最小化",
     "maximize": "最大化",
     "restore": "还原",
-    "close": "关闭"
+    "close": "关闭",
+    "tray": {
+      "tooltip": "Pig Code",
+      "tooltip_running": "Pig Code · {count} 个任务运行中",
+      "status_running": "运行中：{count} 个任务",
+      "status_idle": "空闲",
+      "show": "显示 Pig Code",
+      "check_updates": "检查更新…",
+      "quit": "退出 Pig Code"
+    },
+    "quit_confirm": {
+      "title": "仍有任务正在运行",
+      "description": "当前有 {count} 个任务正在由本客户端启动的本地 pig-daemon 中运行。直接关闭应用会同时停止服务端并中断正在执行的任务。",
+      "minimize": "最小化到托盘",
+      "quit": "直接关闭",
+      "cancel": "取消"
+    }
   },
   "sidebar": {
     "collapse": "折叠侧边栏",
@@ -120,13 +136,37 @@
     },
     "general": {
       "title": "通用",
-      "description": "设置界面语言、字体缩放、对话过程展示、本地服务端与诊断选项。",
+      "description": "设置界面语言、字体缩放、窗口关闭行为、应用更新、本地服务端与诊断选项。",
       "conversation": {
         "title": "对话与展示"
       },
+      "window": {
+        "title": "窗口与托盘",
+        "close_action_label": "点击关闭按钮时",
+        "close_action_description": "设置关闭主窗口时是最小化到系统托盘保持后台运行，还是直接关闭应用。",
+        "close_action_minimize": "仅关闭窗口（最小化到托盘）",
+        "close_action_quit": "直接关闭"
+      },
+      "updater": {
+        "title": "桌面客户端更新",
+        "description": "检查来自 GitHub Releases 的 Pig Code 桌面客户端签名更新，并支持在线下载安装。",
+        "check_button": "检查更新",
+        "checking": "检查中…",
+        "up_to_date": "当前已是最新版本（v{version}）。",
+        "available_title": "发现新版本 Pig Code v{version}",
+        "download_button": "下载 v{version}",
+        "open_download": "前往下载页面",
+        "downloading": "正在下载更新…",
+        "download_cancelled": "已取消下载更新。",
+        "downloaded_ready": "Pig Code v{version} 已下载并校验完成，可以安装。",
+        "install_and_restart": "立即安装并重启",
+        "install_on_quit": "退出时安装",
+        "install_on_quit_ready": "更新已准备就绪，将在你退出 Pig Code 时自动安装。",
+        "installing": "正在安装…"
+      },
       "daemon": {
         "title": "本地服务端（pig-daemon）",
-        "description": "管理独立的本地 pig-daemon 服务端程序，支持直接从 GitHub Releases 下载安装或在线更新。",
+        "description": "管理位于 ~/.pigcode/bin 的独立本地 pig-daemon 服务端程序，支持直接从 GitHub Releases 下载安装或在线更新。",
         "status_installed": "已安装",
         "status_missing": "未安装",
         "status_running": "运行中",
@@ -134,14 +174,11 @@
         "version_label": "版本",
         "version_unknown": "未知",
         "source_label": "来源",
-        "source_sibling": "应用同级目录",
-        "source_sibling_subdir": "应用子目录",
-        "source_bundled": "内置目录",
         "source_user_bin": "用户目录（~/.pigcode/bin）",
         "source_path": "系统 PATH",
         "path_label": "程序路径",
         "install_dir_hint": "将安装到：{dir}",
-        "missing_hint": "当前尚未安装本地 pig-daemon。你可以直接点击下方按钮下载安装，或手动将服务端放入与 Pig Code 同级的目录中。",
+        "missing_hint": "当前尚未安装本地 pig-daemon。你可以直接点击下方按钮下载安装，或手动将服务端放入 ~/.pigcode/bin（或系统 PATH）中。",
         "check_update": "检查更新",
         "checking": "检查中…",
         "download_install": "下载并安装",

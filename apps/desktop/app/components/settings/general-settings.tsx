@@ -7,7 +7,13 @@ import { FONT_SCALE_PRESETS } from "../../theme";
 import type { UiContext } from "../../ui-context";
 import { POPUP_MOTION_CLASS, popupGlassProps } from "../../ui/glass";
 import { switchClasses } from "../../ui/switch";
+import {
+  setWindowCloseBehavior,
+  windowCloseBehavior,
+  type WindowCloseBehavior,
+} from "../../desktop-lifecycle";
 import { Icon } from "../icon";
+import { AppUpdateCard } from "../app-update-card";
 import { LocalDaemonCard } from "../local-daemon-card";
 import { createSettingsAnchors, type SettingsFocusRequest } from "./settings-search";
 
@@ -20,6 +26,11 @@ const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: MessageKey }[] = 
 const TURN_FOLD_OPTIONS: { value: TurnFoldMode; labelKey: MessageKey }[] = [
   { value: "compact", labelKey: "settings.appearance.display.turn_fold_compact" },
   { value: "timeline", labelKey: "settings.appearance.display.turn_fold_timeline" },
+];
+
+const WINDOW_CLOSE_OPTIONS: { value: WindowCloseBehavior; labelKey: MessageKey }[] = [
+  { value: "minimize_to_tray", labelKey: "settings.general.window.close_action_minimize" },
+  { value: "quit", labelKey: "settings.general.window.close_action_quit" },
 ];
 
 function languageLabel(value: LanguagePreference): string {
@@ -214,6 +225,45 @@ export function GeneralSettings(props: UiContext & {
                   </Each>
                 </View>
               </View>
+            </View>
+          </View>
+
+          <View ref={anchors.bind("close-behavior")} class="gap-3">
+            <Text class="text-sm font-semibold text-foreground">{t("settings.general.window.title")}</Text>
+            <View class={anchors.cardClass("close-behavior")}>
+              <View class="flex-row items-center gap-4 p-4">
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <Text class="text-sm font-medium text-foreground">{t("settings.general.window.close_action_label")}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("settings.general.window.close_action_description")}</Text>
+                </View>
+                <View class="flex-row items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                  <Each of={WINDOW_CLOSE_OPTIONS} key={(option) => option.value}>
+                    {(option) => {
+                      const selected = () => windowCloseBehavior() === option().value;
+                      return (
+                        <Button
+                          testID={`general-close-behavior-${option().value}`}
+                          selected={selected()}
+                          class="rounded-md px-2.5 py-1 text-muted-foreground hover:bg-accent/60 selected:bg-background selected:text-foreground selected:shadow-xs"
+                          onPress={() => setWindowCloseBehavior(option().value)}
+                        >
+                          <Text class="text-xs font-medium">{t(option().labelKey)}</Text>
+                        </Button>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </View>
+            </View>
+          </View>
+
+          <View ref={anchors.bind("app-update")} class="gap-3">
+            <View class="gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">{t("settings.general.updater.title")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("settings.general.updater.description")}</Text>
+            </View>
+            <View class={anchors.cardClass("app-update")}>
+              <AppUpdateCard />
             </View>
           </View>
 

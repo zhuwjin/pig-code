@@ -94,61 +94,21 @@ pub(crate) fn pig_data_dir() -> PathBuf {
     std::env::temp_dir().join("pigcode")
 }
 
-/// User-scoped fallback bin directory (`~/.pigcode/bin`).
+/// User-scoped daemon bin directory (`~/.pigcode/bin`).
 pub(crate) fn user_bin_dir() -> PathBuf {
     pig_data_dir().join("bin")
 }
 
-/// Returns the parent directory of the running desktop executable, if available.
-pub(crate) fn current_exe_dir() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-}
-
-/// Resolves `pig-daemon` across sibling directories, bundled assets, user bin, and `PATH`.
+/// Resolves `pig-daemon` in `~/.pigcode/bin` first, then falls back to host `PATH`.
 pub(crate) fn find_daemon_binary() -> Option<ResolvedDaemon> {
-    find_daemon_binary_with(
-        current_exe_dir().as_deref(),
-        &user_bin_dir(),
-        std::env::var_os("PATH"),
-    )
+    find_daemon_binary_with(&choose_install_dir(), std::env::var_os("PATH"))
 }
 
 pub(crate) fn find_daemon_binary_with(
-    exe_dir: Option<&Path>,
     user_bin: &Path,
     path_env: Option<OsString>,
 ) -> Option<ResolvedDaemon> {
     let bin_name = daemon_binary_name();
-    if let Some(dir) = exe_dir {
-        let sibling = dir.join(bin_name);
-        if is_executable_file(&sibling) {
-            return Some(ResolvedDaemon {
-                path: sibling,
-                source: "sibling",
-            });
-        }
-        let sibling_subdir = dir.join("pig-daemon").join(bin_name);
-        if is_executable_file(&sibling_subdir) {
-            return Some(ResolvedDaemon {
-                path: sibling_subdir,
-                source: "sibling_subdir",
-            });
-        }
-        let bundled = dir
-            .join("nsh")
-            .join("assets")
-            .join("pig-daemon")
-            .join(bin_name);
-        if is_executable_file(&bundled) {
-            return Some(ResolvedDaemon {
-                path: bundled,
-                source: "bundled",
-            });
-        }
-    }
-
     let user_candidate = user_bin.join(bin_name);
     if is_executable_file(&user_candidate) {
         return Some(ResolvedDaemon {
@@ -189,53 +149,14 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Returns `true` when `exe_dir` looks like a dev/test runner directory rather than a packaged app.
-fn looks_like_dev_or_test_dir(dir: &Path) -> bool {
-    let normalized = dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-    normalized.contains("/.nsh/")
-        || normalized.ends_with("/.nsh")
-        || normalized.contains("/target/debug")
-        || normalized.contains("/target/release")
-        || normalized.contains("/target/deps")
-        || normalized.contains("/appdata/local/nsh/")
-        || normalized.contains("/.cache/nsh/")
-}
-
-/// Tests whether `dir` can be written to by creating and deleting a temporary probe file.
-pub(crate) fn is_dir_writable(dir: &Path) -> bool {
-    if !dir.is_dir() {
-        return false;
-    }
-    let probe = dir.join(format!(".pig-daemon-write-probe-{}", std::process::id()));
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-    {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-/// Chooses the target directory where `install_or_update` places `pig-daemon` binaries.
-///
-/// Prefers the desktop executable's directory when running from a writable packaged bundle
-/// (so `pig-daemon.exe` sits right next to `pig-code.exe`), otherwise falls back to `~/.pigcode/bin`.
+/// Returns the target directory where `install_or_update` places `pig-daemon` binaries
+/// (`~/.pigcode/bin`, keeping daemon binaries completely independent from desktop app updates).
 pub(crate) fn choose_install_dir() -> PathBuf {
     if let Ok(override_dir) = std::env::var("PIG_DAEMON_INSTALL_DIR") {
         let trimmed = override_dir.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
         }
-    }
-    if let Some(dir) = current_exe_dir()
-        && !looks_like_dev_or_test_dir(&dir)
-        && is_dir_writable(&dir)
-    {
-        return dir;
     }
     user_bin_dir()
 }

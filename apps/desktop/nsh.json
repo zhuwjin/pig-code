@@ -3,9 +3,11 @@
   "id": "com.pigcode.desktop",
   "version": "1.0.0",
   "build": 1,
+  "singleInstance": true,
   "theme": "theme.json",
   "appearance": "system",
   "updater": {
+    "github": "zhuwjin/pig-code",
     "source": "runtime",
     "publicKey": "FdkwnAXoQqir4hQGdOlegevhWb32s5Vsh8YYPLYCUpE="
   },

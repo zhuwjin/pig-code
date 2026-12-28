@@ -13,12 +13,6 @@ import { Icon } from "./icon";
 
 function sourceLabelKey(source: string | null | undefined): MessageKey | null {
   switch (source) {
-    case "sibling":
-      return "settings.general.daemon.source_sibling";
-    case "sibling_subdir":
-      return "settings.general.daemon.source_sibling_subdir";
-    case "bundled":
-      return "settings.general.daemon.source_bundled";
     case "user_bin":
       return "settings.general.daemon.source_user_bin";
     case "path":
