@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 const OFFICIAL_MARKETPLACE_FINGERPRINT: &str =
-    "sha256:d51366b52f5ece07b47e58b66c37190802bd34965ac6cf43306d0fd21c6fd1c6";
+    "sha256:a9883a9596861280229b03b4e1aad34ab1686c2b036a829c67445bdd47452f35";
 const SOURCES_FILE: &str = "plugin-marketplaces.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
