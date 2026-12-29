@@ -92,13 +92,13 @@ mount(() => (
       <Button testID="complete" class="rounded border border-border px-3 py-1" onPress={() => {
         reduce({ TurnComplete: {
           session_id: "durations",
-          duration_ms: 5000,
+          duration_ms: 17000,
           stats: {
             input: 100,
             cache_read: 0,
             output: 50,
-            duration_ms: 5000,
-            api_ms: 4500,
+            duration_ms: 17000,
+            api_ms: 16500,
             ttft_ms: 100,
             ttft_steps: 1,
             api_steps: 2,
@@ -110,7 +110,7 @@ mount(() => (
             hook_ms: 0,
             review_ms: 0,
             overhead_ms: 0,
-            ended_at_ms: 5000,
+            ended_at_ms: 17000,
           },
           finish_reason: "stop",
         } });

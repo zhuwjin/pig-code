@@ -35,7 +35,8 @@ test("cycles search scopes and wraps the selected result", () => {
   expect(nextSearchTab("sessions", 1)).toBe("all");
   expect(nextSearchTab("all", -1)).toBe("sessions");
   expect(nextSearchSelection(0, -1, 2)).toBe(1);
-  expect(nextUnifiedSearchTab("all", 1)).toBe("workspaces");
+  expect(nextUnifiedSearchTab("all", 1)).toBe("actions");
+  expect(nextUnifiedSearchTab("actions", 1)).toBe("workspaces");
   expect(nextUnifiedSearchTab("messages", 1)).toBe("all");
 });
 
@@ -266,6 +267,9 @@ test("restores search filters, grouped metadata and conversation-content results
   await app.waitFor("id:global-search-results >> text:workspace · 刚刚");
 
   await app.keyboard.press("tab");
+  expect(app.count("id:search-action-header")).toBe(1);
+  expect(app.count("id:search-workspace-header")).toBe(0);
+  await app.keyboard.press("tab");
   expect(app.count("id:search-workspace-header")).toBe(1);
   expect(app.count("id:search-session-header")).toBe(0);
   await app.keyboard.press("tab");
@@ -273,6 +277,8 @@ test("restores search filters, grouped metadata and conversation-content results
   expect(app.count("id:search-session-header")).toBe(1);
   await app.keyboard.press("shift+tab");
   expect(app.count("id:search-workspace-header")).toBe(1);
+  await app.keyboard.press("shift+tab");
+  expect(app.count("id:search-action-header")).toBe(1);
   await app.keyboard.press("shift+tab");
   await app.waitFor("id:search-session-header");
 

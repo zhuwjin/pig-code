@@ -18,7 +18,7 @@ test("tracks each reasoning segment separately from total turn duration", async 
   await app.press("id:answer");
   await app.press("id:complete");
   await app.waitFor("id:thinking-reason-1");
-  expect(app.texts()).toContain("工作了 5 秒");
+  expect(app.texts()).toContain("工作了 17 秒");
   expect(app.texts().filter((text) => /^思考了 \d+ 秒$/.test(text))).toHaveLength(2);
-  expect(app.texts()).not.toContain("思考了 5 秒");
+  expect(app.texts()).not.toContain("思考了 17 秒");
 });

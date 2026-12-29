@@ -351,6 +351,54 @@ pub(crate) fn discover_daemon(timeout_ms: Option<u32>) -> DaemonDiscoverResult {
     }
 }
 
+#[cfg(target_os = "linux")]
+/// Spawns `cmd` from a single persistent OS thread that lives for the entire
+/// process lifetime. On Linux, `PR_SET_PDEATHSIG` triggers when the *calling
+/// thread* exits rather than when the parent process exits, so spawning from a
+/// short-lived `spawn_blocking` thread would immediately send `SIGTERM` to
+/// `pig-daemon` as soon as `start_daemon` returns.
+fn spawn_child_command(mut cmd: Command) -> std::io::Result<Child> {
+    type SpawnRequest = (Command, mpsc::Sender<std::io::Result<Child>>);
+    static SPAWNER: OnceLock<mpsc::Sender<SpawnRequest>> = OnceLock::new();
+    let tx = SPAWNER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<SpawnRequest>();
+        std::thread::Builder::new()
+            .name("pig-daemon-spawner".to_string())
+            .spawn(move || {
+                while let Ok((mut cmd, reply)) = rx.recv() {
+                    // SAFETY: `prctl(PR_SET_PDEATHSIG, SIGTERM)` is async-signal-safe in the child after fork.
+                    unsafe {
+                        cmd.pre_exec(|| {
+                            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                            Ok(())
+                        });
+                    }
+                    let _ = reply.send(cmd.spawn());
+                }
+            })
+            .expect("spawn persistent pig-daemon-spawner thread");
+        tx
+    });
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send((cmd, reply_tx)).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "pig-daemon-spawner thread is unavailable",
+        )
+    })?;
+    reply_rx.recv().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "pig-daemon-spawner thread closed before replying",
+        )
+    })?
+}
+
+#[cfg(not(target_os = "linux"))]
+fn spawn_child_command(mut cmd: Command) -> std::io::Result<Child> {
+    cmd.spawn()
+}
+
 /// Spawns `pig-daemon` under native lifecycle ownership and waits for its endpoint JSON line.
 pub(crate) fn start_daemon(options: Option<DaemonStartOptions>) -> DaemonStartResult {
     let opts = options.unwrap_or_default();
@@ -406,16 +454,7 @@ pub(crate) fn start_daemon(options: Option<DaemonStartOptions>) -> DaemonStartRe
         opts.env.as_deref().unwrap_or(&[]),
     );
 
-    #[cfg(target_os = "linux")]
-    // SAFETY: `prctl(PR_SET_PDEATHSIG, SIGTERM)` is async-signal-safe in the child after fork.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
-
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_child_command(cmd) {
         Ok(c) => c,
         Err(err) => {
             return DaemonStartResult {

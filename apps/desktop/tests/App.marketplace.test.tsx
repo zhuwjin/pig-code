@@ -108,7 +108,7 @@ test("loads the built-in official marketplace without network in selftest", asyn
   await app.waitFor("id:marketplace-manage-dialog");
   expect(app.count("id:marketplace-source-official")).toBe(1);
   expect(app.count("id:marketplace-remove-official")).toBe(0);
-  expect(app.texts()).toContain("sha256:d51366b52f5ece07b47e58b66c37190802bd34965ac6cf43306d0fd21c6fd1c6");
+  expect(app.texts()).toContain("sha256:a9883a9596861280229b03b4e1aad34ab1686c2b036a829c67445bdd47452f35");
   expect(app.count("id:marketplace-url-input")).toBe(1);
   await app.press("id:marketplace-manage-close");
   await app.waitFor("id:marketplace-manage-dialog", { state: "gone" });
