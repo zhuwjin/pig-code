@@ -7,6 +7,7 @@
 //! - On all platforms, `stop_managed()` terminates only the daemon spawned by this process
 //!   (never an externally started daemon).
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -105,6 +106,7 @@ impl Drop for WinJobHandle {
 
 struct ManagedDaemon {
     child: Child,
+    selftest: bool,
     #[cfg(windows)]
     _job: Option<WinJobHandle>,
 }
@@ -155,33 +157,65 @@ impl ManagedDaemon {
     }
 }
 
-fn managed_slot() -> &'static Mutex<Option<ManagedDaemon>> {
-    static SLOT: OnceLock<Mutex<Option<ManagedDaemon>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+fn managed_daemons() -> &'static Mutex<HashMap<u32, ManagedDaemon>> {
+    static SLOTS: OnceLock<Mutex<HashMap<u32, ManagedDaemon>>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Returns the PID of the currently running client-managed daemon, if any.
+fn prune_exited(map: &mut HashMap<u32, ManagedDaemon>) {
+    map.retain(|_, daemon| matches!(daemon.child.try_wait(), Ok(None)));
+}
+
+/// Returns the PID of the currently running client-managed default daemon, if any.
+/// Falls back to any running managed daemon when only selftest instances exist.
 pub(crate) fn managed_pid() -> Option<u32> {
-    let mut guard = managed_slot().lock().ok()?;
-    let daemon = guard.as_mut()?;
-    match daemon.child.try_wait() {
-        Ok(None) => Some(daemon.child.id()),
-        _ => {
-            *guard = None;
-            None
-        }
-    }
+    let mut guard = managed_daemons().lock().ok()?;
+    prune_exited(&mut guard);
+    guard
+        .iter()
+        .find(|(_, d)| !d.selftest)
+        .or_else(|| guard.iter().next())
+        .map(|(pid, _)| *pid)
 }
 
-/// Stops the currently managed daemon child process, if running.
-pub(crate) fn stop_managed() -> bool {
-    let existing = managed_slot().lock().ok().and_then(|mut g| g.take());
-    match existing {
-        Some(daemon) => {
-            daemon.shutdown();
-            true
+/// Stops a specific managed daemon by `pid`, or all managed daemons when `pid` is `None`.
+pub(crate) fn stop_managed(pid: Option<u32>) -> bool {
+    let to_stop: Vec<ManagedDaemon> = {
+        let Ok(mut guard) = managed_daemons().lock() else {
+            return false;
+        };
+        prune_exited(&mut guard);
+        if let Some(target_pid) = pid {
+            guard.remove(&target_pid).into_iter().collect()
+        } else {
+            guard.drain().map(|(_, d)| d).collect()
         }
-        None => false,
+    };
+    let stopped = !to_stop.is_empty();
+    for daemon in to_stop {
+        daemon.shutdown();
+    }
+    stopped
+}
+
+fn stop_default_managed() {
+    let to_stop: Vec<ManagedDaemon> = {
+        let Ok(mut guard) = managed_daemons().lock() else {
+            return;
+        };
+        prune_exited(&mut guard);
+        let default_pids: Vec<u32> = guard
+            .iter()
+            .filter(|(_, d)| !d.selftest)
+            .map(|(pid, _)| *pid)
+            .collect();
+        default_pids
+            .into_iter()
+            .filter_map(|pid| guard.remove(&pid))
+            .collect()
+    };
+    for daemon in to_stop {
+        daemon.shutdown();
     }
 }
 
@@ -350,8 +384,16 @@ pub(crate) fn start_daemon(options: Option<DaemonStartOptions>) -> DaemonStartRe
         };
     };
 
-    // Stop any previous daemon owned by this client before launching a new one.
-    stop_managed();
+    let is_selftest = matches!(
+        opts.mode.as_deref().map(str::trim),
+        Some("selftest" | "selftest-untrusted")
+    );
+
+    // For normal desktop mode, stop any previous default daemon owned by this client.
+    // Selftest daemons run concurrently across parallel headless test instances.
+    if !is_selftest {
+        stop_default_managed();
+    }
 
     let mut cmd = Command::new(&resolved.path);
     cmd.args(args)
@@ -444,14 +486,15 @@ pub(crate) fn start_daemon(options: Option<DaemonStartOptions>) -> DaemonStartRe
     let timeout = Duration::from_millis(u64::from(opts.timeout_ms.unwrap_or(15_000).clamp(1_000, 60_000)));
     let managed = ManagedDaemon {
         child,
+        selftest: is_selftest,
         #[cfg(windows)]
         _job: job,
     };
 
     match rx.recv_timeout(timeout) {
         Ok(PipeEvent::Endpoint(endpoint_json)) => {
-            if let Ok(mut guard) = managed_slot().lock() {
-                *guard = Some(managed);
+            if let Ok(mut guard) = managed_daemons().lock() {
+                guard.insert(pid, managed);
             }
             DaemonStartResult {
                 ok: true,

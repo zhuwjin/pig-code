@@ -47,5 +47,5 @@ test("usage settings separates API estimated spend from Coding Plan equivalent v
 
   await app.press("id:usage-breakdown-tabs-logs");
   expect(app.texts()).toContain("成功");
-  expect(app.texts()).toContain("入 12.0K · 读缓 40.0K · 写缓 5.0K · 出 3.0K");
+  expect(app.texts()).toContain("入 12.0K · 读缓 40.0K · 写缓 5.0K · 出 3.0K · TTFT 180ms");
 });

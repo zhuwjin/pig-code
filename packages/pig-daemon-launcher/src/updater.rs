@@ -536,7 +536,7 @@ pub(crate) fn install_or_update(
     };
 
     // Stop our own managed daemon before replacing binaries on disk.
-    stop_managed();
+    stop_managed(None);
 
     for file_name in &extracted_files {
         let staged = stage_dir.join(file_name);

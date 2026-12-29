@@ -127,6 +127,7 @@ test("searches workspaces and toggles search with the keyboard", async () => {
   const app = await openApp();
   await app.press("id:open-search");
   await app.type("id:global-search-input", "workspace");
+  await app.press("id:search-tab-workspaces");
   await app.press("id:search-workspace-0");
   expect(app.count("id:global-search-input")).toBe(0);
   expect(app.texts()).not.toContain("选择工作区");
@@ -394,7 +395,7 @@ test("loads, applies, disables and restores plugin themes", async () => {
   await app.waitFor("id:theme-option-moon", { state: "gone" });
   expect(app.spanStyle("id:title-bar >> text:Pig Code v0.1.0").color).toBe("#d4d4d4ff");
   await app.press("id:theme-package-com.pigcode.plugins.moon");
-  await app.waitFor("text:active", { timeout: 10000 });
+  await app.waitFor("text:运行中", { timeout: 10000 });
   await app.press("id:settings-appearance");
   await app.waitFor("id:theme-option-moon");
 });

@@ -273,9 +273,9 @@ impl DaemonLauncher {
         spawn_blocking(move || process::start_daemon(options)).await
     }
 
-    /// Stops the client-managed `pig-daemon` child process if one is running.
-    pub async fn stop() -> bool {
-        spawn_blocking(process::stop_managed).await
+    /// Stops a specific client-managed `pig-daemon` process by PID, or all managed daemons when omitted.
+    pub async fn stop(pid: Option<u32>) -> bool {
+        spawn_blocking(move || process::stop_managed(pid)).await
     }
 
     /// Checks GitHub Releases for the latest `pig-daemon` archive matching this platform.

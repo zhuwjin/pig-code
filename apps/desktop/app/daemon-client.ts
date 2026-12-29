@@ -52,7 +52,7 @@ function forwardedDaemonEnv(): DaemonEnvEntry[] {
 }
 
 export function createDesktopLocalDaemonHost(): LocalDaemonHost {
-  let ownsManagedDaemon = false;
+  let managedPid: number | null = null;
 
   const readEndpoint = async (): Promise<DaemonEndpoint | null> => readLocalEndpointFile();
 
@@ -75,10 +75,10 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
     }
     const endpoint = parseEndpointLine(result.endpointJson);
     if (!endpoint) {
-      await DaemonLauncher.stop().catch(() => {});
+      await DaemonLauncher.stop(result.pid ?? null).catch(() => {});
       throw new Error("pig-daemon returned an invalid endpoint payload");
     }
-    ownsManagedDaemon = true;
+    managedPid = result.pid ?? null;
     return endpoint;
   };
 
@@ -126,9 +126,10 @@ export function createDesktopLocalDaemonHost(): LocalDaemonHost {
       return openEndpoint(endpoint);
     },
     dispose(): void {
-      if (ownsManagedDaemon) {
-        ownsManagedDaemon = false;
-        void DaemonLauncher.stop().catch(() => {});
+      const pid = managedPid;
+      managedPid = null;
+      if (pid !== null) {
+        void DaemonLauncher.stop(pid).catch(() => {});
       }
     },
   };
@@ -245,7 +246,7 @@ export async function installOrUpdateLocalDaemon(params: {
 
 /** Stop the client-managed `pig-daemon` child process, if running. */
 export async function stopManagedLocalDaemon(): Promise<boolean> {
-  return DaemonLauncher.stop();
+  return DaemonLauncher.stop(null);
 }
 
 export * from "../../../packages/client-core/daemon-client";
