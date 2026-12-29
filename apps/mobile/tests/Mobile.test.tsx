@@ -168,6 +168,8 @@ test("handles multi-question skip-preserves-answer, aux todos/changes, attach sk
   await app.press("id:mobile-attach-pick-skill");
   await app.waitFor("id:mobile-skill-item-review-pr");
   await app.press("id:mobile-skill-item-review-pr");
+  await app.waitFor("id:mobile-skill-picker", { state: "gone" });
+  await app.waitFor("id:mobile-attach-sheet", { state: "gone" });
   await app.waitFor("id:mobile-draft-skill-review-pr");
 
   // Open controls sheet, drill into provider-grouped model picker, filter by provider, select model, and switch reasoning.

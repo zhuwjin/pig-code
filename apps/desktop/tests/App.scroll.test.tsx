@@ -5,6 +5,7 @@ test("opens long history at the latest, preserves an upward position and resumes
     platform: "macos",
     width: 900,
     height: 700,
+    clock: {},
   });
   await app.waitFor("Message 249");
   expect(app.shows("Message 1")).toBe(false);
@@ -19,6 +20,12 @@ test("opens long history at the latest, preserves an upward position and resumes
   await app.keyboard.press("enter");
   await app.keyboard.press("escape");
   await app.waitFor("Message 1");
+  // Advance past the 1500ms streaming append while scrolled at the top so we verify
+  // upward position is preserved when new messages arrive (and any left-behind offscreen
+  // tail cells are retired by the list update).
+  await app.wait(1600);
+  const tail = app.layout("Message 249");
+  expect(tail === null || tail.clipped).toBe(true);
   await app.waitUntil(() => !app.shows("Message 249"));
 
   await app.waitFor("id:latest-messages", { timeout: 10000 });
