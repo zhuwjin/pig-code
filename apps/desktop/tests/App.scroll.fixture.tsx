@@ -44,8 +44,8 @@ export function appendStreamingMessage(text: string): void {
 }
 
 seed(250);
-setTimeout(() => appendStreamingMessage("Message 250"), 1500);
-setTimeout(() => appendStreamingMessage("Message 251"), 3000);
+setTimeout(() => appendStreamingMessage("Message 250"), 3000);
+setTimeout(() => appendStreamingMessage("Message 251"), 5000);
 mount(() => (
   <View class="h-[700px] w-[900px]">
     <MessageList store={store} themeStore={themeStore} items={store.items()["long-history"] ?? []} />

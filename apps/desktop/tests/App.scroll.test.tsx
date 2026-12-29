@@ -8,6 +8,9 @@ test("opens long history at the latest, preserves an upward position and resumes
     clock: {},
   });
   await app.waitFor("Message 249");
+  // Let MessageList's initial 40ms scrollToEnd settle timer fire on the manual clock
+  // before scrolling upward; otherwise it fires during waitFor("id:latest-messages") and snaps back.
+  await app.wait(60);
   expect(app.shows("Message 1")).toBe(false);
   expect(app.texts().filter((text) => text.startsWith("Message ")).length).toBeLessThan(40);
 
@@ -20,10 +23,10 @@ test("opens long history at the latest, preserves an upward position and resumes
   await app.keyboard.press("enter");
   await app.keyboard.press("escape");
   await app.waitFor("Message 1");
-  // Advance past the 1500ms streaming append while scrolled at the top so we verify
-  // upward position is preserved when new messages arrive (and any left-behind offscreen
-  // tail cells are retired by the list update).
-  await app.wait(1600);
+  // Advance past the 3000ms streaming append while scrolled at the top so we verify
+  // upward position is preserved when Message 250 arrives (and any left-behind offscreen
+  // tail cells are retired by the list update), while Message 251 (5000ms) is still pending.
+  await app.wait(1200);
   const tail = app.layout("Message 249");
   expect(tail === null || tail.clipped).toBe(true);
   await app.waitUntil(() => !app.shows("Message 249"));
@@ -34,6 +37,7 @@ test("opens long history at the latest, preserves an upward position and resumes
   await app.press("id:latest-messages");
   await app.waitFor("Message 250");
   await app.waitUntil(() => !app.shows("id:latest-messages"));
+  expect(app.shows("Message 251")).toBe(false);
 
   await app.waitFor("Message 251");
   expect(app.shows("id:latest-messages")).toBe(false);
