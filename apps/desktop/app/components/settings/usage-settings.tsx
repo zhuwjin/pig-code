@@ -584,8 +584,11 @@ export function UsageSettings(props: UiContext & {
     });
   });
 
+  const daemonDisconnected = () => Boolean(props.desktopConn && store.connectionState() !== "connected");
+
   effect(() => {
     const params = queryParams();
+    if (daemonDisconnected()) return;
     queueMicrotask(() => {
       void store.fetchUsageReport({ ...params, refresh_pricing: false });
     });
@@ -594,6 +597,7 @@ export function UsageSettings(props: UiContext & {
   effect(() => {
     const page = logPage();
     const params = logQueryParams();
+    if (daemonDisconnected()) return;
     queueMicrotask(() => {
       void store.fetchUsageRequestLog({ ...params, page, page_size: LOG_PAGE_SIZE });
     });
@@ -760,7 +764,7 @@ export function UsageSettings(props: UiContext & {
           </View>
         </View>
 
-        <If when={Boolean(store.usageError())}>
+        <If when={Boolean(store.usageError()) && !daemonDisconnected()}>
           <View class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
             <Text class="text-xs text-destructive">{store.usageError()}</Text>
           </View>

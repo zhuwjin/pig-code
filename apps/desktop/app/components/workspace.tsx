@@ -421,7 +421,7 @@ export function Workspace(props: UiContext) {
           </View>
         </View>
       </If>
-      <If when={error()}>
+      <If when={Boolean(error()) && !(props.desktopConn && store.connectionState() !== "connected")}>
         <View class="mx-auto mt-3 flex-row items-start gap-2 max-w-3xl rounded-(--radius) bg-destructive/10 px-3 py-2">
           <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-sm text-destructive">{error()}</Text>
           <Button

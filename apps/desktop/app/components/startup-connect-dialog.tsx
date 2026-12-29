@@ -13,7 +13,8 @@ export function StartupConnectDialog(props: {
 }) {
   const { controller } = props;
   const tab = signal<"local" | "relay" | "lan">(
-    controller.clientRelaySession() ? "relay" : controller.lanHosts().length > 0 ? "lan" : "local",
+    controller.pickerTab()
+      ?? (controller.clientRelaySession() ? "relay" : controller.lanHosts().length > 0 ? "lan" : "local"),
   );
   const rememberLocal = signal(controller.startupMode() === "local");
   const relayUrl = signal(controller.clientRelaySession()?.relayUrl || DEFAULT_RELAY_URL);

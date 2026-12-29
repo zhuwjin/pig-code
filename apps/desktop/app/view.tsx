@@ -79,6 +79,7 @@ import {
 } from "./components/settings/settings-page";
 import type { SettingsFocusRequest } from "./components/settings/settings-search";
 import { ConfirmDialog } from "./ui/dialog";
+import { DaemonRequiredGate } from "./components/daemon-required-overlay";
 import { QuitConfirmDialog } from "./components/quit-confirm-dialog";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
@@ -658,6 +659,9 @@ function App(props: UiContext & { selftest?: boolean }) {
     }
     settingsVisible.set(true);
   };
+  const openLocalDaemonSettings = () => {
+    openSettingsTarget("general", { anchor: "local-daemon" });
+  };
 
   const paletteActions = (): AppPaletteAction[] => {
     const actions: AppPaletteAction[] = [
@@ -987,7 +991,16 @@ function App(props: UiContext & { selftest?: boolean }) {
               >
                 <ResizablePanel minSize={160}>
                   <View class="min-h-0 flex-1">
-                    <If when={!settingsVisible()}><Workspace {...props} /></If>
+                    <If when={!settingsVisible()}>
+                      <DaemonRequiredGate
+                        store={store}
+                        themeStore={themeStore}
+                        desktopConn={props.desktopConn}
+                        onOpenLocalDaemonSettings={openLocalDaemonSettings}
+                      >
+                        <Workspace {...props} />
+                      </DaemonRequiredGate>
+                    </If>
                     <If when={settingsVisible()}>
                       <SettingsPage
                         {...props}
@@ -1003,6 +1016,7 @@ function App(props: UiContext & { selftest?: boolean }) {
                         onSelectExtensionsTab={(tab) => extensionsTab.set(tab)}
                         onSelectHostsTab={(tab) => hostsTab.set(tab)}
                         onSelectSecurityTab={(tab) => securityTab.set(tab)}
+                        onOpenLocalDaemonSettings={openLocalDaemonSettings}
                         onCloseSettings={() => settingsVisible.set(false)}
                       />
                     </If>
@@ -1017,7 +1031,14 @@ function App(props: UiContext & { selftest?: boolean }) {
                     animating={terminalAnimating}
                     onResize={(height) => terminalHeight.set(height)}
                   >
-                    <TerminalPanel {...props} onClose={toggleTerminal} />
+                    <DaemonRequiredGate
+                      store={store}
+                      themeStore={themeStore}
+                      desktopConn={props.desktopConn}
+                      onOpenLocalDaemonSettings={openLocalDaemonSettings}
+                    >
+                      <TerminalPanel {...props} onClose={toggleTerminal} />
+                    </DaemonRequiredGate>
                   </AnimatedResizablePanel>
                 </If>
               </ResizablePanelGroup>
@@ -1032,12 +1053,19 @@ function App(props: UiContext & { selftest?: boolean }) {
             animating={rightAnimating}
             onResize={(width) => rightWidth.set(width)}
           >
-            <RightPanel
-              {...props}
-              onClose={toggleRight}
-              maximized={rightExpanded()}
-              onToggleMaximize={() => rightMaximized.update((maximized) => !maximized)}
-            />
+            <DaemonRequiredGate
+              store={store}
+              themeStore={themeStore}
+              desktopConn={props.desktopConn}
+              onOpenLocalDaemonSettings={openLocalDaemonSettings}
+            >
+              <RightPanel
+                {...props}
+                onClose={toggleRight}
+                maximized={rightExpanded()}
+                onToggleMaximize={() => rightMaximized.update((maximized) => !maximized)}
+              />
+            </DaemonRequiredGate>
           </AnimatedResizablePanel>
         </ResizablePanelGroup>
       </View>

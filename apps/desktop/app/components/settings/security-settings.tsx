@@ -116,6 +116,7 @@ export function SecuritySettings(props: UiContext & {
 
   effect(() => {
     void props.store.cwd();
+    if (props.desktopConn && props.store.connectionState() !== "connected") return;
     queueMicrotask(() => {
       void props.store.refreshPermissions();
     });

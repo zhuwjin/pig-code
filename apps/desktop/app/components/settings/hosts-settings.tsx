@@ -3,6 +3,7 @@ import { Tab, Tabs } from "nsh/base";
 import { t } from "../../i18n";
 import type { MessageKey } from "../../i18n";
 import type { UiContext } from "../../ui-context";
+import { DaemonRequiredGate } from "../daemon-required-overlay";
 import { RemoteDevicesSettings } from "./remote-devices-settings";
 import { RemoteSettings } from "./remote-settings";
 
@@ -16,6 +17,7 @@ const HOSTS_TABS: { id: HostsTabId; labelKey: MessageKey }[] = [
 export function HostsSettings(props: UiContext & {
   tab: HostsTabId;
   onSelectTab: (tab: HostsTabId) => void;
+  onOpenLocalDaemonSettings?: () => void;
 }) {
   return (
     <View testID="hosts-settings" class="min-h-0 flex-1 bg-background">
@@ -41,7 +43,16 @@ export function HostsSettings(props: UiContext & {
         </Tabs>
       </View>
       <View class="min-h-0 flex-1">
-        <If when={props.tab === "devices"}><RemoteDevicesSettings {...props} /></If>
+        <If when={props.tab === "devices"}>
+          <DaemonRequiredGate
+            store={props.store}
+            themeStore={props.themeStore}
+            desktopConn={props.desktopConn}
+            onOpenLocalDaemonSettings={props.onOpenLocalDaemonSettings}
+          >
+            <RemoteDevicesSettings {...props} />
+          </DaemonRequiredGate>
+        </If>
         <If when={props.tab === "sync"}><RemoteSettings {...props} /></If>
       </View>
     </View>

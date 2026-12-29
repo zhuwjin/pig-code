@@ -89,6 +89,7 @@ export class DesktopConnectionController {
   readonly mode = signal<DesktopConnectionMode>("none");
   readonly startupMode = signal<DesktopStartupMode>("ask");
   readonly pickerOpen = signal(false);
+  readonly pickerTab = signal<"local" | "relay" | "lan" | null>(null);
   readonly localDaemonRunning = signal(false);
   readonly clientRelaySession = signal<RelayAuthSession | null>(null);
   readonly clientRelayDevices = signal<RelayDeviceInfo[]>([]);
@@ -312,14 +313,28 @@ export class DesktopConnectionController {
     this.pickerOpen.set(true);
   }
 
-  openPicker(): void {
+  openPicker(preferredTab?: "local" | "relay" | "lan"): void {
     this.error.set("");
+    this.pickerTab.set(preferredTab ?? null);
     this.pickerOpen.set(true);
   }
 
   closePicker(): void {
     this.pickerOpen.set(false);
+    this.pickerTab.set(null);
     void OAuth2.closeAuthSession().catch(() => {});
+  }
+
+  async reconnectOrStart(): Promise<boolean> {
+    if (this.mode() === "remote") {
+      const device = this.store.activeDevice();
+      if (device) return this.connectClientRelayDevice(device);
+    }
+    if (this.mode() === "lan") {
+      const host = this.activeLanHost();
+      if (host) return this.connectLanHost(host);
+    }
+    return this.startLocalDaemon();
   }
 
   async startLocalDaemon(rememberAutoStart?: boolean): Promise<boolean> {

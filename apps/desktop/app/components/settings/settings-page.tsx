@@ -2,6 +2,7 @@ import { effect, View } from "nsh";
 import type { MessageKey } from "../../i18n";
 import type { UiContext } from "../../ui-context";
 import type { IconName } from "../icon";
+import { DaemonRequiredGate } from "../daemon-required-overlay";
 import { ThemePicker } from "../../theme-picker";
 import { BotSettings } from "./bot-settings";
 import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings";
@@ -85,6 +86,19 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
 
 export const SETTINGS_PAGES: SettingsNavItem[] = SETTINGS_GROUPS.flatMap((group) => group.items);
 
+export function settingsPageRequiresDaemon(page: SettingsPageId, hostsTab: HostsTabId = "devices"): boolean {
+  switch (page) {
+    case "general":
+    case "appearance":
+    case "shortcuts":
+      return false;
+    case "hosts":
+      return hostsTab !== "sync";
+    default:
+      return true;
+  }
+}
+
 export function resolveSettingsTarget(raw: string): SettingsTarget | null {
   switch (raw) {
     case "general":
@@ -144,6 +158,7 @@ export function SettingsPage(props: UiContext & {
   onSelectExtensionsTab: (tab: ExtensionsTabId) => void;
   onSelectHostsTab: (tab: HostsTabId) => void;
   onSelectSecurityTab?: (tab: SecurityTabId) => void;
+  onOpenLocalDaemonSettings?: () => void;
   onCloseSettings?: () => void;
 }) {
   effect(() => {
@@ -183,52 +198,61 @@ export function SettingsPage(props: UiContext & {
 
   return (
     <View testID="settings-page" class={props.themeStore.classes("settings.root", "min-w-0 flex-1 bg-background")}>
-      <View class="min-w-0 flex-1">
-        <If when={props.page === "general"}>
-          <GeneralSettings
-            {...props}
-            diagnosticsOpenNonce={props.diagnosticsOpenNonce}
-            focus={() => props.settingsFocus ?? null}
-          />
-        </If>
-        <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
-        <If when={props.page === "shortcuts"}><ShortcutsSettings /></If>
-        <If when={props.page === "models"}><ModelSettings {...props} /></If>
-        <If when={props.page === "usage"}>
-          <UsageSettings
-            {...props}
-            initialTab={props.usageTab}
-            initialSessionId={props.usageSessionId}
-            navNonce={props.usageNavNonce}
-          />
-        </If>
-        <If when={props.page === "tools"}>
-          <ToolsSettings {...props} focus={() => props.settingsFocus ?? null} />
-        </If>
-        <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
-        <If when={props.page === "extensions"}>
-          <ExtensionsSettings
-            {...props}
-            tab={props.extensionsTab}
-            onSelectTab={props.onSelectExtensionsTab}
-          />
-        </If>
-        <If when={props.page === "security"}>
-          <SecuritySettings
-            {...props}
-            tab={props.securityTab}
-            focus={() => props.settingsFocus ?? null}
-            onSelectTab={props.onSelectSecurityTab}
-          />
-        </If>
-        <If when={props.page === "hosts"}>
-          <HostsSettings
-            {...props}
-            tab={props.hostsTab}
-            onSelectTab={props.onSelectHostsTab}
-          />
-        </If>
-      </View>
+      <DaemonRequiredGate
+        store={props.store}
+        themeStore={props.themeStore}
+        desktopConn={props.desktopConn}
+        required={props.page !== "hosts" && settingsPageRequiresDaemon(props.page, props.hostsTab)}
+        onOpenLocalDaemonSettings={props.onOpenLocalDaemonSettings}
+      >
+        <View class="min-w-0 flex-1">
+          <If when={props.page === "general"}>
+            <GeneralSettings
+              {...props}
+              diagnosticsOpenNonce={props.diagnosticsOpenNonce}
+              focus={() => props.settingsFocus ?? null}
+            />
+          </If>
+          <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
+          <If when={props.page === "shortcuts"}><ShortcutsSettings /></If>
+          <If when={props.page === "models"}><ModelSettings {...props} /></If>
+          <If when={props.page === "usage"}>
+            <UsageSettings
+              {...props}
+              initialTab={props.usageTab}
+              initialSessionId={props.usageSessionId}
+              navNonce={props.usageNavNonce}
+            />
+          </If>
+          <If when={props.page === "tools"}>
+            <ToolsSettings {...props} focus={() => props.settingsFocus ?? null} />
+          </If>
+          <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
+          <If when={props.page === "extensions"}>
+            <ExtensionsSettings
+              {...props}
+              tab={props.extensionsTab}
+              onSelectTab={props.onSelectExtensionsTab}
+            />
+          </If>
+          <If when={props.page === "security"}>
+            <SecuritySettings
+              {...props}
+              tab={props.securityTab}
+              focus={() => props.settingsFocus ?? null}
+              onSelectTab={props.onSelectSecurityTab}
+            />
+          </If>
+          <If when={props.page === "hosts"}>
+            <HostsSettings
+              {...props}
+              tab={props.hostsTab}
+              onSelectTab={props.onSelectHostsTab}
+              onOpenLocalDaemonSettings={props.onOpenLocalDaemonSettings}
+            />
+          </If>
+        </View>
+      </DaemonRequiredGate>
     </View>
   );
 }

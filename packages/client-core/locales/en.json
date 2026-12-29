@@ -2932,5 +2932,19 @@
       "none": "Theme default",
       "none_description": "Use the active color theme's standard background."
     }
+  },
+  "daemon_gate": {
+    "connecting_title": "Connecting to Pig Code service…",
+    "connecting_desc": "Waiting for the daemon connection to become ready. You can also switch to another host.",
+    "missing_title": "Local service not installed",
+    "missing_desc": "This page requires a connected Pig Code daemon (pig-daemon). Download and install the local service, or connect to a remote host.",
+    "disconnected_title": "Not connected to Pig Code service",
+    "disconnected_desc": "This page requires an active daemon connection. Start the local service, reconnect, or switch to another host.",
+    "install_local": "Install local service",
+    "connect_remote": "Connect remote host",
+    "start_local": "Start local service",
+    "reconnect": "Reconnect",
+    "switch_host": "Connection options",
+    "manage_local_daemon": "Open General Settings"
   }
 }

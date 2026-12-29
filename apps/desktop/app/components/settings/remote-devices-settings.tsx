@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal, token } from "nsh";
+import { effect, Scroll, Text, View, signal, token } from "nsh";
 import { Button, Dialog, Input } from "nsh/base";
 import type {
   DockerContainerEntry,
@@ -102,8 +102,13 @@ export function RemoteDevicesSettings(props: UiContext) {
   const pickerOpen = signal(false);
   const formError = signal("");
 
-  void store.refreshRemoteDevices();
-  void store.discoverRemoteDevices();
+  effect(() => {
+    if (props.desktopConn && store.connectionState() !== "connected") return;
+    queueMicrotask(() => {
+      void store.refreshRemoteDevices();
+      void store.discoverRemoteDevices();
+    });
+  });
 
   const openCreate = () => {
     editingDevice.set(null);
