@@ -332,6 +332,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
@@ -350,17 +351,18 @@ jobs:
           - iOS: \`pig-code-${VERSION}-ios.ipa\` (or \`pig-code-${VERSION}-ios-unsigned.ipa\` when Apple signing secrets are not set, for AltStore / Sideloadly sideloading)
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/release/* --clobber
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --repo "$REPO" --clobber
           else
             FLAGS=()
             if [ "$PRERELEASE" = "true" ]; then
               FLAGS+=(--prerelease)
             fi
             if ! gh release create "$TAG" dist/release/* \
+              --repo "$REPO" \
               --title "Pig Code ${TAG}" \
               --notes-file release-notes.md \
               "${FLAGS[@]}"; then
-              gh release upload "$TAG" dist/release/* --clobber
+              gh release upload "$TAG" dist/release/* --repo "$REPO" --clobber
             fi
           fi
