@@ -181,7 +181,7 @@ impl PigQrPreviewView {
         let this = this.set_ivars(PreviewViewIvars {
             preview_layer: RefCell::new(None),
         });
-        unsafe { msg_send![this, initWithFrame: CGRect::ZERO] }
+        unsafe { msg_send![super(this), initWithFrame: CGRect::ZERO] }
     }
 
     fn attach_preview_layer(&self, layer: Retained<AnyObject>) {
@@ -204,6 +204,7 @@ struct DelegateIvars {
 
 define_class!(
     #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
     #[ivars = DelegateIvars]
     struct PigQrMetadataDelegate;
 
@@ -251,14 +252,20 @@ define_class!(
 );
 
 impl PigQrMetadataDelegate {
-    fn new(context: ComponentContext, active: Rc<Cell<bool>>, paused: Rc<Cell<bool>>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(DelegateIvars {
+    fn new(
+        mtm: MainThreadMarker,
+        context: ComponentContext,
+        active: Rc<Cell<bool>>,
+        paused: Rc<Cell<bool>>,
+    ) -> Retained<Self> {
+        let this: Allocated<Self> = mtm.alloc();
+        let this = this.set_ivars(DelegateIvars {
             context,
             active,
             paused,
             last_code: RefCell::new(None),
         });
-        unsafe { msg_send![this, init] }
+        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -284,14 +291,14 @@ impl IosQrScanner {
             active,
             paused,
         };
-        if let Err(message) = scanner.setup_session(&context) {
+        if let Err(message) = scanner.setup_session(&context, mtm) {
             log::warn!("pig-qr-scanner: iOS AVFoundation init failed: {message}");
             context.emit("error", serde_json::json!({ "message": message }));
         }
         scanner
     }
 
-    fn setup_session(&mut self, context: &ComponentContext) -> Result<(), String> {
+    fn setup_session(&mut self, context: &ComponentContext, mtm: MainThreadMarker) -> Result<(), String> {
         let device_cls = AnyClass::get(c"AVCaptureDevice").ok_or("AVCaptureDevice unavailable")?;
         let session_cls = AnyClass::get(c"AVCaptureSession").ok_or("AVCaptureSession unavailable")?;
         let input_cls =
@@ -327,8 +334,12 @@ impl IosQrScanner {
             let _: () = msg_send![&*session, addOutput: &*output];
         }
 
-        let delegate =
-            PigQrMetadataDelegate::new(context.clone(), Rc::clone(&self.active), Rc::clone(&self.paused));
+        let delegate = PigQrMetadataDelegate::new(
+            mtm,
+            context.clone(),
+            Rc::clone(&self.active),
+            Rc::clone(&self.paused),
+        );
         let main_queue = DispatchQueue::main();
         let queue_ptr = NonNull::from(main_queue).as_ptr().cast::<AnyObject>();
         unsafe {
