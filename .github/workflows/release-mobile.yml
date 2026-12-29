@@ -1,0 +1,366 @@
+name: Release Pig Code Mobile
+
+on:
+  push:
+    tags:
+      - "mobile-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.1 or mobile-v0.1.1)"
+        required: true
+        default: "v0.1.1"
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mobile-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NSH_VERSION: v0.11.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Resolve version & tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Resolve release tag and semver version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          VERSION="${TAG#mobile-v}"
+          VERSION="${VERSION#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build-android:
+    name: Build Mobile (Android APK)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK and NDK environment
+        run: |
+          ANDROID_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK_DIR" ] && [ -d "$ANDROID_ROOT/ndk" ]; then
+            NDK_DIR="$(ls -d "$ANDROID_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n1)"
+          fi
+          if [ -n "$NDK_DIR" ]; then
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_HOME=$ANDROID_ROOT"
+          echo "ANDROID_NDK_HOME=${NDK_DIR:-<unset>}"
+
+      - name: Install Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libssl-dev
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify NSH installation
+        run: nsh --version
+
+      - name: Cache NSH Android native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/mobile/.nsh/rust
+            apps/mobile/target
+            packages/pig-media/target
+            packages/pig-qr-scanner/target
+          key: nsh-release-android-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.json', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-android-${{ env.NSH_VERSION }}-
+
+      - name: Stamp release version and build number into apps/mobile/nsh.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/mobile/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          data["build"] = max(1, int(os.environ["BUILD_NUM"]))
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Package Android APK
+        working-directory: apps/mobile
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE=""
+          cleanup() {
+            if [ -n "$KEYSTORE_FILE" ] && [ -f "$KEYSTORE_FILE" ]; then
+              rm -f "$KEYSTORE_FILE"
+            fi
+          }
+          trap cleanup EXIT
+
+          SIGN_ARGS=()
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
+            KEYSTORE_FILE="$(mktemp --suffix=.keystore)"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            SIGN_ARGS=(--keystore "$KEYSTORE_FILE" --key-alias "$ANDROID_KEY_ALIAS")
+            echo "Packaging release-signed Android APK with alias '$ANDROID_KEY_ALIAS'"
+          else
+            echo "::warning::Android release keystore secrets not configured; falling back to debug signing."
+          fi
+
+          rm -rf .nsh/out
+          nsh package --target android --format apk --out .nsh/out "${SIGN_ARGS[@]}"
+
+          shopt -s nullglob
+          APKS=(.nsh/out/*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then
+            echo "No APK produced in apps/mobile/.nsh/out" >&2
+            ls -la .nsh/out >&2 || true
+            exit 1
+          fi
+          mkdir -p ../../dist/upload
+          cp "${APKS[0]}" "../../dist/upload/pig-code-${VERSION}-android.apk"
+          ls -lh ../../dist/upload
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android
+          path: dist/upload/*
+          retention-days: 1
+
+  build-ios:
+    name: Build Mobile (iOS IPA)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify NSH installation
+        run: nsh --version
+
+      - name: Cache NSH iOS native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/mobile/.nsh/rust
+            apps/mobile/target
+            packages/pig-media/target
+            packages/pig-qr-scanner/target
+          key: nsh-release-ios-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.json', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-ios-${{ env.NSH_VERSION }}-
+
+      - name: Stamp release version and build number into apps/mobile/nsh.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/mobile/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          data["build"] = max(1, int(os.environ["BUILD_NUM"]))
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Package iOS IPA
+        working-directory: apps/mobile
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_SIGN_IDENTITY: ${{ secrets.IOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH=""
+          P12_PATH=""
+          PROFILE_PATH=""
+          cleanup() {
+            if [ -n "$KEYCHAIN_PATH" ]; then
+              security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+            fi
+            rm -f "${P12_PATH:-}" "${PROFILE_PATH:-}"
+          }
+          trap cleanup EXIT
+
+          rm -rf .nsh/out
+          mkdir -p ../../dist/upload
+
+          if [ -n "$IOS_CERTIFICATE_P12_BASE64" ] && [ -n "$IOS_PROVISIONING_PROFILE_BASE64" ] && [ -n "$IOS_SIGN_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/pigcode-ios-signing.keychain-db"
+            KEYCHAIN_PW="$(openssl rand -base64 24)"
+            P12_PATH="$RUNNER_TEMP/ios-cert.p12"
+            PROFILE_PATH="$RUNNER_TEMP/ios-profile.mobileprovision"
+
+            printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 -d > "$P12_PATH"
+            printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -d > "$PROFILE_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+            nsh package --target ios --sign "$IOS_SIGN_IDENTITY" --profile "$PROFILE_PATH" --out .nsh/out
+
+            shopt -s nullglob
+            IPAS=(.nsh/out/*.ipa)
+            if [ ${#IPAS[@]} -eq 0 ]; then
+              echo "No signed IPA produced in apps/mobile/.nsh/out" >&2
+              ls -la .nsh/out >&2 || true
+              exit 1
+            fi
+            cp "${IPAS[0]}" "../../dist/upload/pig-code-${VERSION}-ios.ipa"
+          else
+            echo "::notice::iOS Apple Developer signing secrets are not configured; building unsigned .ipa for sideloading (AltStore / Sideloadly / TrollStore)."
+            nsh package --target ios --out .nsh/out
+
+            shopt -s nullglob
+            APPS=(.nsh/out/*.app)
+            if [ ${#APPS[@]} -eq 0 ]; then
+              echo "No .app bundle produced in apps/mobile/.nsh/out" >&2
+              ls -la .nsh/out >&2 || true
+              exit 1
+            fi
+            IPA_STAGE="$(mktemp -d)"
+            mkdir -p "$IPA_STAGE/Payload"
+            cp -R "${APPS[0]}" "$IPA_STAGE/Payload/"
+            (cd "$IPA_STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/upload/pig-code-${VERSION}-ios-unsigned.ipa" Payload)
+            rm -rf "$IPA_STAGE"
+          fi
+          ls -lh ../../dist/upload
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios
+          path: dist/upload/*
+          retention-days: 1
+
+  release:
+    name: Publish Mobile Release
+    needs: [prepare, build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-android
+          path: dist/assets
+
+      - name: Download iOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mobile-ios
+          path: dist/assets
+
+      - name: Generate pig-code-mobile-SHA256SUMS.txt
+        working-directory: dist/assets
+        run: |
+          sha256sum * | sort -k2 > ../pig-code-mobile-SHA256SUMS.txt
+          cat ../pig-code-mobile-SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          mkdir -p dist/release
+          cp dist/assets/* dist/release/
+          cp dist/pig-code-mobile-SHA256SUMS.txt dist/release/
+
+          cat > release-notes.md << EOF
+          ## Pig Code Mobile (${TAG})
+
+          Native mobile client built with NSH for Android and iOS, connecting to Pig Code desktop/server via Pig Relay or LAN direct pairing.
+
+          ### Included Packages
+          - Android: \`pig-code-${VERSION}-android.apk\` (universal arm64-v8a + armeabi-v7a, signed with Pig Code release keystore)
+          - iOS: \`pig-code-${VERSION}-ios.ipa\` (or \`pig-code-${VERSION}-ios-unsigned.ipa\` when Apple signing secrets are not set, for AltStore / Sideloadly sideloading)
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+          else
+            FLAGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            if ! gh release create "$TAG" dist/release/* \
+              --title "Pig Code ${TAG}" \
+              --notes-file release-notes.md \
+              "${FLAGS[@]}"; then
+              gh release upload "$TAG" dist/release/* --clobber
+            fi
+          fi

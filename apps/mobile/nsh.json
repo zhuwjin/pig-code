@@ -3,6 +3,7 @@
   "id": "com.pigcode.mobile",
   "version": "0.1.1",
   "build": 1,
+  "icon": "assets/icons/pig.svg",
   "theme": "theme.json",
   "appearance": "system",
   "updater": {
