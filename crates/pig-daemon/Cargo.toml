@@ -1,46 +1,46 @@
 [package]
 name = "pig-daemon"
 version = "0.1.1"
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
-pig-core = { path = "../pig-core" }
-pig-exec-server = { path = "../pig-exec-server" }
-pig-plugin-host = { path = "../pig-plugin-host" }
-pig-protocol = { path = "../pig-protocol" }
-pig-provider = { path = "../pig-provider" }
-pig-utils = { path = "../pig-utils" }
-async-channel = "2"
-flate2 = "1"
+pig-core = { workspace = true }
+pig-exec-server = { workspace = true }
+pig-plugin-host = { workspace = true }
+pig-protocol = { workspace = true }
+pig-provider = { workspace = true }
+pig-utils = { workspace = true }
+async-channel = { workspace = true }
+flate2 = { workspace = true }
 fs2 = "0.4"
-futures-util = "0.3"
+futures-util = { workspace = true }
 hex = "0.4"
-portable-pty = "0.9"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+portable-pty = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
-tracing = "0.1"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
+tracing = { workspace = true }
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
-url = "2"
-uuid = { version = "1", features = ["v4"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+url = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(not(target_env = "musl"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "system-proxy"] }
-tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+reqwest = { workspace = true, features = ["json", "native-tls", "system-proxy"] }
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+reqwest = { workspace = true, features = ["json", "rustls-tls-webpki-roots", "system-proxy"] }
+rustls = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.57", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

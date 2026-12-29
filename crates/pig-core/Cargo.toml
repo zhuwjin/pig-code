@@ -1,45 +1,45 @@
 [package]
 name = "pig-core"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 autotests = false
 
 [dependencies]
-pig-browser = { path = "../pig-browser" }
-pig-desktop = { path = "../pig-desktop" }
-pig-protocol = { path = "../pig-protocol" }
-pig-provider = { path = "../pig-provider" }
-pig-utils = { path = "../pig-utils" }
-async-channel = "2"
-encoding_rs = "0.8"
-quickjs-jit = "0.14.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "time", "io-util", "sync"] }
-tokio-util = "0.7"
+pig-browser = { workspace = true }
+pig-desktop = { workspace = true }
+pig-protocol = { workspace = true }
+pig-provider = { workspace = true }
+pig-utils = { workspace = true }
+async-channel = { workspace = true }
+encoding_rs = { workspace = true }
+quickjs-jit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "process", "time", "io-util", "sync"] }
+tokio-util = { workspace = true }
 time = { version = "0.3", features = ["local-offset"] }
 toml = "0.8"
-futures-util = "0.3"
+futures-util = { workspace = true }
 similar = "2"
-regex = "1"
+regex = { workspace = true }
 glob = "0.3"
 ignore = "0.4"
 globset = "0.4"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff"] }
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "tiff"] }
 scraper = "0.23"
-rusqlite = { version = "0.32", features = ["bundled"] }
-sha2 = "0.10"
-tracing = "0.1"
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
 tree-sitter = "0.25"
 tree-sitter-bash = "0.25"
-portable-pty = "0.9"
+portable-pty = { workspace = true }
 
 [target.'cfg(not(target_env = "musl"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls", "system-proxy"] }
+reqwest = { workspace = true, features = ["json", "stream", "native-tls", "system-proxy"] }
 
 [target.'cfg(target_env = "musl")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots", "system-proxy"] }
+reqwest = { workspace = true, features = ["json", "stream", "rustls-tls-webpki-roots", "system-proxy"] }
 
 # macOS: the real Finder icon via NSWorkspace
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -49,11 +49,11 @@ objc2-foundation = "0.3"
 
 # Unix: the kernel version via uname, for os.release() in the user agent
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 # Windows: the real Explorer/Windows Terminal app icons, mirroring the macOS Finder icon path
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.57", features = [
+windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
@@ -106,7 +106,7 @@ name = "pig-linux-sandbox"
 path = "src/bin/pig-linux-sandbox.rs"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 dunce = "1"
 
 [[test]]

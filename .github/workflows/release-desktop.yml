@@ -96,6 +96,17 @@ jobs:
         with:
           key: desktop-${{ matrix.artifact_name }}
 
+      - name: Cache NSH desktop release builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            packages/nsh-ghostty/target
+            packages/pig-daemon-launcher/target
+          key: nsh-release-desktop-${{ matrix.artifact_name }}-v0.11.1-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-desktop-${{ matrix.artifact_name }}-v0.11.1-
+
       - name: Install Zig for libghostty-vt (Windows and Linux)
         if: runner.os != 'macOS'
         uses: mlugg/setup-zig@v2

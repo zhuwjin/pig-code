@@ -11,15 +11,21 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  NSH_VERSION: v0.11.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
-  check:
+  rust:
+    name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os:
+          - ubuntu-latest
           - macos-latest
           - windows-latest
-          - ubuntu-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +35,68 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
+          key: rust
           cache-on-failure: "true"
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libssl-dev
+
+      - name: Check all Rust targets
+        run: cargo check --all-targets --locked
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Build daemon and helper binaries (Linux)
+        if: runner.os == 'Linux'
+        run: cargo build --workspace --locked --bin pig-daemon --bin pig-exec-server --bin pig-linux-sandbox
+
+      - name: Build daemon and helper binaries (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --workspace --locked --bin pig-daemon --bin pig-exec-server --bin pig-windows-sandbox
+
+      - name: Build daemon and helper binaries (macOS)
+        if: runner.os == 'macOS'
+        run: cargo build --workspace --locked --bin pig-daemon --bin pig-exec-server
+
+      - name: Smoke test pig-exec-server
+        shell: bash
+        run: |
+          ./target/debug/pig-exec-server --version
+          ./target/debug/pig-exec-server --capabilities
+
+      - name: Upload daemon binaries for desktop tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-bins-${{ matrix.os }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            target/debug/pig-daemon
+            target/debug/pig-daemon.exe
+            target/debug/pig-exec-server
+            target/debug/pig-exec-server.exe
+            target/debug/pig-linux-sandbox
+            target/debug/pig-windows-sandbox.exe
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: [rust]
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Install Zig for libghostty-vt (Windows and Linux)
         if: runner.os != 'macOS'
@@ -45,8 +112,6 @@ jobs:
 
       - name: Install NSH (macOS and Linux)
         if: runner.os != 'Windows'
-        env:
-          NSH_VERSION: v0.11.1
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -54,8 +119,6 @@ jobs:
       - name: Install NSH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          NSH_VERSION: v0.11.1
         run: |
           irm https://nsh.dev/install.ps1 | iex
           Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
@@ -63,32 +126,30 @@ jobs:
       - name: Verify NSH installation
         run: nsh --version
 
-      - name: Check all Rust targets
-        run: cargo check --all-targets --locked
+      - name: Cache NSH desktop native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/nsh-ghostty/target
+            packages/pig-daemon-launcher/target
+          key: nsh-desktop-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
+          restore-keys: |
+            nsh-desktop-${{ runner.os }}-${{ env.NSH_VERSION }}-
 
-      - name: Run Rust workspace tests
-        run: cargo test --workspace --locked
-
-      - name: Build pig-daemon and pig-exec-server
-        run: cargo build --locked --bin pig-daemon --bin pig-exec-server
-
-      - name: Build Linux Landlock sandbox helper
-        if: runner.os == 'Linux'
-        run: cargo build --locked -p pig-core --bin pig-linux-sandbox
-
-      - name: Build Windows sandbox helper
-        if: runner.os == 'Windows'
-        run: cargo build --locked -p pig-core --bin pig-windows-sandbox
-
-      - name: Smoke test pig-exec-server
-        shell: bash
-        run: |
-          ./target/debug/pig-exec-server --version
-          ./target/debug/pig-exec-server --capabilities
+      - name: Download daemon binaries from Rust job
+        uses: actions/download-artifact@v4
+        with:
+          name: daemon-bins-${{ matrix.os }}
+          path: target/debug
 
       - name: Add target/debug to PATH (macOS and Linux)
         if: runner.os != 'Windows'
-        run: echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+        run: |
+          chmod +x "$GITHUB_WORKSPACE"/target/debug/pig-*
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
 
       - name: Add target/debug to PATH (Windows)
         if: runner.os == 'Windows'
@@ -102,6 +163,56 @@ jobs:
       - name: Run NSH desktop tests
         working-directory: apps/desktop
         run: nsh test
+
+  mobile:
+    name: Mobile (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux system libraries and fonts
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes fonts-dejavu-core pkg-config libfontconfig-dev libssl-dev
+
+      - name: Install NSH (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+
+      - name: Verify NSH installation
+        run: nsh --version
+
+      - name: Cache NSH mobile native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/pig-media/target
+            packages/pig-qr-scanner/target
+          key: nsh-mobile-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.json', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          restore-keys: |
+            nsh-mobile-${{ runner.os }}-${{ env.NSH_VERSION }}-
 
       - name: Check NSH mobile app
         working-directory: apps/mobile

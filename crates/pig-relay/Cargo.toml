@@ -1,32 +1,32 @@
 [package]
 name = "pig-relay"
 version = "0.1.1"
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
-pig-protocol = { path = "../pig-protocol" }
-pig-utils = { path = "../pig-utils" }
-async-channel = "2"
-base64 = "0.22"
-futures-util = "0.3"
+pig-protocol = { workspace = true }
+pig-utils = { workspace = true }
+async-channel = { workspace = true }
+base64 = { workspace = true }
+futures-util = { workspace = true }
 hmac = "0.12"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "server"] }
 rand = "0.9"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+reqwest = { workspace = true, features = ["json", "rustls-tls-webpki-roots"] }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 subtle = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
-tokio-tungstenite = "0.28"
-tracing = "0.1"
-url = "2"
-uuid = { version = "1", features = ["v4"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util", "sync"] }
+tokio-tungstenite = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
-pig-core = { path = "../pig-core" }
-pig-daemon = { path = "../pig-daemon" }
-pig-provider = { path = "../pig-provider" }
+pig-core = { workspace = true }
+pig-daemon = { workspace = true }
+pig-provider = { workspace = true }
