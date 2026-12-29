@@ -60,24 +60,28 @@ jobs:
             nsh_target: windows
             rust_target: ""
             arch_flag: ""
+            dmg_arch: ""
             artifact_name: desktop-windows-x86_64
           - label: macOS ARM64
             runner: macos-latest
             nsh_target: macos
             rust_target: ""
             arch_flag: "--arch arm64"
+            dmg_arch: "arm64"
             artifact_name: desktop-macos-arm64
           - label: macOS Intel
             runner: macos-latest
             nsh_target: macos
             rust_target: x86_64-apple-darwin
             arch_flag: "--arch x86_64"
+            dmg_arch: "x86_64"
             artifact_name: desktop-macos-x86_64
           - label: Linux x86_64
             runner: ubuntu-latest
             nsh_target: linux
             rust_target: ""
             arch_flag: ""
+            dmg_arch: ""
             artifact_name: desktop-linux-x86_64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -98,7 +102,7 @@ jobs:
         with:
           version: 0.17.0
 
-      - name: Install Linux GTK4 & system libraries
+      - name: Install Linux GTK4, packaging tools & system libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -112,7 +116,30 @@ jobs:
             libwebkitgtk-6.0-dev \
             libasound2-dev \
             libdbus-1-dev \
-            libsecret-1-dev
+            libsecret-1-dev \
+            file \
+            desktop-file-utils \
+            squashfs-tools
+          if ! command -v appimagetool >/dev/null 2>&1; then
+            curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+            chmod +x /tmp/appimagetool
+            sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          fi
+
+      - name: Ensure Inno Setup 6 is available (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path (Join-Path $defaultPath "ISCC.exe"))) {
+              choco install innosetup -y --no-progress
+            }
+            if (Test-Path (Join-Path $defaultPath "ISCC.exe")) {
+              Add-Content -Path $env:GITHUB_PATH -Value $defaultPath
+            }
+          }
 
       - name: Install NSH (macOS and Linux)
         if: runner.os != 'Windows'
@@ -147,30 +174,78 @@ jobs:
               f.write("\n")
           '
 
-      - name: Package desktop app (macOS / Linux)
-        if: runner.os != 'Windows'
+      - name: Package desktop app (macOS)
+        if: matrix.nsh_target == 'macos'
         working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DMG_ARCH: ${{ matrix.dmg_arch }}
         run: |
-          SIGN_ARGS=()
-          if [ "${{ matrix.nsh_target }}" = "macos" ]; then
-            SIGN_ARGS=(--sign -)
-          fi
-          nsh package --target ${{ matrix.nsh_target }} ${{ matrix.arch_flag }} "${SIGN_ARGS[@]}" --out .nsh/out
+          nsh package --target macos ${{ matrix.arch_flag }} --sign - --out .nsh/out
           mkdir -p ../../dist/upload
-          cp .nsh/out/pig-code-${{ needs.prepare.outputs.version }}-*.tar.gz ../../dist/upload/ 2>/dev/null || true
-          cp .nsh/out/pig-code-${{ needs.prepare.outputs.version }}-*.zip ../../dist/upload/ 2>/dev/null || true
-          cp .nsh/out/pig-code.dmg ../../dist/upload/pig-code-${{ needs.prepare.outputs.version }}-${{ matrix.artifact_name }}.dmg 2>/dev/null || true
+          cp .nsh/out/pig-code-${VERSION}-*.tar.gz ../../dist/upload/
+          DMG_STAGE="$(mktemp -d)"
+          cp -R .nsh/out/pig-code.app "$DMG_STAGE/pig-code.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create \
+            -volname "Pig Code" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "../../dist/upload/pig-code-${VERSION}-macos-${DMG_ARCH}.dmg"
+          rm -rf "$DMG_STAGE"
           ls -la ../../dist/upload
 
-      - name: Package desktop app (Windows)
+      - name: Package desktop app (Linux .tar.gz + .AppImage + .deb)
+        if: matrix.nsh_target == 'linux'
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          nsh package --target linux --format appimage --out .nsh/out
+          nsh package --target linux --format deb --out .nsh/out
+          mkdir -p ../../dist/upload
+          cp .nsh/out/pig-code-${VERSION}-*.tar.gz ../../dist/upload/
+          shopt -s nullglob nocaseglob
+          APPIMAGES=(.nsh/out/*.AppImage)
+          if [ ${#APPIMAGES[@]} -eq 0 ]; then
+            echo "Expected .AppImage output in .nsh/out" >&2
+            ls -la .nsh/out
+            exit 1
+          fi
+          cp "${APPIMAGES[0]}" "../../dist/upload/pig-code-${VERSION}-linux-x86_64.AppImage"
+          DEBS=(.nsh/out/*.deb)
+          if [ ${#DEBS[@]} -eq 0 ]; then
+            echo "Expected .deb output in .nsh/out" >&2
+            ls -la .nsh/out
+            exit 1
+          fi
+          cp "${DEBS[0]}" "../../dist/upload/pig-code-${VERSION}-linux-x86_64.deb"
+          ls -la ../../dist/upload
+
+      - name: Package desktop app (Windows .zip + Inno Setup .exe)
         if: runner.os == 'Windows'
         working-directory: apps/desktop
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           nsh package --target windows --out .nsh/out
           $uploadDir = Join-Path $PWD "..\..\dist\upload"
           New-Item -ItemType Directory -Force -Path $uploadDir | Out-Null
-          Get-ChildItem ".nsh\out\pig-code-${{ needs.prepare.outputs.version }}-*.zip" | Copy-Item -Destination $uploadDir -Force
+          Get-ChildItem ".nsh\out\pig-code-$env:VERSION-*.zip" | Copy-Item -Destination $uploadDir -Force
+          $setupExe = Get-ChildItem ".nsh\out" -Recurse -Filter "*setup*.exe" | Select-Object -First 1
+          if (-not $setupExe -and (Test-Path ".nsh\out\pig-code.iss")) {
+            & ISCC.exe /O".nsh\out" ".nsh\out\pig-code.iss"
+            if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+            $setupExe = Get-ChildItem ".nsh\out" -Recurse -Filter "*setup*.exe" | Select-Object -First 1
+          }
+          if (-not $setupExe) {
+            Get-ChildItem ".nsh\out" -Recurse | Select-Object FullName
+            throw "Expected Inno Setup installer (.exe) in .nsh\out"
+          }
+          Copy-Item $setupExe.FullName -Destination (Join-Path $uploadDir "pig-code-$env:VERSION-windows-x86_64-setup.exe") -Force
           Get-ChildItem $uploadDir
 
       - name: Upload packaged desktop assets
@@ -273,9 +348,14 @@ jobs:
           Standalone thin desktop client built with NSH (\`nsh-updater\` compatible).
           Local backend \`pig-daemon\` is decoupled and installed independently into \`~/.pigcode/bin\` via in-app download or the \`pig-daemon-*\` release assets.
 
+          ### Installers
+          - Windows: \`pig-code-${VERSION}-windows-x86_64-setup.exe\` (Inno Setup installer)
+          - macOS: \`pig-code-${VERSION}-macos-arm64.dmg\`, \`pig-code-${VERSION}-macos-x86_64.dmg\`
+          - Linux: \`pig-code-${VERSION}-linux-x86_64.AppImage\`, \`pig-code-${VERSION}-linux-x86_64.deb\`
+
           ### Included Updater Files
           - \`latest.json\` (and \`latest.json.sig\` when signed with \`NSH_UPDATER_SECRET_KEY\`)
-          - Platform archives: \`pig-code-${VERSION}-windows-x86_64.zip\`, \`pig-code-${VERSION}-macos-arm64.tar.gz\`, \`pig-code-${VERSION}-macos-x86_64.tar.gz\`, \`pig-code-${VERSION}-linux-x86_64.tar.gz\`
+          - Platform archives: \`pig-code-${VERSION}-windows-x86_64.zip\`, \`pig-code-${VERSION}-macos-aarch64.tar.gz\`, \`pig-code-${VERSION}-macos-x86_64.tar.gz\`, \`pig-code-${VERSION}-linux-x86_64.tar.gz\`
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
