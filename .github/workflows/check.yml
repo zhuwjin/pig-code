@@ -68,10 +68,10 @@ jobs:
           ./target/debug/pig-exec-server --version
           ./target/debug/pig-exec-server --capabilities
 
-      - name: Upload daemon binaries for desktop tests
+      - name: Upload daemon binaries and test fixtures for desktop tests
         uses: actions/upload-artifact@v4
         with:
-          name: daemon-bins-${{ matrix.os }}
+          name: desktop-test-deps-${{ matrix.os }}
           retention-days: 1
           if-no-files-found: error
           path: |
@@ -81,6 +81,8 @@ jobs:
             target/debug/pig-exec-server.exe
             target/debug/pig-linux-sandbox
             target/debug/pig-windows-sandbox.exe
+            target/test-tmp/moon-plugin/moon.pigpkg
+            target/test-tmp/moon-plugin/root.pub
 
   desktop:
     name: Desktop (${{ matrix.os }})
@@ -139,11 +141,11 @@ jobs:
           restore-keys: |
             nsh-desktop-${{ runner.os }}-${{ env.NSH_VERSION }}-
 
-      - name: Download daemon binaries from Rust job
+      - name: Download daemon binaries and test fixtures from Rust job
         uses: actions/download-artifact@v4
         with:
-          name: daemon-bins-${{ matrix.os }}
-          path: target/debug
+          name: desktop-test-deps-${{ matrix.os }}
+          path: target
 
       - name: Add target/debug to PATH (macOS and Linux)
         if: runner.os != 'Windows'
