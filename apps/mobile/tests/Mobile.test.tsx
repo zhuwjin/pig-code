@@ -92,7 +92,7 @@ test("navigates chats, tool details, controls/stats sheet, inbox, bots, and sett
   await app.waitFor("id:mobile-tool-sheet-close");
   expect(app.texts()).toContain("Cargo.toml");
   await app.press("id:mobile-tool-sheet-close");
-  await app.waitFor("id:mobile-tool-sheet-close", { state: "gone" });
+  await app.waitFor("id:mobile-tool-sheet", { state: "gone" });
 
   // Controls sheet (model/permissions/plan) and Stats sheet (TTFT/speed/context) are separate sheets.
   await app.press("id:mobile-chat-controls-btn");

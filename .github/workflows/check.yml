@@ -135,11 +135,13 @@ jobs:
             ~/.nsh
             ~/.cargo/registry/cache
             ~/.cargo/git/db
+            apps/desktop/.nsh/rust
+            apps/desktop/target
             packages/nsh-ghostty/target
             packages/pig-daemon-launcher/target
-          key: nsh-desktop-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
+          key: nsh-desktop-v2-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
           restore-keys: |
-            nsh-desktop-${{ runner.os }}-${{ env.NSH_VERSION }}-
+            nsh-desktop-v2-${{ runner.os }}-${{ env.NSH_VERSION }}-
 
       - name: Download daemon binaries and test fixtures from Rust job
         uses: actions/download-artifact@v4
@@ -210,11 +212,13 @@ jobs:
             ~/.nsh
             ~/.cargo/registry/cache
             ~/.cargo/git/db
+            apps/mobile/.nsh/rust
+            apps/mobile/target
             packages/pig-media/target
             packages/pig-qr-scanner/target
-          key: nsh-mobile-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.json', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          key: nsh-mobile-v2-${{ runner.os }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.json', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
           restore-keys: |
-            nsh-mobile-${{ runner.os }}-${{ env.NSH_VERSION }}-
+            nsh-mobile-v2-${{ runner.os }}-${{ env.NSH_VERSION }}-
 
       - name: Check NSH mobile app
         working-directory: apps/mobile

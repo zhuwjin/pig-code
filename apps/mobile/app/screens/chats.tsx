@@ -484,11 +484,12 @@ export function ChatsScreen(props: {
         popupClass="rounded-t-2xl border-t border-border bg-popover px-5 pb-6 pt-2"
         accessibilityLabel={t("mobile.chats.manage_session")}
       >
-        <If when={managedSession() !== null}>
-          {() => {
-            const session = () => managedSession()!;
-            return (
-              <View testID="mobile-session-actions-sheet" class="gap-3 pb-2">
+        <View testID="mobile-session-actions-sheet" class="gap-3 pb-2">
+          <If when={managedSession() !== null}>
+            {() => {
+              const session = () => managedSession()!;
+              return (
+                <View class="gap-3">
                 <View class="flex-row items-center justify-between gap-2">
                   <View class="min-w-0 flex-1">
                     <Text style={{ numberOfLines: 1 }} class="text-base font-semibold text-foreground">
@@ -645,6 +646,7 @@ export function ChatsScreen(props: {
             );
           }}
         </If>
+        </View>
       </Sheet>
 
       {/* New Chat Sheet */}

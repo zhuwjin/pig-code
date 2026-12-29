@@ -1119,12 +1119,13 @@ export function ChatDetailScreen(props: {
         popupClass="rounded-t-2xl border-t border-border bg-popover pt-2"
         accessibilityLabel={t("mobile.chat.tool_details")}
       >
-        <If when={selectedTool() !== null}>
-          {() => {
-            const tool = selectedTool()!;
-            const copyPayload = tool.edit?.unified_diff || tool.output || tool.detail;
-            return (
-              <View class="flex-1">
+        <View testID="mobile-tool-sheet" class="flex-1">
+          <If when={selectedTool() !== null}>
+            {() => {
+              const tool = selectedTool()!;
+              const copyPayload = tool.edit?.unified_diff || tool.output || tool.detail;
+              return (
+                <View class="flex-1">
                 <View class="flex-row items-start justify-between gap-3 px-5 pb-3">
                   <View class="min-w-0 flex-1 gap-1">
                     <View class="flex-row items-center gap-2">
@@ -1250,6 +1251,7 @@ export function ChatDetailScreen(props: {
             );
           }}
         </If>
+        </View>
       </Sheet>
 
       {/* Compaction Summary Sheet */}

@@ -101,11 +101,13 @@ jobs:
         with:
           path: |
             ~/.nsh
+            apps/desktop/.nsh/rust
+            apps/desktop/target
             packages/nsh-ghostty/target
             packages/pig-daemon-launcher/target
-          key: nsh-release-desktop-${{ matrix.artifact_name }}-v0.11.1-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
+          key: nsh-release-desktop-v2-${{ matrix.artifact_name }}-v0.11.1-${{ hashFiles('apps/desktop/nsh.json', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
           restore-keys: |
-            nsh-release-desktop-${{ matrix.artifact_name }}-v0.11.1-
+            nsh-release-desktop-v2-${{ matrix.artifact_name }}-v0.11.1-
 
       - name: Install Zig for libghostty-vt (Windows and Linux)
         if: runner.os != 'macOS'
