@@ -62,20 +62,10 @@ pub enum CoreError {
         credential: String,
         detail: String,
     },
-    RevertTurnInFlight,
     /// Recall rejected: a turn (or the compact pseudo-turn) is in flight
     RecallTurnInFlight,
     /// Recall rejected: the session has no user message to recall
     NothingToRecall,
-    RevertNotModified,
-    RevertWrite {
-        path: String,
-        detail: String,
-    },
-    RevertDelete {
-        path: String,
-        detail: String,
-    },
     // Tasks/subagents
     GitTask {
         detail: String,

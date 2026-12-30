@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
-use pig_protocol::{ApprovalPolicy, CoreError, PermissionSettings, SandboxMode};
+use pig_protocol::{ApprovalPolicy, PermissionSettings, SandboxMode};
 
 use crate::job::SessionToolState;
 use pig_provider::ToolCall;
@@ -256,7 +256,7 @@ pub use tool_search::{
     CALL_TOOL, DeferredToolEntry, DeferredToolRegistry, TOOL_SEARCH_TOOL, unwrap_call_tool,
     validate_tool_arguments,
 };
-pub use tracker::{ChangeTracker, snapshot_from_store, snapshot_to_store};
+pub use tracker::ChangeTracker;
 
 pub use pig_protocol::{TodoItem, TodoStatus};
 

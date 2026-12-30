@@ -407,36 +407,6 @@ pub fn system_prompt_static(global_session: bool, bot_section: Option<&str>) -> 
     prompt
 }
 
-/// Legacy compatibility helper used by unit tests and callers that expect the
-/// static system prompt without session-tail sections.
-#[allow(dead_code, clippy::too_many_arguments)]
-pub fn system_prompt(
-    _cwd: &Path,
-    _has_tools: bool,
-    _git: Option<&str>,
-    _date_frozen: &str,
-    _agents_section: &str,
-    _memory_section: &str,
-    _skills_section: &str,
-) -> String {
-    system_prompt_static(false, None)
-}
-
-#[allow(dead_code, clippy::too_many_arguments)]
-pub fn system_prompt_with_bot(
-    _cwd: &Path,
-    _has_tools: bool,
-    _git: Option<&str>,
-    _date_frozen: &str,
-    _agents_section: &str,
-    _memory_section: &str,
-    _skills_section: &str,
-    bot_section: Option<&str>,
-    global_session: bool,
-) -> String {
-    system_prompt_static(global_session, bot_section)
-}
-
 /// Permission description injected via state-folded turn_reminder on first
 /// turn and after permission changes (never mutating the static system prompt).
 pub(crate) fn mode_line(permissions: PermissionSettings) -> String {
@@ -1023,28 +993,10 @@ mod tests {
     /// system prompt, and different Bots share the entire static core prefix.
     #[test]
     fn system_prompt_is_pure_static_and_bot_shares_prefix() {
-        let a = super::system_prompt(
-            Path::new("/repo-a"),
-            true,
-            Some("main"),
-            "2026-01-01",
-            "## AGENTS.md\nA",
-            "## Workspace memory\nA",
-            "## Available skills\n- a: A",
-        );
-        let b = super::system_prompt(
-            Path::new("/repo-b"),
-            true,
-            Some("feat/xyz (uncommitted changes)"),
-            "2026-12-30",
-            "## AGENTS.md\nB",
-            "## Workspace memory\nB",
-            "## Available skills\n- b: B",
-        );
-        assert_eq!(
-            a, b,
-            "system prompt must be byte-identical across workspace/date/git/AGENTS/memory/skills"
-        );
+        let a = super::system_prompt_static(false, None);
+        let b = super::system_prompt_static(false, None);
+        assert_eq!(a, b);
+        assert!(!a.contains("<env>"));
 
         let bot_a = super::system_prompt_static(false, Some("## Bot identity: Alpha (`alpha`)\n"));
         let bot_b = super::system_prompt_static(false, Some("## Bot identity: Beta (`beta`)\n"));

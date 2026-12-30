@@ -227,12 +227,6 @@ async fn write_diff_revert_cycle() {
         "still original-to-current: {}",
         change.unified_diff
     );
-
-    tracker.revert(&dir.join("sub/new.txt")).unwrap();
-    assert!(
-        !dir.join("sub/new.txt").exists(),
-        "reverting a created file deletes it"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -441,12 +435,6 @@ async fn revert_modified_file_restores_content() {
     assert_eq!(
         std::fs::read_to_string(dir.join("m.txt")).unwrap(),
         "changed\n"
-    );
-
-    tracker.revert(&dir.join("m.txt")).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.join("m.txt")).unwrap(),
-        "original\n"
     );
 }
 

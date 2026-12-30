@@ -912,10 +912,10 @@ You are a code reviewer; output only the issue list.
         );
     }
 
-    /// One session-original store: a foreground child and the parent share
-    /// the first-seen baseline, the dirty queue and the turn scope, so a
-    /// child's writes enter the parent's TurnChanges once. A detached child
-    /// shares baselines but keeps a separate turn scope.
+    /// One in-memory baseline store: a foreground child and the parent share
+    /// the first-seen baseline and the turn scope, so a child's writes enter
+    /// the parent's TurnChanges once. A detached child shares baselines but
+    /// does not enter the parent's current-turn summary.
     #[test]
     fn change_tracker_shares_session_baselines_and_scopes_turn_changes() {
         let tmp = TempDir::new("tracker");
@@ -926,38 +926,14 @@ You are a code reviewer; output only the issue list.
 
         let mut parent = crate::tool::ChangeTracker::default();
         parent.snapshot(&existing).expect("parent snapshot");
-        assert_eq!(parent.take_dirty(), vec![existing.clone()]);
-        assert_eq!(
-            parent.original(&existing),
-            Some(Some("before\n".to_string()))
-        );
 
         let mut child = parent.foreground_child();
         child
             .snapshot(&existing)
             .expect("the shared baseline is already tracked");
-        assert!(
-            parent.take_dirty().is_empty(),
-            "a shared baseline is not persisted twice"
-        );
-        assert_eq!(
-            child.original(&existing),
-            Some(Some("before\n".to_string())),
-            "the child sees the session's first-seen original"
-        );
         child
             .snapshot(&created)
             .expect("snapshot before the child creates the file");
-        assert_eq!(
-            parent.take_dirty(),
-            vec![created.clone()],
-            "a child-created path is visible in the shared dirty queue"
-        );
-        assert_eq!(
-            parent.original(&created),
-            Some(None),
-            "the parent immediately sees the child-created baseline"
-        );
 
         std::fs::write(&existing, "parent\n").expect("parent write");
         std::fs::write(&created, "child\n").expect("child write");
@@ -971,6 +947,8 @@ You are a code reviewer; output only the issue list.
             Some("--- a/existing.txt\n+++ b/existing.txt\n@@ -1 +1 @@\n-before\n+parent\n"),
             "foreground child snapshots share the parent's turn scope"
         );
+        let diff = parent.diff(&tmp.0, &created).expect("diff created");
+        assert_eq!(diff.additions, 1);
 
         let mut detached = parent.detached_child();
         detached
@@ -981,16 +959,18 @@ You are a code reviewer; output only the issue list.
             parent.take_turn_changes(&tmp.0).is_empty(),
             "a detached child must not enter the parent's current-turn summary"
         );
-        assert_eq!(
-            parent.original(&detached_path),
-            Some(None),
+        assert!(
+            parent
+                .tracked_paths()
+                .iter()
+                .any(|p| p.ends_with("detached.txt")),
             "detached children still share session baselines"
         );
     }
 
     /// Concurrent drivers cannot move the first-seen baseline: whichever
     /// thread snapshots first records the pre-write bytes, and the shared
-    /// dirty/turn scopes still contain one entry.
+    /// turn scope still produces one net entry.
     #[test]
     fn change_tracker_first_seen_baseline_survives_concurrent_drivers() {
         let tmp = TempDir::new("tracker-race");
@@ -1016,16 +996,6 @@ You are a code reviewer; output only the issue list.
                 std::fs::write(&second_path, "second\n").expect("second write");
             });
         });
-        assert_eq!(
-            parent.original(&path),
-            Some(Some("v0\n".to_string())),
-            "the first-seen original wins across concurrent drivers"
-        );
-        assert_eq!(
-            parent.take_dirty(),
-            vec![path.clone()],
-            "the shared dirty queue has one entry, not one per driver"
-        );
         let changes = parent.take_turn_changes(&tmp.0);
         assert_eq!(changes.len(), 1, "one net turn entry");
         assert!(

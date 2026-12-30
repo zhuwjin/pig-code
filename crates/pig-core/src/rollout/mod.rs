@@ -130,18 +130,16 @@ fn is_false(value: &bool) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PromptReminderState {
     pub date: String,
-    pub agents: String,
-    pub memory: String,
-    #[serde(default)]
-    pub permissions: Option<(pig_protocol::PermissionSettings, bool, String)>,
     #[serde(default)]
     pub env_key: Option<String>,
     #[serde(default)]
-    pub agents_reminded: Option<String>,
+    pub agents: Option<String>,
     #[serde(default)]
-    pub memory_reminded: Option<String>,
+    pub memory: Option<String>,
     #[serde(default)]
-    pub skills_reminded: Option<String>,
+    pub skills: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<(pig_protocol::PermissionSettings, bool, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

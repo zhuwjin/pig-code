@@ -330,10 +330,6 @@ pub enum Op {
         session_id: String,
         enabled: bool,
     },
-    RevertFile {
-        session_id: String,
-        path: String,
-    },
     SearchFiles {
         session_id: String,
         query: String,

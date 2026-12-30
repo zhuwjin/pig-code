@@ -354,17 +354,9 @@ async fn a_credential_write_is_approved_as_one_file() {
     );
     agent.shutdown();
 
-    // The write-only rule also covers the durable side: neither the revert
-    // baseline nor the stored change diff may carry the content the model was
-    // never allowed to read.
+    // The write-only rule also covers the durable side: the stored change diff
+    // must not carry the content the model was never allowed to read.
     let store = pig_core::store::Store::open(&data_dir).expect("reopen store");
-    let originals = store.file_originals(&session_id);
-    assert!(
-        originals.iter().all(|(_, content)| content
-            .as_deref()
-            .is_none_or(|c| !c.contains("AAAA existing"))),
-        "the old credential must not become a persisted baseline: {originals:?}"
-    );
     let changes = store.file_changes(&session_id);
     assert!(
         changes

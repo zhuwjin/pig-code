@@ -1288,11 +1288,6 @@ The sandbox stays on: ordinary paths become writable, but protected files, deny 
             deletions: change.deletions,
         });
     }
-    // Original snapshots newly added by this or any other driver persist to
-    // the file_originals table (cross-restart diff baseline / revert); files
-    // over 4MB are not persisted (the baseline falls back to process memory,
-    // consistent with kimi-code).
-    persist_tracker_originals(ctx.tracker, ctx.store, ctx.session_id);
     GatedToolOutcome::Executed {
         output,
         is_error,

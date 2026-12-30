@@ -1,27 +1,18 @@
 use super::*;
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 type BaselineMap = HashMap<PathBuf, Option<Vec<u8>>>;
 
-/// Session change tracking with one ownership model:
+/// In-memory session change tracking for diff summaries (`+additions / -deletions`):
 ///
 /// - `originals` is the session-wide first-seen baseline, shared by the parent
-///   session and every foreground/background child driver. The first
-///   `snapshot` of a path wins (whatever driver makes it), so the persisted
-///   `file_originals` row is always the true earliest value even when a
-///   background child and the parent race on the same path.
-/// - `dirty` is the shared set of newly inserted baselines awaiting the store.
-///   Any driver's gate may drain it; a turn-end drain is the backstop.
-/// - `turn_originals` is the turn-summary scope. Foreground children share the
-///   parent's scope (their writes belong to the parent turn summary); detached
-///   background children have no turn scope at all (their writes are reported
-///   via FileChanged, not the parent's current-turn summary), so they never
-///   allocate or record an unused map.
+///   session and every foreground/background child driver.
+/// - `turn_originals` is the per-turn summary scope. Foreground children share
+///   the parent's scope (their writes belong to the parent turn summary);
+///   detached background children have no turn scope.
 pub struct ChangeTracker {
     originals: Arc<Mutex<BaselineMap>>,
-    dirty: Arc<Mutex<HashSet<PathBuf>>>,
     turn_originals: Option<Arc<Mutex<BaselineMap>>>,
 }
 
@@ -29,7 +20,6 @@ impl Default for ChangeTracker {
     fn default() -> Self {
         Self {
             originals: Arc::default(),
-            dirty: Arc::default(),
             turn_originals: Some(Arc::default()),
         }
     }
@@ -42,22 +32,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl ChangeTracker {
-    /// A foreground child driver: shares the session baselines, the dirty
-    /// queue and the parent's current-turn summary.
+    /// A foreground child driver: shares the session baselines and the parent's
+    /// current-turn summary.
     pub fn foreground_child(&self) -> Self {
         Self {
             originals: Arc::clone(&self.originals),
-            dirty: Arc::clone(&self.dirty),
             turn_originals: self.turn_originals.clone(),
         }
     }
 
-    /// A detached background child driver: shares the session baselines and
-    /// the dirty queue only.
+    /// A detached background child driver: shares the session baselines only.
     pub fn detached_child(&self) -> Self {
         Self {
             originals: Arc::clone(&self.originals),
-            dirty: Arc::clone(&self.dirty),
             turn_originals: None,
         }
     }
@@ -83,56 +70,8 @@ pub(crate) fn decoded_view(bytes: &[u8]) -> String {
     }
 }
 
-/// Snapshot persistence encoding prefix: non-UTF-8 bytes cross the String boundary as hexadecimal
-const SNAPSHOT_HEX_PREFIX: &str = "pigcode:hex:";
-
-/// Raw bytes → persisted String: valid UTF-8 converts directly; otherwise hex (keeping the store/session signatures unchanged)
-pub fn snapshot_to_store(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => {
-            let mut out = String::with_capacity(SNAPSHOT_HEX_PREFIX.len() + bytes.len() * 2);
-            out.push_str(SNAPSHOT_HEX_PREFIX);
-            for byte in bytes {
-                out.push(
-                    char::from_digit((byte >> 4) as u32, 16).expect("0-15 is a valid hex digit"),
-                );
-                out.push(
-                    char::from_digit((byte & 0x0f) as u32, 16).expect("0-15 is a valid hex digit"),
-                );
-            }
-            out
-        }
-    }
-}
-
-/// Persisted String → raw bytes: decode when the hex prefix is present; no prefix = valid UTF-8 stored directly by the writer
-/// (snapshot_to_store adds the hex prefix only for non-UTF-8 bytes; UTF-8 originals get no prefix)
-pub fn snapshot_from_store(s: &str) -> Vec<u8> {
-    let Some(hex) = s.strip_prefix(SNAPSHOT_HEX_PREFIX) else {
-        return s.as_bytes().to_vec();
-    };
-    let digits = hex.as_bytes();
-    let mut out = Vec::with_capacity(digits.len() / 2);
-    let mut index = 0;
-    while index + 1 < digits.len() {
-        let high = (digits[index] as char).to_digit(16);
-        let low = (digits[index + 1] as char).to_digit(16);
-        match (high, low) {
-            (Some(high), Some(low)) => out.push(((high << 4) | low) as u8),
-            // Invalid hex (corrupted data): truncate as a safety net, never panic
-            _ => break,
-        }
-        index += 2;
-    }
-    out
-}
-
 impl ChangeTracker {
     /// Snapshot raw bytes before modification (None = the file did not exist).
-    /// The session baseline is inserted by whichever driver gets here first and
-    /// is never re-read afterwards; the turn scope records the pre-write state
-    /// only for its first writer.
     pub fn snapshot(&mut self, path: &Path) -> Result<(), String> {
         self.snapshot_with_fs(&crate::job::LocalFileSystem, path)
     }
@@ -144,23 +83,14 @@ impl ChangeTracker {
         path: &Path,
     ) -> Result<(), String> {
         let path_buf = path.to_path_buf();
-        let inserted = {
+        {
             let mut originals = lock(&self.originals);
-            match originals.entry(path_buf.clone()) {
-                std::collections::hash_map::Entry::Occupied(_) => false,
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(read_original_bytes_with_fs(fs, path)?);
-                    true
-                }
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                originals.entry(path_buf.clone())
+            {
+                entry.insert(read_original_bytes_with_fs(fs, path)?);
             }
-        };
-        if inserted {
-            lock(&self.dirty).insert(path_buf.clone());
         }
-        // The first write in this tracker's turn scope records the disk state
-        // before that write; concurrent foreground siblings share the scope,
-        // so whichever snapshots first supplies the turn-start value. Detached
-        // children have no turn scope and stop at the session baselines.
         if let Some(turn_scope) = &self.turn_originals {
             let mut turn = lock(turn_scope);
             if let std::collections::hash_map::Entry::Vacant(entry) = turn.entry(path_buf) {
@@ -168,30 +98,6 @@ impl ChangeTracker {
             }
         }
         Ok(())
-    }
-
-    /// Take the newly inserted baselines awaiting persistence. Shared across
-    /// the session and all child drivers: whichever gate drains first persists
-    /// them; the turn-end drain is the backstop.
-    pub fn take_dirty(&mut self) -> Vec<PathBuf> {
-        lock(&self.dirty).drain().collect()
-    }
-
-    /// Read a path's original snapshot (a None value = the file did not originally exist; a None return = untracked).
-    /// Internal bytes go through snapshot_to_store into a persisted String; the session-side 4MB check logic is unchanged.
-    pub fn original(&self, path: &Path) -> Option<Option<String>> {
-        lock(&self.originals)
-            .get(path)
-            .map(|original| original.as_deref().map(snapshot_to_store))
-    }
-
-    /// Restore the baseline after restart (from the file_originals table; restored entries are not marked dirty, avoiding write-back).
-    /// The persisted String is turned back into bytes via snapshot_from_store.
-    pub fn restore(&mut self, entries: Vec<(PathBuf, Option<String>)>) {
-        let mut originals = lock(&self.originals);
-        for (path, original) in entries {
-            originals.insert(path, original.map(|s| snapshot_from_store(&s)));
-        }
     }
 
     /// Produce the "original → current" unified diff and added/removed line counts (both sides decoded to the LF view first).
@@ -283,31 +189,6 @@ impl ChangeTracker {
         changes
     }
 
-    /// Revert: write the original bytes back verbatim (byte-exact for GBK/UTF-16/CRLF); newly created files are deleted.
-    pub fn revert(&mut self, path: &Path) -> Result<(), CoreError> {
-        self.revert_with_fs(&crate::job::LocalFileSystem, path)
-    }
-
-    pub fn revert_with_fs(
-        &mut self,
-        fs: &dyn crate::job::ExecutorFileSystem,
-        path: &Path,
-    ) -> Result<(), CoreError> {
-        let Some(original) = lock(&self.originals).remove(path) else {
-            return Err(CoreError::RevertNotModified);
-        };
-        match original {
-            Some(bytes) => fs.write_atomic(path, &bytes).map_err(|e| CoreError::RevertWrite {
-                path: path.display().to_string(),
-                detail: e.to_string(),
-            }),
-            None => fs.remove_file(path).map_err(|e| CoreError::RevertDelete {
-                path: path.display().to_string(),
-                detail: e.to_string(),
-            }),
-        }
-    }
-
     pub fn tracked_paths(&self) -> Vec<String> {
         lock(&self.originals)
             .keys()
@@ -320,8 +201,8 @@ impl ChangeTracker {
 mod tests {
     use super::*;
 
-    /// The session baselines and dirty queue stay shared, foreground children
-    /// share the parent's turn scope, and detached children allocate none.
+    /// The session baselines stay shared, foreground children share the
+    /// parent's turn scope, and detached children allocate none.
     #[test]
     fn foreground_children_share_the_turn_scope_and_detached_children_skip_it() {
         let parent = ChangeTracker::default();
@@ -343,9 +224,8 @@ mod tests {
             "a detached child must not allocate an unused turn map"
         );
         assert!(
-            Arc::ptr_eq(&detached.originals, &parent.originals)
-                && Arc::ptr_eq(&detached.dirty, &parent.dirty),
-            "session baselines and the dirty queue stay shared"
+            Arc::ptr_eq(&detached.originals, &parent.originals),
+            "session baselines stay shared"
         );
         assert!(
             detached.take_turn_changes(Path::new("/tmp")).is_empty(),

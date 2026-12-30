@@ -300,23 +300,12 @@ async fn real_pig_exec_server_drives_full_tool_suite_diff_revert_git_and_trust_i
     assert!(!is_err, "ExecCommand failed: {out}");
     assert!(out.contains("EXEC_SERVER_OK"), "{out}");
 
-    // 8. ChangeTracker diff + revert via remote FS
+    // 8. ChangeTracker diff via remote FS
     let turn_changes = tracker.take_turn_changes_with_fs(env.fs.as_ref(), &workspace);
     assert!(
         turn_changes.iter().any(|c| c.path == "src/app.txt"),
         "expected src/app.txt in turn changes: {:?}",
         turn_changes
-    );
-    let extra_full = env
-        .fs
-        .canonicalize(&workspace.join("src/extra.txt"))
-        .expect("canonical extra.txt");
-    tracker
-        .revert_with_fs(env.fs.as_ref(), &extra_full)
-        .expect("revert newly created file over remote FS");
-    assert!(
-        !env.fs.exists(&extra_full),
-        "reverted newly created file must be removed on remote FS"
     );
 
     let _ = std::fs::remove_dir_all(&workspace);

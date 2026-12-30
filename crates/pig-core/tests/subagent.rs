@@ -107,24 +107,6 @@ fn turn_file_changes(events: &[Event]) -> Vec<pig_protocol::EditDiff> {
         .unwrap_or_default()
 }
 
-/// `file_originals` contents for paths ending with `suffix` (None = the file
-/// did not exist when the session first tracked it).
-fn file_originals(data_dir: &Path, sid: &str, suffix: &str) -> Vec<Option<String>> {
-    let db = rusqlite::Connection::open(data_dir.join("store.sqlite")).unwrap();
-    let mut stmt = db
-        .prepare(
-            "SELECT content FROM file_originals
-             WHERE session_id = ?1 AND path LIKE ?2 ORDER BY path",
-        )
-        .unwrap();
-    stmt.query_map(rusqlite::params![sid, format!("%{suffix}")], |row| {
-        row.get::<_, Option<String>>(0)
-    })
-    .unwrap()
-    .map(|row| row.unwrap())
-    .collect()
-}
-
 fn pdf_fixture() -> Vec<u8> {
     b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n".to_vec()
 }
@@ -591,11 +573,6 @@ async fn subagent_foreground_write_enters_turn_changes_and_original() {
         files[0].unified_diff.contains("+x"),
         "the child write is in the parent turn summary: {}",
         files[0].unified_diff
-    );
-    assert_eq!(
-        file_originals(&data_dir, &sid, "child_write.txt"),
-        vec![None],
-        "the persisted original is the earliest state (created), not the child's output"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
 

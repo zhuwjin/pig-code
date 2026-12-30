@@ -165,7 +165,7 @@ fn file_changes(events: &[Event]) -> Vec<(&str, &str, u32, u32)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scenario_b_allow_all_then_revert() {
-    let (events, dir, agent, session_id) = run_scenario_b(
+    let (events, dir, agent, _session_id) = run_scenario_b(
         ExecMode::ReadOnly,
         Some(ApprovalDecision::Allow),
         "allow",
@@ -247,33 +247,6 @@ async fn scenario_b_allow_all_then_revert() {
         std::fs::read_to_string(&file).unwrap(),
         "hello\nLINE2\nline3\n",
         "file content correctly modified by Write+Edit"
-    );
-
-    agent
-        .ops
-        .send(Op::RevertFile {
-            session_id,
-            path: mock::SCENARIO_B_FILE.into(),
-        })
-        .await
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), agent.events.recv()).await
-        else {
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for FileReverted"
-            );
-            continue;
-        };
-        if matches!(&event, Event::FileReverted { path, .. } if path == mock::SCENARIO_B_FILE) {
-            break;
-        }
-    }
-    assert!(
-        !file.exists(),
-        "newly created file should be deleted after revert"
     );
     agent.shutdown();
 }
@@ -2660,9 +2633,8 @@ async fn running_plan_toggle_is_deferred_and_applied_next_turn() {
     // A nonfatal operation rejection must leave the running turn alone.
     agent
         .ops
-        .send(Op::RevertFile {
+        .send(Op::RecallLastMessage {
             session_id: sid.clone(),
-            path: "README.mock.md".into(),
         })
         .await
         .unwrap();
@@ -2677,7 +2649,7 @@ async fn running_plan_toggle_is_deferred_and_applied_next_turn() {
                 error,
                 fatal: false,
                 ..
-            } if matches!(error.semantic_error(), pig_protocol::CoreError::RevertTurnInFlight)
+            } if matches!(error.semantic_error(), pig_protocol::CoreError::RecallTurnInFlight)
         )),
         "a rejected operation is typed nonfatal: {received:#?}"
     );

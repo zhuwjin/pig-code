@@ -782,61 +782,6 @@ async fn revert_gbk_file_is_byte_exact() {
         "the edit should change the bytes"
     );
 
-    tracker.revert(&file).unwrap();
-    assert_eq!(
-        std::fs::read(&file).unwrap(),
-        original,
-        "revert of a GBK/CRLF file should be byte-exact"
-    );
-}
-
-#[test]
-fn snapshot_store_codec_roundtrip() {
-    // UTF-8 pass-through (valid UTF-8 text persisted as-is, no hex prefix)
-    let text = "abc\n中文\n";
-    let stored = tool::snapshot_to_store(text.as_bytes());
-    assert_eq!(stored, text);
-    assert_eq!(tool::snapshot_from_store(&stored), text.as_bytes());
-
-    // Non-UTF-8 goes through hex
-    let bytes: Vec<u8> = vec![0xFF, 0xFE, 0x01, 0x00, 0xD6, 0xD0];
-    let stored = tool::snapshot_to_store(&bytes);
-    assert!(stored.starts_with("pigcode:hex:"), "{stored}");
-    assert_eq!(tool::snapshot_from_store(&stored), bytes);
-}
-
-#[test]
-fn tracker_original_restore_roundtrip_gbk() {
-    let dir = temp_dir("tracker-store");
-    let file = dir.join("g.txt");
-    let bytes = gbk_bytes("快照内容\n");
-    std::fs::write(&file, &bytes).unwrap();
-
-    let mut tracker = ChangeTracker::default();
-    tracker.snapshot(&file).unwrap();
-    let stored = tracker
-        .original(&file)
-        .expect("tracked")
-        .expect("file exists");
-    assert!(
-        stored.starts_with("pigcode:hex:"),
-        "GBK bytes should be hex-encoded: {stored}"
-    );
-
-    // Simulate a restart: restore into a new tracker; revert should restore the bytes
-    std::fs::write(&file, b"corrupted").unwrap();
-    let mut revived = ChangeTracker::default();
-    revived.restore(vec![(file.clone(), Some(stored))]);
-    revived.revert(&file).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-
-    // UTF-8 file: original() returns the text directly; after restore, revert is equally byte-exact
-    let utf8_file = dir.join("u.txt");
-    std::fs::write(&utf8_file, "plain utf8\n").unwrap();
-    let mut tracker = ChangeTracker::default();
-    tracker.snapshot(&utf8_file).unwrap();
-    let stored = tracker.original(&utf8_file).unwrap().unwrap();
-    assert_eq!(stored, "plain utf8\n");
 }
 
 // ---------- is_sensitive_file ----------

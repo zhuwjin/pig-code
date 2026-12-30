@@ -7,10 +7,9 @@
 //! binary WebSocket frames (`EncodedWireFrame::Binary`) whenever compression
 //! actually reduces the byte count.
 //!
-//! Decoding is self-describing: binary frames beginning with the RFC 1952 gzip
-//! magic bytes (`[0x1f, 0x8b]`) are inflated up to [`WS_MAX_DECOMPRESSED_BYTES`],
-//! while other binary frames are decoded as raw UTF-8 JSON for backwards
-//! compatibility.
+//! Binary frames must be RFC 1952 gzip-compressed payloads (`[0x1f, 0x8b]`) and
+//! are inflated up to [`WS_MAX_DECOMPRESSED_BYTES`]; uncompressed JSON travels
+//! as UTF-8 text frames.
 
 use std::io::{Read as _, Write as _};
 
@@ -137,12 +136,11 @@ pub fn decode_text_json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
 /// Decode a JSON value from a WebSocket binary frame, inflating gzip payloads
 /// up to [`WS_MAX_DECOMPRESSED_BYTES`] when the gzip header is present.
 pub fn decode_binary_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    if is_gzip_payload(bytes) {
-        let inflated = gunzip_bounded(bytes, WS_MAX_DECOMPRESSED_BYTES)?;
-        serde_json::from_slice(&inflated).map_err(|error| error.to_string())
-    } else {
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())
+    if !is_gzip_payload(bytes) {
+        return Err("binary WebSocket frame must be gzip-compressed".to_string());
     }
+    let inflated = gunzip_bounded(bytes, WS_MAX_DECOMPRESSED_BYTES)?;
+    serde_json::from_slice(&inflated).map_err(|error| error.to_string())
 }
 
 /// Inflate a gzip payload while enforcing an upper bound on decompressed bytes.
@@ -228,15 +226,15 @@ mod tests {
     }
 
     #[test]
-    fn raw_binary_json_remains_decodable() {
+    fn non_gzip_binary_frame_is_rejected() {
         let payload = SamplePayload {
-            kind: "legacy".to_string(),
+            kind: "plain".to_string(),
             body: "raw utf8 bytes".to_string(),
         };
         let raw = serde_json::to_vec(&payload).expect("vec");
         assert!(!is_gzip_payload(&raw));
-        let decoded: SamplePayload = decode_binary_json(&raw).expect("decode");
-        assert_eq!(decoded, payload);
+        let err = decode_binary_json::<SamplePayload>(&raw).expect_err("must reject non-gzip binary");
+        assert!(err.contains("gzip"));
     }
 
     #[test]

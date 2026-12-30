@@ -72,33 +72,3 @@ pub(crate) fn emit_bg(
 ) {
     let _ = tx.send_blocking(build(session_id.to_string()));
 }
-
-/// Persist the change tracker's newly inserted session baselines. The dirty
-/// queue is shared by the parent and every child driver, so any gate or the
-/// turn-end backstop may drain it; each path is upserted at most once.
-pub(super) fn persist_tracker_originals(
-    tracker: &mut ChangeTracker,
-    store: &Arc<Mutex<Store>>,
-    session_id: &str,
-) {
-    const MAX_ORIGINAL_BYTES: usize = 4 * 1024 * 1024;
-    let dirty = tracker.take_dirty();
-    if dirty.is_empty() {
-        return;
-    }
-    let store = store.lock().expect("store lock");
-    for path in dirty {
-        if let Some(original) = tracker.original(&path) {
-            let oversized = original
-                .as_ref()
-                .is_some_and(|content| content.len() > MAX_ORIGINAL_BYTES);
-            if !oversized {
-                store.upsert_file_original(
-                    session_id,
-                    &path.to_string_lossy(),
-                    original.as_deref(),
-                );
-            }
-        }
-    }
-}

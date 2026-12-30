@@ -821,34 +821,6 @@ async fn restart_restores_todos_changes_and_revert() {
         "only one current-state entry per path in the replay: {file_changes:?}"
     );
 
-    // Cross-restart revert: original snapshots restored → revert succeeds and the created file is deleted
-    while tokio::time::timeout(Duration::from_millis(200), events2.recv())
-        .await
-        .is_ok()
-    {}
-    agent2
-        .ops
-        .send(Op::RevertFile {
-            session_id: session_a.clone(),
-            path: mock::SCENARIO_B_FILE.to_string(),
-        })
-        .await
-        .unwrap();
-    let ev = recv_until(&events2, Duration::from_secs(5), |e| {
-        matches!(e, Event::FileReverted { .. } | Event::Error { .. })
-    })
-    .await;
-    assert!(
-        ev.iter().any(
-            |e| matches!(e, Event::FileReverted { path, .. } if path == mock::SCENARIO_B_FILE)
-        ),
-        "cross-restart revert should succeed (baseline from the file_originals table): {ev:#?}"
-    );
-    assert!(
-        !cwd.join(mock::SCENARIO_B_FILE).exists(),
-        "the created file should be deleted after revert"
-    );
-
     // Reopen session B: todos restored from the DB (even for a session whose JSONL has no todo records)
     while tokio::time::timeout(Duration::from_millis(200), events2.recv())
         .await

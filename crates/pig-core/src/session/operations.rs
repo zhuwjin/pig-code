@@ -699,11 +699,6 @@ impl Session {
     /// pushed to the UI message-stream panel); nothing is emitted if there
     /// are no changes.
     pub(super) fn flush_turn_changes(&mut self, tx: &async_channel::Sender<Event>) {
-        // Backstop for baselines inserted after the last tool completion (for
-        // example a cancelled tool or a background child's final write); the
-        // shared dirty queue makes this exactly-once regardless of which
-        // driver gets here.
-        persist_tracker_originals(&mut self.tracker, &self.store, &self.agent.id);
         let changes = self
             .tracker
             .take_turn_changes_with_fs(self.state.env.fs.as_ref(), &self.agent.cwd);
@@ -796,49 +791,5 @@ impl Session {
     /// second copy.
     pub(crate) fn config_snapshot(&self) -> Option<&AppConfig> {
         self.runtime.as_deref().map(|runtime| runtime.config())
-    }
-
-    pub fn revert_file(&mut self, path: &str, tx: &async_channel::Sender<Event>) {
-        // Path resolution errors (original English) and revert errors
-        // uniformly go through the CoreError channel
-        let result = tool::resolve_checked_with_fs(
-            self.state.env.fs.as_ref(),
-            &self.agent.cwd,
-            path,
-            false,
-        )
-        .map_err(|e| CoreError::Internal { detail: e })
-        .and_then(|full| {
-            self.tracker
-                .revert_with_fs(self.state.env.fs.as_ref(), &full)
-                .map(|()| full)
-        });
-        match result {
-            Ok(full) => {
-                // After a revert neither the change nor the baseline matters
-                // anymore: clear the store (change row + original snapshot
-                // row)
-                {
-                    let store = self.store.lock().expect("store lock");
-                    store.delete_file_change(&self.agent.id, path);
-                    store.delete_file_original(&self.agent.id, &full.to_string_lossy());
-                }
-                self.emit(
-                    |session_id| Event::FileReverted {
-                        session_id,
-                        path: path.to_string(),
-                    },
-                    tx,
-                );
-            }
-            Err(error) => self.emit(
-                |session_id| Event::Error {
-                    session_id: Some(session_id),
-                    error,
-                    fatal: false,
-                },
-                tx,
-            ),
-        }
     }
 }

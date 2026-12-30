@@ -51,30 +51,6 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(BASELINE_SCHEMA)
             .map_err(|e| format!("store.sqlite baseline schema failed: {e}"))?;
         runtime::create_schema(&tx)?;
-        let has_cache_write_col: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_usage') WHERE name = 'cache_write_tokens')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if !has_cache_write_col {
-            tx.execute_batch(
-                "ALTER TABLE api_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
-            )
-            .map_err(|e| format!("store.sqlite add api_usage.cache_write_tokens failed: {e}"))?;
-        }
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS provider_quota_snapshots (
-                provider TEXT PRIMARY KEY,
-                source TEXT NOT NULL,
-                plan_name TEXT,
-                windows_json TEXT NOT NULL,
-                balance_text TEXT,
-                updated_at_ms INTEGER NOT NULL
-            );",
-        )
-        .map_err(|e| format!("store.sqlite create provider_quota_snapshots failed: {e}"))?;
         notifications::create_schema(&tx)?;
         experts::create_schema(&tx)?;
         search::create_schema(&tx)?;
@@ -87,45 +63,6 @@ fn init_schema(conn: &mut Connection) -> Result<(), String> {
                 format!("store.sqlite set user_version={CURRENT_SCHEMA_VERSION} failed: {e}")
             })?;
     } else {
-        let has_channel_col: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'channel_id')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if !has_channel_col {
-            tx.execute_batch("ALTER TABLE sessions ADD COLUMN channel_id TEXT;")
-                .map_err(|e| format!("store.sqlite add sessions.channel_id failed: {e}"))?;
-        }
-        let has_cache_write_col: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_usage') WHERE name = 'cache_write_tokens')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if !has_cache_write_col {
-            tx.execute_batch(
-                "ALTER TABLE api_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
-            )
-            .map_err(|e| format!("store.sqlite add api_usage.cache_write_tokens failed: {e}"))?;
-        }
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS provider_quota_snapshots (
-                provider TEXT PRIMARY KEY,
-                source TEXT NOT NULL,
-                plan_name TEXT,
-                windows_json TEXT NOT NULL,
-                balance_text TEXT,
-                updated_at_ms INTEGER NOT NULL
-            );",
-        )
-        .map_err(|e| format!("store.sqlite create provider_quota_snapshots failed: {e}"))?;
-        notifications::create_schema(&tx)?;
-        experts::create_schema(&tx)?;
-        team::create_schema(&tx)?;
-        worktrees::create_schema(&tx)?;
         bots::seed_builtin_bots(&tx)?;
     }
     tx.commit()
@@ -265,13 +202,7 @@ const BASELINE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sessions (
                 PRIMARY KEY (session_id, task_id)
             );
             CREATE INDEX IF NOT EXISTS idx_background_jobs_session
-                ON background_jobs(session_id, started_at_ms);
-            CREATE TABLE IF NOT EXISTS file_originals (
-                session_id TEXT NOT NULL,
-                path TEXT NOT NULL,
-                content TEXT,
-                PRIMARY KEY (session_id, path)
-            );";
+                ON background_jobs(session_id, started_at_ms);";
 
 pub struct Store {
     conn: Connection,
@@ -475,7 +406,6 @@ impl Store {
             "api_usage",
             "todos",
             "file_changes",
-            "file_originals",
             "pending_queue",
             "execution_claims",
             "execution_receipts",
@@ -982,40 +912,6 @@ impl Store {
             Err(_) => vec![],
         }
     }
-
-    // ---- Original file snapshots (cross-restart diff baseline / revert) ----
-
-    /// content of None means the file did not originally exist (revert deletes the newly created file)
-    pub fn upsert_file_original(&self, session_id: &str, path: &str, content: Option<&str>) {
-        let _ = self.conn.execute(
-            "INSERT INTO file_originals (session_id, path, content) VALUES (?1, ?2, ?3)
-             ON CONFLICT(session_id, path) DO UPDATE SET content = excluded.content",
-            params![session_id, path, content],
-        );
-    }
-
-    pub fn delete_file_original(&self, session_id: &str, path: &str) {
-        let _ = self.conn.execute(
-            "DELETE FROM file_originals WHERE session_id = ?1 AND path = ?2",
-            params![session_id, path],
-        );
-    }
-
-    /// (path, original content; None = did not originally exist)
-    pub fn file_originals(&self, session_id: &str) -> Vec<(String, Option<String>)> {
-        let mut stmt = match self
-            .conn
-            .prepare("SELECT path, content FROM file_originals WHERE session_id = ?1")
-        {
-            Ok(stmt) => stmt,
-            Err(_) => return vec![],
-        };
-        let rows = stmt.query_map(params![session_id], |row| Ok((row.get(0)?, row.get(1)?)));
-        match rows {
-            Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
-            Err(_) => vec![],
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1070,7 +966,6 @@ mod tests {
         });
         store.set_todos("s1", "[]");
         store.upsert_file_change("s1", "a.rs", "d", 1, 1);
-        store.upsert_file_original("s1", "a.rs", Some("old"));
         store
             .request_session_deletion("s1")
             .expect("request deletion");
@@ -1088,7 +983,6 @@ mod tests {
             "todos should cascade-delete"
         );
         assert!(store.file_changes("s1").is_empty());
-        assert!(store.file_originals("s1").is_empty());
         // Deleting again does not error (idempotent)
         store
             .request_session_deletion("s1")
@@ -1176,25 +1070,6 @@ mod tests {
             "only one row left after deletion"
         );
         assert!(store.file_changes("s2").is_empty(), "isolated per session");
-    }
-
-    #[test]
-    fn file_originals_roundtrip_with_missing_file() {
-        let (_dir, store) = open_test_store("originals");
-        store.upsert_file_original("s1", "/w/exists.rs", Some("old content"));
-        store.upsert_file_original("s1", "/w/new.rs", None);
-        let mut originals = store.file_originals("s1");
-        originals.sort();
-        assert_eq!(
-            originals,
-            vec![
-                ("/w/exists.rs".to_string(), Some("old content".to_string())),
-                ("/w/new.rs".to_string(), None),
-            ],
-            "Some = original content, None = the file did not exist"
-        );
-        store.delete_file_original("s1", "/w/new.rs");
-        assert_eq!(store.file_originals("s1").len(), 1);
     }
 
     #[test]

@@ -73,7 +73,7 @@ pub use approval::approval_detail;
 pub use compact::COMPACTION_MARKER;
 pub(crate) use compact::{CompactOutcome, CompactTrigger, compact_trigger};
 pub(crate) use effects::emit_bg;
-use effects::{fs_access_verb, persist_tracker_originals, remember_project_rule};
+use effects::{fs_access_verb, remember_project_rule};
 pub(crate) use gate::exec_tool_gated_ctx;
 pub(crate) use gate_context::GateCtx;
 pub(crate) use images::compression_note;

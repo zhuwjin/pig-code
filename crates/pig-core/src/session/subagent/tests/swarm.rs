@@ -166,21 +166,6 @@ async fn foreground_swarm_writes_enter_parent_turn_changes_once() {
         files[0].unified_diff
     );
 
-    let originals: Vec<(String, Option<String>)> = session
-        .store
-        .lock()
-        .expect("store lock")
-        .file_originals(&session.agent.id);
-    let matching: Vec<&(String, Option<String>)> = originals
-        .iter()
-        .filter(|(path, _)| path.ends_with("child_write.txt"))
-        .collect();
-    assert_eq!(matching.len(), 1, "one original row: {originals:?}");
-    assert!(
-        matching[0].1.is_none(),
-        "the earliest baseline is 'created': {originals:?}"
-    );
-
     let rollout = std::fs::read_to_string(
         root.join("data")
             .join("sessions")
@@ -341,21 +326,12 @@ async fn background_child_then_parent_write_preserves_original() {
     let deadline = Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let content = std::fs::read_to_string(&path).unwrap_or_default();
-        let originals = session
-            .store
-            .lock()
-            .expect("store lock")
-            .file_originals(&session.agent.id);
-        if content == "x\n"
-            && originals.iter().any(|(original_path, content)| {
-                original_path.ends_with("child_write.txt") && content.as_deref() == Some("before\n")
-            })
-        {
+        if content == "x\n" {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "background child did not finish its write: content={content:?} originals={originals:?}"
+            "background child did not finish its write: content={content:?}"
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
@@ -467,37 +443,6 @@ async fn background_child_then_parent_write_preserves_original() {
         records[0]["files"][0]["unified_diff"].as_str(),
         Some(files[0].unified_diff.as_str()),
         "durable TurnChanges content matches the live event"
-    );
-    let originals: Vec<(String, Option<String>)> = session
-        .store
-        .lock()
-        .expect("store lock")
-        .file_originals(&session.agent.id);
-    let matching: Vec<&(String, Option<String>)> = originals
-        .iter()
-        .filter(|(path, _)| path.ends_with("child_write.txt"))
-        .collect();
-    assert_eq!(matching.len(), 1, "one original row: {originals:?}");
-    assert_eq!(
-        matching[0].1.as_deref(),
-        Some("before\n"),
-        "the parent write must keep the earliest baseline: {originals:?}"
-    );
-
-    session.revert_file("child_write.txt", &tx);
-    assert_eq!(
-        std::fs::read_to_string(&path).expect("reverted file"),
-        "before\n"
-    );
-    assert!(
-        session
-            .store
-            .lock()
-            .expect("store lock")
-            .file_originals(&session.agent.id)
-            .iter()
-            .all(|(path, _)| !path.ends_with("child_write.txt")),
-        "revert clears the baseline row"
     );
     let _ = std::fs::remove_dir_all(root);
 }

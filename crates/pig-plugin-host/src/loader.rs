@@ -128,15 +128,7 @@ pub fn installed_sources(data_dir: &Path) -> Vec<PluginPackageSource> {
 }
 
 pub fn installed_package_path(assets: &Path) -> PathBuf {
-    let pigpkg = assets.join(".pig-package.pigpkg");
-    if pigpkg.is_file() {
-        return pigpkg;
-    }
-    let legacy = assets.join(".pig-package.nshpkg");
-    if legacy.is_file() {
-        return legacy;
-    }
-    pigpkg
+    assets.join(".pig-package.pigpkg")
 }
 
 #[cfg(test)]

@@ -424,39 +424,6 @@ impl Manager {
             );
         }
     }
-    pub(super) fn revert_file(
-        &mut self,
-        event_tx: async_channel::Sender<Event>,
-        session_id: String,
-        path: String,
-    ) {
-        let sessions = &mut self.sessions;
-        match sessions.get_mut(&session_id) {
-            Some(entry) if entry.session.is_some() => {
-                entry
-                    .session
-                    .as_mut()
-                    .expect("session")
-                    .revert_file(&path, &event_tx);
-            }
-            Some(_) => emit(
-                &event_tx,
-                Event::Error {
-                    session_id: Some(session_id),
-                    error: CoreError::RevertTurnInFlight,
-                    fatal: false,
-                },
-            ),
-            None => emit(
-                &event_tx,
-                Event::Error {
-                    session_id: Some(session_id),
-                    error: CoreError::SessionNotFound,
-                    fatal: false,
-                },
-            ),
-        }
-    }
     pub(super) fn recall_last_message(
         &mut self,
         event_tx: async_channel::Sender<Event>,

@@ -537,15 +537,7 @@ impl Session {
             &media_dir,
             resolved.as_ref().map(|model| model.context_window),
         );
-        let originals = store
-            .lock()
-            .expect("store lock")
-            .file_originals(id)
-            .into_iter()
-            .map(|(path, content)| (PathBuf::from(path), content))
-            .collect();
-        let mut tracker = ChangeTracker::default();
-        tracker.restore(originals);
+        let tracker = ChangeTracker::default();
         // After resume, take over the same JSONL and keep appending; failure
         // must be loud (setting None would silently drop all subsequent
         // records). The handle was opened above before tool recovery.
@@ -679,34 +671,11 @@ impl Session {
                 session.memory_prompt = snapshot.memory_prompt.clone();
             }
             session.date_frozen = snapshot.date_frozen.clone();
-            if snapshot.reminders.env_key.is_some() {
-                session.reminders.env_key = snapshot.reminders.env_key.clone();
-                session.reminders.agents = snapshot.reminders.agents_reminded.clone();
-                session.reminders.memory = snapshot.reminders.memory_reminded.clone();
-                session.reminders.skills = snapshot.reminders.skills_reminded.clone();
-                session.reminders.date = snapshot.reminders.date.clone();
-            } else {
-                // Legacy rollout created before session context moved out of
-                // `history[0]`: treat the sections already baked into
-                // `snapshot.text` as already reminded so resume stays byte-stable.
-                session.reminders.env_key = Some(prompt::env_identity_key(
-                    &session.agent.cwd,
-                    session.git_snapshot.as_deref(),
-                    session.global,
-                ));
-                session.reminders.agents = Some(if !snapshot.reminders.agents.is_empty() {
-                    snapshot.reminders.agents.clone()
-                } else {
-                    snapshot.agents_prompt.clone()
-                });
-                session.reminders.memory = Some(if !snapshot.reminders.memory.is_empty() {
-                    snapshot.reminders.memory.clone()
-                } else {
-                    snapshot.memory_prompt.clone()
-                });
-                session.reminders.skills = Some(snapshot.skills_prompt.clone());
-                session.reminders.date = snapshot.reminders.date.clone();
-            }
+            session.reminders.env_key = snapshot.reminders.env_key.clone();
+            session.reminders.agents = snapshot.reminders.agents.clone();
+            session.reminders.memory = snapshot.reminders.memory.clone();
+            session.reminders.skills = snapshot.reminders.skills.clone();
+            session.reminders.date = snapshot.reminders.date.clone();
             // The concrete access boundary is re-injected on the first turn
             // after every cold open; older messages remain byte-stable.
             session.reminders.permissions = None;

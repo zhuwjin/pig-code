@@ -781,10 +781,6 @@ pub enum Event {
         additions: u32,
         deletions: u32,
     },
-    FileReverted {
-        session_id: String,
-        path: String,
-    },
     /// Todo snapshot after the TodoList tool writes successfully (including the
     /// initial empty snapshot on session create/switch)
     TodoListChanged {
@@ -1084,7 +1080,6 @@ impl Event {
             | Self::QuestionRequested { session_id, .. }
             | Self::QuestionResolved { session_id, .. }
             | Self::FileChanged { session_id, .. }
-            | Self::FileReverted { session_id, .. }
             | Self::TodoListChanged { session_id, .. }
             | Self::JobListChanged { session_id, .. }
             | Self::AgentCatalogChanged { session_id, .. }

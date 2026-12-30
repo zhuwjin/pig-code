@@ -23,14 +23,6 @@ export function TurnChangesRow(props: UiContext & { turn: Accessor<TurnState> })
       </Button>
       <Text class="font-mono text-xs text-success">+{change().additions}</Text>
       <Text class="font-mono text-xs text-destructive">-{change().deletions}</Text>
-      <Button
-        testID={`revert-${turn().id}-${change().path}`}
-        accessibilityLabel={t("turn.restore", { path: change().path })}
-        class="rounded px-1.5 py-0.5 opacity-0 hover:bg-muted group-hover:opacity-100"
-        onPress={() => props.store.revertFile(change().path)}
-      >
-        <Icon name="undo-2" size={12} color={token("muted-foreground")} />
-      </Button>
     </View>
   );
   return (

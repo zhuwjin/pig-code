@@ -49,7 +49,6 @@ fn op_rehydrate_session_id(op: &Op) -> Option<&str> {
         | Op::SetPlanMode { session_id, .. }
         | Op::SetModel { session_id, .. }
         | Op::SetReasoning { session_id, .. }
-        | Op::RevertFile { session_id, .. }
         | Op::Compact { session_id, .. }
         | Op::ClearContext { session_id }
         | Op::RecallLastMessage { session_id }
@@ -525,7 +524,6 @@ impl Manager {
                 session_id,
                 enabled,
             } => self.set_plan_mode(event_tx, session_id, enabled),
-            Op::RevertFile { session_id, path } => self.revert_file(event_tx, session_id, path),
             Op::RecallLastMessage { session_id } => self.recall_last_message(event_tx, session_id),
             Op::RewindConversation { session_id, turns } => {
                 self.rewind_conversation(event_tx, session_id, turns)

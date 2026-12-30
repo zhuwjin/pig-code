@@ -4778,11 +4778,6 @@ export class AgentStore {
     });
   }
 
-  revertFile(path: string): void {
-    const sessionId = this.current();
-    if (sessionId) this.command({ RevertFile: { session_id: sessionId, path } }, sessionId);
-  }
-
   private command(op: Payload, sessionId?: string): boolean {
     try {
       this.agent.send(JSON.stringify(op));
@@ -6561,13 +6556,6 @@ export class AgentStore {
             },
           },
         }));
-        break;
-      case "FileReverted":
-        this.sessionChanges.update((all) => {
-          const changes = { ...(all[sessionId!] ?? {}) };
-          delete changes[data.path];
-          return { ...all, [sessionId!]: changes };
-        });
         break;
       case "TodoListChanged":
         this.todos.update((all) => ({ ...all, [sessionId!]: data.items ?? [] }));
