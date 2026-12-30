@@ -780,6 +780,17 @@
         "allowed_apps_label": "仅允许操控的应用白名单（可选）",
         "allowed_apps_placeholder": "留空表示允许除黑名单外的所有应用",
         "allowed_apps_hint": "填写后，键鼠等变更操作仅允许作用于匹配的进程名或窗口标题。"
+      },
+      "lsp": {
+        "title": "LSP 代码智能",
+        "description": "通过本机标准输入输出语言服务器提供语义级代码导航（跳转定义、查找引用、查找实现、悬停类型、文档符号与实时诊断）。语言服务器按需懒启动，空闲后自动关闭。",
+        "refresh": "重新检测",
+        "refreshing": "检测中…",
+        "status_ready": "已就绪",
+        "status_missing": "未检测到",
+        "status_disabled": "已禁用",
+        "empty": "点击“重新检测”扫描本机已安装的语言服务器。",
+        "hint": "内置支持 Rust（rust-analyzer）、TypeScript/JS（vtsls / typescript-language-server）、C#/.NET（Roslyn / csharp-ls / OmniSharp）、Python（basedpyright / pyright / pylsp）、Go（gopls）与 C/C++（clangd）。可在 config.toml [lsp.servers] 或已信任工作区的 .pigcode/lsp.json 中自定义。"
       }
     },
     "appearance": {
@@ -1541,6 +1552,7 @@
     "patch": "应用补丁",
     "glob": "查找文件",
     "grep": "搜索内容",
+    "lsp": "LSP 语义查询",
     "todo": "待办事项",
     "fetch_url": "读取网页",
     "browser": "浏览器",

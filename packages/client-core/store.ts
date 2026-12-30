@@ -50,6 +50,8 @@ import {
   GitStatusSnapshot,
   GitSyncResult,
   HooksConfig,
+  LspConfig,
+  LspServerStatus,
   McpServerRecord,
   McpServerUpsertInput,
   MessageDelivery,
@@ -405,6 +407,8 @@ export class AgentStore {
   private readonly skillRevisions = new Map<string, number>();
   private skillRequestSeq = 0;
   readonly sandboxStatusState = signal<PlatformSandboxStatus | null>(null);
+  readonly lspStatusState = signal<LspServerStatus[]>([]);
+  readonly lspStatusLoading = signal(false);
   readonly themeError = signal("");
   readonly relayStatus = signal<RelayConnectionStatus | null>(null);
   readonly relayDevices = signal<RelayDeviceInfo[]>([]);
@@ -4857,6 +4861,11 @@ export class AgentStore {
     if (config) this.saveConfig({ ...config, desktop: { ...config.desktop, ...options } });
   }
 
+  saveLspOptions(options: Partial<LspConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, lsp: { ...config.lsp, ...options } });
+  }
+
   saveCodeMode(code_mode: CodeMode): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, code_mode });
@@ -5141,6 +5150,26 @@ export class AgentStore {
 
   sandboxStatus(): PlatformSandboxStatus | null {
     return this.sandboxStatusState();
+  }
+
+  refreshLspStatus(): void {
+    this.lspStatusLoading.set(true);
+    void this.agent.lspStatus().then((rows) => {
+      if (Array.isArray(rows)) {
+        this.lspStatusState.set(
+          rows.filter((item): item is LspServerStatus =>
+            Boolean(item && typeof item === "object" && typeof (item as LspServerStatus).id === "string"),
+          ),
+        );
+      }
+      this.lspStatusLoading.set(false);
+    }, () => {
+      this.lspStatusLoading.set(false);
+    });
+  }
+
+  lspStatuses(): LspServerStatus[] {
+    return this.lspStatusState();
   }
 
   async processSample(): Promise<ProcessSample> {

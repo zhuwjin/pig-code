@@ -187,6 +187,7 @@ pub fn is_workspace_tool(name: &str) -> bool {
             | "ApplyPatch"
             | "Glob"
             | "Grep"
+            | "Lsp"
             | "ExecCommand"
             | "WriteStdin"
             | "ReadMediaFile"

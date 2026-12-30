@@ -176,6 +176,10 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         state
             .desktop
             .set_config(tool::desktop_config_from_protocol(&cfg.desktop));
+        state.lsp.set_config(
+            cfg.lsp.clone(),
+            !parts.global && parts.env.is_local() && trust.admits(&parts.cwd),
+        );
     }
     if let Some(bot) = &parts.bot {
         state.browser.set_profile(pig_browser::BrowserProfileConfig {
@@ -735,6 +739,12 @@ impl Session {
             prompt::git_snapshot_with_env(&env, &effective_cwd)
         };
         let app_config = self.runtime.as_ref().map(|r| r.config());
+        if let Some(cfg) = app_config {
+            self.state.lsp.set_config(
+                cfg.lsp.clone(),
+                !global && env.is_local() && self.trust.admits(&effective_cwd),
+            );
+        }
         self.hooks = crate::hooks::HookSet::load_with_plugins(
             if env.is_local() {
                 &effective_cwd

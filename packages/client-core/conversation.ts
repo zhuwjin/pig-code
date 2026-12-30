@@ -589,6 +589,7 @@ export function toolIcon(tool: string): IconName {
     case "ApplyPatch": return "file-pen";
     case "Glob": return "folder-search";
     case "Grep": return "text-search";
+    case "Lsp": return "code";
     case "TodoList": return "list-todo";
     case "FetchURL": return "globe";
     case "Browser": return "globe";
@@ -623,6 +624,7 @@ export function toolLabel(tool: string, running: boolean): string {
     case "ApplyPatch": return running ? t("tools.patching") : t("tools.patch");
     case "Glob": return t("tools.glob");
     case "Grep": return t("tools.grep");
+    case "Lsp": return t("tools.lsp");
     case "TodoList": return t("tools.todo");
     case "FetchURL": return t("tools.fetch_url");
     case "Browser": return t("tools.browser");

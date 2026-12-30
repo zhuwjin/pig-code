@@ -83,6 +83,16 @@ impl Session {
             && self.tool_allowed_by_bot(tool::DESKTOP_TOOL)
     }
 
+    fn lsp_enabled(&self) -> bool {
+        self.state.env.is_local()
+            && !self.global
+            && self
+                .runtime
+                .as_ref()
+                .is_none_or(|rt| rt.config().lsp.enabled)
+            && self.tool_allowed_by_bot(tool::LSP_TOOL)
+    }
+
     pub(crate) fn code_mode(&self) -> pig_protocol::CodeMode {
         self.runtime
             .as_ref()
@@ -143,7 +153,10 @@ impl Session {
             tools.extend(mcp.tools());
         }
         tools.extend(self.plugin_tools.tools());
-        tools.retain(|tool| self.tool_allowed_by_bot(tool.name()));
+        tools.retain(|tool| {
+            self.tool_allowed_by_bot(tool.name())
+                && (tool.name() != tool::LSP_TOOL || self.lsp_enabled())
+        });
         tools
     }
 
@@ -193,7 +206,10 @@ impl Session {
             tools.extend(mcp.tools());
         }
         tools.extend(self.plugin_tools.tools_filtered(&self.plugin_tool_filter));
-        tools.retain(|tool| self.tool_allowed_by_bot(tool.name()));
+        tools.retain(|tool| {
+            self.tool_allowed_by_bot(tool.name())
+                && (tool.name() != tool::LSP_TOOL || self.lsp_enabled())
+        });
         tools
     }
 
@@ -240,7 +256,10 @@ impl Session {
         }
         let builtins: Vec<Box<dyn tool::Tool>> = builtins
             .into_iter()
-            .filter(|tool| self.tool_allowed_by_bot(tool.name()))
+            .filter(|tool| {
+                self.tool_allowed_by_bot(tool.name())
+                    && (tool.name() != tool::LSP_TOOL || self.lsp_enabled())
+            })
             .collect();
         let mut runtime_tools: Vec<Box<dyn tool::Tool>> = Vec::new();
         if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)

@@ -780,6 +780,17 @@
         "allowed_apps_label": "Allowed apps allowlist (optional)",
         "allowed_apps_placeholder": "Leave blank to allow all non-blocked apps",
         "allowed_apps_hint": "When non-empty, mutating mouse/keyboard actions are restricted to matching app names or window titles."
+      },
+      "lsp": {
+        "title": "LSP code intelligence",
+        "description": "Enable semantic symbol navigation (go-to-definition, references, implementations, hover, symbols, and diagnostics) via local stdio language servers. Servers launch lazily on demand and shut down automatically after inactivity.",
+        "refresh": "Detect",
+        "refreshing": "Detecting...",
+        "status_ready": "Detected",
+        "status_missing": "Not installed",
+        "status_disabled": "Disabled",
+        "empty": "Click Detect to scan installed language servers on this machine.",
+        "hint": "Supports Rust (rust-analyzer), TypeScript/JS (vtsls / typescript-language-server), C#/.NET (Roslyn / csharp-ls / OmniSharp), Python (basedpyright / pyright / pylsp), Go (gopls), and C/C++ (clangd). Customize servers in config.toml [lsp.servers] or trusted workspace .pigcode/lsp.json."
       }
     },
     "appearance": {
@@ -1541,6 +1552,7 @@
     "patch": "Patch",
     "glob": "Find files",
     "grep": "Search contents",
+    "lsp": "LSP",
     "todo": "To-do list",
     "fetch_url": "Read webpage",
     "browser": "Browser",

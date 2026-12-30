@@ -19,6 +19,7 @@ pub mod files;
 pub mod git;
 pub mod hooks;
 mod journal;
+pub mod lsp;
 pub use conversation_projection::{Projected, ProjectionRegistry, ProjectionResync};
 pub use journal::{
     EventJournal, JournalReplayError, JournalResyncReason, JournalResyncRequired, JournalSnapshot,

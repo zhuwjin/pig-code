@@ -1,11 +1,17 @@
-import { linkedSignal, Scroll, Text, View } from "nsh";
-import { Input, Switch } from "nsh/base";
+import { effect, linkedSignal, Scroll, Text, token, View } from "nsh";
+import { Button, Input, Switch } from "nsh/base";
 import { t } from "../../i18n";
 import type { BrowserMode } from "../../protocol";
 import type { UiContext } from "../../ui-context";
 import { switchClasses } from "../../ui/switch";
+import { Icon } from "../icon";
 import { Segmented } from "../segmented";
 import { createSettingsAnchors, type SettingsFocusRequest } from "./settings-search";
+
+function basenameOf(path: string): string {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
 
 function parseAppList(raw: string): string[] {
   const seen = new Set<string>();
@@ -31,6 +37,17 @@ export function ToolsSettings(props: UiContext & {
   const desktopEnabled = () => config()?.desktop?.enabled ?? false;
   const desktopDeniedInput = linkedSignal(() => (config()?.desktop?.denied_apps ?? []).join(", "));
   const desktopAllowedInput = linkedSignal(() => (config()?.desktop?.allowed_apps ?? []).join(", "));
+  const lspEnabled = () => config()?.lsp?.enabled ?? true;
+  const lspStatuses = () => props.store.lspStatuses();
+  const lspLoading = () => props.store.lspStatusLoading();
+
+  effect(() => {
+    void config()?.lsp;
+    if (props.desktopConn && props.store.connectionState() !== "connected") return;
+    queueMicrotask(() => {
+      props.store.refreshLspStatus();
+    });
+  });
 
   const codeMode = () => config()?.code_mode ?? "off";
 
@@ -109,6 +126,106 @@ export function ToolsSettings(props: UiContext & {
                 {t(codeModeHintKey())}
               </Text>
             </View>
+          </View>
+
+          <View ref={anchors.bind("lsp-intelligence")} testID="developer-lsp-section" class={anchors.cardClass("lsp-intelligence")}>
+            <View class="flex-row items-center gap-4 border-b border-border p-4">
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-sm font-medium text-foreground">{t("settings.developer.lsp.title")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.developer.lsp.description")}</Text>
+              </View>
+              <Switch
+                testID="developer-lsp-enabled"
+                checked={lspEnabled()}
+                disabled={!config()}
+                accessibilityLabel={t("settings.developer.lsp.title")}
+                onChange={({ checked }) => props.store.saveLspOptions({ enabled: checked })}
+                {...switchClasses("md")}
+              />
+            </View>
+            <If when={lspEnabled()}>
+              <View class="gap-3 p-4">
+                <View class="flex-row items-center justify-between gap-3">
+                  <Text class="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+                    {t("settings.developer.lsp.hint")}
+                  </Text>
+                  <Button
+                    testID="developer-lsp-refresh"
+                    disabled={lspLoading()}
+                    onPress={() => props.store.refreshLspStatus()}
+                    class="shrink-0 flex-row items-center gap-1.5 rounded-(--radius) border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                  >
+                    <Icon name="refresh-cw" size={12} color={token("muted-foreground")} />
+                    <Text class="text-xs text-foreground">
+                      {lspLoading()
+                        ? t("settings.developer.lsp.refreshing")
+                        : t("settings.developer.lsp.refresh")}
+                    </Text>
+                  </Button>
+                </View>
+
+                <If when={lspStatuses().length > 0}>
+                  <View class="gap-1.5">
+                    {lspStatuses().map((item) => {
+                      const cmdName = item.resolved_command ? basenameOf(item.resolved_command) : null;
+                      const detail = cmdName
+                        ? item.adapter && item.adapter !== "standard"
+                          ? `${cmdName} (${item.adapter})`
+                          : cmdName
+                        : null;
+                      return (
+                        <View
+                          testID={`developer-lsp-server-${item.id}`}
+                          class="flex-row items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2"
+                        >
+                          <View class="min-w-0 flex-1 gap-0.5">
+                            <View class="flex-row items-center gap-2">
+                              <Text class="text-xs font-medium text-foreground">{item.label}</Text>
+                              <Text class="font-mono text-[11px] text-muted-foreground">
+                                {item.extensions.slice(0, 5).map((ext) => `.${ext}`).join(" ")}
+                              </Text>
+                            </View>
+                            <If when={Boolean(detail)}>
+                              <Text class="truncate font-mono text-[11px] text-muted-foreground">
+                                {detail}
+                              </Text>
+                            </If>
+                          </View>
+                          <View
+                            class={
+                              !item.enabled
+                                ? "shrink-0 rounded-full bg-muted px-2 py-0.5"
+                                : item.available
+                                  ? "shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5"
+                                  : "shrink-0 rounded-full bg-muted px-2 py-0.5"
+                            }
+                          >
+                            <Text
+                              class={
+                                !item.enabled
+                                  ? "text-[11px] text-muted-foreground"
+                                  : item.available
+                                    ? "text-[11px] font-medium text-emerald-500"
+                                    : "text-[11px] text-muted-foreground"
+                              }
+                            >
+                              {!item.enabled
+                                ? t("settings.developer.lsp.status_disabled")
+                                : item.available
+                                  ? t("settings.developer.lsp.status_ready")
+                                  : t("settings.developer.lsp.status_missing")}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </If>
+                <If when={lspStatuses().length === 0 && !lspLoading()}>
+                  <Text class="text-xs text-muted-foreground">{t("settings.developer.lsp.empty")}</Text>
+                </If>
+              </View>
+            </If>
           </View>
 
           <View ref={anchors.bind("browser-automation")} testID="developer-browser-section" class={anchors.cardClass("browser-automation")}>

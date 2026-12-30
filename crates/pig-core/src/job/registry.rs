@@ -483,6 +483,8 @@ pub struct SessionToolState {
     pub browser: Arc<pig_browser::BrowserSession>,
     /// Session-scoped local OS Desktop / Computer Use controller (`Desktop` tool).
     pub desktop: Arc<pig_desktop::DesktopSession>,
+    /// Session-scoped lazily-managed stdio LSP client pool (`Lsp` tool).
+    pub lsp: Arc<crate::lsp::LspSessionManager>,
     /// Session-scoped deferred runtime tool catalog and append-only activation
     /// set (model-agnostic `ToolSearch`).
     pub deferred_tools: Arc<Mutex<crate::tool::DeferredToolRegistry>>,
@@ -525,6 +527,7 @@ impl Clone for SessionToolState {
             pty: self.pty.clone(),
             browser: self.browser.clone(),
             desktop: self.desktop.clone(),
+            lsp: self.lsp.clone(),
             deferred_tools: self.deferred_tools.clone(),
             known_agents_md: self.known_agents_md.clone(),
             domain_proxy: self.domain_proxy.clone(),
@@ -580,6 +583,7 @@ impl SessionToolState {
             pty: Arc::new(super::pty::PtySessionManager::new()),
             browser: Arc::new(pig_browser::BrowserSession::new()),
             desktop: Arc::new(pig_desktop::DesktopSession::new()),
+            lsp: Arc::new(crate::lsp::LspSessionManager::new()),
             deferred_tools: Arc::new(Mutex::new(crate::tool::DeferredToolRegistry::default())),
             known_agents_md: Arc::new(Mutex::new(HashSet::new())),
             domain_proxy: Arc::new(Mutex::new(None)),

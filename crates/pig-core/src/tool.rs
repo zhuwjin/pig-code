@@ -202,6 +202,7 @@ mod browser;
 mod desktop;
 mod exec_command;
 mod fetch;
+mod lsp;
 mod worktree;
 mod media;
 mod memory_tools;
@@ -234,6 +235,7 @@ pub(crate) use browser::browser_defaults_from_config;
 pub use browser::BROWSER_TOOL;
 pub(crate) use desktop::{DesktopTool, desktop_config_from_protocol, is_desktop_readonly_call};
 pub use desktop::DESKTOP_TOOL;
+pub use lsp::LSP_TOOL;
 pub use worktree::WORKTREE_TOOL;
 pub use danger::{DangerReason, is_dangerous_command};
 pub use edit::{EditMatchError, EditOutcome, compute_edit};
@@ -486,6 +488,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(patch::ApplyPatchTool),
         Box::new(Glob),
         Box::new(Grep),
+        Box::new(lsp::LspTool),
         Box::new(ExecCommand),
         Box::new(exec_command::WriteStdin),
         Box::new(TodoListTool),
@@ -715,6 +718,18 @@ pub fn summarize(call: &ToolCall) -> String {
         }
         "Glob" => args["pattern"].as_str().unwrap_or("?").to_string(),
         "Grep" => args["pattern"].as_str().unwrap_or("?").to_string(),
+        LSP_TOOL => {
+            let op = args["operation"].as_str().unwrap_or("?");
+            let file = args["file_path"]
+                .as_str()
+                .or_else(|| args["path"].as_str())
+                .unwrap_or("?");
+            match (args["line"].as_u64(), args["character"].as_u64()) {
+                (Some(line), Some(ch)) => format!("{op} {file}:{line}:{ch}"),
+                (Some(line), None) => format!("{op} {file}:{line}"),
+                _ => format!("{op} {file}"),
+            }
+        }
         "TodoList" => args["todos"]
             .as_array()
             .map(|items| format!("update todos ({} items)", items.len()))
@@ -1112,12 +1127,16 @@ pub fn write_target_path(cwd: &std::path::Path, call: &ToolCall) -> Option<std::
 pub fn file_tool_target(cwd: &std::path::Path, call: &ToolCall) -> Option<std::path::PathBuf> {
     if !matches!(
         call.name.as_str(),
-        "Write" | "Edit" | "Read" | "ReadMediaFile" | "Grep" | "Glob"
+        "Write" | "Edit" | "Read" | "ReadMediaFile" | "Grep" | "Glob" | LSP_TOOL
     ) {
         return None;
     }
     let args: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
-    let raw = args["path"].as_str()?;
+    let raw = if call.name == LSP_TOOL {
+        args["file_path"].as_str().or_else(|| args["path"].as_str())?
+    } else {
+        args["path"].as_str()?
+    };
     let raw = std::path::Path::new(raw);
     let joined = if raw.is_absolute() {
         raw.to_path_buf()
@@ -1129,7 +1148,7 @@ pub fn file_tool_target(cwd: &std::path::Path, call: &ToolCall) -> Option<std::p
     let lexical = paths::lexical_normalize_public(&joined);
     if matches!(
         call.name.as_str(),
-        "Read" | "ReadMediaFile" | "Grep" | "Glob"
+        "Read" | "ReadMediaFile" | "Grep" | "Glob" | LSP_TOOL
     ) {
         Some(paths::canonical_read_target_for_gate(&lexical))
     } else {

@@ -1670,6 +1670,10 @@ export class DaemonAgent {
     return this.rpc<Record<string, unknown>>("system.sandbox_status");
   }
 
+  lspStatus(): Promise<unknown[]> {
+    return this.rpc<unknown[]>("system.lsp_status");
+  }
+
   processSample(): Promise<Record<string, unknown>> {
     return this.rpc<Record<string, unknown>>("system.process_sample");
   }

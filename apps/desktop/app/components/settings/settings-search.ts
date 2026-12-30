@@ -260,6 +260,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "code mode programmatic tool calling hybrid runcode 程序化 工具调用 代码模式",
   },
   {
+    id: "lsp-intelligence",
+    titleKey: "settings.developer.lsp.title",
+    descriptionKey: "settings.developer.lsp.description",
+    pageTitleKey: "settings.nav.tools",
+    icon: "code",
+    target: { page: "tools", anchor: "lsp-intelligence" },
+    keywords: "lsp language server code intelligence definition references hover diagnostics rust-analyzer vtsls csharp roslyn pyright gopls clangd 语言服务器 代码智能 跳转 引用 诊断",
+  },
+  {
     id: "browser-automation",
     titleKey: "settings.developer.browser.title",
     descriptionKey: "settings.developer.browser.description",

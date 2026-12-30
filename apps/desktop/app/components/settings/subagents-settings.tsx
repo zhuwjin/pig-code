@@ -102,6 +102,7 @@ export function SubagentsSettings(props: UiContext) {
       "ApplyPatch",
       "Glob",
       "Grep",
+      "Lsp",
       "ExecCommand",
       "WriteStdin",
       "TodoList",

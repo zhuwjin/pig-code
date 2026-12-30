@@ -59,6 +59,18 @@ pub async fn handle_rpc(
             let status = pig_core::job::platform_sandbox_status();
             serde_json::to_value(status).map_err(|error| error.to_string())
         }
+        "system.lsp_status" => {
+            let data_dir = ctx.data_dir.clone();
+            let statuses = tokio::task::spawn_blocking(move || {
+                let lsp_cfg = pig_core::config::load(&data_dir.join("config.toml"))
+                    .map(|cfg| cfg.lsp)
+                    .unwrap_or_default();
+                pig_core::lsp::probe_server_statuses(&lsp_cfg)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            serde_json::to_value(statuses).map_err(|error| error.to_string())
+        }
         "system.process_sample" => {
             let sample = ctx.process_sampler.sample();
             serde_json::to_value(sample).map_err(|error| error.to_string())

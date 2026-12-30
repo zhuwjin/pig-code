@@ -601,6 +601,10 @@ pub struct AppConfig {
     /// Built-in Desktop / Computer Use settings (see DesktopConfig); disabled by default
     #[serde(default)]
     pub desktop: DesktopConfig,
+    /// Built-in LSP code-intelligence settings (see LspConfig); enabled by default
+    /// with lazy on-demand server launch.
+    #[serde(default)]
+    pub lsp: LspConfig,
     /// Programmatic Tool Calling (PTC / Code Mode) policy: off, hybrid, or code_only.
     #[serde(default)]
     pub code_mode: CodeMode,
@@ -685,6 +689,98 @@ impl Default for DesktopConfig {
             max_screenshot_edge: default_max_screenshot_edge(),
         }
     }
+}
+
+fn default_lsp_enabled() -> bool {
+    true
+}
+
+fn default_lsp_idle_timeout_secs() -> u64 {
+    600
+}
+
+/// User-level configuration for the built-in `Lsp` code-intelligence tool (`[lsp]`).
+///
+/// Enabled by default (`enabled = true`). Language servers are always started
+/// lazily on the first `Lsp` query for a matching file extension and shut down
+/// automatically after `idle_timeout_secs` of inactivity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspConfig {
+    /// Master switch for built-in LSP code intelligence (default true).
+    #[serde(default = "default_lsp_enabled")]
+    pub enabled: bool,
+    /// Idle timeout in seconds before an unused language server is shut down (default 600).
+    #[serde(default = "default_lsp_idle_timeout_secs")]
+    pub idle_timeout_secs: u64,
+    /// Per-language overrides or custom language server definitions keyed by server id
+    /// (e.g. `rust`, `typescript`, `csharp`, `python`, `go`, `cpp`, `vue`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub servers: std::collections::BTreeMap<String, LspServerConfig>,
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_lsp_enabled(),
+            idle_timeout_secs: default_lsp_idle_timeout_secs(),
+            servers: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+/// Per-language override or custom language server definition (`[lsp.servers.<id>]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspServerConfig {
+    /// Set to false to disable a built-in language preset (default true).
+    #[serde(default = "default_lsp_enabled")]
+    pub enabled: bool,
+    /// Executable name or absolute path (overrides built-in preset auto-detection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// CLI arguments passed to the language server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// File extensions handled by this server without leading dot (e.g. `["vue"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
+    /// Root marker filenames or globs used to detect project root (e.g. `["Cargo.toml"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub root_markers: Vec<String>,
+    /// Optional C# / .NET solution path (`.sln` / `.slnx`, relative to workspace or absolute)
+    /// for multi-solution repositories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solution: Option<String>,
+    /// Optional LSP `initializationOptions` JSON object (e.g. MSBuild / analyzer properties).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initialization_options: Option<serde_json::Value>,
+}
+
+impl Default for LspServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_lsp_enabled(),
+            command: None,
+            args: Vec::new(),
+            extensions: Vec::new(),
+            root_markers: Vec::new(),
+            solution: None,
+            initialization_options: None,
+        }
+    }
+}
+
+/// Probed availability snapshot of one configured or built-in LSP server (used by UI settings).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspServerStatus {
+    pub id: String,
+    pub label: String,
+    pub extensions: Vec<String>,
+    pub enabled: bool,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_command: Option<String>,
+    pub adapter: String,
+    pub builtin: bool,
 }
 
 impl AppConfig {

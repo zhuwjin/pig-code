@@ -58,6 +58,7 @@ pub fn builtin_profiles() -> Vec<AgentProfile> {
                     "Read",
                     "Glob",
                     "Grep",
+                    "Lsp",
                     "ExecCommand",
                     "FetchURL",
                     "ReadMediaFile",

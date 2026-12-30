@@ -291,6 +291,12 @@ impl Session {
         self.prompt_skills_state = None;
         self.mcp = None;
         self.install_project_sandbox(project_sandbox);
+        if let Some(cfg) = runtime.as_ref().map(|r| r.config()) {
+            self.state.lsp.set_config(
+                cfg.lsp.clone(),
+                !self.global && self.state.env.is_local() && trusted,
+            );
+        }
         self.runtime = runtime;
     }
 
@@ -306,6 +312,12 @@ impl Session {
             self.state
                 .desktop
                 .set_config(tool::desktop_config_from_protocol(&rt.config().desktop));
+            self.state.lsp.set_config(
+                rt.config().lsp.clone(),
+                !self.global
+                    && self.state.env.is_local()
+                    && rt.trust().admits(&self.agent.cwd),
+            );
         }
         let trusted = runtime
             .as_ref()
@@ -319,6 +331,12 @@ impl Session {
             .map(|runtime| runtime.project_sandbox().clone())
             .unwrap_or_default();
         self.install_project_sandbox(project_sandbox);
+        if let Some(cfg) = runtime.as_ref().map(|r| r.config()) {
+            self.state.lsp.set_config(
+                cfg.lsp.clone(),
+                !self.global && self.state.env.is_local() && trusted,
+            );
+        }
         self.runtime = runtime;
     }
 

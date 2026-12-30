@@ -1228,6 +1228,33 @@ export interface DesktopConfig {
   max_screenshot_edge?: number;
 }
 
+export interface LspServerConfig {
+  enabled?: boolean;
+  command?: string | null;
+  args?: string[];
+  extensions?: string[];
+  root_markers?: string[];
+  solution?: string | null;
+  initialization_options?: Record<string, unknown> | null;
+}
+
+export interface LspConfig {
+  enabled?: boolean;
+  idle_timeout_secs?: number;
+  servers?: Record<string, LspServerConfig>;
+}
+
+export interface LspServerStatus {
+  id: string;
+  label: string;
+  extensions: string[];
+  enabled: boolean;
+  available: boolean;
+  resolved_command?: string | null;
+  adapter?: string | null;
+  builtin: boolean;
+}
+
 export type SandboxEnforcement = "full" | "partial";
 
 export interface SandboxCapabilities {
@@ -1449,6 +1476,7 @@ export interface AppConfig {
   hooks?: HooksConfig;
   browser?: BrowserConfig;
   desktop?: DesktopConfig;
+  lsp?: LspConfig;
   code_mode?: CodeMode;
   developer?: DeveloperConfig;
   [key: string]: unknown;
