@@ -51,18 +51,41 @@ fn build_http_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, Str
         .map_err(|err| format!("Failed to initialize HTTP client: {err}"))
 }
 
+fn build_no_redirect_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|err| format!("Failed to initialize HTTP client: {err}"))
+}
+
+fn github_auth_token() -> Option<String> {
+    std::env::var("GITHUB_TOKEN")
+        .ok()
+        .or_else(|| std::env::var("GH_TOKEN").ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 fn http_get_text_with_retry(
     client: &reqwest::blocking::Client,
     url: &str,
+    accept: Option<&str>,
+    auth_token: Option<&str>,
     attempts: usize,
 ) -> Result<String, String> {
     let mut last_err = String::new();
     for attempt in 0..attempts.max(1) {
-        match client
-            .get(url)
-            .header("Accept", "application/vnd.github+json")
-            .send()
-        {
+        let mut req = client.get(url);
+        if let Some(header) = accept {
+            req = req.header("Accept", header);
+        }
+        if let Some(token) = auth_token {
+            req = req.bearer_auth(token);
+        }
+        match req.send() {
             Ok(resp) => {
                 let status = resp.status();
                 if status.is_success() {
@@ -87,6 +110,216 @@ fn http_get_text_with_retry(
         }
     }
     Err(last_err)
+}
+
+pub(crate) fn extract_tag_from_release_location(location: &str) -> Option<String> {
+    let marker = "/releases/tag/";
+    let idx = location.find(marker)?;
+    let rest = &location[idx + marker.len()..];
+    let raw_tag = rest
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/');
+    if raw_tag.is_empty() || raw_tag.contains('/') {
+        return None;
+    }
+    Some(raw_tag.to_string())
+}
+
+pub(crate) fn extract_tags_from_atom(atom_xml: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let mut remaining = atom_xml;
+    let marker = "/releases/tag/";
+    while let Some(idx) = remaining.find(marker) {
+        let after = &remaining[idx + marker.len()..];
+        let end = after
+            .find(['"', '\'', '<', '?', '#', ' ', '\n', '\r'])
+            .unwrap_or(after.len());
+        let tag = after[..end].trim_end_matches('/');
+        if !tag.is_empty() && !tag.contains('/') && !tags.iter().any(|existing| existing == tag) {
+            tags.push(tag.to_string());
+            if tags.len() >= 12 {
+                break;
+            }
+        }
+        remaining = &after[end..];
+    }
+    tags
+}
+
+pub(crate) fn is_preferred_daemon_tag(tag: &str) -> bool {
+    tag.starts_with("daemon-v") || tag.starts_with('v')
+}
+
+fn resolve_latest_tag_via_web(
+    no_redirect_client: &reqwest::blocking::Client,
+    slug: &str,
+) -> Result<Option<String>, String> {
+    let latest_url = format!("https://github.com/{slug}/releases/latest");
+    let mut last_err = String::new();
+    for use_get in [false, true] {
+        let req = if use_get {
+            no_redirect_client.get(&latest_url)
+        } else {
+            no_redirect_client.head(&latest_url)
+        };
+        match req.send() {
+            Ok(resp) => {
+                if let Some(loc) = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if let Some(tag) = extract_tag_from_release_location(loc) {
+                        return Ok(Some(tag));
+                    }
+                }
+                let status = resp.status();
+                if status.as_u16() == 404 {
+                    return Ok(None);
+                }
+                last_err = format!("Unexpected HTTP {status} from {latest_url}");
+            }
+            Err(err) => {
+                last_err = format!("Network request failed: {err}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+struct WebReleaseMatch {
+    tag_name: String,
+    asset_name: String,
+    download_url: String,
+    sha256: Option<String>,
+    release_url: String,
+}
+
+fn probe_release_tag_via_web(
+    client: &reqwest::blocking::Client,
+    no_redirect_client: &reqwest::blocking::Client,
+    slug: &str,
+    tag: &str,
+    candidates: &[String],
+) -> Option<WebReleaseMatch> {
+    let release_url = format!("https://github.com/{slug}/releases/tag/{tag}");
+    for sums_name in ["pig-daemon-SHA256SUMS.txt", "SHA256SUMS.txt"] {
+        let sums_url = format!("https://github.com/{slug}/releases/download/{tag}/{sums_name}");
+        if let Ok(sums_body) = http_get_text_with_retry(client, &sums_url, None, None, 2) {
+            for candidate in candidates {
+                if let Some(hash) = parse_sha256sums(&sums_body, candidate) {
+                    return Some(WebReleaseMatch {
+                        tag_name: tag.to_string(),
+                        asset_name: candidate.clone(),
+                        download_url: format!(
+                            "https://github.com/{slug}/releases/download/{tag}/{candidate}"
+                        ),
+                        sha256: Some(hash),
+                        release_url,
+                    });
+                }
+            }
+        }
+    }
+
+    for candidate in candidates {
+        let asset_url = format!("https://github.com/{slug}/releases/download/{tag}/{candidate}");
+        if let Ok(resp) = no_redirect_client.head(&asset_url).send() {
+            let status = resp.status();
+            if status.is_redirection() || status.is_success() {
+                return Some(WebReleaseMatch {
+                    tag_name: tag.to_string(),
+                    asset_name: candidate.clone(),
+                    download_url: asset_url,
+                    sha256: None,
+                    release_url,
+                });
+            }
+        }
+    }
+
+    None
+}
+
+fn check_update_via_web(
+    client: &reqwest::blocking::Client,
+    no_redirect_client: &reqwest::blocking::Client,
+    slug: &str,
+    candidates: &[String],
+    installed: bool,
+    current_version: &Option<String>,
+) -> Result<Option<DaemonUpdateInfo>, String> {
+    let mut checked_tags = Vec::new();
+    let mut first_err: Option<String> = None;
+
+    match resolve_latest_tag_via_web(no_redirect_client, slug) {
+        Ok(Some(latest_tag)) => {
+            checked_tags.push(latest_tag.clone());
+            if let Some(matched) =
+                probe_release_tag_via_web(client, no_redirect_client, slug, &latest_tag, candidates)
+            {
+                let latest_version = normalize_version_string(&matched.tag_name);
+                let update_available =
+                    !installed || is_newer_version(current_version.as_deref(), &latest_version);
+                return Ok(Some(DaemonUpdateInfo {
+                    ok: true,
+                    error: None,
+                    installed,
+                    current_version: current_version.clone(),
+                    latest_version: Some(latest_version),
+                    tag_name: Some(matched.tag_name),
+                    update_available,
+                    asset_name: Some(matched.asset_name),
+                    asset_size: None,
+                    download_url: Some(matched.download_url),
+                    sha256: matched.sha256,
+                    release_url: Some(matched.release_url),
+                    published_at: None,
+                }));
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            first_err = Some(err);
+        }
+    }
+
+    let atom_url = format!("https://github.com/{slug}/releases.atom");
+    match http_get_text_with_retry(client, &atom_url, Some("application/atom+xml"), None, 2) {
+        Ok(atom_xml) => {
+            let mut tags = extract_tags_from_atom(&atom_xml);
+            tags.retain(|tag| !checked_tags.iter().any(|seen| seen == tag));
+            let (preferred, other): (Vec<String>, Vec<String>) =
+                tags.into_iter().partition(|t| is_preferred_daemon_tag(t));
+            for tag in preferred.into_iter().chain(other.into_iter()) {
+                if let Some(matched) =
+                    probe_release_tag_via_web(client, no_redirect_client, slug, &tag, candidates)
+                {
+                    let latest_version = normalize_version_string(&matched.tag_name);
+                    let update_available =
+                        !installed || is_newer_version(current_version.as_deref(), &latest_version);
+                    return Ok(Some(DaemonUpdateInfo {
+                        ok: true,
+                        error: None,
+                        installed,
+                        current_version: current_version.clone(),
+                        latest_version: Some(latest_version),
+                        tag_name: Some(matched.tag_name),
+                        update_available,
+                        asset_name: Some(matched.asset_name),
+                        asset_size: None,
+                        download_url: Some(matched.download_url),
+                        sha256: matched.sha256,
+                        release_url: Some(matched.release_url),
+                        published_at: None,
+                    }));
+                }
+            }
+            Ok(None)
+        }
+        Err(err) => Err(first_err.unwrap_or(err)),
+    }
 }
 
 fn expected_asset_names(plat: &str, ext: &str) -> Vec<String> {
@@ -190,11 +423,48 @@ pub(crate) fn check_update(repo: Option<String>) -> DaemonUpdateInfo {
         Ok(c) => c,
         Err(err) => return DaemonUpdateInfo::err(installed, current_version, err),
     };
-
-    let api_url = format!("https://api.github.com/repos/{slug}/releases?per_page=20");
-    let body = match http_get_text_with_retry(&client, &api_url, 3) {
-        Ok(b) => b,
+    let no_redirect_client = match build_no_redirect_client(20) {
+        Ok(c) => c,
         Err(err) => return DaemonUpdateInfo::err(installed, current_version, err),
+    };
+
+    let plat = platform_key();
+    let ext = archive_ext();
+    let candidates = expected_asset_names(&plat, ext);
+
+    // Primary path: resolve via github.com web redirect + release assets / Atom feed.
+    // Avoids unauthenticated api.github.com 60 req/hr IP rate limits (HTTP 403).
+    let web_err = match check_update_via_web(
+        &client,
+        &no_redirect_client,
+        &slug,
+        &candidates,
+        installed,
+        &current_version,
+    ) {
+        Ok(Some(info)) => return info,
+        Ok(None) => None,
+        Err(err) => Some(err),
+    };
+
+    // Fallback path: GitHub REST API (honors GITHUB_TOKEN / GH_TOKEN if present).
+    let api_url = format!("https://api.github.com/repos/{slug}/releases?per_page=20");
+    let token = github_auth_token();
+    let body = match http_get_text_with_retry(
+        &client,
+        &api_url,
+        Some("application/vnd.github+json"),
+        token.as_deref(),
+        2,
+    ) {
+        Ok(b) => b,
+        Err(api_err) => {
+            let message = match web_err {
+                Some(w_err) => format!("{w_err} (GitHub API fallback: {api_err})"),
+                None => api_err,
+            };
+            return DaemonUpdateInfo::err(installed, current_version, message);
+        }
     };
 
     let releases: Vec<GithubRelease> = match serde_json::from_str(&body) {
@@ -207,10 +477,6 @@ pub(crate) fn check_update(repo: Option<String>) -> DaemonUpdateInfo {
             );
         }
     };
-
-    let plat = platform_key();
-    let ext = archive_ext();
-    let candidates = expected_asset_names(&plat, ext);
 
     for release in releases.into_iter().filter(|r| !r.draft) {
         let Some(asset) = candidates
@@ -225,7 +491,8 @@ pub(crate) fn check_update(repo: Option<String>) -> DaemonUpdateInfo {
             .iter()
             .find(|a| a.name == "pig-daemon-SHA256SUMS.txt" || a.name == "SHA256SUMS.txt")
             .and_then(|sum_asset| {
-                http_get_text_with_retry(&client, &sum_asset.browser_download_url, 2).ok()
+                http_get_text_with_retry(&client, &sum_asset.browser_download_url, None, None, 2)
+                    .ok()
             })
             .and_then(|sums| parse_sha256sums(&sums, &asset.name));
 

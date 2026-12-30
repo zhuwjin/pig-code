@@ -302,7 +302,10 @@ mod tests {
         daemon_binary_name, find_daemon_binary_with, normalize_version_string,
         parse_version_output,
     };
-    use super::updater::{extract_archive_binaries, is_newer_version, parse_sha256sums};
+    use super::updater::{
+        extract_archive_binaries, extract_tag_from_release_location, extract_tags_from_atom,
+        is_newer_version, is_preferred_daemon_tag, parse_sha256sums,
+    };
     use std::io::Write;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -374,6 +377,42 @@ mod tests {
             Some(hash)
         );
         assert_eq!(parse_sha256sums(&txt, "missing.zip"), None);
+    }
+
+    #[test]
+    fn web_release_location_and_atom_parsers_extract_tags() {
+        assert_eq!(
+            extract_tag_from_release_location(
+                "https://github.com/zhuwjin/pig-code/releases/tag/v0.1.2"
+            ),
+            Some("v0.1.2".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_location(
+                "https://github.com/zhuwjin/pig-code/releases/tag/daemon-v0.2.0/?foo=1"
+            ),
+            Some("daemon-v0.2.0".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_location("https://github.com/zhuwjin/pig-code/releases"),
+            None
+        );
+
+        let atom = r#"
+            <feed>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/zhuwjin/pig-code/releases/tag/relay-v0.1.3"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/zhuwjin/pig-code/releases/tag/v0.1.2"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/zhuwjin/pig-code/releases/tag/v0.1.2"/></entry>
+              <entry><link rel="alternate" type="text/html" href="https://github.com/zhuwjin/pig-code/releases/tag/daemon-v0.1.0"/></entry>
+            </feed>
+        "#;
+        assert_eq!(
+            extract_tags_from_atom(atom),
+            vec!["relay-v0.1.3", "v0.1.2", "daemon-v0.1.0"]
+        );
+        assert!(is_preferred_daemon_tag("v0.1.2"));
+        assert!(is_preferred_daemon_tag("daemon-v0.1.0"));
+        assert!(!is_preferred_daemon_tag("relay-v0.1.3"));
     }
 
     #[test]
