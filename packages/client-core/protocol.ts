@@ -413,6 +413,7 @@ export interface ToolItem {
 export type RightPanelRequest =
   | { kind: "changes"; key: string }
   | { kind: "context"; key: string }
+  | { kind: "files"; key: string; cwd: string; remoteDeviceId?: string | null }
   | { kind: "file"; key: string; path: string; cwd: string; remoteDeviceId?: string | null; line?: number }
   | { kind: "subagent"; key: string; sessionId: string; agentId: string }
   | { kind: "task"; key: string; task: JobSummary }

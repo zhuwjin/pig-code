@@ -142,6 +142,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "close window tray minimize quit background exit 关闭 窗口 托盘 最小化 退出 后台 状态栏",
   },
   {
+    id: "archived-sessions",
+    titleKey: "settings.general.archived.title",
+    descriptionKey: "settings.general.archived.description",
+    pageTitleKey: "settings.nav.archived",
+    icon: "archive",
+    target: { page: "archived" },
+    keywords: "archive archived sessions threads restore unarchive delete clear 归档 已归档 会话 恢复 取消归档 清理 删除",
+  },
+  {
     id: "app-update",
     titleKey: "settings.general.updater.title",
     descriptionKey: "settings.general.updater.description",

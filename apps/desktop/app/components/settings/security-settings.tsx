@@ -512,7 +512,7 @@ export function SecuritySettings(props: UiContext & {
                 />
                 <Button
                   testID="permissions-add-allow"
-                  class="h-9 rounded-(--radius) border border-primary/40 bg-primary/15 px-3 hover:bg-primary/25"
+                  class="h-9 shrink-0 items-center justify-center rounded-(--radius) border border-primary/40 bg-primary/15 px-3 hover:bg-primary/25"
                   onPress={() => addPermissionRule("allow")}
                 >
                   <Text class="text-xs font-medium" style={{ color: token("primary") }}>
@@ -521,7 +521,7 @@ export function SecuritySettings(props: UiContext & {
                 </Button>
                 <Button
                   testID="permissions-add-deny"
-                  class="h-9 rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 hover:bg-destructive/20"
+                  class="h-9 shrink-0 items-center justify-center rounded-(--radius) border border-destructive/40 bg-destructive/10 px-3 hover:bg-destructive/20"
                   onPress={() => addPermissionRule("deny")}
                 >
                   <Text class="text-xs font-medium text-destructive">
@@ -646,7 +646,7 @@ export function SecuritySettings(props: UiContext & {
                 <Button
                   testID="sandbox-deny-read-add"
                   disabled={!config() || !newDenyRead().trim()}
-                  class="h-9 rounded-(--radius) border border-border bg-card px-3 hover:bg-accent disabled:opacity-40"
+                  class="h-9 shrink-0 items-center justify-center rounded-(--radius) border border-border bg-card px-3 hover:bg-accent disabled:opacity-40"
                   onPress={addDenyReadRule}
                 >
                   <Text class="text-xs text-foreground">{t("settings.security.deny_read.add")}</Text>

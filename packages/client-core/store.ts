@@ -4088,7 +4088,17 @@ export class AgentStore {
   }
 
   addDraftFile(path: string): void {
-    if (!this.draftFiles().includes(path)) this.draftFiles.update((files) => [...files, path]);
+    const trimmed = path.trim();
+    if (!trimmed) return;
+    if (!this.draftFiles().includes(trimmed)) {
+      this.draftFiles.update((files) => [...files, trimmed]);
+    }
+    const mention = `@${trimmed}`;
+    const current = this.draft();
+    if (!current.includes(mention)) {
+      const prefix = current.length > 0 && !/\s$/.test(current) ? `${current} ` : current;
+      this.draft.set(`${prefix}${mention} `);
+    }
   }
 
   removeDraftFile(path: string): void {
@@ -4107,7 +4117,23 @@ export class AgentStore {
     this.draft.update((text) => updateImageMentionsAfterRemoval(text, index + 1, images.length));
   }
 
-  searchFiles(query: string): void {
+  searchFiles(
+    query: string,
+    overrideCwd?: string | null,
+    overrideRemoteDeviceId?: string | null,
+  ): void {
+    const explicitCwd = overrideCwd?.trim();
+    if (explicitCwd) {
+      this.command({
+        SearchFiles: {
+          session_id: "",
+          query,
+          cwd: explicitCwd,
+          ...(overrideRemoteDeviceId ? { remote_device_id: overrideRemoteDeviceId } : {}),
+        },
+      });
+      return;
+    }
     const sessionId = this.current();
     const remoteDeviceId = sessionId ? this.remoteDeviceId() : (this.heroCwd() ? this.heroRemoteDeviceId() : this.remoteDeviceId());
     this.command({
@@ -4459,6 +4485,22 @@ export class AgentStore {
     this.rightPanelRequest.set({ kind: "context", key: `context-${Date.now()}` });
   }
 
+  openWorkspaceFiles(cwd?: string, remoteDeviceId?: string | null): void {
+    const target = cwd?.trim() || this.cwd();
+    const remote = remoteDeviceId !== undefined
+      ? remoteDeviceId
+      : (cwd ? null : this.remoteDeviceId());
+    if (target === this.cwd() && (remote ?? null) === (this.remoteDeviceId() ?? null)) {
+      this.refreshGitStatus();
+    }
+    this.rightPanelRequest.set({
+      kind: "files",
+      key: `files-${target}-${remote ?? "local"}-${Date.now()}`,
+      cwd: target,
+      remoteDeviceId: remote ?? null,
+    });
+  }
+
   openSettingsTarget(target: string): void {
     this.pluginNavigation.set(target);
   }
@@ -4500,8 +4542,9 @@ export class AgentStore {
   listDirectory(
     path?: string | null,
     remoteDeviceId?: string | null,
+    includeFiles = false,
   ): Promise<DirectoryListing> {
-    return this.agent.listDirectory(path, false, remoteDeviceId ?? null);
+    return this.agent.listDirectory(path, includeFiles, remoteDeviceId ?? null);
   }
 
   sessionImageSource(sessionId: string, imageNumber: number): string {

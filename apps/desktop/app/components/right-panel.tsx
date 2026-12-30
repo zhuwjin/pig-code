@@ -25,12 +25,14 @@ import { MessageRow, type MessageProps } from "./messages";
 import { RoutinesPanel } from "./routines-panel";
 import { TeamChannelPanel } from "./team-workspace";
 import { CodeCard } from "./tool-card";
+import { WorkspaceFilesPanel } from "./workspace-files-panel";
 import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
 
 function tabId(request: RightPanelRequest): string {
   switch (request.kind) {
     case "changes": return "changes";
     case "context": return "context";
+    case "files": return "files";
     case "file": return `file:${request.path}`;
     case "subagent": return `subagent:${request.agentId}`;
     case "task": return `task:${request.task.id}`;
@@ -51,6 +53,7 @@ function tabTitle(
   switch (request.kind) {
     case "changes": return t("right_panel.tab.changes");
     case "context": return t("right_panel.tab.context");
+    case "files": return t("right_panel.tab.files");
     case "file": return pathParts(request.path).name;
     case "subagent": return t("right_panel.tab.subagent");
     case "task": return t("right_panel.tab.task");
@@ -69,6 +72,7 @@ function tabIcon(
   switch (request.kind) {
     case "changes": return "git-branch";
     case "context": return "layers";
+    case "files": return "folder";
     case "file": return "file-text";
     case "subagent": return "bot";
     case "task": return "square-terminal";
@@ -1887,6 +1891,13 @@ function ActiveContent(props: UiContext & { request: RightPanelRequest }) {
     <View class="min-h-0 flex-1">
       <If when={props.request.kind === "changes"}><ChangesContent {...props} /></If>
       <If when={props.request.kind === "context"}><ContextContent {...props} /></If>
+      <If when={props.request.kind === "files"}>
+        <WorkspaceFilesPanel
+          {...props}
+          cwd={(props.request as Extract<RightPanelRequest, { kind: "files" }>).cwd}
+          remoteDeviceId={(props.request as Extract<RightPanelRequest, { kind: "files" }>).remoteDeviceId}
+        />
+      </If>
       <If when={props.request.kind === "file"}>
         <FileContent {...props} request={props.request as Extract<RightPanelRequest, { kind: "file" }>} />
       </If>
@@ -1942,7 +1953,13 @@ function ExtensionTabContent(props: UiContext & { tabId: string }) {
   );
 }
 
-export function RightPanel(props: UiContext & { onClose: () => void; maximized: boolean; onToggleMaximize: () => void }) {
+export function RightPanel(props: UiContext & {
+  onClose: () => void;
+  maximized: boolean;
+  onToggleMaximize: () => void;
+  sidebarVisible?: boolean;
+  onToggleSidebar?: () => void;
+}) {
   const projectTabs = signal<RightPanelRequest[]>([{ kind: "changes", key: "changes" }]);
   const projectActiveKey = signal("changes");
   const botAuxTabs = signal<RightPanelRequest[]>([]);
@@ -2091,7 +2108,27 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
   const showAddMenu = () => !isBotMode() || activeChannelMembers().length > 0 || extensionTabs().length > 0;
   return (
     <View testID="right-panel" class="w-full flex-1 bg-background">
-      <View class="shrink-0 flex-row items-center border-b border-border" style={{ height: titleBar().height || TITLE_BAR_HEIGHT, paddingRight: platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 2 : titleBar().right, borderBottomWidth: 0.5 }} desktop={{ windowDrag: true }}>
+      <View
+        class="shrink-0 flex-row items-center border-b border-border"
+        style={{
+          height: titleBar().height || TITLE_BAR_HEIGHT,
+          paddingLeft: props.maximized && props.sidebarVisible === false ? titleBar().left + 6 : 0,
+          paddingRight: platform.os === "windows" ? WINDOW_CONTROLS_WIDTH + 2 : titleBar().right,
+          borderBottomWidth: 0.5,
+        }}
+        desktop={{ windowDrag: true }}
+      >
+        <If when={props.maximized && props.sidebarVisible === false && Boolean(props.onToggleSidebar)}>
+          <Button
+            testID="right-panel-expand-sidebar"
+            accessibilityLabel={t("title_bar.expand_sidebar")}
+            class="mr-0.5 h-7 w-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-muted active:bg-accent"
+            desktop={{ windowDrag: false }}
+            onPress={() => props.onToggleSidebar?.()}
+          >
+            <Icon size={13} color={token("secondary-foreground")} name="panel-left" />
+          </Button>
+        </If>
         <Popover
           open={tabListOpen()}
           onOpenChange={({ open }) => {
@@ -2240,6 +2277,17 @@ export function RightPanel(props: UiContext & { onClose: () => void; maximized: 
                 >
                   <Icon name="git-branch" size={14} color={token("muted-foreground")} />
                   <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.changes")}</Text>
+                </MenuItem>
+                <MenuItem
+                  testID="right-tab-add-files"
+                  class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  onSelect={() => {
+                    addOpen.set(false);
+                    props.store.openWorkspaceFiles();
+                  }}
+                >
+                  <Icon name="folder" size={14} color={token("muted-foreground")} />
+                  <Text class="flex-1 text-sm text-foreground">{t("right_panel.tab.files")}</Text>
                 </MenuItem>
                 <MenuItem
                   testID="right-tab-add-context"

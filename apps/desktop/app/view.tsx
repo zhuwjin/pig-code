@@ -50,6 +50,7 @@ import {
   shouldPromptBeforeQuit,
   windowCloseBehavior,
 } from "./desktop-lifecycle";
+import { desktopUpdater } from "./desktop-updater";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
@@ -263,7 +264,15 @@ function App(props: UiContext & { selftest?: boolean }) {
     void settingsVisible();
     return false;
   });
+  const windowWidth = signal(0);
   const rightWidth = signal(300);
+  const maxRightWidth = () => {
+    const total = windowWidth();
+    if (total <= 0) return 560;
+    const left = sidebarVisible() ? sidebarWidth() : 0;
+    return Math.max(280, Math.floor(total - left - 482));
+  };
+  const effectiveRightWidth = () => Math.min(rightWidth(), maxRightWidth());
   const rightAnimating = signal(false);
   const terminalVisible = signal(false);
   const terminalHeight = signal(300);
@@ -427,13 +436,16 @@ function App(props: UiContext & { selftest?: boolean }) {
     if (isSelftest) return;
     queueMicrotask(() => {
       void hydrateWindowCloseBehavior();
+      void desktopUpdater.hydratePreferences();
     });
     try {
       Application.setQuitMode("explicit");
     } catch {
       // Ignore in headless tests or unsupported hosts.
     }
-    const stops: (() => void)[] = [];
+    const stops: (() => void)[] = [
+      desktopUpdater.startAutoChecks({ disabled: isSelftest }),
+    ];
     try {
       stops.push(Application.on("quit", () => {
         store.agent.dispose();
@@ -574,6 +586,12 @@ function App(props: UiContext & { selftest?: boolean }) {
     queueMicrotask(() => {
       if (store.rightPanelRequest() !== request) return;
       settingsVisible.set(false);
+      if (request.kind === "files") {
+        const desired = Math.min(560, maxRightWidth());
+        if (effectiveRightWidth() < desired) {
+          rightWidth.set(desired);
+        }
+      }
       rightVisible.set(true);
     });
   });
@@ -987,7 +1005,12 @@ function App(props: UiContext & { selftest?: boolean }) {
       )}
     >
       <ThemeBackground {...props} />
-      <View class="relative flex-1">
+      <View
+        class="relative flex-1"
+        onLayout={({ bounds }) => {
+          if (bounds.size.width > 0) windowWidth.set(bounds.size.width);
+        }}
+      >
         <ResizablePanelGroup
           class="flex-1"
           disabled={panelsAnimating()}
@@ -1017,6 +1040,7 @@ function App(props: UiContext & { selftest?: boolean }) {
               onBackSettings={() => settingsVisible.set(false)}
               onToggle={() => toggleSidebar(false)}
               onOpenSettings={() => settingsVisible.set(true)}
+              onOpenUpdateSettings={() => openSettingsTarget("general", { anchor: "app-update" })}
               onOpenSearch={() => searchVisible.set(true)}
             />
           </AnimatedResizablePanel>
@@ -1101,7 +1125,7 @@ function App(props: UiContext & { selftest?: boolean }) {
           <AnimatedResizablePanel
             side="right"
             open={rightVisible() && !settingsVisible()}
-            size={rightWidth()}
+            size={effectiveRightWidth()}
             minSize={280}
             expanded={rightExpanded()}
             animating={rightAnimating}
@@ -1118,6 +1142,8 @@ function App(props: UiContext & { selftest?: boolean }) {
                 onClose={toggleRight}
                 maximized={rightExpanded()}
                 onToggleMaximize={() => rightMaximized.update((maximized) => !maximized)}
+                sidebarVisible={sidebarVisible()}
+                onToggleSidebar={() => toggleSidebar(true)}
               />
             </DaemonRequiredGate>
           </AnimatedResizablePanel>

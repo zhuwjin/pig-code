@@ -56,7 +56,16 @@
     "open_page": "打开{name}",
     "return_workspace": "返回工作区",
     "open_settings": "模型与应用设置",
+    "update": {
+      "open_updater": "查看桌面客户端更新",
+      "available": "发现新版本 v{version}",
+      "downloading": "正在下载 v{version} · {percent}%",
+      "ready": "v{version} 已就绪，点击重启更新",
+      "dismiss": "暂不提醒此版本",
+      "settings_tooltip": "设置 · 发现新版本 v{version}"
+    },
     "workspace_menu": "工作区菜单",
+    "view_files": "查看文件",
     "copy_path": "复制路径",
     "reveal_in_file_manager": "在文件管理器中显示",
     "rename": "重命名",
@@ -120,6 +129,7 @@
       "general": "通用",
       "appearance": "外观",
       "shortcuts": "快捷键",
+      "archived": "已归档会话",
       "models": "模型设置",
       "usage": "用量与费用",
       "tools": "内置工具",
@@ -147,6 +157,27 @@
         "close_action_minimize": "仅关闭窗口（最小化到托盘）",
         "close_action_quit": "直接关闭"
       },
+      "archived": {
+        "title": "已归档会话",
+        "description": "集中搜索、筛选、恢复或彻底删除已归档的工作区与 Bot 会话。",
+        "count": "共 {count} 条",
+        "search_placeholder": "搜索已归档会话…",
+        "filter_label": "筛选已归档会话",
+        "filter_all": "全部会话",
+        "filter_projects": "工作区会话",
+        "filter_bots": "Bot 会话",
+        "restore": "恢复",
+        "restore_all": "全部恢复",
+        "delete": "删除",
+        "delete_all": "清空",
+        "empty_title": "暂无已归档会话",
+        "empty_hint": "在侧边栏悬停或右键任意会话即可归档，归档后的会话会集中保存在这里。",
+        "no_matches": "没有匹配的已归档会话。",
+        "confirm_delete_one_title": "彻底删除该已归档会话？",
+        "confirm_delete_one_description": "将永久删除「{title}」，此操作无法撤销。",
+        "confirm_delete_all_title": "清空这 {count} 条已归档会话？",
+        "confirm_delete_all_description": "将永久删除当前筛选出的 {count} 条已归档会话，此操作无法撤销。"
+      },
       "updater": {
         "title": "桌面客户端更新",
         "description": "检查来自 GitHub Releases 的 Pig Code 桌面客户端签名更新，并支持在线下载安装。",
@@ -162,7 +193,9 @@
         "install_and_restart": "立即安装并重启",
         "install_on_quit": "退出时安装",
         "install_on_quit_ready": "更新已准备就绪，将在你退出 Pig Code 时自动安装。",
-        "installing": "正在安装…"
+        "installing": "正在安装…",
+        "auto_check_label": "自动检测更新",
+        "auto_check_description": "启动后及后台定时静默检查 GitHub Releases 新版本并在侧边栏提醒。"
       },
       "daemon": {
         "title": "本地服务端（pig-daemon）",
@@ -1772,12 +1805,33 @@
     "tab": {
       "changes": "变更",
       "context": "上下文与 MCP",
+      "files": "文件",
       "subagent": "子代理",
       "task": "任务输出",
       "compact": "压缩摘要",
       "bot": "Bot 信息",
       "team": "群聊",
       "routines": "例行任务"
+    },
+    "files": {
+      "title": "文件",
+      "tree_label": "工作区文件目录",
+      "resize_tree": "调整目录宽度",
+      "search_placeholder": "搜索文件…",
+      "more_actions": "更多操作",
+      "show_hidden": "显示隐藏文件",
+      "hide_hidden": "隐藏以 . 开头的文件",
+      "collapse_all": "全部折叠",
+      "refresh": "刷新文件",
+      "loading": "加载中…",
+      "empty_dir": "该目录为空。",
+      "no_matches": "没有匹配的文件。",
+      "empty_selection": "从目录中选择一个文件",
+      "quote_file": "引用文件到输入框",
+      "quoted": "已引用",
+      "copied": "已复制",
+      "open_in_default_app": "用默认应用打开",
+      "binary_preview": "二进制文件暂不支持文本预览。"
     },
     "context": {
       "header": "工作区上下文与扩展",

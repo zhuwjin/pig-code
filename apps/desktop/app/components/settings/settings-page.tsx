@@ -4,6 +4,7 @@ import type { UiContext } from "../../ui-context";
 import type { IconName } from "../icon";
 import { DaemonRequiredGate } from "../daemon-required-overlay";
 import { ThemePicker } from "../../theme-picker";
+import { ArchivedSettings } from "./archived-settings";
 import { BotSettings } from "./bot-settings";
 import { ExtensionsSettings, type ExtensionsTabId } from "./extensions-settings";
 import { GeneralSettings } from "./general-settings";
@@ -24,6 +25,7 @@ export type SettingsPageId =
   | "general"
   | "appearance"
   | "shortcuts"
+  | "archived"
   | "models"
   | "usage"
   | "tools"
@@ -61,6 +63,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { id: "general", titleKey: "settings.nav.general", icon: "settings" },
       { id: "appearance", titleKey: "settings.nav.appearance", icon: "palette" },
       { id: "shortcuts", titleKey: "settings.nav.shortcuts", icon: "keyboard" },
+      { id: "archived", titleKey: "settings.nav.archived", icon: "archive" },
     ],
   },
   {
@@ -107,6 +110,8 @@ export function resolveSettingsTarget(raw: string): SettingsTarget | null {
       return { page: "appearance" };
     case "shortcuts":
       return { page: "shortcuts" };
+    case "archived":
+      return { page: "archived" };
     case "models":
       return { page: "models" };
     case "usage":
@@ -215,6 +220,9 @@ export function SettingsPage(props: UiContext & {
           </If>
           <If when={props.page === "appearance"}><ThemePicker {...appearancePickerProps()} /></If>
           <If when={props.page === "shortcuts"}><ShortcutsSettings /></If>
+          <If when={props.page === "archived"}>
+            <ArchivedSettings {...props} onCloseSettings={props.onCloseSettings} />
+          </If>
           <If when={props.page === "models"}><ModelSettings {...props} /></If>
           <If when={props.page === "usage"}>
             <UsageSettings

@@ -10,6 +10,7 @@
 
 mod process;
 mod resolve;
+mod shell;
 mod updater;
 
 use std::future::Future;
@@ -179,6 +180,31 @@ impl DaemonInstallResult {
     }
 }
 
+/// Result returned by `DaemonLauncher.revealPath` and `DaemonLauncher.openPath`.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct DesktopPathResult {
+    /// Whether the native file manager or default application opened the path.
+    pub ok: bool,
+    /// Failure reason when `ok` is `false`.
+    pub error: Option<String>,
+}
+
+impl DesktopPathResult {
+    pub(crate) fn ok() -> Self {
+        Self {
+            ok: true,
+            error: None,
+        }
+    }
+
+    pub(crate) fn err(error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+        }
+    }
+}
+
 struct BlockingState<T> {
     result: Option<T>,
     waker: Option<Waker>,
@@ -294,6 +320,16 @@ impl DaemonLauncher {
         })
         .await
     }
+
+    /// Reveals a local file or folder in the operating system's native file manager.
+    pub async fn reveal_path(path: String) -> DesktopPathResult {
+        spawn_blocking(move || shell::reveal_path(&path)).await
+    }
+
+    /// Opens a local file or folder in the operating system's default application.
+    pub async fn open_path(path: String) -> DesktopPathResult {
+        spawn_blocking(move || shell::open_path(&path)).await
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +338,7 @@ mod tests {
         daemon_binary_name, find_daemon_binary_with, normalize_version_string,
         parse_version_output,
     };
+    use super::shell::{normalize_windows_path_str, prepare_local_path};
     use super::updater::{
         extract_archive_binaries, extract_tag_from_release_location, extract_tags_from_atom,
         is_newer_version, is_preferred_daemon_tag, parse_sha256sums,
@@ -447,6 +484,40 @@ mod tests {
         assert!(stage_dir.join(daemon_binary_name()).is_file());
         assert!(!stage_dir.join("README.txt").exists());
         assert!(!root.join("evil.exe").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn windows_path_normalization_strips_verbatim_and_trailing_slashes() {
+        assert_eq!(
+            normalize_windows_path_str(r"\\?\D:\Code\Test4\"),
+            r"D:\Code\Test4"
+        );
+        assert_eq!(
+            normalize_windows_path_str(r"D:/Code/Test4/"),
+            r"D:\Code\Test4"
+        );
+        assert_eq!(normalize_windows_path_str(r"D:\"), r"D:\");
+        assert_eq!(
+            normalize_windows_path_str(r"\\?\UNC\server\share\dir\"),
+            r"\\server\share\dir"
+        );
+    }
+
+    #[test]
+    fn prepare_local_path_validates_absolute_existing_paths() {
+        assert!(prepare_local_path("").is_err());
+        assert!(prepare_local_path("relative/path").is_err());
+        assert!(prepare_local_path("bad\0path").is_err());
+
+        let root = make_temp_dir("pig-shell-path");
+        let prepared = prepare_local_path(&root.to_string_lossy()).expect("existing dir");
+        assert!(prepared.is_absolute());
+        assert!(prepared.exists());
+
+        let missing = root.join("does-not-exist");
+        assert!(prepare_local_path(&missing.to_string_lossy()).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }

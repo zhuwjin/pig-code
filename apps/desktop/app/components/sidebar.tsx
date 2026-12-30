@@ -1,7 +1,8 @@
 import { Animated, Canvas, Clipboard, type CompositeAnimation, computed, Easing, List, reduceMotion, Scroll, Text, View, createAnimatedValue, effect, linkedSignal, platform, signal, token } from "nsh";
-import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
+import { Button, Collapsible, ContextMenu, Input, Menu, MenuItem, MenuSeparator, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { revealLocalPath } from "../desktop-paths";
+import { desktopUpdater, type DesktopUpdaterController } from "../desktop-updater";
 import { POPUP_MOTION_CLASS, SIDEBAR_MACOS, popupGlassProps } from "../ui/glass";
 import { appLocale, t } from "../i18n";
 import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
@@ -250,9 +251,12 @@ export function Sidebar(props: UiContext & {
   onBackSettings: () => void;
   onToggle: () => void;
   onOpenSettings: () => void;
+  onOpenUpdateSettings?: () => void;
   onOpenSearch: () => void;
+  updater?: DesktopUpdaterController;
 }) {
   const { store, themeStore } = props;
+  const updater = props.updater ?? desktopUpdater;
   const settingsQuery = signal("");
   const manageOpen = signal(false);
   const deviceMenuOpen = signal(false);
@@ -262,7 +266,6 @@ export function Sidebar(props: UiContext & {
   const addWorkspaceOpen = signal(false);
   const botExpandedMap = signal<Record<string, boolean>>({});
   const channelExpandedMap = signal<Record<string, boolean>>({});
-  const archivedExpanded = signal(false);
   const workspacesSectionExpanded = signal(true);
   const botsSectionExpanded = signal(true);
   const hoveredSession = signal<string | null>(null);
@@ -324,8 +327,6 @@ export function Sidebar(props: UiContext & {
   const flatSessions = () => store.sessions()
     .filter((session) => !session.bot_id && !session.channel_id)
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
-  const archivedProjectSessions = () => store.archivedSessions()
-    .filter((session) => !session.bot_id && !session.channel_id);
   const isGroupExpanded = (key: string) => {
     const override = workspaceCollapsedMap()[key];
     return override === undefined ? workspaceExpanded() : !override;
@@ -363,6 +364,10 @@ export function Sidebar(props: UiContext & {
       <MenuItem testID="workspace-routines" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openProjectRoutines(group().path)}>
         <Icon testID="workspace-routines-icon" name="clock" size={13} color={token("muted-foreground")} />
         <Text class="flex-1 text-sm text-foreground">{t("sidebar.routines")}</Text>
+      </MenuItem>
+      <MenuItem testID="workspace-view-files" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => store.openWorkspaceFiles(group().path, group().remoteDeviceId)}>
+        <Icon testID="workspace-view-files-icon" name="folder-search" size={13} color={token("muted-foreground")} />
+        <Text class="flex-1 text-sm text-foreground">{t("sidebar.view_files")}</Text>
       </MenuItem>
       <MenuSeparator class="my-0.5 h-px bg-border" />
       <MenuItem testID="workspace-copy-path" class="flex-row items-center gap-2 rounded-(--radius) px-2 py-0.5 hover:bg-accent" onSelect={() => void Clipboard.writeText(group().path)}>
@@ -1546,59 +1551,6 @@ export function Sidebar(props: UiContext & {
           </View>
         </Scroll>
       </If>
-      <If when={props.mode === "workspace" && archivedProjectSessions().length > 0}>
-        <View testID="sidebar-archived-section" class="border-t border-sidebar-border px-2 py-1.5">
-          <Button
-            testID="sidebar-archived-toggle"
-            class="flex-row items-center gap-1.5 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
-            onPress={() => archivedExpanded.update((open) => !open)}
-          >
-            <AnimatedChevron
-              open={archivedExpanded}
-              size={12}
-              color={token("muted-foreground")}
-            />
-            <Icon name="archive" size={12} color={token("muted-foreground")} />
-            <Text class="flex-1 text-left text-xs text-muted-foreground">
-              {t("sidebar.archived_section", { count: String(archivedProjectSessions().length) })}
-            </Text>
-          </Button>
-          <Collapsible
-            open={archivedExpanded()}
-            reveal
-            class="w-full min-w-0"
-            content={
-            <Scroll class="max-h-40 pt-1" fadingEdgeLength={{ start: 6, end: 12 }} contentClass="gap-0.5">
-              <Each of={archivedProjectSessions()} key={(session) => session.id}>
-                {(session) => (
-                  <View
-                    testID={`archived-session-${session().id}`}
-                    class="flex-row items-center gap-1 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
-                  >
-                    <Button
-                      class="min-w-0 flex-1"
-                      onPress={() => store.openSession(session().id)}
-                    >
-                      <Text style={{ numberOfLines: 1 }} class="text-left text-xs text-muted-foreground">
-                        {session().title || t("store.new_task")}
-                      </Text>
-                    </Button>
-                    <Button
-                      testID={`session-unarchive-${session().id}`}
-                      accessibilityLabel={t("sidebar.unarchive")}
-                      class="shrink-0 rounded px-1.5 py-0.5 hover:bg-accent"
-                      onPress={() => store.setSessionArchived(session().id, false)}
-                    >
-                      <Text class="text-[11px] text-primary">{t("sidebar.unarchive")}</Text>
-                    </Button>
-                  </View>
-                )}
-              </Each>
-            </Scroll>
-            }
-          />
-        </View>
-      </If>
       <If when={props.mode === "settings"}>
         <View testID="settings-navigation" class="min-h-0 flex-1">
           <View class="px-2 pb-1 pt-2">
@@ -1728,13 +1680,66 @@ export function Sidebar(props: UiContext & {
           </Each>
         </View>
       </If>
-      <View class="gap-1 border-t border-sidebar-border p-2">
+      <If when={props.mode === "workspace" && updater.showBanner()}>
+        <View testID="sidebar-update-banner" class="px-2 pb-1.5">
+          <View class="flex-row items-center gap-1 rounded-lg border border-primary/35 bg-primary/10 px-2 py-1.5">
+            <Button
+              testID="sidebar-update-action"
+              accessibilityLabel={t("sidebar.update.open_updater")}
+              class="min-w-0 flex-1 flex-row items-center gap-2"
+              onPress={() => {
+                if (props.onOpenUpdateSettings) {
+                  props.onOpenUpdateSettings();
+                } else {
+                  props.onOpenSettings();
+                }
+              }}
+            >
+              <Icon
+                name={updater.downloaded() ? "refresh-cw" : "download"}
+                size={13}
+                color={token("primary")}
+              />
+              <Text
+                style={{ numberOfLines: 1 }}
+                class="min-w-0 flex-1 text-left text-xs font-medium text-sidebar-foreground"
+              >
+                {updater.downloading()
+                  ? t("sidebar.update.downloading", {
+                      version: updater.available()!.version,
+                      percent: String(Math.round(updater.progressRatio() * 100)),
+                    })
+                  : updater.downloaded()
+                    ? t("sidebar.update.ready", { version: updater.available()!.version })
+                    : t("sidebar.update.available", { version: updater.available()!.version })}
+              </Text>
+            </Button>
+            <If when={!updater.downloading()}>
+              <Button
+                testID="sidebar-update-dismiss"
+                accessibilityLabel={t("sidebar.update.dismiss")}
+                tooltip={
+                  <Tooltip delay={250} class="rounded-md border border-border bg-popover px-2 py-1 shadow-lg">
+                    <Text class="text-xs text-foreground">{t("sidebar.update.dismiss")}</Text>
+                  </Tooltip>
+                }
+                class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-sidebar-accent"
+                onPress={() => updater.dismissBanner()}
+              >
+                <Icon name="x" size={11} color={token("sidebar-foreground")} class="opacity-70" />
+              </Button>
+            </If>
+          </View>
+        </View>
+      </If>
+      <View class="flex-row items-center gap-1 border-t border-sidebar-border p-2">
         <If
           when={
             props.mode === "workspace"
             && (Boolean(store.relayStatus()?.configured) || store.activeDevice() !== null || Boolean(props.desktopConn))
           }
         >
+          <View class="min-w-0 flex-1">
           <Menu
             open={deviceMenuOpen()}
             onOpenChange={({ open: value }) => {
@@ -1756,7 +1761,12 @@ export function Sidebar(props: UiContext & {
                 role="button"
                 testID="device-switcher"
                 accessibilityLabel={t("sidebar.device.label")}
-                class="flex-row items-center gap-2 rounded-(--radius) px-2 py-1 hover:bg-sidebar-accent"
+                tooltip={
+                  <Tooltip delay={250} class="rounded-md border border-border bg-popover px-2 py-1 shadow-lg">
+                    <Text class="text-xs text-foreground">{t("sidebar.device.label")}</Text>
+                  </Tooltip>
+                }
+                class="h-8 w-full flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-sidebar-accent"
               >
                 <Icon
                   name={
@@ -1924,18 +1934,49 @@ export function Sidebar(props: UiContext & {
               </MenuItem>
             </View>
           </Menu>
-        </If>
-        <Button
-          testID={props.mode === "settings" ? "settings-back" : "settings-open"}
-          accessibilityLabel={t(props.mode === "settings" ? "sidebar.return_workspace" : "sidebar.open_settings")}
-          class="rounded-(--radius) px-2 py-0.5 hover:bg-sidebar-accent active:bg-accent"
-          onPress={props.mode === "settings" ? props.onBackSettings : props.onOpenSettings}
-        >
-          <View class="flex-row items-center gap-2">
-            <Icon name="settings" color={token("sidebar-foreground")} class="opacity-80" />
-            <Text class="text-sm text-sidebar-foreground">{t(props.mode === "settings" ? "sidebar.return_workspace" : "sidebar.settings")}</Text>
           </View>
-        </Button>
+          <Button
+            testID="settings-open"
+            accessibilityLabel={t("sidebar.open_settings")}
+            tooltip={
+              <Tooltip delay={250} class="rounded-md border border-border bg-popover px-2 py-1 shadow-lg">
+                <Text class="text-xs text-foreground">
+                  {updater.available()
+                    ? t("sidebar.update.settings_tooltip", { version: updater.available()!.version })
+                    : t("sidebar.settings")}
+                </Text>
+              </Tooltip>
+            }
+            class="relative h-8 w-8 shrink-0 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent active:bg-accent"
+            onPress={props.onOpenSettings}
+          >
+            <Icon name="settings" size={15} color={token("sidebar-foreground")} class="opacity-80" />
+            <If when={Boolean(updater.available())}>
+              <View
+                testID="settings-update-dot"
+                class="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary"
+              />
+            </If>
+          </Button>
+        </If>
+        <If
+          when={
+            !(
+              props.mode === "workspace"
+              && (Boolean(store.relayStatus()?.configured) || store.activeDevice() !== null || Boolean(props.desktopConn))
+            )
+          }
+        >
+          <Button
+            testID={props.mode === "settings" ? "settings-back" : "settings-open"}
+            accessibilityLabel={t(props.mode === "settings" ? "sidebar.return_workspace" : "sidebar.open_settings")}
+            class="h-8 flex-1 flex-row items-center gap-2 rounded-(--radius) px-2 hover:bg-sidebar-accent active:bg-accent"
+            onPress={props.mode === "settings" ? props.onBackSettings : props.onOpenSettings}
+          >
+            <Icon name="settings" size={15} color={token("sidebar-foreground")} class="opacity-80" />
+            <Text class="text-sm text-sidebar-foreground">{t(props.mode === "settings" ? "sidebar.return_workspace" : "sidebar.settings")}</Text>
+          </Button>
+        </If>
       </View>
       <SkinSurfaceDecorators ui={props} target="sidebar" layer="above" />
       <BotQuickCreateDialog

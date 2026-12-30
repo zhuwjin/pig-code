@@ -2,6 +2,7 @@ import { View, Text, Scroll, type ScrollRef, computed, effect, openUrl, platform
 import { Button, Dialog, Input, Menu, MenuItem, Select } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
+import { desktopAppVersion } from "../app-version";
 import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { sessionWorkspacePath, workspaceName } from "../ui-context";
@@ -439,7 +440,7 @@ export function TitleBar(props: UiContext & {
         <If when={inSettings()}>
           <View class="min-w-0 flex-1 flex-row items-center gap-2">
             <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-foreground">
-              Pig Code v0.1.0
+              {`Pig Code v${desktopAppVersion()}`}
             </Text>
           </View>
         </If>
@@ -459,7 +460,7 @@ export function TitleBar(props: UiContext & {
             <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-sm text-foreground">
               {store.current()
                 ? `${workspaceName(currentSessionMeta() ? sessionWorkspacePath(currentSessionMeta()!) : store.cwd())} / ${store.currentTitle()}`
-                : "Pig Code v0.1.0"}
+                : `Pig Code v${desktopAppVersion()}`}
             </Text>
             <If when={store.current() !== null && activeBranch() !== null}>
               <Menu

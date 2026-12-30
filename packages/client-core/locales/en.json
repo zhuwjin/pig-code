@@ -56,7 +56,16 @@
     "open_page": "Open {name}",
     "return_workspace": "Back to workspace",
     "open_settings": "Model and app settings",
+    "update": {
+      "open_updater": "Open desktop app updates",
+      "available": "Update available: v{version}",
+      "downloading": "Downloading v{version} · {percent}%",
+      "ready": "v{version} ready — restart to update",
+      "dismiss": "Dismiss for this version",
+      "settings_tooltip": "Settings · v{version} available"
+    },
     "workspace_menu": "Workspace menu",
+    "view_files": "Browse files",
     "copy_path": "Copy path",
     "reveal_in_file_manager": "Reveal in File Manager",
     "rename": "Rename",
@@ -120,6 +129,7 @@
       "general": "General",
       "appearance": "Appearance",
       "shortcuts": "Shortcuts",
+      "archived": "Archived sessions",
       "models": "Models",
       "usage": "Usage & Billing",
       "tools": "Built-in Tools",
@@ -147,6 +157,27 @@
         "close_action_minimize": "Minimize to tray",
         "close_action_quit": "Quit directly"
       },
+      "archived": {
+        "title": "Archived sessions",
+        "description": "Search, filter, restore, or permanently delete archived workspace and Bot sessions.",
+        "count": "{count} archived",
+        "search_placeholder": "Search archived sessions…",
+        "filter_label": "Filter archived sessions",
+        "filter_all": "All sessions",
+        "filter_projects": "Workspaces",
+        "filter_bots": "Bot chats",
+        "restore": "Restore",
+        "restore_all": "Restore all",
+        "delete": "Delete",
+        "delete_all": "Clear all",
+        "empty_title": "No archived sessions",
+        "empty_hint": "Archive sessions from the sidebar hover or context menu to keep your active list clean.",
+        "no_matches": "No archived sessions match your filter.",
+        "confirm_delete_one_title": "Delete archived session?",
+        "confirm_delete_one_description": "Permanently delete \"{title}\"? This action cannot be undone.",
+        "confirm_delete_all_title": "Delete {count} archived session(s)?",
+        "confirm_delete_all_description": "Permanently delete all {count} matching archived session(s)? This action cannot be undone."
+      },
       "updater": {
         "title": "Desktop app updates",
         "description": "Check for signed Pig Code Desktop updates published on GitHub Releases and install them in place.",
@@ -162,7 +193,9 @@
         "install_and_restart": "Install & restart",
         "install_on_quit": "Install on quit",
         "install_on_quit_ready": "Update staged — it will be installed automatically when you quit Pig Code.",
-        "installing": "Installing…"
+        "installing": "Installing…",
+        "auto_check_label": "Automatically check for updates",
+        "auto_check_description": "Quietly check GitHub Releases on launch and periodically in the background."
       },
       "daemon": {
         "title": "Local daemon (pig-daemon)",
@@ -1772,12 +1805,33 @@
     "tab": {
       "changes": "Changes",
       "context": "Context & MCP",
+      "files": "Files",
       "subagent": "Subagent",
       "task": "Task output",
       "compact": "Compact summary",
       "bot": "Bot info",
       "team": "Group",
       "routines": "Routines"
+    },
+    "files": {
+      "title": "Files",
+      "tree_label": "Workspace file tree",
+      "resize_tree": "Resize file tree",
+      "search_placeholder": "Search files…",
+      "more_actions": "More actions",
+      "show_hidden": "Show hidden files",
+      "hide_hidden": "Hide hidden files",
+      "collapse_all": "Collapse all folders",
+      "refresh": "Refresh files",
+      "loading": "Loading…",
+      "empty_dir": "This folder is empty.",
+      "no_matches": "No matching files.",
+      "empty_selection": "Select a file from the directory",
+      "quote_file": "Reference file in composer",
+      "quoted": "Quoted",
+      "copied": "Copied",
+      "open_in_default_app": "Open in default app",
+      "binary_preview": "Binary files cannot be previewed as text."
     },
     "context": {
       "header": "Workspace context & extensions",
