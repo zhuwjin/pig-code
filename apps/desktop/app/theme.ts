@@ -271,9 +271,37 @@ export class ThemeStore {
   syncPlugins(definitions: PluginThemeDefinition[]): void {
     this.assertDefinitions(definitions);
     this.catalog.update((current) => [
-      ...current.filter((theme) => theme.source === "builtin"),
+      ...current.filter((theme) => theme.source !== "plugin"),
       ...definitions.map((definition) => ({ ...definition, source: "plugin" as const })),
     ]);
+  }
+
+  syncSkins(definitions: ThemeDefinition[]): void {
+    const sanitized: ThemeDefinition[] = [];
+    for (const definition of definitions) {
+      if (!definition.id.trim() || !definition.name.trim()) continue;
+      if (BUILTIN_THEMES.some((theme) => theme.id === definition.id)) continue;
+      const validParts: Record<string, { class?: string; style?: Record<string, any> }> = {};
+      for (const [slot, part] of Object.entries(definition.parts ?? {})) {
+        if (PLUGIN_THEME_SLOTS.has(slot)) {
+          validParts[slot] = part;
+        }
+      }
+      sanitized.push({
+        ...definition,
+        source: "skin",
+        parts: Object.keys(validParts).length > 0 ? validParts : undefined,
+      });
+    }
+    this.catalog.update((current) => [
+      ...current.filter((theme) => theme.source !== "skin"),
+      ...sanitized,
+    ]);
+    const activeSkin = sanitized.find((theme) => theme.id === this.activeId());
+    if (activeSkin?.mode && this.mode() !== activeSkin.mode) {
+      this.mode.set(activeSkin.mode);
+      setColorScheme(activeSkin.mode);
+    }
   }
 
   private activeLayers(): ThemeDefinition[] {

@@ -718,7 +718,8 @@
       },
       "badge": {
         "light": "Light",
-        "dark": "Dark"
+        "dark": "Dark",
+        "skin": "Skin"
       },
       "style_packs": {
         "active": "Active style packs",

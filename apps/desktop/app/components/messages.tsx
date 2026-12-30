@@ -69,6 +69,7 @@ import {
 } from "./reasoning-ticker";
 import { ConfirmDialog } from "../ui/dialog";
 import { ShimmerText } from "./shimmer-text";
+import { SkinSurface } from "./skin-surface";
 import { ToolRow } from "./tool-card";
 import { TurnActionsRow, TurnChangesRow } from "./turn-rows";
 
@@ -314,14 +315,15 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
           </Each>
         </View>
       </If>
-      <View
-        testID={`user-bubble-${item().id}`}
-        class={props.themeStore.classes(
-          "chat.user",
-          "rounded-2xl bg-accent px-3 py-2",
-        )}
-        style={{ maxWidth: "80%" }}
-      >
+      <SkinSurface ui={props} target="chat.user" style={{ maxWidth: "80%" }}>
+        <View
+          testID={`user-bubble-${item().id}`}
+          class={props.themeStore.classes(
+            "chat.user",
+            "rounded-2xl bg-accent px-3 py-2",
+          )}
+          style={props.themeStore.styles("chat.user")}
+        >
         <If when={item().imageNums.length > 0}>
           <View class="flex-row flex-wrap gap-2 pb-2">
             <Each of={item().imageNums} key={(number) => number}>
@@ -444,6 +446,7 @@ function UserRow(props: MessageProps & { item: Accessor<UserItem> }) {
           </View>
         </If>
       </View>
+      </SkinSurface>
       </If>
       </View>
       <View style={metaLaunchStyle}>
@@ -723,8 +726,13 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
     return () => props.search?.registerTextView(id, undefined);
   });
   return (
-    <View class="gap-1 py-1">
-      <TextView
+    <SkinSurface ui={props} target="chat.assistant" streaming={item().streaming}>
+      <View
+        testID={`assistant-bubble-${item().id}`}
+        style={themeStore.styles("chat.assistant")}
+        class={themeStore.classes("chat.assistant", "gap-1 py-1")}
+      >
+        <TextView
         ref={(node) => props.search?.registerTextView(item().id, node)}
         markdown={fadingDoc() ? undefined : stream.text()}
         document={fadingDoc()}
@@ -768,6 +776,7 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
         </View>
       </If>
     </View>
+    </SkinSurface>
   );
 }
 

@@ -20,10 +20,16 @@ import { ApprovalCard } from "./approval-card";
 import { ComposerAux } from "./composer-aux";
 import { ModelPicker, PermissionPicker, SlashCandidates, type SlashCandidate } from "./composer-popups";
 import { DirectoryPicker } from "./directory-picker";
+import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
 import { ImageViewer } from "./image-viewer";
 import { QuestionCard } from "./question-card";
 import { QueuePanel } from "./queue-panel";
+import {
+  SkinSurface,
+  activeSkinOf,
+  buildSkinRenderContext,
+} from "./skin-surface";
 import { SessionStatusBar } from "./stats";
 
 function WorkspaceSelector(props: UiContext) {
@@ -682,16 +688,52 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
   const showQueue = () => !isHero() && !approval() && !question() && (
     queue().pending.length > 0 || queue().steer.length > 0 || queue().paused || queue().held
   );
-  const sendButton = () => (
+  const sendDisabled = () => !store.draft().trim() && store.draftImages().length === 0;
+  const defaultSendButton = () => (
     <Button
       testID="send-button"
       accessibilityLabel={t("composer.send")}
-      disabled={!store.draft().trim() && store.draftImages().length === 0}
-      class="h-6 w-6 items-center justify-center rounded-full bg-primary active:bg-primary/90 disabled:opacity-30"
+      disabled={sendDisabled()}
+      style={themeStore.styles("composer.send-button")}
+      class={themeStore.classes(
+        "composer.send-button",
+        "h-6 w-6 items-center justify-center rounded-full bg-primary active:bg-primary/90 disabled:opacity-30",
+      )}
       onPress={() => store.send()}
     >
       <Icon name="arrow-up" size={14} color={token("primary-foreground")} />
     </Button>
+  );
+  const skinSendButton = () => {
+    const skin = activeSkinOf(props);
+    return skin?.chrome?.sendButton ? skin : null;
+  };
+  const sendButton = () => (
+    <>
+      <If when={skinSendButton()}>
+        {(skin) => (
+          <View testID={`skin-send-button-${skin().id}`} class="shrink-0">
+            <ExtensionBoundary
+              extensionId={skin().extensionId}
+              slot={`skin-send-button:${skin().id}`}
+              silent
+              fallback={defaultSendButton}
+              render={() =>
+                skin().chrome!.sendButton!({
+                  ...buildSkinRenderContext(props, skin()),
+                  disabled: sendDisabled(),
+                  running: running(),
+                  onPress: () => {
+                    if (!sendDisabled()) store.send();
+                  },
+                })
+              }
+            />
+          </View>
+        )}
+      </If>
+      <If when={!skinSendButton()}>{defaultSendButton()}</If>
+    </>
   );
   return (
     <View
@@ -701,14 +743,22 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
       <View class="mx-auto w-full" style={{ maxWidth: 860 }}>
         <If when={showQueue()}><QueuePanel {...props} /></If>
         <View class="relative">
-          <View
-            class={themeStore.classes(
-              "composer.root",
-              inputFocused()
-                ? "relative gap-2 overflow-hidden rounded-2xl border border-ring/40 bg-composer px-2 pb-2 pt-2"
-                : "relative gap-2 overflow-hidden rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
-            )}
+          <SkinSurface
+            ui={props}
+            target="composer"
+            focused={inputFocused()}
+            streaming={running()}
+            disabled={Boolean(approval() || question())}
           >
+            <View
+              style={themeStore.styles("composer.root")}
+              class={themeStore.classes(
+                "composer.root",
+                inputFocused()
+                  ? "relative gap-2 overflow-hidden rounded-2xl border border-ring/40 bg-composer px-2 pb-2 pt-2"
+                  : "relative gap-2 overflow-hidden rounded-2xl border border-input bg-composer px-2 pb-2 pt-2",
+              )}
+            >
           <If when={isHero()}><WorkspaceSelector {...props} /></If>
           <If when={!isHero() && (store.currentTodos().length > 0 || store.currentJobs().length > 0 || store.currentChanges().length > 0)}>
             <ComposerAux {...props} />
@@ -820,6 +870,7 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
             <ActiveBorderBeam themeStore={themeStore} borderRadius={16} />
           </If>
           </View>
+          </SkinSurface>
           <If when={!question() && !approval() && slashCandidates().length > 0}>
             <SlashCandidates
               candidates={slashCandidates()}

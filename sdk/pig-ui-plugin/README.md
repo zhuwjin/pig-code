@@ -33,7 +33,7 @@ export default defineUiExtension((api) => {
 ```bash
 nsh publish Entry.tsx --extension \
   --host com.pigcode.desktop \
-  --api 1.0 \
+  --api 1.1 \
   --key keys/release.secret \
   --cert keys/release.cert
 ```

@@ -14,6 +14,7 @@ import { BotQuickCreateDialog } from "./bot-quick-create";
 import { DirectoryPicker } from "./directory-picker";
 import { ExtensionBoundary } from "./extension-boundary";
 import { Icon } from "./icon";
+import { SkinSurfaceDecorators, activeSkinOf, hasCustomBackground } from "./skin-surface";
 import { SETTINGS_GROUPS, type SettingsPageId } from "./settings/settings-page";
 import {
   formatSettingsBreadcrumb,
@@ -129,12 +130,12 @@ function SessionTiming(props: { store: UiContext["store"]; session: () => Sessio
         </View>
       </If>
       <If when={running()}>
-        <Icon name="loader-circle" size={12} class="shrink-0 animate-spin" color={token("muted-foreground")} />
+        <Icon name="loader-circle" size={12} class="shrink-0 animate-spin opacity-75" color={token("sidebar-foreground")} />
       </If>
       <If when={!running()}>
         <Text
           testID={`session-time-${props.session().id}`}
-          class="shrink-0 text-xs text-muted-foreground"
+          class="shrink-0 text-xs text-sidebar-foreground/65"
         >
           {formatSessionTime(props.session().updated_at)}
         </Text>
@@ -475,7 +476,8 @@ export function Sidebar(props: UiContext & {
                 >
                   <Icon
                     name={remoteDevice() ? "server" : (expanded() ? "folder-open" : "folder-closed")}
-                    color={remoteDevice() ? token("primary") : token("muted-foreground")}
+                    color={remoteDevice() ? token("sidebar-primary") : token("sidebar-foreground")}
+                    class={remoteDevice() ? undefined : "opacity-75"}
                   />
                   <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-sm text-sidebar-foreground">
                     {displayName()}
@@ -519,8 +521,8 @@ export function Sidebar(props: UiContext & {
                     {...popupGlassProps("menu")}
                     popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
                     trigger={
-                      <View role="button" testID={`workspace-menu${suffix()}`} accessibilityLabel={t("sidebar.workspace_menu")} class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10">
-                        <Icon name="ellipsis" size={14} color={token("muted-foreground")} />
+                      <View role="button" testID={`workspace-menu${suffix()}`} accessibilityLabel={t("sidebar.workspace_menu")} class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-sidebar-accent">
+                        <Icon name="ellipsis" size={14} color={token("sidebar-foreground")} class="opacity-75" />
                       </View>
                     }
                   >
@@ -529,10 +531,10 @@ export function Sidebar(props: UiContext & {
                   <Button
                     testID={`workspace-add${suffix()}`}
                     accessibilityLabel={t("sidebar.new_task")}
-                    class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                    class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                     onPress={() => store.newTaskInWorkspace(group().path, group().remoteDeviceId)}
                   >
-                    <Icon name="plus" size={14} color={token("muted-foreground")} />
+                    <Icon name="plus" size={14} color={token("sidebar-foreground")} class="opacity-75" />
                   </Button>
                 </View>
               </View>
@@ -607,7 +609,7 @@ export function Sidebar(props: UiContext & {
                         <Text
                           testID={`session-worktree-branch-${session().id}`}
                           style={{ numberOfLines: 1 }}
-                          class="min-w-0 flex-1 text-left font-mono text-[11px] text-muted-foreground"
+                          class="min-w-0 flex-1 text-left font-mono text-[11px] text-sidebar-foreground/65"
                         >
                           {session().worktree_branch}
                         </Text>
@@ -627,12 +629,13 @@ export function Sidebar(props: UiContext & {
                       <Icon
                         name={session().global ? "globe" : session().remote_device_id ? "server" : session().worktree_branch ? "git-branch" : "folder-closed"}
                         size={12}
-                        color={(session().remote_device_id || session().worktree_branch) && !session().global ? token("primary") : token("muted-foreground")}
+                        color={(session().remote_device_id || session().worktree_branch) && !session().global ? token("sidebar-primary") : token("sidebar-foreground")}
+                        class={(session().remote_device_id || session().worktree_branch) && !session().global ? undefined : "opacity-65"}
                       />
                       <Text
                         testID={`session-workspace-${session().id}`}
                         style={{ numberOfLines: 1 }}
-                        class="min-w-0 flex-1 text-left text-xs text-muted-foreground"
+                        class="min-w-0 flex-1 text-left text-xs text-sidebar-foreground/65"
                       >
                         {session().global
                           ? (store.botById(session().bot_id)?.name ?? t("sidebar.global_session"))
@@ -650,18 +653,18 @@ export function Sidebar(props: UiContext & {
                 <Button
                   testID={`pin-${session().id}`}
                   accessibilityLabel={t(session().pinned ? "sidebar.unpin" : "sidebar.pin")}
-                  class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                  class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                   onPress={() => store.setSessionPinned(session().id, !session().pinned)}
                 >
-                  <Icon name={session().pinned ? "star-fill" : "star"} size={14} color={token("muted-foreground")} />
+                  <Icon name={session().pinned ? "star-fill" : "star"} size={14} color={token("sidebar-foreground")} class="opacity-75" />
                 </Button>
                 <Button
                   testID={`archive-${session().id}`}
                   accessibilityLabel={t(session().archived ? "sidebar.unarchive" : "sidebar.archive")}
-                  class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-foreground/10"
+                  class="h-6 w-6 flex-row items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                   onPress={() => store.setSessionArchived(session().id, !session().archived)}
                 >
-                  <Icon name={session().archived ? "undo-2" : "inbox"} size={14} color={token("muted-foreground")} />
+                  <Icon name={session().archived ? "undo-2" : "inbox"} size={14} color={token("sidebar-foreground")} class="opacity-75" />
                 </Button>
               </View>
             </View>
@@ -674,7 +677,7 @@ export function Sidebar(props: UiContext & {
   );
   const nativeSidebarGlass = () =>
     themeStore.windowGlass() &&
-    !themeStore.background() &&
+    !hasCustomBackground(props) &&
     (platform.os === "windows" || platform.os === "macos");
 
   return (
@@ -686,7 +689,8 @@ export function Sidebar(props: UiContext & {
         `relative h-full w-full shrink-0 ${nativeSidebarGlass() ? "bg-sidebar/42" : "bg-sidebar"}`,
       )}
     >
-      <If when={!nativeSidebarGlass()}>
+      <SkinSurfaceDecorators ui={props} target="sidebar" layer="behind" />
+      <If when={!nativeSidebarGlass() && !activeSkinOf(props)}>
         <View class="absolute inset-0 bg-foreground/5 pointer-events-none" />
       </If>
       <View
@@ -694,14 +698,14 @@ export function Sidebar(props: UiContext & {
         style={{ height: titleBar().height || TITLE_BAR_HEIGHT }}
         class={`shrink-0 flex-row items-center pr-1.5 ${platform.os === "macos" ? "justify-end pl-[80px]" : "justify-between pl-2.5"}`}
       >
-        <If when={platform.os !== "macos"}><SidebarBrand /></If>
+        <If when={platform.os !== "macos"}><SidebarBrand ui={props} /></If>
         <Button
           testID="sidebar-toggle"
           accessibilityLabel={t("sidebar.collapse")}
           class="h-7 w-7 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent active:bg-accent"
           onPress={props.onToggle}
         >
-          <Icon name="panel-left" size={13} color={token("secondary-foreground")} />
+          <Icon name="panel-left" size={13} color={token("sidebar-foreground")} class="opacity-75" />
         </Button>
       </View>
       <If when={props.mode === "workspace"}>
@@ -709,22 +713,27 @@ export function Sidebar(props: UiContext & {
           <Button
             testID="sidebar-nav-needs-you"
             selected={store.needsYouOpen()}
-            class={`group rounded-(--radius) border px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent ${
-              store.needsYouCount() > 0 && !store.needsYouOpen()
-                ? "border-warning/35 bg-warning/10"
-                : "border-transparent"
-            }`}
+            style={themeStore.styles("sidebar.nav-item")}
+            class={themeStore.classes(
+              "sidebar.nav-item",
+              `group rounded-(--radius) border px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent ${
+                store.needsYouCount() > 0 && !store.needsYouOpen()
+                  ? "border-warning/35 bg-warning/10"
+                  : "border-transparent"
+              }`,
+            )}
             onPress={() => store.openNeedsYou()}
           >
             <View class="flex-row items-center gap-2">
               <Icon
                 name="inbox"
-                color={store.needsYouCount() > 0 || store.needsYouOpen() ? token("warning") : undefined}
+                color={store.needsYouCount() > 0 || store.needsYouOpen() ? token("warning") : token("sidebar-foreground")}
+                class={store.needsYouCount() > 0 || store.needsYouOpen() ? undefined : "opacity-80"}
               />
               <Text
                 class={`flex-1 text-left text-sm ${
                   store.needsYouOpen() || store.needsYouCount() > 0
-                    ? "text-foreground"
+                    ? "font-medium text-sidebar-accent-foreground"
                     : "text-sidebar-foreground"
                 }`}
               >
@@ -745,14 +754,15 @@ export function Sidebar(props: UiContext & {
           <Button
             testID="open-search"
             accessibilityLabel={t("sidebar.search")}
-            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent"
+            style={themeStore.styles("sidebar.nav-item")}
+            class={themeStore.classes("sidebar.nav-item", "group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent active:bg-accent")}
             onPress={props.onOpenSearch}
           >
             <View class="flex-row items-center gap-2">
-              <Icon name="search" />
+              <Icon name="search" color={token("sidebar-foreground")} class="opacity-80" />
               <Text class="text-sm text-sidebar-foreground">{t("sidebar.search")}</Text>
               <View class="flex-1" />
-              <Text class="rounded border border-border px-1 text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">
+              <Text class="rounded border border-sidebar-border px-1 text-[10px] text-sidebar-foreground/65 opacity-0 group-hover:opacity-100">
                 {platform.os === "macos" ? "⌘K" : "Ctrl+K"}
               </Text>
             </View>
@@ -760,23 +770,25 @@ export function Sidebar(props: UiContext & {
           <Button
             testID="sidebar-nav-tasks"
             selected={store.tasksWorkspaceOpen()}
-            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent"
+            style={themeStore.styles("sidebar.nav-item")}
+            class={themeStore.classes("sidebar.nav-item", "group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent")}
             onPress={() => void store.openTasksWorkspace("all")}
           >
             <View class="flex-row items-center gap-2">
               <Icon
                 name="list-checks"
-                color={store.tasksWorkspaceOpen() ? token("primary") : undefined}
+                color={store.tasksWorkspaceOpen() ? token("sidebar-primary") : token("sidebar-foreground")}
+                class={store.tasksWorkspaceOpen() ? undefined : "opacity-80"}
               />
               <Text
                 class={`flex-1 text-left text-sm ${
-                  store.tasksWorkspaceOpen() ? "text-foreground" : "text-sidebar-foreground"
+                  store.tasksWorkspaceOpen() ? "font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground"
                 }`}
               >
                 {t("sidebar.tasks")}
               </Text>
               <If when={store.openTaskCount() > 0}>
-                <Text class="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <Text class="rounded-full bg-sidebar-accent px-1.5 py-0.5 font-mono text-[10px] text-sidebar-foreground/80">
                   {String(store.openTaskCount())}
                 </Text>
               </If>
@@ -785,28 +797,30 @@ export function Sidebar(props: UiContext & {
           <Button
             testID="sidebar-nav-routines"
             selected={store.routinesWorkspaceOpen()}
-            class="group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent"
+            style={themeStore.styles("sidebar.nav-item")}
+            class={themeStore.classes("sidebar.nav-item", "group rounded-(--radius) px-2 py-1.5 hover:bg-sidebar-accent selected:bg-sidebar-accent active:bg-accent")}
             onPress={() => void store.openRoutinesWorkspace()}
           >
             <View class="flex-row items-center gap-2">
               <Icon
                 name="clock"
-                color={store.routinesWorkspaceOpen() ? token("primary") : undefined}
+                color={store.routinesWorkspaceOpen() ? token("sidebar-primary") : token("sidebar-foreground")}
+                class={store.routinesWorkspaceOpen() ? undefined : "opacity-80"}
               />
               <Text
                 class={`flex-1 text-left text-sm ${
-                  store.routinesWorkspaceOpen() ? "text-foreground" : "text-sidebar-foreground"
+                  store.routinesWorkspaceOpen() ? "font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground"
                 }`}
               >
                 {t("sidebar.routines")}
               </Text>
               <If when={store.totalUnreadRoutineCount() > 0}>
-                <Text class="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary">
+                <Text class="rounded-full bg-sidebar-primary/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sidebar-primary">
                   {String(store.totalUnreadRoutineCount())}
                 </Text>
               </If>
               <If when={store.totalUnreadRoutineCount() === 0 && store.enabledRoutineCount() > 0}>
-                <Text class="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                <Text class="rounded-full bg-sidebar-accent px-1.5 py-0.5 font-mono text-[10px] text-sidebar-foreground/80">
                   {String(store.enabledRoutineCount())}
                 </Text>
               </If>
@@ -816,7 +830,7 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={props.mode === "workspace" && sidebarView() === "workspace" && pinnedSessions().length > 0}>
         <View testID="pinned-sessions" class="gap-0.5 px-2 pb-1">
-          <Text class="px-1 py-0.5 text-xs text-muted-foreground">{t("sidebar.pinned")}</Text>
+          <Text class="px-1 py-0.5 text-xs text-sidebar-foreground/65">{t("sidebar.pinned")}</Text>
           <Each of={pinnedSessions()} key={(session) => session.id}>
             {(session) => renderSessionRow(session, () => true)}
           </Each>
@@ -824,7 +838,7 @@ export function Sidebar(props: UiContext & {
       </If>
       <If when={props.mode === "workspace" && sidebarView() === "workspace" && globalSessions().length > 0}>
         <View testID="global-sessions" class="gap-0.5 px-2 pb-1">
-          <Text class="px-1 py-0.5 text-xs text-muted-foreground">{t("sidebar.global_sessions")}</Text>
+          <Text class="px-1 py-0.5 text-xs text-sidebar-foreground/65">{t("sidebar.global_sessions")}</Text>
           <Each of={globalSessions()} key={(session) => session.id}>
             {(session) => renderSessionRow(session, () => true)}
           </Each>
@@ -837,13 +851,13 @@ export function Sidebar(props: UiContext & {
             class="group flex-row items-center gap-1 py-0.5"
             onPress={() => workspacesSectionExpanded.update((open) => !open)}
           >
-            <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+            <Text class="text-xs text-sidebar-foreground/65 group-hover:text-sidebar-foreground">
               {t(sidebarView() === "flat" ? "sidebar.sessions" : "sidebar.workspaces")}
             </Text>
             <AnimatedChevron
               open={workspacesSectionExpanded}
               size={12}
-              color={token("foreground")}
+              color={token("sidebar-foreground")}
               class="shrink-0 opacity-60 group-hover:opacity-100"
             />
           </Button>
@@ -854,7 +868,7 @@ export function Sidebar(props: UiContext & {
             class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
             onPress={() => addWorkspaceOpen.set(true)}
           >
-            <Icon name="plus" size={12} color={token("secondary-foreground")} />
+            <Icon name="plus" size={12} color={token("sidebar-foreground")} class="opacity-75" />
           </Button>
           <If when={sidebarView() === "workspace"}>
             <Button
@@ -870,7 +884,8 @@ export function Sidebar(props: UiContext & {
               <Icon
                 name={workspaceExpanded() ? "fold-vertical" : "unfold-vertical"}
                 size={12}
-                color={token("secondary-foreground")}
+                color={token("sidebar-foreground")}
+                class="opacity-75"
               />
             </Button>
           </If>
@@ -883,7 +898,7 @@ export function Sidebar(props: UiContext & {
             popupClass={`w-44 rounded-xl border border-border bg-popover/85 p-1 shadow-xl ${POPUP_MOTION_CLASS}`}
             trigger={
               <View role="button" testID="list-manage" class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent">
-                <Icon name="sliders-horizontal" size={12} color={token("secondary-foreground")} />
+                <Icon name="sliders-horizontal" size={12} color={token("sidebar-foreground")} class="opacity-75" />
               </View>
             }
           >
@@ -1068,13 +1083,13 @@ export function Sidebar(props: UiContext & {
                 class="group flex-row items-center gap-1 py-0.5"
                 onPress={() => botsSectionExpanded.update((open) => !open)}
               >
-                <Text class="text-xs text-muted-foreground group-hover:text-foreground">
+                <Text class="text-xs text-sidebar-foreground/65 group-hover:text-sidebar-foreground">
                   {t("sidebar.bots_and_channels")}
                 </Text>
                 <AnimatedChevron
                   open={botsSectionExpanded}
                   size={12}
-                  color={token("foreground")}
+                  color={token("sidebar-foreground")}
                   class="shrink-0 opacity-60 group-hover:opacity-100"
                 />
               </Button>
@@ -1085,7 +1100,7 @@ export function Sidebar(props: UiContext & {
                 class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                 onPress={() => quickCreateOpen.set(true)}
               >
-                <Icon name="plus" size={12} color={token("secondary-foreground")} />
+                <Icon name="plus" size={12} color={token("sidebar-foreground")} class="opacity-75" />
               </Button>
               <Button
                 testID="sidebar-create-channel"
@@ -1093,7 +1108,7 @@ export function Sidebar(props: UiContext & {
                 class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                 onPress={() => teamCreateOpen.set(true)}
               >
-                <Icon name="users" size={12} color={token("secondary-foreground")} />
+                <Icon name="users" size={12} color={token("sidebar-foreground")} class="opacity-75" />
               </Button>
               <Button
                 testID="sidebar-manage-bots"
@@ -1101,7 +1116,7 @@ export function Sidebar(props: UiContext & {
                 class="h-6 w-6 items-center justify-center rounded-(--radius) hover:bg-sidebar-accent"
                 onPress={() => props.onNavigateSettings("bots")}
               >
-                <Icon name="settings" size={12} color={token("secondary-foreground")} />
+                <Icon name="settings" size={12} color={token("sidebar-foreground")} class="opacity-75" />
               </Button>
             </View>
             <Collapsible
@@ -1665,7 +1680,7 @@ export function Sidebar(props: UiContext & {
                 <Each of={SETTINGS_GROUPS} key={(group) => group.id}>
                   {(group) => (
                     <View testID={`settings-group-${group().id}`} class="gap-1">
-                      <Text class="px-2 pb-1 pt-1 text-[11px] font-medium text-muted-foreground">
+                      <Text class="px-2 pb-1 pt-1 text-[11px] font-medium text-sidebar-foreground/65">
                         {t(group().titleKey)}
                       </Text>
                       <Each of={group().items} key={(item) => item.id}>
@@ -1677,7 +1692,7 @@ export function Sidebar(props: UiContext & {
                             class="flex-row items-center gap-2 rounded-(--radius) px-3 py-2 hover:bg-sidebar-accent selected:bg-sidebar-accent"
                             onPress={() => props.onNavigateSettings(item().id)}
                           >
-                            <Icon name={item().icon} size={15} />
+                            <Icon name={item().icon} size={15} color={token("sidebar-foreground")} class="opacity-80" />
                             <Text class="text-sm text-sidebar-foreground">{t(item().titleKey)}</Text>
                           </Button>
                         )}
@@ -1695,7 +1710,7 @@ export function Sidebar(props: UiContext & {
           <Each of={props.uiExtensions?.sidebarSections() ?? []} key={(section) => section.id}>
             {(section) => (
               <View testID={`sidebar-extension-${section().id}`} class="gap-1">
-                <Text class="px-1 text-[11px] font-medium text-muted-foreground">
+                <Text class="px-1 text-[11px] font-medium text-sidebar-foreground/65">
                   {resolveLocalizedLabel(section().title, appLocale())}
                 </Text>
                 <ExtensionBoundary
@@ -1752,9 +1767,10 @@ export function Sidebar(props: UiContext & {
                   size={14}
                   color={
                     props.desktopConn?.mode() === "lan" || store.activeDevice()
-                      ? token("primary")
-                      : token("muted-foreground")
+                      ? token("sidebar-primary")
+                      : token("sidebar-foreground")
                   }
+                  class={props.desktopConn?.mode() === "lan" || store.activeDevice() ? undefined : "opacity-80"}
                 />
                 <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-left text-xs text-sidebar-foreground">
                   {store.switchingDevice() || props.desktopConn?.busy()
@@ -1916,11 +1932,12 @@ export function Sidebar(props: UiContext & {
           onPress={props.mode === "settings" ? props.onBackSettings : props.onOpenSettings}
         >
           <View class="flex-row items-center gap-2">
-            <Icon name="settings" />
+            <Icon name="settings" color={token("sidebar-foreground")} class="opacity-80" />
             <Text class="text-sm text-sidebar-foreground">{t(props.mode === "settings" ? "sidebar.return_workspace" : "sidebar.settings")}</Text>
           </View>
         </Button>
       </View>
+      <SkinSurfaceDecorators ui={props} target="sidebar" layer="above" />
       <BotQuickCreateDialog
         {...props}
         open={quickCreateOpen()}

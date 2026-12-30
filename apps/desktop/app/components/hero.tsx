@@ -5,6 +5,7 @@ import type { MessageKey } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { Composer } from "./composer";
 import { ExtensionBoundary } from "./extension-boundary";
+import { SkinSurface } from "./skin-surface";
 import { HeroWordmark } from "./wordmark";
 
 const PROJECT_SUGGESTIONS: { labelKey: MessageKey; promptKey: MessageKey }[] = [
@@ -61,13 +62,19 @@ export function HeroSuggestions(props: UiContext & { interactive?: () => boolean
     <View class="flex-row flex-wrap items-center justify-center gap-2">
       <Each of={suggestions()} key={(item) => item.labelKey}>
         {(item, index) => (
-          <Button
-            testID={isInteractive() ? `empty-suggestion-${index()}` : undefined}
-            class="rounded-full border border-border px-3 py-1 hover:bg-accent/60"
-            onPress={() => props.store.draft.set(t(item().promptKey))}
-          >
-            <Text class="text-sm text-muted-foreground">{t(item().labelKey)}</Text>
-          </Button>
+          <SkinSurface ui={props} target="composer.suggestion">
+            <Button
+              testID={isInteractive() ? `empty-suggestion-${index()}` : undefined}
+              style={props.themeStore.styles("composer.suggestion")}
+              class={props.themeStore.classes(
+                "composer.suggestion",
+                "rounded-full border border-border px-3 py-1 hover:bg-accent/60",
+              )}
+              onPress={() => props.store.draft.set(t(item().promptKey))}
+            >
+              <Text class="text-sm text-muted-foreground">{t(item().labelKey)}</Text>
+            </Button>
+          </SkinSurface>
         )}
       </Each>
     </View>

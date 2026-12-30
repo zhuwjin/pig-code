@@ -718,7 +718,8 @@
       },
       "badge": {
         "light": "亮色",
-        "dark": "暗色"
+        "dark": "暗色",
+        "skin": "皮肤"
       },
       "style_packs": {
         "active": "正在叠加的样式包",

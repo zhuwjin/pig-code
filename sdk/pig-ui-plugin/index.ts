@@ -2,9 +2,9 @@ import type { JSX } from "nsh";
 
 /**
  * Host UI Extension API version declared in `apps/desktop/nsh.json` and
- * `apps/mobile/nsh.json` under `"extensions": { "api": "1.0" }`.
+ * `apps/mobile/nsh.json` under `"extensions": { "api": "1.1" }`.
  */
-export const PIG_UI_EXTENSION_API_VERSION = "1.0" as const;
+export const PIG_UI_EXTENSION_API_VERSION = "1.1" as const;
 
 export type PigUiExtensionHost = "desktop" | "mobile";
 export type Disposer = () => void;
@@ -219,6 +219,91 @@ export interface UiHeroContribution {
   readonly render: (ctx: UiHeroRenderContext) => JSX.Element;
 }
 
+/** Additive slot: compact widget rendered in the desktop title bar (left of window controls). */
+export interface UiTitleBarWidgetContribution {
+  readonly id: string;
+  readonly order?: number;
+  readonly render: (ctx: UiSlotRenderContext) => JSX.Element | null;
+}
+
+export type UiSkinTokenValue = string | number;
+
+export interface UiSkinCssVars {
+  readonly theme?: Record<string, UiSkinTokenValue>;
+  readonly light?: Record<string, UiSkinTokenValue>;
+  readonly dark?: Record<string, UiSkinTokenValue>;
+}
+
+export interface UiSkinPart {
+  readonly class?: string;
+  readonly style?: Record<string, any>;
+}
+
+export type UiSkinSurfaceTarget =
+  | "sidebar"
+  | "title-bar"
+  | "chat.assistant"
+  | "chat.user"
+  | "composer"
+  | "composer.suggestion";
+
+export interface UiSkinRenderContext extends UiSlotRenderContext {
+  readonly themeMode: "light" | "dark";
+  readonly reducedMotion: boolean;
+}
+
+export interface UiSurfaceDecoratorContext extends UiSkinRenderContext {
+  readonly target: UiSkinSurfaceTarget;
+  readonly focused?: boolean;
+  readonly streaming?: boolean;
+  readonly active?: boolean;
+}
+
+export interface UiSurfaceDecorator {
+  /** Rendered behind surface content (e.g. frosted/refraction glass layer). Host enforces pointer-events-none. */
+  readonly behind?: (ctx: UiSurfaceDecoratorContext) => JSX.Element | null;
+  /** Rendered above surface edges with overflow allowed (e.g. corner decals). Host enforces pointer-events-none. */
+  readonly above?: (ctx: UiSurfaceDecoratorContext) => JSX.Element | null;
+}
+
+export interface UiSkinSendButtonProps extends UiSkinRenderContext {
+  readonly disabled: boolean;
+  readonly running: boolean;
+  readonly onPress: () => void;
+}
+
+export interface UiSkinChromeOverrides {
+  /** Replaces the sidebar brand mark icon inside a bounded host slot. */
+  readonly brandIcon?: (ctx: UiSkinRenderContext) => JSX.Element | null;
+  /** Replaces the composer send button visual while keeping host press/disabled behavior. */
+  readonly sendButton?: (props: UiSkinSendButtonProps) => JSX.Element | null;
+  /** Renders a skin-owned compact widget in the title bar (e.g. ambient mode toggle). */
+  readonly titleBarWidget?: (ctx: UiSkinRenderContext) => JSX.Element | null;
+}
+
+/**
+ * Full-window visual skin packaged inside a pure-UI extension (`.nshpkg`).
+ * Appears alongside built-in themes in Appearance and activates/deactivates atomically.
+ */
+export interface UiSkinContribution {
+  readonly id: string;
+  readonly name: LocalizedLabel;
+  readonly description?: LocalizedLabel;
+  readonly mode?: "light" | "dark";
+  readonly cssVars?: UiSkinCssVars;
+  readonly parts?: Record<string, UiSkinPart>;
+  /** Optional 2-4 hex colors shown in the Appearance theme card preview. */
+  readonly previewColors?: readonly string[];
+  /** Z1 full-window bottom background layer (`<Image>`, `<Canvas>`, `<Shader>`). */
+  readonly background?: (ctx: UiSkinRenderContext) => JSX.Element | null;
+  /** Z3 full-window top foreground decorative overlay (host enforces pointer-events-none). */
+  readonly windowOverlay?: (ctx: UiSkinRenderContext) => JSX.Element | null;
+  /** Surface-attached decorative overlays (host enforces pointer-events-none). */
+  readonly decorators?: Partial<Record<UiSkinSurfaceTarget, UiSurfaceDecorator>>;
+  /** Scoped visual replacements for non-security chrome elements. */
+  readonly chrome?: UiSkinChromeOverrides;
+}
+
 /**
  * Minimal, versioned Host API passed to an NSH UI extension's default export
  * (`export default function activate(api: PigUiApi)`).
@@ -247,10 +332,12 @@ export interface PigUiApi {
   registerStatusWidget(widget: UiStatusWidgetContribution): Disposer;
   registerTurnFooterWidget(widget: UiTurnFooterWidgetContribution): Disposer;
   registerSettingsSection(section: UiSettingsSectionContribution): Disposer;
+  registerTitleBarWidget(widget: UiTitleBarWidgetContribution): Disposer;
 
   // Controlled UI override slots
   registerBackground(background: UiBackgroundContribution): Disposer;
   registerHero(hero: UiHeroContribution): Disposer;
+  registerSkin(skin: UiSkinContribution): Disposer;
 
   // Actions & backend bridge
   invokeBackend<T = unknown>(pluginId: string, method: string, params?: unknown): Promise<T>;

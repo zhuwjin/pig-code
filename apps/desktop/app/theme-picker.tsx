@@ -24,7 +24,10 @@ import { switchClasses } from "./ui/switch";
 import { createSettingsAnchors, type SettingsFocusRequest } from "./components/settings/settings-search";
 import { pluginInstance } from "./plugins/runtime";
 import type { UiExtensionRegistry, UiInstalledExtension } from "../../../packages/client-core/plugins/ui-extensions";
-import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
+import {
+  PIG_UI_EXTENSION_API_VERSION,
+  resolveLocalizedLabel,
+} from "../../../sdk/pig-ui-plugin/index";
 
 const MODE_OPTIONS: { value: ThemeMode; label: MessageKey }[] = [
   { value: "light", label: "settings.appearance.mode.light" },
@@ -535,7 +538,7 @@ function UnifiedPluginCard(props: {
                       <Text class="font-mono text-[10px] text-muted-foreground">
                         {uiInstalled()
                           ? `${uiInstalled()!.id} · v${uiInstalled()!.version} (#${uiInstalled()!.build}) · API ${uiInstalled()!.api} · ${uiInstalled()!.state}`
-                          : t("ui_extensions.paired_not_installed", { api: uiTarget()?.api ?? "1.0" })}
+                          : t("ui_extensions.paired_not_installed", { api: uiTarget()?.api ?? PIG_UI_EXTENSION_API_VERSION })}
                       </Text>
                     </View>
                   </If>
@@ -746,11 +749,18 @@ export function ThemePicker(props: ThemePickerProps) {
   const filteredThemes = () => {
     const query = themeQuery().trim().toLowerCase();
     const filter = themeFilter();
-    return store.selectableThemes().filter((theme) => {
+    const matched = store.selectableThemes().filter((theme) => {
       if (filter !== "all" && themeModeOf(theme) !== filter) return false;
       return !query || theme.name.toLowerCase().includes(query) ||
         (theme.description ?? "").toLowerCase().includes(query);
     });
+    const priority = (theme: ThemeDefinition): number => {
+      if (theme.id === DEFAULT_THEME_ID || theme.id === "ocean") return 0;
+      if (theme.source === "skin") return 1;
+      if (theme.source === "plugin") return 2;
+      return 3;
+    };
+    return [...matched].sort((a, b) => priority(a) - priority(b));
   };
   const chooseMode = (choice: ThemeMode) => {
     const active = store.active();
@@ -836,29 +846,47 @@ export function ThemePicker(props: ThemePickerProps) {
                 </View>
                 <View class="flex-row flex-wrap gap-2">
                   <Each of={filteredThemes()} key={(theme) => theme.id}>
-                    {(theme) => (
-                      <Button
-                        testID={`theme-option-${theme().id}`}
-                        selected={store.activeId() === theme().id}
-                        accessibilityLabel={t("settings.appearance.select", { name: theme().name })}
-                        class="w-[132px] shrink-0 flex-col items-stretch gap-2 rounded-xl border border-border bg-card p-2 hover:bg-accent/30"
-                        style={{ borderColor: store.activeId() === theme().id ? themePreviewColor(theme(), "primary", themeModeOf(theme())) : undefined }}
-                        onPress={() => {
-                          store.select(theme().id);
-                          props.onChange();
-                        }}
-                      >
-                        <View class="h-[54px] w-full gap-1 overflow-hidden rounded-md p-[7px]" style={{ backgroundColor: themePreviewColor(theme(), "background", themeModeOf(theme())) }}>
-                          <View class="h-1 w-10 rounded-full" style={{ backgroundColor: themePreviewColor(theme(), "primary", themeModeOf(theme())) }} />
-                          <View class="h-1 w-[66px] rounded-full opacity-70" style={{ backgroundColor: themePreviewColor(theme(), "foreground", themeModeOf(theme())) }} />
-                          <View class="h-1 w-[34px] rounded-full opacity-40" style={{ backgroundColor: themePreviewColor(theme(), "foreground", themeModeOf(theme())) }} />
-                        </View>
-                        <View class="flex-row items-center justify-between gap-1">
-                          <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">{theme().name}</Text>
-                          <Text class="shrink-0 text-xs text-muted-foreground">{t(themeModeOf(theme()) === "dark" ? "settings.appearance.badge.dark" : "settings.appearance.badge.light")}</Text>
-                        </View>
-                      </Button>
-                    )}
+                    {(theme) => {
+                      const previewBg = () =>
+                        theme().previewColors?.[0] ?? themePreviewColor(theme(), "background", themeModeOf(theme()));
+                      const previewPrimary = () =>
+                        theme().previewColors?.[1] ?? themePreviewColor(theme(), "primary", themeModeOf(theme()));
+                      const previewFg = () =>
+                        theme().previewColors?.[2] ?? themePreviewColor(theme(), "foreground", themeModeOf(theme()));
+                      return (
+                        <Button
+                          testID={`theme-option-${theme().id}`}
+                          selected={store.activeId() === theme().id}
+                          accessibilityLabel={t("settings.appearance.select", { name: theme().name })}
+                          class="w-[132px] shrink-0 flex-col items-stretch gap-2 rounded-xl border border-border bg-card p-2 hover:bg-accent/30"
+                          style={{ borderColor: store.activeId() === theme().id ? previewPrimary() : undefined }}
+                          onPress={() => {
+                            store.select(theme().id);
+                            props.onChange();
+                          }}
+                        >
+                          <View class="relative h-[54px] w-full gap-1 overflow-hidden rounded-md p-[7px]" style={{ backgroundColor: previewBg() }}>
+                            <View class="h-1 w-10 rounded-full" style={{ backgroundColor: previewPrimary() }} />
+                            <View class="h-1 w-[66px] rounded-full opacity-70" style={{ backgroundColor: previewFg() }} />
+                            <View class="h-1 w-[34px] rounded-full opacity-40" style={{ backgroundColor: previewFg() }} />
+                            <If when={theme().source === "skin"}>
+                              <View
+                                testID={`theme-skin-badge-${theme().id}`}
+                                class="absolute bottom-1 right-1 rounded-full bg-background/85 px-1.5 py-0.5"
+                              >
+                                <Text class="text-[9px] font-medium text-foreground">
+                                  {t("settings.appearance.badge.skin")}
+                                </Text>
+                              </View>
+                            </If>
+                          </View>
+                          <View class="flex-row items-center justify-between gap-1">
+                            <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-foreground">{theme().name}</Text>
+                            <Text class="shrink-0 text-xs text-muted-foreground">{t(themeModeOf(theme()) === "dark" ? "settings.appearance.badge.dark" : "settings.appearance.badge.light")}</Text>
+                          </View>
+                        </Button>
+                      );
+                    }}
                   </Each>
                   <If when={filteredThemes().length === 0}>
                     <Text class="py-3 text-sm text-muted-foreground">{t("settings.appearance.no_matches")}</Text>

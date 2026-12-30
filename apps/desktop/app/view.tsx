@@ -52,6 +52,7 @@ import {
 } from "./desktop-lifecycle";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
+import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
 import {
   UiExtensionRegistry,
   type UiExtensionHostBindings,
@@ -81,9 +82,19 @@ import type { SettingsFocusRequest } from "./components/settings/settings-search
 import { ConfirmDialog } from "./ui/dialog";
 import { DaemonRequiredGate } from "./components/daemon-required-overlay";
 import { QuitConfirmDialog } from "./components/quit-confirm-dialog";
+import {
+  SkinWindowOverlay,
+  activeSkinOf,
+  buildSkinRenderContext,
+  hasCustomBackground,
+} from "./components/skin-surface";
 import { StartupConnectDialog } from "./components/startup-connect-dialog";
 
 function ThemeBackground(props: UiContext) {
+  const skinBg = () => {
+    const skin = activeSkinOf(props);
+    return skin?.background ? skin : null;
+  };
   const dynamicBg = () => props.uiExtensions?.activeBackground() ?? null;
   const background = () => props.themeStore.background();
   const renderStatic = () => (
@@ -108,7 +119,7 @@ function ThemeBackground(props: UiContext) {
       }}
     </If>
   );
-  return (
+  const renderDynamicOrStatic = () => (
     <>
       <If when={dynamicBg()}>
         {(entry) => (
@@ -131,6 +142,24 @@ function ThemeBackground(props: UiContext) {
         )}
       </If>
       <If when={!dynamicBg()}>{renderStatic()}</If>
+    </>
+  );
+  return (
+    <>
+      <If when={skinBg()}>
+        {(skin) => (
+          <View testID={`skin-background-${skin().id}`} class="absolute inset-0 pointer-events-none">
+            <ExtensionBoundary
+              extensionId={skin().extensionId}
+              slot={`skin-background:${skin().id}`}
+              silent
+              fallback={renderDynamicOrStatic}
+              render={() => skin().background!(buildSkinRenderContext(props, skin()))}
+            />
+          </View>
+        )}
+      </If>
+      <If when={!skinBg()}>{renderDynamicOrStatic()}</If>
     </>
   );
 }
@@ -565,6 +594,27 @@ function App(props: UiContext & { selftest?: boolean }) {
     });
   });
   effect(() => {
+    const skins = props.uiExtensions?.skins() ?? [];
+    const locale = appLocale();
+    queueMicrotask(() => {
+      if ((props.uiExtensions?.skins() ?? []) !== skins || appLocale() !== locale) return;
+      themeStore.syncSkins(
+        skins.map((skin) => ({
+          id: skin.themeId,
+          name: resolveLocalizedLabel(skin.name, locale) || skin.id,
+          description: skin.description ? resolveLocalizedLabel(skin.description, locale) : undefined,
+          source: "skin" as const,
+          mode: skin.mode,
+          cssVars: skin.cssVars ?? {},
+          parts: skin.parts,
+          previewColors: skin.previewColors,
+          extensionId: skin.extensionId,
+          skinId: skin.id,
+        })),
+      );
+    });
+  });
+  effect(() => {
     queueMicrotask(() => {
       void themeStore.hydrateDisplayPrefs();
       void appShortcuts.hydrate();
@@ -587,7 +637,7 @@ function App(props: UiContext & { selftest?: boolean }) {
   });
   const nativeWindowGlass = () =>
     themeStore.windowGlass() &&
-    !themeStore.background() &&
+    !hasCustomBackground(props) &&
     (platform.os === "windows" || platform.os === "macos");
   effect(() => {
     const backdrop = nativeWindowGlass()
@@ -930,6 +980,7 @@ function App(props: UiContext & { selftest?: boolean }) {
   });
   return (
     <View
+      style={themeStore.styles("app.root")}
       class={themeStore.classes(
         "app.root",
         `relative flex-1 ${nativeWindowGlass() ? "bg-transparent" : "bg-background"} text-foreground selection:bg-selection pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]`,
@@ -970,7 +1021,10 @@ function App(props: UiContext & { selftest?: boolean }) {
             />
           </AnimatedResizablePanel>
           <ResizablePanel minSize={480} visible={!rightExpanded()}>
-            <View class={themeStore.classes("app.content", `min-w-0 flex-1 ${nativeWindowGlass() ? "bg-background/94" : ""}`)}>
+            <View
+              style={themeStore.styles("app.content")}
+              class={themeStore.classes("app.content", `min-w-0 flex-1 ${nativeWindowGlass() ? "bg-background/94" : ""}`)}
+            >
               <TitleBar
                 {...props}
                 sidebarVisible={sidebarVisible()}
@@ -1069,6 +1123,7 @@ function App(props: UiContext & { selftest?: boolean }) {
           </AnimatedResizablePanel>
         </ResizablePanelGroup>
       </View>
+      <SkinWindowOverlay {...props} />
       <If when={searchVisible()}>
         <SearchPopup
           {...props}

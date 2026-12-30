@@ -19,6 +19,7 @@ import { ActivityOrb } from "./activity-orb";
 import { Composer } from "./composer";
 import { HeroHeader, HeroSuggestions } from "./hero";
 import { Icon } from "./icon";
+import { hasCustomBackground } from "./skin-surface";
 import { MessageList } from "./messages";
 import { NeedsYouWorkspace } from "./needs-you-workspace";
 import { RoutinesWorkspace } from "./routines-workspace";
@@ -111,7 +112,7 @@ export function Workspace(props: UiContext) {
   };
   const nativeGlass = () =>
     props.themeStore.windowGlass() &&
-    !props.themeStore.background() &&
+    !hasCustomBackground(props) &&
     (platform.os === "windows" || platform.os === "macos");
 
   // Smooth Hero <-> Chat transition state (no abrupt unmount of wordmark,

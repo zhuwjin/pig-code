@@ -13,7 +13,7 @@
     "publicKey": "5I+bQ5DkeDhUqKolHKSItO0y3gBo0TiPOr40JYt7vls="
   },
   "extensions": {
-    "api": "1.0",
+    "api": "1.1",
     "source": "runtime",
     "roots": [
       "ZbvswNH9NVTdQUA2U/VhCNEMP4IFpTDrEP1/fLzeKhg="

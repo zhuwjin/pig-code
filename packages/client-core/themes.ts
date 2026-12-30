@@ -26,13 +26,16 @@ export interface ThemeDefinition {
   id: string;
   name: string;
   description?: string;
-  source: "builtin" | "plugin";
+  source: "builtin" | "plugin" | "skin";
   kind?: ThemeKind;
   targetThemes?: string[];
   mode?: "light" | "dark";
   cssVars: ThemeCssVars;
   parts?: Record<string, ThemePart>;
   background?: ThemeBackground | null;
+  previewColors?: readonly string[];
+  extensionId?: string;
+  skinId?: string;
 }
 
 export type PluginThemeDefinition = Omit<ThemeDefinition, "source">;
@@ -43,9 +46,13 @@ export const PLUGIN_THEME_SLOTS = new Set([
   "app.content",
   "title-bar.root",
   "sidebar.root",
+  "sidebar.brand",
+  "sidebar.nav-item",
   "sidebar.session",
   "composer.root",
   "composer.input",
+  "composer.send-button",
+  "composer.suggestion",
   "question.root",
   "queue.root",
   "settings.root",
@@ -54,6 +61,7 @@ export const PLUGIN_THEME_SLOTS = new Set([
   "settings.provider-card",
   "settings.model-row",
   "chat.user",
+  "chat.assistant",
   "chat.markdown",
   "markdown.code-block",
   "markdown.inline-code",

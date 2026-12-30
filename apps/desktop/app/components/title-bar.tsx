@@ -7,6 +7,7 @@ import type { UiContext } from "../ui-context";
 import { sessionWorkspacePath, workspaceName } from "../ui-context";
 import { BotAvatar, GroupAvatarStack } from "./bot-avatar";
 import { Icon } from "./icon";
+import { SkinSurfaceDecorators, SkinTitleBarWidgets, hasCustomBackground } from "./skin-surface";
 import { TITLE_BAR_HEIGHT, WINDOW_CONTROLS_WIDTH } from "./window-controls";
 
 const ADD_BUTTON_RESERVE = 34;
@@ -224,13 +225,14 @@ export function TitleBar(props: UiContext & {
       })}
       class={themeStore.classes(
         "title-bar.root",
-        `flex-row items-center border-border ${
-          themeStore.windowGlass() && !themeStore.background() && (platform.os === "windows" || platform.os === "macos")
+        `relative flex-row items-center border-border ${
+          themeStore.windowGlass() && !hasCustomBackground(props) && (platform.os === "windows" || platform.os === "macos")
             ? "bg-transparent"
             : "bg-background"
         }`,
       )}
     >
+      <SkinSurfaceDecorators ui={props} target="title-bar" layer="behind" />
       <View class={`h-full min-w-0 flex-1 flex-row items-center ${isBotTabStrip() ? "" : "gap-1.5"}`}>
         <If when={!props.sidebarVisible}>
           <Button
@@ -620,6 +622,7 @@ export function TitleBar(props: UiContext & {
           </View>
         </If>
       </View>
+      <SkinTitleBarWidgets {...props} />
       <If when={!inSettings()}>
         <View class="shrink-0 flex-row items-center gap-0.5">
           <Button
@@ -720,6 +723,7 @@ export function TitleBar(props: UiContext & {
           </View>
         </Dialog>
       </If>
+      <SkinSurfaceDecorators ui={props} target="title-bar" layer="above" />
     </View>
   );
 }

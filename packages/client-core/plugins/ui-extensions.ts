@@ -21,7 +21,9 @@ import {
   type UiSessionStatsSnapshot,
   type UiSettingsSectionContribution,
   type UiSidebarSectionContribution,
+  type UiSkinContribution,
   type UiStatusWidgetContribution,
+  type UiTitleBarWidgetContribution,
   type UiToolRendererContribution,
   type UiTurnFooterWidgetContribution,
 } from "../../../sdk/pig-ui-plugin/index";
@@ -82,6 +84,19 @@ export interface RegisteredBackground extends UiBackgroundContribution {
 
 export interface RegisteredHero extends UiHeroContribution {
   readonly extensionId: string;
+}
+
+export interface RegisteredTitleBarWidget extends UiTitleBarWidgetContribution {
+  readonly extensionId: string;
+}
+
+export interface RegisteredSkin extends UiSkinContribution {
+  readonly extensionId: string;
+  readonly themeId: string;
+}
+
+export function skinThemeId(extensionId: string, skinId: string): string {
+  return `skin:${extensionId}:${skinId}`;
 }
 
 export interface UiExtensionHostBindings {
@@ -175,8 +190,10 @@ export class UiExtensionRegistry {
   private readonly rawStatusWidgets = signal<RegisteredStatusWidget[]>([]);
   private readonly rawTurnFooterWidgets = signal<RegisteredTurnFooterWidget[]>([]);
   private readonly rawSettingsSections = signal<RegisteredSettingsSection[]>([]);
+  private readonly rawTitleBarWidgets = signal<RegisteredTitleBarWidget[]>([]);
   private readonly rawBackgrounds = signal<RegisteredBackground[]>([]);
   private readonly rawHeroes = signal<RegisteredHero[]>([]);
+  private readonly rawSkins = signal<RegisteredSkin[]>([]);
 
   readonly rightPanelTabs = computed(() =>
     this.rawRightPanelTabs().filter((item) => this.isOwnerActive(item.extensionId)),
@@ -196,11 +213,17 @@ export class UiExtensionRegistry {
   readonly settingsSections = computed(() =>
     this.rawSettingsSections().filter((item) => this.isOwnerActive(item.extensionId)),
   );
+  readonly titleBarWidgets = computed(() =>
+    this.rawTitleBarWidgets().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
   readonly backgrounds = computed(() =>
     this.rawBackgrounds().filter((item) => this.isOwnerActive(item.extensionId)),
   );
   readonly heroes = computed(() =>
     this.rawHeroes().filter((item) => this.isOwnerActive(item.extensionId)),
+  );
+  readonly skins = computed(() =>
+    this.rawSkins().filter((item) => this.isOwnerActive(item.extensionId)),
   );
 
   private bindings: UiExtensionHostBindings | null = null;
@@ -494,6 +517,11 @@ export class UiExtensionRegistry {
     const id = this.activeHeroId();
     if (!id) return null;
     return this.heroes().find((hero) => hero.id === id) ?? null;
+  }
+
+  activeSkinForTheme(themeId: string): RegisteredSkin | null {
+    if (!themeId) return null;
+    return this.skins().find((skin) => skin.themeId === themeId) ?? null;
   }
 
   settingsSectionsFor(target: "appearance" | "plugins"): RegisteredSettingsSection[] {
@@ -794,6 +822,19 @@ export class UiExtensionRegistry {
         });
       },
 
+      registerTitleBarWidget: (widget) => {
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredTitleBarWidget = { ...widget, extensionId: ownerId };
+        this.rawTitleBarWidgets.update((items) =>
+          sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
+        );
+        return registerTracked(() => {
+          this.rawTitleBarWidgets.update((items) =>
+            items.filter((item) => item !== entry),
+          );
+        });
+      },
+
       registerBackground: (background) => {
         const ownerId = inferCallerExtensionId(extensionId);
         const entry: RegisteredBackground = { ...background, extensionId: ownerId };
@@ -825,6 +866,24 @@ export class UiExtensionRegistry {
           if (this.activeHeroId() === entry.id) {
             this.activeHeroId.set(null);
           }
+        });
+      },
+
+      registerSkin: (skin) => {
+        const ownerId = inferCallerExtensionId(extensionId);
+        const entry: RegisteredSkin = {
+          ...skin,
+          extensionId: ownerId,
+          themeId: skinThemeId(ownerId, skin.id),
+        };
+        this.rawSkins.update((items) => [
+          ...items.filter((item) => item.themeId !== entry.themeId),
+          entry,
+        ]);
+        return registerTracked(() => {
+          this.rawSkins.update((items) =>
+            items.filter((item) => item !== entry),
+          );
         });
       },
 
