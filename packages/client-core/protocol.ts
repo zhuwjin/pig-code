@@ -1262,6 +1262,53 @@ export interface PermissionsStateSnapshot {
   project_trusted: boolean;
 }
 
+export type SubagentSource = "built_in" | "plugin" | "user" | "project";
+
+export interface SubagentProfileSnapshot {
+  name: string;
+  description: string;
+  source: SubagentSource;
+  plugin_id?: string | null;
+  path?: string | null;
+  tools?: string[] | null;
+  subagents?: string[] | null;
+  declared_model?: string | null;
+  declared_thought_level?: string | null;
+  override_model?: string | null;
+  override_thought_level?: string | null;
+  effective_model?: string | null;
+  effective_thought_level?: string | null;
+  max_turns?: number | null;
+  inject_agents_md: boolean;
+  system_prompt: string;
+  editable: boolean;
+  shadows_builtin: boolean;
+}
+
+export interface SubagentsSnapshot {
+  cwd: string;
+  user_dir: string;
+  project_dir: string;
+  project_trusted: boolean;
+  untrusted_project_count: number;
+  profiles: SubagentProfileSnapshot[];
+  available_tools: string[];
+}
+
+export interface SubagentSaveInput {
+  name: string;
+  previous_name?: string | null;
+  scope: "user" | "project";
+  description: string;
+  tools?: string[] | null;
+  subagents?: string[] | null;
+  model?: string | null;
+  thought_level?: string | null;
+  max_turns?: number | null;
+  inject_agents_md: boolean;
+  system_prompt: string;
+}
+
 export interface SecurityConfig {
   trusted_projects?: string[];
   guardian_provider_id?: string | null;

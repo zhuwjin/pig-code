@@ -1713,6 +1713,41 @@ export class DaemonAgent {
     return this.rpc<unknown>("permissions.save", { allow, deny });
   }
 
+  agentsList(cwd?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("agents.list", {
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
+  agentsSave(payload: Record<string, unknown>, cwd?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("agents.save", {
+      ...payload,
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
+  agentsDelete(scope: "user" | "project", name: string, cwd?: string | null): Promise<unknown> {
+    return this.rpc<unknown>("agents.delete", {
+      scope,
+      name,
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
+  agentsSetOverride(
+    name: string,
+    model: string | null,
+    thoughtLevel: string | null,
+    cwd?: string | null,
+  ): Promise<unknown> {
+    return this.rpc<unknown>("agents.set_override", {
+      name,
+      model,
+      thought_level: thoughtLevel,
+      ...(cwd ? { cwd } : {}),
+    });
+  }
+
   readFile(
     path: string,
     cwd: string,

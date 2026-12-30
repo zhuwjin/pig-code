@@ -316,6 +316,78 @@ pub async fn handle_rpc(
             .map_err(|error| error.to_string())??;
             serde_json::to_value(saved).map_err(|error| error.to_string())
         }
+        "agents.list" => {
+            let cwd = optional_non_empty_str(&params, "cwd")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let data_dir = ctx.data_dir.clone();
+            let snapshot = tokio::task::spawn_blocking(move || {
+                let cfg = pig_core::config::load(&data_dir.join("config.toml")).ok();
+                let trust = pig_core::config::WorkspaceTrust::for_config(cfg.as_ref(), &cwd);
+                pig_core::agent::inspect_profiles(&cwd, &data_dir, &trust)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            serde_json::to_value(snapshot).map_err(|error| error.to_string())
+        }
+        "agents.save" => {
+            let cwd = optional_non_empty_str(&params, "cwd")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let input: pig_core::agent::SubagentSaveInput =
+                serde_json::from_value(params.clone())
+                    .map_err(|error| format!("invalid subagent payload: {error}"))?;
+            let data_dir = ctx.data_dir.clone();
+            let snapshot = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let cfg = pig_core::config::load(&data_dir.join("config.toml")).ok();
+                let trust = pig_core::config::WorkspaceTrust::for_config(cfg.as_ref(), &cwd);
+                pig_core::agent::save_profile(&cwd, &data_dir, &trust, &input)?;
+                Ok(pig_core::agent::inspect_profiles(&cwd, &data_dir, &trust))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(snapshot).map_err(|error| error.to_string())
+        }
+        "agents.delete" => {
+            let cwd = optional_non_empty_str(&params, "cwd")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let scope = required_str(&params, "scope")?.to_string();
+            let name = required_str(&params, "name")?.to_string();
+            let data_dir = ctx.data_dir.clone();
+            let snapshot = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let cfg = pig_core::config::load(&data_dir.join("config.toml")).ok();
+                let trust = pig_core::config::WorkspaceTrust::for_config(cfg.as_ref(), &cwd);
+                pig_core::agent::delete_profile(&cwd, &data_dir, &trust, &scope, &name)?;
+                Ok(pig_core::agent::inspect_profiles(&cwd, &data_dir, &trust))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(snapshot).map_err(|error| error.to_string())
+        }
+        "agents.set_override" => {
+            let cwd = optional_non_empty_str(&params, "cwd")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ctx.cwd.clone());
+            let name = required_str(&params, "name")?.to_string();
+            let model = optional_non_empty_str(&params, "model");
+            let thought_level = optional_non_empty_str(&params, "thought_level");
+            let data_dir = ctx.data_dir.clone();
+            let snapshot = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                pig_core::agent::set_model_override(
+                    &data_dir,
+                    &name,
+                    model.as_deref(),
+                    thought_level.as_deref(),
+                )?;
+                let cfg = pig_core::config::load(&data_dir.join("config.toml")).ok();
+                let trust = pig_core::config::WorkspaceTrust::for_config(cfg.as_ref(), &cwd);
+                Ok(pig_core::agent::inspect_profiles(&cwd, &data_dir, &trust))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            serde_json::to_value(snapshot).map_err(|error| error.to_string())
+        }
         "fs.read_file" => {
             let path = required_str(&params, "path")?.to_string();
             let remote_device_id = params

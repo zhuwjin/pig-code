@@ -108,7 +108,10 @@ pub(crate) use parse::*;
 pub(crate) use profiles::*;
 pub(crate) use records::*;
 pub(crate) use scheduler::*;
-pub use store::set_model_override;
+pub use store::{
+    SubagentProfileSnapshot, SubagentSaveInput, SubagentsSnapshot, available_child_tool_names,
+    delete_profile, inspect_profiles, render_agent_markdown, save_profile, set_model_override,
+};
 pub(crate) use store::*;
 pub(crate) use swarm::*;
 

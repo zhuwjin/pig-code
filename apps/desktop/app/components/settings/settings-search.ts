@@ -287,6 +287,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "bot expert persona agent memory 分层记忆 专家 角色 助手",
   },
   {
+    id: "subagents",
+    titleKey: "settings.subagents.title",
+    descriptionKey: "settings.subagents.description",
+    pageTitleKey: "settings.nav.subagents",
+    icon: "waypoints",
+    target: { page: "subagents" },
+    keywords: "subagent subagents agent profile explore general-purpose model override delegation 子智能体 子代理 专家 委派 模型覆盖",
+  },
+  {
     id: "mcp",
     titleKey: "settings.extensions.tab.mcp",
     pageTitleKey: "settings.nav.extensions",

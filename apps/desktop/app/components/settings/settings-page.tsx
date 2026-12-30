@@ -13,6 +13,7 @@ import { ModelSettings } from "./model-settings";
 import { SecuritySettings, type SecurityTabId } from "./security-settings";
 import type { SettingsFocusRequest } from "./settings-search";
 import { ShortcutsSettings } from "./shortcuts-settings";
+import { SubagentsSettings } from "./subagents-settings";
 import { ToolsSettings } from "./tools-settings";
 import { UsageSettings, type UsageBreakdownTab } from "./usage-settings";
 
@@ -30,6 +31,7 @@ export type SettingsPageId =
   | "usage"
   | "tools"
   | "bots"
+  | "subagents"
   | "extensions"
   | "security"
   | "hosts";
@@ -74,6 +76,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { id: "usage", titleKey: "settings.nav.usage", icon: "activity" },
       { id: "tools", titleKey: "settings.nav.tools", icon: "terminal" },
       { id: "bots", titleKey: "settings.nav.bots", icon: "bot" },
+      { id: "subagents", titleKey: "settings.nav.subagents", icon: "waypoints" },
       { id: "extensions", titleKey: "settings.nav.extensions", icon: "sliders-horizontal" },
     ],
   },
@@ -139,6 +142,9 @@ export function resolveSettingsTarget(raw: string): SettingsTarget | null {
       return { page: "extensions", extensionsTab: "marketplace" };
     case "bots":
       return { page: "bots" };
+    case "subagents":
+    case "agents":
+      return { page: "subagents" };
     case "hosts":
       return { page: "hosts" };
     case "remote_devices":
@@ -236,6 +242,7 @@ export function SettingsPage(props: UiContext & {
             <ToolsSettings {...props} focus={() => props.settingsFocus ?? null} />
           </If>
           <If when={props.page === "bots"}><BotSettings {...props} onCloseSettings={props.onCloseSettings} /></If>
+          <If when={props.page === "subagents"}><SubagentsSettings {...props} /></If>
           <If when={props.page === "extensions"}>
             <ExtensionsSettings
               {...props}

@@ -87,6 +87,8 @@ import {
   RoutineRunStatus,
   SandboxConfig,
   SecurityConfig,
+  SubagentSaveInput,
+  SubagentsSnapshot,
   TaskDispatchResult,
   TaskReviewAcceptAction,
   TaskReviewAcceptResult,
@@ -432,6 +434,9 @@ export class AgentStore {
   readonly permissionsState = signal<PermissionsStateSnapshot | null>(null);
   readonly permissionsLoading = signal(false);
   readonly permissionsError = signal("");
+  readonly subagentsSnapshot = signal<SubagentsSnapshot | null>(null);
+  readonly subagentsLoading = signal(false);
+  readonly subagentsError = signal("");
   readonly remoteProviderPresets = signal<unknown[] | null>(null);
   readonly providerPresetsLoading = signal(false);
   readonly providerPresetsError = signal("");
@@ -4937,6 +4942,88 @@ export class AgentStore {
       return saved;
     } catch (error) {
       this.permissionsError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async refreshSubagents(cwd?: string | null): Promise<SubagentsSnapshot | null> {
+    if (!this.started && !this.agent.hasLiveSocket()) {
+      return this.subagentsSnapshot();
+    }
+    this.subagentsLoading.set(true);
+    this.subagentsError.set("");
+    try {
+      const targetCwd = cwd ?? this.activeWorkspacePath() ?? this.cwd();
+      const snapshot = (await this.agent.agentsList(targetCwd)) as SubagentsSnapshot;
+      this.subagentsSnapshot.set(snapshot);
+      return snapshot;
+    } catch (error) {
+      this.subagentsError.set(errorMessage(error));
+      return null;
+    } finally {
+      this.subagentsLoading.set(false);
+    }
+  }
+
+  async saveSubagent(
+    input: SubagentSaveInput,
+    cwd?: string | null,
+  ): Promise<SubagentsSnapshot | null> {
+    this.subagentsError.set("");
+    try {
+      const targetCwd = cwd ?? this.activeWorkspacePath() ?? this.cwd();
+      const snapshot = (await this.agent.agentsSave(
+        input as unknown as Record<string, unknown>,
+        targetCwd,
+      )) as SubagentsSnapshot;
+      this.subagentsSnapshot.set(snapshot);
+      return snapshot;
+    } catch (error) {
+      this.subagentsError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async deleteSubagent(
+    scope: "user" | "project",
+    name: string,
+    cwd?: string | null,
+  ): Promise<SubagentsSnapshot | null> {
+    this.subagentsError.set("");
+    try {
+      const targetCwd = cwd ?? this.activeWorkspacePath() ?? this.cwd();
+      const snapshot = (await this.agent.agentsDelete(
+        scope,
+        name,
+        targetCwd,
+      )) as SubagentsSnapshot;
+      this.subagentsSnapshot.set(snapshot);
+      return snapshot;
+    } catch (error) {
+      this.subagentsError.set(errorMessage(error));
+      return null;
+    }
+  }
+
+  async setSubagentModelOverride(
+    name: string,
+    model: string | null,
+    thoughtLevel: string | null,
+    cwd?: string | null,
+  ): Promise<SubagentsSnapshot | null> {
+    this.subagentsError.set("");
+    try {
+      const targetCwd = cwd ?? this.activeWorkspacePath() ?? this.cwd();
+      const snapshot = (await this.agent.agentsSetOverride(
+        name,
+        model,
+        thoughtLevel,
+        targetCwd,
+      )) as SubagentsSnapshot;
+      this.subagentsSnapshot.set(snapshot);
+      return snapshot;
+    } catch (error) {
+      this.subagentsError.set(errorMessage(error));
       return null;
     }
   }
