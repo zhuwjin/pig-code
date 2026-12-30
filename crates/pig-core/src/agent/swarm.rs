@@ -650,7 +650,11 @@ mod tests {
         );
         assert_eq!(prep.policy.inherited_record_count, Some(4));
         assert_eq!(prep.history.len(), 7);
-        assert_ne!(prep.history[0].content.as_deref(), Some("parent system"));
+        assert_eq!(
+            prep.history[0].content.as_deref(),
+            Some("parent system"),
+            "forked child must preserve the parent system prompt verbatim for KV-cache prefix sharing"
+        );
         assert!(
             prep.history[1]
                 .content
@@ -665,6 +669,13 @@ mod tests {
             "the parent's unfinished call is not replayed into the child"
         );
         assert_eq!(prep.history[5].role, "user");
+        assert!(
+            prep.history[5]
+                .content
+                .as_deref()
+                .is_some_and(|text| text.contains("<system-reminder>") && text.contains("You are a subagent:")),
+            "fork boundary user message must deliver the child role and delivery suffix"
+        );
         assert_eq!(prep.history[6].content.as_deref(), Some("new child task"));
 
         let (meta, history) = read_agent(&prep.jsonl).expect("read fork context");

@@ -319,85 +319,45 @@ impl Session {
         }
         let skills_enabled = self.bot.as_ref().is_none_or(|b| b.capabilities.skills);
         let code_mode = self.code_mode();
+        // Connect lazy MCP before building PTC specs so Turn 1 already includes
+        // MCP declarations and Turn 2 never rebuilds `history[0]` (fixes the
+        // PTC + lazy MCP Turn-2 KV-cache invalidation).
+        if code_mode != pig_protocol::CodeMode::Off {
+            self.ensure_mcp_connected(tx).await;
+        }
         let ptc_specs = if code_mode != pig_protocol::CodeMode::Off {
             self.ptc_tool_specs()
         } else {
             Vec::new()
         };
-        let skills_state = {
-            let mut state = if skills_enabled {
-                let mut state = skills_state_with_trust(
-                    &self.data_dir,
-                    !self.global && self.trust.admits(&self.agent.cwd),
-                );
-                if let Some(bot) = self.bot.as_ref() {
-                    let bot_skills_sig: Vec<String> =
-                        pig_utils::skills::discover_bot_root(&self.data_dir, &bot.bot_id)
-                            .into_iter()
-                            .map(|s| format!("{}:{}", s.name, s.description))
-                            .collect();
-                    state.push_str(&format!(
-                        "\nbot={}:{:?}:{:?}:{:?}",
-                        bot.bot_id, bot.skill_mode, bot.allowed_skills, bot_skills_sig
-                    ));
-                }
-                state
-            } else {
-                "disabled".to_string()
-            };
+        let prompt_state = {
+            let trusted = !self.global && self.trust.admits(&self.agent.cwd);
+            let mut state = format!(
+                "{}global={}",
+                if trusted { "trusted:" } else { "untrusted:" },
+                self.global
+            );
+            if let Some(bot) = self.bot.as_ref() {
+                state.push_str(&format!("\nbot={}", bot.bot_id));
+            }
             if code_mode != pig_protocol::CodeMode::Off {
                 let ptc_names: Vec<&str> = ptc_specs.iter().map(|s| s.name.as_str()).collect();
                 state.push_str(&format!("\nptc={code_mode:?}:{}", ptc_names.join(",")));
             }
             state
         };
-        let memory_enabled = self.memory_enabled;
-        let prompt_text = match (
-            &self.prompt_text,
-            self.prompt_memory_enabled,
-            &self.prompt_skills_state,
-        ) {
-            (Some(text), Some(memory), Some(state))
-                if memory == memory_enabled && state == &skills_state =>
-            {
-                text.clone()
-            }
+        let prompt_text = match (&self.prompt_text, &self.prompt_skills_state) {
+            (Some(text), Some(state)) if state == &prompt_state => text.clone(),
             _ => {
-                if self.prompt_skills_state.as_deref() != Some(&skills_state) {
-                    self.skills_prompt = if skills_enabled {
-                        crate::plugins::skills_section_for_bot(
-                            &self.agent.cwd,
-                            &self.plugin_tools.registry(),
-                            !self.global && self.trust.admits(&self.agent.cwd),
-                            self.bot.as_ref(),
-                        )
-                    } else {
-                        String::new()
-                    };
-                }
                 let bot_persona = self.bot_persona_prompt();
-                let mut text = prompt::system_prompt_with_bot(
-                    &self.agent.cwd,
-                    true,
-                    if self.global {
-                        None
-                    } else {
-                        self.git_snapshot.as_deref()
-                    },
-                    &self.date_frozen,
-                    &self.agents_prompt,
-                    &self.memory_prompt,
-                    &self.skills_prompt,
-                    bot_persona.as_deref(),
-                    self.global,
-                );
+                let mut text = prompt::system_prompt_static(self.global, bot_persona.as_deref());
                 let ptc_section = crate::ptc::build_ptc_prompt_section(code_mode, &ptc_specs);
                 if !ptc_section.is_empty() {
                     text.push_str(&ptc_section);
                 }
                 self.prompt_text = Some(text.clone());
-                self.prompt_memory_enabled = Some(memory_enabled);
-                self.prompt_skills_state = Some(skills_state);
+                self.prompt_memory_enabled = Some(self.memory_enabled);
+                self.prompt_skills_state = Some(prompt_state);
                 text
             }
         };
@@ -417,23 +377,15 @@ impl Session {
             // prompt; do not project it onto the new one.
             self.run_state.usage_anchor = None;
         }
-        // Turn-boundary reminder (exec mode/plan toggle on first turn or on
-        // switch, date rollover, AGENTS.md/memory changes): prepended to the
-        // user message — injecting at the tail does not break the
-        // system+history prefix cache, nor can it land between a
-        // tool_use/tool_result pair; the actual user text and reminder state are
-        // persisted below so resume does not have to reconstruct them.
+        // State-folded turn-boundary reminder (<env>, exec mode/access
+        // boundary/plan toggle, date rollover, AGENTS.md, layered memory, and
+        // skills): prepended to the user message so `history[0]` stays pure
+        // static and byte-identical across turns and restarts.
         let fresh_agents = if self.global {
             String::new()
         } else {
-            prompt::agents_md(&self.data_dir, &self.agent.cwd)
+            prompt::agents_md_with_env(&self.state.env, &self.data_dir, &self.agent.cwd)
         };
-        // The memory fresh copy is computed whenever memory was enabled at
-        // session start (the frozen flag, not the frozen section — the
-        // /remember-mid-session case needs the reminder exactly when the
-        // frozen section is still empty). A session that started with memory
-        // off never computes one: no injection, even after a stray
-        // /remember wrote the file
         let fresh_memory = if self.memory_enabled {
             let bot_id = self.bot_id();
             let workspace_cwd = (!self.global).then_some(self.agent.cwd.as_path());
@@ -446,25 +398,33 @@ impl Session {
         } else {
             String::new()
         };
+        let fresh_skills = if skills_enabled {
+            crate::plugins::skills_section_for_bot(
+                &self.agent.cwd,
+                &self.plugin_tools.registry(),
+                !self.global && self.state.env.is_local() && self.trust.admits(&self.agent.cwd),
+                self.bot.as_ref(),
+            )
+        } else {
+            String::new()
+        };
+        self.skills_prompt = fresh_skills.clone();
         let reminder = if notification_only {
             None
         } else {
-            prompt::turn_reminder(
-                self.permissions,
-                self.plan_enabled,
-                &self.agent.id,
-                &self.agent.cwd,
-                &self.state,
-                &mut self.permissions_reminded,
-                &self.date_frozen,
-                &mut self.date_reminded,
-                &self.agents_prompt,
-                &fresh_agents,
-                &mut self.agents_reminded,
-                &self.memory_prompt,
-                &fresh_memory,
-                &mut self.memory_reminded,
-            )
+            let input = prompt::TurnReminderInput {
+                permissions: self.permissions,
+                plan_enabled: self.plan_enabled,
+                session_id: &self.agent.id,
+                cwd: &self.agent.cwd,
+                git_snapshot: (!self.global).then_some(self.git_snapshot.as_deref()).flatten(),
+                global_session: self.global,
+                tool_state: &self.state,
+                agents_fresh: &fresh_agents,
+                memory_fresh: &fresh_memory,
+                skills_fresh: &fresh_skills,
+            };
+            prompt::turn_reminder(&input, &mut self.reminders)
         };
         // @-referenced files are injected as pointers (same trade-off as
         // kimi-code): only the path (+ optional line range) is given; the model

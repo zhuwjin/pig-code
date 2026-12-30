@@ -210,15 +210,11 @@ pub struct Session {
     /// Date frozen at session start (displayed in the env block); corrected
     /// via turn_reminder on date rollover
     date_frozen: String,
-    /// Last-reminded date/AGENTS.md/memory content (turn_reminder dedup:
-    /// remind only when different from the frozen value; identical content is
-    /// not re-injected)
-    date_reminded: String,
-    agents_reminded: String,
-    memory_reminded: String,
-    /// Reminder state is persisted with the prompt snapshot so resume does not
-    /// either duplicate old reminders or rewrite the messages that carried them.
-    permissions_reminded: Option<(PermissionSettings, bool, String)>,
+    /// State-folding cursor for `<system-reminder>` delivery (`<env>`,
+    /// permissions/plan/access boundary, date, AGENTS.md, layered memory, and
+    /// skills). Persisted in `PromptSnapshot` so cold resumes never duplicate
+    /// unchanged reminders and never mutate the pure static system prompt.
+    reminders: prompt::TurnReminderCursor,
     /// Profile description used by this agent's delegation tool schemas;
     /// spawning still resolves the current profiles by name.
     profiles_summary: String,

@@ -262,11 +262,8 @@ fn assemble_session(parts: SessionParts, frozen: SessionFrozen) -> Session {
         skills_prompt,
         memory_prompt,
         memory_enabled,
-        date_frozen: today.clone(),
-        date_reminded: today,
-        agents_reminded: agents_prompt,
-        memory_reminded: String::new(),
-        permissions_reminded: None,
+        date_frozen: today,
+        reminders: prompt::TurnReminderCursor::default(),
         profiles_summary,
         prompt_text: None,
         prompt_memory_enabled: None,
@@ -534,20 +531,8 @@ impl Session {
         let (history, user_ixs) = crate::rollout::rebuild_history_with_media_root(
             &records,
             // Placeholder system prompt: the first run_turn overwrites it
-            // wholly with the frozen snapshot
-            // Placeholder (overwritten by the first run_turn): the env-key
-            // leg only, the per-model cap lands with the turn's own prompt
-            prompt::system_prompt_with_bot(
-                &effective_cwd,
-                true,
-                None,
-                &frozen.today,
-                &frozen.agents_prompt,
-                &frozen.memory_prompt,
-                &frozen.skills_prompt,
-                bot_persona.as_deref(),
-                global,
-            ),
+            // wholly with the pure static system prompt (+ optional Bot/PTC suffix).
+            prompt::system_prompt_static(global, bot_persona.as_deref()),
             media,
             &media_dir,
             resolved.as_ref().map(|model| model.context_window),
@@ -692,16 +677,39 @@ impl Session {
             }
             if snapshot.memory_enabled == session.memory_enabled {
                 session.memory_prompt = snapshot.memory_prompt.clone();
-                session.memory_reminded = snapshot.reminders.memory.clone();
-            } else {
-                session.memory_reminded = String::new();
             }
             session.date_frozen = snapshot.date_frozen.clone();
-            session.date_reminded = snapshot.reminders.date.clone();
-            session.agents_reminded = snapshot.reminders.agents.clone();
+            if snapshot.reminders.env_key.is_some() {
+                session.reminders.env_key = snapshot.reminders.env_key.clone();
+                session.reminders.agents = snapshot.reminders.agents_reminded.clone();
+                session.reminders.memory = snapshot.reminders.memory_reminded.clone();
+                session.reminders.skills = snapshot.reminders.skills_reminded.clone();
+                session.reminders.date = snapshot.reminders.date.clone();
+            } else {
+                // Legacy rollout created before session context moved out of
+                // `history[0]`: treat the sections already baked into
+                // `snapshot.text` as already reminded so resume stays byte-stable.
+                session.reminders.env_key = Some(prompt::env_identity_key(
+                    &session.agent.cwd,
+                    session.git_snapshot.as_deref(),
+                    session.global,
+                ));
+                session.reminders.agents = Some(if !snapshot.reminders.agents.is_empty() {
+                    snapshot.reminders.agents.clone()
+                } else {
+                    snapshot.agents_prompt.clone()
+                });
+                session.reminders.memory = Some(if !snapshot.reminders.memory.is_empty() {
+                    snapshot.reminders.memory.clone()
+                } else {
+                    snapshot.memory_prompt.clone()
+                });
+                session.reminders.skills = Some(snapshot.skills_prompt.clone());
+                session.reminders.date = snapshot.reminders.date.clone();
+            }
             // The concrete access boundary is re-injected on the first turn
             // after every cold open; older messages remain byte-stable.
-            session.permissions_reminded = None;
+            session.reminders.permissions = None;
         }
         session.projected_input_image = media.map(|caps| caps.input_image);
         session.projected_input_pdf = media.map(|caps| caps.input_pdf);
@@ -787,9 +795,7 @@ impl Session {
         self.prompt_memory_enabled = None;
         self.prompt_skills_state = None;
         self.recorded_prompt = None;
-        self.agents_reminded = frozen.agents_prompt;
-        self.memory_reminded.clear();
-        self.permissions_reminded = None;
+        self.reminders.permissions = None;
         self.refresh_project_sandbox();
     }
 }

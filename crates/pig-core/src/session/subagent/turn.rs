@@ -132,10 +132,7 @@ impl Session {
             memory_prompt: String::new(),
             memory_enabled: false,
             date_frozen: parent.date_frozen.clone(),
-            date_reminded: String::new(),
-            agents_reminded: String::new(),
-            memory_reminded: String::new(),
-            permissions_reminded: None,
+            reminders: prompt::TurnReminderCursor::default(),
             profiles_summary: prep.profiles_summary,
             prompt_text: None,
             prompt_memory_enabled: None,
@@ -1446,6 +1443,27 @@ impl Session {
                     } else {
                         sub.preserve_latest = false;
                         sub.pause_pin = None;
+                        // Approaching max_turns wrap-up nudge: give the child a
+                        // clear signal before its final step so it delivers its
+                        // conclusion cleanly instead of getting cut off mid-search.
+                        if max_turns >= 3 && step == max_turns - 1 {
+                            let mut nudge = ChatMsg::user(format!(
+                                "<system-reminder>\nYou have 1 step remaining (step {max_turns} of {max_turns}). Do not start new wide searches; finish verifying your current findings and write your complete, self-contained final deliverable now.\n</system-reminder>"
+                            ));
+                            if let Err(error) = persist_child_message_meta(
+                                self,
+                                &mut nudge,
+                                crate::agent::AgentMsgMeta::default(),
+                            ) {
+                                let usage = (
+                                    self.run_state.input,
+                                    self.run_state.cache_read,
+                                    self.run_state.output,
+                                );
+                                return child_persist_stop(self, &error, steps_run, usage);
+                            }
+                            self.agent.history.push(nudge);
+                        }
                     }
                 }
                 crate::session::engine::StepOutcome::TextOnly { finish_reason } => {

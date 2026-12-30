@@ -321,13 +321,15 @@ fn fresh_history(
     prompt: &str,
     cwd: &Path,
 ) -> Vec<ChatMsg> {
+    let access = crate::prompt::access_line(ctx.parent_permissions, false, cwd, ctx.state);
     vec![
-        ChatMsg::system(crate::prompt::subagent_system_prompt(
+        ChatMsg::system(crate::prompt::subagent_system_prompt_with_access(
             profile,
             cwd,
             ctx.git_snapshot,
             ctx.agents_prompt,
             ctx.skills_prompt,
+            Some(&access),
         )),
         ChatMsg::user(prompt.to_string()),
     ]
@@ -339,13 +341,25 @@ fn fork_history(
     prompt: &str,
     cwd: &Path,
 ) -> Vec<ChatMsg> {
-    let mut history = vec![ChatMsg::system(crate::prompt::subagent_system_prompt(
-        profile,
-        cwd,
-        ctx.git_snapshot,
-        ctx.agents_prompt,
-        ctx.skills_prompt,
-    ))];
+    let access = crate::prompt::access_line(ctx.parent_permissions, false, cwd, ctx.state);
+    // Preserve the parent's system prompt verbatim when available so forked
+    // children share the parent's KV-cache prefix instead of invalidating it.
+    let parent_system = ctx
+        .parent_history
+        .first()
+        .filter(|message| message.role == "system")
+        .cloned();
+    let reused_parent_system = parent_system.is_some();
+    let mut history = vec![parent_system.unwrap_or_else(|| {
+        ChatMsg::system(crate::prompt::subagent_system_prompt_with_access(
+            profile,
+            cwd,
+            ctx.git_snapshot,
+            ctx.agents_prompt,
+            ctx.skills_prompt,
+            Some(&access),
+        ))
+    })];
     history.extend(
         ctx.parent_history
             .iter()
@@ -353,10 +367,26 @@ fn fork_history(
             .cloned(),
     );
     crate::agent::reconcile_tool_results(&mut history);
-    history.push(ChatMsg::user(
-        "The preceding messages are an inherited snapshot of the parent conversation, not actions performed by this child. Use them as context only; the new task begins after this boundary."
-            .to_string(),
-    ));
+    let mut boundary = String::from(
+        "The preceding messages are an inherited snapshot of the parent conversation, not actions performed by this child. Use them as context only; the new task begins after this boundary.",
+    );
+    if reused_parent_system {
+        boundary.push_str("\n\n<system-reminder>\n");
+        boundary.push_str(profile.system_prompt.trim_end());
+        if !profile.system_prompt.contains("You are a subagent:") {
+            boundary.push_str("\n\n");
+            boundary.push_str(crate::agent::profiles::delivery_suffix());
+        }
+        if cwd != ctx.cwd {
+            boundary.push_str(&format!(
+                "\n\nChild working directory override: {}\n{}",
+                cwd.display(),
+                access
+            ));
+        }
+        boundary.push_str("\n</system-reminder>");
+    }
+    history.push(ChatMsg::user(boundary));
     history.push(ChatMsg::user(prompt.to_string()));
     history
 }

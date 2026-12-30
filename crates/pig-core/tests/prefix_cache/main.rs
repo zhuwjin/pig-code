@@ -830,17 +830,20 @@ async fn assert_memory_disable_restart(format: Format) {
     let requests = main_requests(&fixture.log, format);
     let previous_request_count = requests.len();
     let before = requests.last().expect("memory-enabled request").clone();
-    let enabled_system = system_text(&before, format);
-    assert!(enabled_system.contains("## Workspace memory"));
-    assert!(enabled_system.contains("This directory already exists"));
-    assert!(enabled_system.contains("PREFIX_RESTART_MEMORY_INDEX"));
+    let before_text = plain_text(&before);
+    assert!(before_text.contains("## Workspace memory"));
+    assert!(before_text.contains("This directory already exists"));
+    assert!(before_text.contains("PREFIX_RESTART_MEMORY_INDEX"));
+    assert!(
+        !system_text(&before, format).contains("PREFIX_RESTART_MEMORY_INDEX"),
+        "memory index must ride state-folded reminder so system prompt stays pure static"
+    );
     // `workspace_memory_dir` may carry the Windows verbatim prefix while the
     // prompt renders the dunce-canonicalized spelling.
     let memory_display = memory_dir.display().to_string();
     let memory_path = memory_display
         .strip_prefix(r"\\?\")
         .unwrap_or(memory_display.as_str());
-    let before_text = plain_text(&before);
     let enabled_boundary = latest_access_boundary(&before_text).unwrap();
     assert!(
         enabled_boundary.contains(memory_path),
@@ -855,11 +858,29 @@ async fn assert_memory_disable_restart(format: Format) {
     let requests = main_requests(&fixture.log, format);
     assert!(requests.len() > previous_request_count);
     let after = requests.last().expect("memory-disabled request");
-    let disabled_system = system_text(after, format);
-    assert!(!disabled_system.contains("## Workspace memory"));
-    assert!(!disabled_system.contains("This directory already exists"));
-    assert!(!disabled_system.contains("PREFIX_RESTART_MEMORY_INDEX"));
+    // Disabling [memory] intentionally removes MemoryUpdate/MemorySearch from
+    // `tools[]`, while the pure static system prompt and every prior history
+    // message must remain byte-identical.
+    let violations: Vec<String> = prefix_violations(&before, after, format)
+        .into_iter()
+        .filter(|v| v != "tools changed")
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "{} memory disabled across restart: system/history prefix changed:\n{}",
+        format.label(),
+        violations.join("\n")
+    );
+    assert_eq!(
+        system_text(&before, format),
+        system_text(after, format),
+        "disabling memory must NOT mutate the static system prompt"
+    );
     let tail = appended_tail_plain_text(&before, after, format);
+    assert!(
+        tail.contains("Memory is now disabled or cleared"),
+        "disabling memory must emit folded delta in tail without mutating system prompt: {tail}"
+    );
     let disabled_boundary = latest_access_boundary(&tail).expect("new access boundary");
     assert!(
         !disabled_boundary.contains(memory_path),
@@ -951,7 +972,7 @@ async fn anthropic_deny_rule_restart_updates_boundary_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chat_skills_disable_restart_refreshes_system_prompt() {
+async fn chat_skills_disable_restart_folds_delta_and_preserves_prefix() {
     let fixture = Fixture::new("skills-disable-chat", Format::Chat, false);
     let skill_md = fixture.data_dir.join("skills/restart-probe/SKILL.md");
     std::fs::create_dir_all(skill_md.parent().unwrap()).unwrap();
@@ -966,7 +987,11 @@ async fn chat_skills_disable_restart_refreshes_system_prompt() {
     let requests = main_requests(&fixture.log, Format::Chat);
     let previous_request_count = requests.len();
     let before = requests.last().expect("skill-enabled request").clone();
-    assert!(system_text(&before, Format::Chat).contains("PREFIX_SKILL_STATE_DESCRIPTION"));
+    assert!(
+        !system_text(&before, Format::Chat).contains("PREFIX_SKILL_STATE_DESCRIPTION"),
+        "skills listing must live in state-folded reminder, not static system header"
+    );
+    assert!(plain_text(&before).contains("PREFIX_SKILL_STATE_DESCRIPTION"));
     shutdown(agent).await;
 
     let (state_path, state) =
@@ -978,6 +1003,129 @@ async fn chat_skills_disable_restart_refreshes_system_prompt() {
     let requests = main_requests(&fixture.log, Format::Chat);
     assert!(requests.len() > previous_request_count);
     let after = requests.last().expect("skill-disabled request");
-    assert!(!system_text(after, Format::Chat).contains("PREFIX_SKILL_STATE_DESCRIPTION"));
+    assert_prefix_contract(&before, after, Format::Chat, "skills disabled across restart");
+    let tail = appended_tail_plain_text(&before, after, Format::Chat);
+    assert!(
+        tail.contains("no skills are currently enabled"),
+        "disabling skills must emit folded delta in tail without mutating system prompt: {tail}"
+    );
+    shutdown(agent).await;
+}
+
+/// Byte-level KV-cache regression: two sessions in completely different
+/// workspaces with different AGENTS.md, MEMORY.md, and skills must send the
+/// exact same byte-for-byte system prompt across Chat, Responses, and Anthropic.
+async fn assert_pure_static_system_prompt_across_workspaces(format: Format) {
+    let fixture = Fixture::new(&format!("static-sys-{}", format.label()), format, false);
+    set_memory_enabled(&fixture.config_path, true);
+    let ws_a = fixture.workspace.join("alpha");
+    let ws_b = fixture.workspace.join("beta");
+    std::fs::create_dir_all(&ws_a).unwrap();
+    std::fs::create_dir_all(&ws_b).unwrap();
+    let ws_a_trusted = ws_a.canonicalize().unwrap_or_else(|_| ws_a.clone());
+    let ws_b_trusted = ws_b.canonicalize().unwrap_or_else(|_| ws_b.clone());
+    let mut cfg = std::fs::read_to_string(&fixture.config_path).unwrap();
+    cfg = cfg.replacen(
+        "trusted_projects = [",
+        &format!(
+            "trusted_projects = [{:?}, {:?}, ",
+            ws_a_trusted.to_string_lossy(),
+            ws_b_trusted.to_string_lossy()
+        ),
+        1,
+    );
+    std::fs::write(&fixture.config_path, cfg).unwrap();
+    std::fs::write(ws_a.join("AGENTS.md"), "ALPHA_ONLY_AGENT_RULE").unwrap();
+    std::fs::write(ws_b.join("AGENTS.md"), "BETA_ONLY_AGENT_RULE").unwrap();
+    let mem_a = pig_core::memory::workspace_memory_dir(&fixture.data_dir, &ws_a);
+    let mem_b = pig_core::memory::workspace_memory_dir(&fixture.data_dir, &ws_b);
+    std::fs::create_dir_all(&mem_a).unwrap();
+    std::fs::create_dir_all(&mem_b).unwrap();
+    std::fs::write(mem_a.join("MEMORY.md"), "- ALPHA_MEM_ONLY\n").unwrap();
+    std::fs::write(mem_b.join("MEMORY.md"), "- BETA_MEM_ONLY\n").unwrap();
+
+    let agent = fixture.spawn();
+    let sid_a = common::new_session(&agent, ws_a).await;
+    send_and_complete(&agent, &agent.events, &sid_a, "hello alpha").await;
+    let req_a = main_requests(&fixture.log, format)
+        .last()
+        .expect("alpha request")
+        .clone();
+
+    let sid_b = common::new_session(&agent, ws_b).await;
+    send_and_complete(&agent, &agent.events, &sid_b, "hello beta").await;
+    let req_b = main_requests(&fixture.log, format)
+        .last()
+        .expect("beta request")
+        .clone();
+
+    assert_eq!(
+        system_text(&req_a, format),
+        system_text(&req_b, format),
+        "{}: static system header must be byte-identical across different workspaces/AGENTS/memory",
+        format.label()
+    );
+    if matches!(format, Format::Anthropic) {
+        assert_eq!(
+            req_a["system"], req_b["system"],
+            "anthropic system blocks (including cache_control) must be byte-identical"
+        );
+    }
+    assert!(plain_text(&req_a).contains("ALPHA_ONLY_AGENT_RULE"));
+    assert!(plain_text(&req_a).contains("ALPHA_MEM_ONLY"));
+    assert!(plain_text(&req_b).contains("BETA_ONLY_AGENT_RULE"));
+    assert!(plain_text(&req_b).contains("BETA_MEM_ONLY"));
+    shutdown(agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_pure_static_system_prompt_across_workspaces() {
+    assert_pure_static_system_prompt_across_workspaces(Format::Chat).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn responses_pure_static_system_prompt_across_workspaces() {
+    assert_pure_static_system_prompt_across_workspaces(Format::Responses).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anthropic_pure_static_system_prompt_across_workspaces() {
+    assert_pure_static_system_prompt_across_workspaces(Format::Anthropic).await;
+}
+
+/// Mid-session skill toggle must NOT mutate `history[0]`; the existing prefix
+/// stays byte-identical and only the tail `<system-reminder>` carries the delta.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_session_skill_toggle_preserves_prefix_cache() {
+    let fixture = Fixture::new("mid-session-skill-toggle", Format::Chat, false);
+    let skill_md = fixture.data_dir.join("skills/live-probe/SKILL.md");
+    std::fs::create_dir_all(skill_md.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill_md,
+        "---\nname: live-probe\ndescription: MID_SESSION_SKILL_DESC\n---\nBody",
+    )
+    .unwrap();
+    let agent = fixture.spawn();
+    let session_id = common::new_session(&agent, fixture.workspace.clone()).await;
+    send_and_complete(&agent, &agent.events, &session_id, "turn 1 with skill").await;
+    let before = main_requests(&fixture.log, Format::Chat)
+        .last()
+        .expect("turn 1")
+        .clone();
+    assert!(plain_text(&before).contains("MID_SESSION_SKILL_DESC"));
+
+    // Toggle skill off mid-session without restarting the daemon.
+    let (state_path, state) =
+        pig_utils::skills::skills_state_after_toggle(&fixture.data_dir, &skill_md, false).unwrap();
+    pig_core::config::write_settings_file(&state_path, state.as_bytes()).unwrap();
+    send_and_complete(&agent, &agent.events, &session_id, "turn 2 skill off").await;
+    let after = main_requests(&fixture.log, Format::Chat)
+        .last()
+        .expect("turn 2")
+        .clone();
+
+    assert_prefix_contract(&before, &after, Format::Chat, "mid-session skill toggle");
+    let tail = appended_tail_plain_text(&before, &after, Format::Chat);
+    assert!(tail.contains("no skills are currently enabled"), "{tail}");
     shutdown(agent).await;
 }

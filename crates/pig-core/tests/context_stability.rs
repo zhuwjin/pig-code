@@ -119,15 +119,22 @@ trusted_projects = ["{canonical_ws}"]
     let turn1 = requests.last().expect("last request of turn 1").clone();
     let turn1_messages = messages_of(&turn1);
     let turn1_len = turn1_messages.len();
-    // The system prompt should contain the frozen environment section; the first user message carries the mode reminder
+    // The system prompt is pure static; the first user message carries the state-folded AGENTS.md, skills, and mode reminder
     assert!(
-        turn1_messages[0]["content"]
+        !turn1_messages[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Original AGENTS rules"),
+        "system prompt must stay pure static (AGENTS.md lives in folded reminder)"
+    );
+    assert!(
+        turn1_messages[1]["content"]
             .as_str()
             .unwrap()
             .contains("Original AGENTS rules")
     );
     assert!(
-        turn1_messages[0]["content"]
+        turn1_messages[1]["content"]
             .as_str()
             .unwrap()
             .contains("- demo: demo skill")

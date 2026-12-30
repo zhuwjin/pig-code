@@ -91,12 +91,60 @@ impl Session {
     }
 
     /// Collect the tool specs exposed as `tools.<Name>` inside `RunCode`.
+    /// Uses the full session plugin tool list (ignoring volatile per-step
+    /// `plugin_tool_filter`) so the PTC prompt SDK stays byte-stable across
+    /// steps and turns without busting the KV cache.
     pub(crate) fn ptc_tool_specs(&self) -> Vec<crate::ptc::PtcToolSpec> {
-        self.root_tools()
+        self.ptc_runtime_tools()
             .into_iter()
             .filter(|tool| crate::ptc::is_nested_ptc_tool(tool.name()))
             .map(|tool| crate::ptc::PtcToolSpec::from_tool(tool.as_ref()))
             .collect()
+    }
+
+    fn ptc_runtime_tools(&self) -> Vec<Box<dyn tool::Tool>> {
+        let mut tools = tool::all_root_with_summary(
+            &self.agent.cwd,
+            &self.profiles_summary,
+            &self.plugin_tools.registry(),
+        );
+        if self.desktop_enabled() {
+            tools.push(Box::new(tool::DesktopTool));
+        }
+        if let Some(scope) = self.memory_tool_scope() {
+            tools.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.task_tool_scope() {
+            tools.extend(tool::task_tools(scope));
+        }
+        if let Some(scope) = self.routine_tool_scope() {
+            tools.extend(tool::routine_management_tools(scope));
+        }
+        if let Some(bot) = self.bot.as_ref() {
+            let scope = crate::control_plane::ControlPlaneToolScope {
+                handle: self.control_plane.clone(),
+                caller_session_id: Some(self.event_session_id().to_string()),
+                caller_bot_id: Some(bot.bot_id.clone()),
+            };
+            if bot.capabilities.can_dispatch_sessions() {
+                tools.extend(crate::control_plane::session_dispatch_tools_with_scope(
+                    scope.clone(),
+                ));
+            }
+            if bot.capabilities.control_plane {
+                tools.extend(crate::control_plane::control_plane_admin_tools_with_scope(
+                    scope,
+                ));
+            }
+        }
+        if self.bot.as_ref().is_none_or(|b| b.capabilities.mcp)
+            && let Some(mcp) = &self.mcp
+        {
+            tools.extend(mcp.tools());
+        }
+        tools.extend(self.plugin_tools.tools());
+        tools.retain(|tool| self.tool_allowed_by_bot(tool.name()));
+        tools
     }
 
     /// Root session tool set: built-ins + Agent/AgentSwarm + MCP + plugins,
@@ -459,10 +507,7 @@ impl Session {
             );
         }
         self.run_state.usage_anchor = None;
-        self.permissions_reminded = None;
-        self.date_reminded.clear();
-        self.agents_reminded.clear();
-        self.memory_reminded.clear();
+        self.reminders = prompt::TurnReminderCursor::default();
         {
             let mut known = self
                 .state
@@ -517,10 +562,7 @@ impl Session {
                 self.shared_memory_scope.as_deref(),
             );
         }
-        self.permissions_reminded = None;
-        self.date_reminded = self.date_frozen.clone();
-        self.agents_reminded = self.agents_prompt.clone();
-        self.memory_reminded.clear();
+        self.reminders = prompt::TurnReminderCursor::default();
         {
             let mut known = self
                 .state

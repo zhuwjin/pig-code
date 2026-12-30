@@ -262,9 +262,7 @@ fn snapshot(date: &str) -> crate::rollout::PromptSnapshot {
         date_frozen: "2026-01-01".into(),
         reminders: crate::rollout::PromptReminderState {
             date: date.into(),
-            agents: String::new(),
-            memory: String::new(),
-            permissions: None,
+            ..Default::default()
         },
     }
 }

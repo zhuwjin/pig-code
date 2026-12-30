@@ -14,7 +14,7 @@ impl Tool for EditFile {
             "type": "function",
             "function": {
                 "name": "Edit",
-                "description": "Perform an exact text replacement in a file. old_string must appear exactly once in the file (replace_all=true replaces every occurrence) and is matched against the file as it is on disk now: read its current content first (with Read or a shell command) unless you have already seen it. Tolerant matching covers common slips — line-number prefixes, curly vs straight quotes, and literal \\n escape sequences (the output notes when one kicks in). The file's original encoding and line endings are preserved. Files over 50MB are refused (use Bash sed/awk for large files). Files inside a profile credential directory cannot be edited (their content is unreadable) — use Write for those.",
+                "description": "Perform an exact text replacement in a file. old_string must appear exactly once in the file (replace_all=true replaces every occurrence) and is matched against the file as it is on disk now: read its current content first (with Read or a shell command) unless you have already seen it. Tolerant matching covers common slips — line-number prefixes, curly vs straight quotes, and literal \\n escape sequences (the output notes when one kicks in). The file's original encoding and line endings are preserved. Files over 50MB are refused (use ExecCommand for large files). Files inside a profile credential directory cannot be edited (their content is unreadable) — use Write for those.",
                 "parameters": {
                     "type": "object",
                     "properties": {

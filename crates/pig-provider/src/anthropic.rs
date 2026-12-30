@@ -626,17 +626,34 @@ pub(crate) fn apply_anthropic_cache_control(body: &mut serde_json::Value, policy
     {
         tool["cache_control"] = ephemeral();
     }
-    // 2. The last system block. Convert the legacy string form so the live and
-    // sidecar requests carry the same bytes.
+    // 2. System cache breakpoints. When a system prompt has a trailing per-bot
+    // or PTC suffix after the pure static core, split it into two blocks so the
+    // static core shares a global cache entry across all sessions while the
+    // suffix caches per-Bot/PTC (still within Anthropic's 4-breakpoint limit).
     match body.get_mut("system") {
         Some(serde_json::Value::String(text)) => {
             let text = std::mem::take(text);
             if !text.is_empty() {
-                body["system"] = serde_json::json!([{
-                    "type": "text",
-                    "text": text,
-                    "cache_control": ephemeral(),
-                }]);
+                if let Some((prefix, suffix)) = split_static_system_suffix(&text) {
+                    body["system"] = serde_json::json!([
+                        {
+                            "type": "text",
+                            "text": prefix,
+                            "cache_control": ephemeral(),
+                        },
+                        {
+                            "type": "text",
+                            "text": suffix,
+                            "cache_control": ephemeral(),
+                        },
+                    ]);
+                } else {
+                    body["system"] = serde_json::json!([{
+                        "type": "text",
+                        "text": text,
+                        "cache_control": ephemeral(),
+                    }]);
+                }
             }
         }
         Some(serde_json::Value::Array(blocks)) => {
@@ -660,6 +677,26 @@ pub(crate) fn apply_anthropic_cache_control(body: &mut serde_json::Value, policy
     if let Some(message) = target.and_then(|index| messages.get_mut(index)) {
         mark_anthropic_message_tail(message);
     }
+}
+
+/// Split a system prompt into `(static_core, dynamic_suffix)` when a trailing
+/// Bot identity or PTC section follows the static system header. Preserves the
+/// exact combined text without injecting any wire sentinel.
+fn split_static_system_suffix(text: &str) -> Option<(&str, &str)> {
+    const MARKERS: [&str; 2] = [
+        "\n\n## Bot identity: ",
+        "\n# Programmatic Tool Calling (RunCode)\n",
+    ];
+    let split_at = MARKERS
+        .iter()
+        .filter_map(|marker| text.find(marker))
+        .min()?;
+    if split_at == 0 {
+        return None;
+    }
+    let prefix = &text[..split_at];
+    let suffix = &text[split_at..];
+    (!prefix.trim().is_empty() && !suffix.trim().is_empty()).then_some((prefix, suffix))
 }
 
 /// Remove only the protocol cache anchors, never tool schemas or tool inputs:
@@ -2130,6 +2167,62 @@ mod tests {
                 .to_string()
                 .contains("cache_control"),
             "an instruction-only history gets no message breakpoint: {only_instruction}"
+        );
+    }
+
+    #[test]
+    fn cache_breakpoints_split_static_core_and_bot_suffix() {
+        let static_core = "You are Pig Code, an AI coding assistant.\n\n# Guidelines\n- Be clear.";
+        let with_bot =
+            format!("{static_core}\n\n## Bot identity: Alpha (`alpha`)\nRole: Architect\n");
+
+        let mut plain_body = serde_json::json!({
+            "system": static_core,
+            "tools": [{"name": "Read", "input_schema": {"type": "object"}}],
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        super::apply_anthropic_cache_control(&mut plain_body, super::CachePolicy::Main);
+        assert_eq!(plain_body["system"].as_array().unwrap().len(), 1);
+        assert_eq!(plain_body["system"][0]["text"], static_core);
+        assert_eq!(
+            plain_body["system"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+
+        let mut bot_body = serde_json::json!({
+            "system": with_bot,
+            "tools": [{"name": "Read", "input_schema": {"type": "object"}}],
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        super::apply_anthropic_cache_control(&mut bot_body, super::CachePolicy::Main);
+        let blocks = bot_body["system"].as_array().expect("two system blocks");
+        assert_eq!(
+            blocks.len(),
+            2,
+            "bot suffix splits into second block: {bot_body}"
+        );
+        assert_eq!(
+            blocks[0]["text"], plain_body["system"][0]["text"],
+            "Bot session must share exact byte-identical static prefix block with plain sessions"
+        );
+        assert_eq!(
+            blocks[0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+        assert!(
+            blocks[1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("## Bot identity: Alpha")
+        );
+        assert_eq!(
+            blocks[1]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            bot_body.to_string().matches("\"cache_control\"").count(),
+            4,
+            "tools + static system + suffix system + tail message = 4 breakpoints (Anthropic cap)"
         );
     }
 

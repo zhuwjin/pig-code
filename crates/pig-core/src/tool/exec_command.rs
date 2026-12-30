@@ -150,26 +150,19 @@ impl Tool for ExecCommand {
     fn schema(&self) -> serde_json::Value {
         let (choices, shell_hint) = shell_choices();
         let mut description = format!(
-            "Execute a shell command and return stdout/stderr with the exit code. This one tool \
-serves every shell: `shell` picks the interpreter for this call (allowed here: {}; {}), and \
-omitting it uses the session shell shown on the Shell line of the env block. `workdir` chooses \
-the working directory (relative paths are based on the workspace root; default: workspace \
-root). On Unix, `login: true` runs the shell as a login shell (`-lc`) so the user's profile is \
-loaded; the default is false (non-login `-c`, faster and deterministic). Windows shells always \
-run with -NoProfile, so `login` is ignored there. In ReadOnly mode the command runs in a \
-read-only sandbox: read-only commands need no approval, while a command that needs to write \
-must request `sandbox_permissions: \"with_additional_permissions\"` and list the directories \
-in `additional_permissions.file_system.write`; the user is asked once and only those \
-directories become writable for that one command. In Auto the command runs with \
-workspace-write; in Full it runs without a sandbox (dangerous commands are rejected). On \
-macOS, the active filesystem read/write roots are enforced with Seatbelt for the command and \
-its children. High-risk commands ask for confirmation in ReadOnly/Auto and are rejected in \
-Full. NO_COLOR=1 / TERM=dumb / GIT_TERMINAL_PROMPT=0 are injected (git never blocks on an \
-interactive prompt). timeout defaults to 60s and is capped at 300s; on timeout the command is \
-moved to a background task and keeps running (no output lost). Output over 30KB is spilled to \
-the session's tool-results log with a head/tail preview returned; a cumulative 16MiB hard stop \
-applies. Long-lived commands (dev servers, watchers, long builds) can also be run directly in \
-the background with run_in_background.",
+            "Execute a shell command and return stdout/stderr with the exit code. Prefer dedicated \
+tools over shell commands for routine file work (`cat/head/tail` -> Read, `find` -> Glob, \
+`rg/grep` -> Grep, `cat <<EOF`/heredocs -> Write). Check the exit code of every command and \
+investigate failures before moving on. `shell` picks the interpreter for this call (allowed here: \
+{}; {}; default: the session shell from `<env>`). `workdir` sets the starting directory \
+(relative to workspace root). On Unix, `login: true` runs `-lc` (default false: `-c`); ignored on \
+Windows (`-NoProfile`). Active sandbox/approval boundaries come from the session access boundary \
+reminder; request extra per-command access via `sandbox_permissions` when needed. High-risk \
+commands ask for confirmation in ReadOnly/Auto and are rejected in Full. NO_COLOR=1 / TERM=dumb / \
+GIT_TERMINAL_PROMPT=0 are injected. timeout defaults to 60s (max 300s); on timeout the command \
+moves to a background task with no output lost. Output over 30KB spills to the session's \
+tool-results log with a head/tail preview (16MiB hard cap). Use `run_in_background: true` for \
+long-lived processes (dev servers, watchers, long builds).",
             choices.join(", "),
             shell_hint
         );
@@ -198,8 +191,8 @@ the background with run_in_background.",
                         "timeout": { "type": "integer", "description": "Timeout in seconds; default 60, max 300. On timeout the command moves to a background task and keeps running without losing output" },
                         "sandbox_permissions": {
                             "type": "string",
-                            "enum": ["use_default", "with_additional_permissions"],
-                            "description": "Defaults to `use_default`. `with_additional_permissions` adds the absolute directories or single files in `additional_permissions.file_system.write` for this one command while the sandbox stays on. `require_escalated` asks to run this one command outside the sandbox (approval is mandatory; with explicit read-deny rules the sandbox stays on with a full-disk write and the denies preserved). Read access is already full-disk, so it needs no request, except a file inside a profile credential directory (~/.ssh, ~/.config, ...), which needs a request naming that exact single file under `additional_permissions.file_system.read` (a directory there is never approved). Full already runs without a sandbox."
+                            "enum": ["use_default", "with_additional_permissions", "require_escalated"],
+                            "description": "Defaults to `use_default`. `with_additional_permissions` adds the absolute directories or single files in `additional_permissions.file_system.write` for this one command while the sandbox stays on. `require_escalated` asks to run this one command outside the sandbox (approval is mandatory; with explicit read-deny rules the sandbox stays on with a full-disk write and the denies preserved). Read access is already full-disk, except protected profile credential directories (~/.ssh, ~/.config, ...): naming one exact file under `additional_permissions.file_system.read` asks to read that single file, while naming the directory itself is a separate narrower request that reveals entry names only (reading any entry still fails). Full already runs without a sandbox."
                         },
                         "additional_permissions": {
                             "type": "object",

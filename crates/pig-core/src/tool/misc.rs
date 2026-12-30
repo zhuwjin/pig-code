@@ -501,7 +501,7 @@ impl Tool for ExitPlanModeTool {
             "type": "function",
             "function": {
                 "name": "ExitPlanMode",
-                "description": "Call when the plan has been written to the plan file and you are ready to execute: the user confirms, then plan mode exits. Only available in plan mode.",
+                "description": "Call as the sole final tool call in your turn once a decision-complete plan has been written to the plan file and you are ready to execute: the user confirms, then plan mode exits. Only available in plan mode; user agreement in chat does not exit plan mode without this call.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -541,7 +541,7 @@ impl Tool for EnterPlanModeTool {
             "type": "function",
             "function": {
                 "name": "EnterPlanMode",
-                "description": "Call when the task is complex or the change is large: enter plan mode (read-only research), then ask the user to confirm the written plan with ExitPlanMode.",
+                "description": "Call when the task is complex or the change is large: enter plan mode (read-only research to resolve codebase facts before asking user preference questions), write a decision-complete plan, then call ExitPlanMode for user confirmation.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -599,12 +599,13 @@ impl Tool for AgentTool {
         let description = format!(
             "Launch a subagent to handle a task. The subagent runs independently with its own context — by default it cannot see any messages from this session, so the prompt must be self-contained (brief it like a colleague who just walked in: state the goal, what you already know, and exact file paths).\n\
              Benefit: the subagent's intermediate work (bulk file reads/searches) stays out of this context; you only receive its final conclusion.\n\
+             - Keep immediate critical-path steps local; delegate independent parallel research, review, or isolated implementation tasks. Do not delegate trivial one-or-two-step tasks.\n\
              - For lookups, give exact paths or commands; for investigations, give the question, not prescribed steps.\n\
-             - Do not delegate trivial one-or-two-step tasks; while a subagent is running, do not redo its work in parallel, and do not abandon it midway to finish the job manually.\n\
+             - For coding subagents sharing the workspace, assign disjoint file scopes and warn them not to revert unrelated changes (or pass worktree=true for full isolation); while a subagent is running, do not redo its work in parallel or abandon it midway.\n\
              - To apply one task to many objects (fan-out of one template x N items), use AgentSwarm to run them concurrently in a single call.\n\
              - A subagent's result is visible only to you (the user cannot see it); relay it yourself when needed.\n\
-             - run_in_background=true returns immediately (with a task_id); you will be notified on completion — **the full result is in the file the notification points to; read it with Read** — do not poll. Prefer resuming an existing subagent with resume over starting a fresh instance.\n\
-             - fork=true creates a new child with a snapshot of this session's current effective history; fork and resume are mutually exclusive.\n\
+             - run_in_background=true returns immediately (with a task_id); you will be notified on completion — **the full result is in the file the notification points to; read it with Read** — when only waiting on background subagents remains, end your turn instead of polling or sleeping. Prefer resuming an existing subagent with resume over starting a fresh instance.\n\
+             - fork=true creates a new child with a snapshot of this session's current effective history (sharing the parent's cached system prefix); fork and resume are mutually exclusive.\n\
              Available subagent types (default when subagent_type is omitted: general-purpose):\n\
              {}",
             self.profiles_summary
@@ -1076,7 +1077,7 @@ impl Tool for AskUserQuestionTool {
             "type": "function",
             "function": {
                 "name": "AskUserQuestion",
-                "description": "When a user decision is needed, ask 1-4 structured questions (2-4 options each) for the user to pick from, instead of asking in plain text. Each question may set multi_select to allow multiple choices; the UI automatically appends an \"Other\" free-text option.",
+                "description": "When a user decision is needed (preferences or tradeoffs, not discoverable codebase facts), ask 1-4 structured questions (2-4 options each, recommended option first) instead of asking in plain text. Each question may set multi_select to allow multiple choices; the UI automatically appends an \"Other\" free-text option. If the user dismisses or cancels without answering, do not assume they chose the recommended option and do not immediately re-ask — proceed using available context and state your assumption.",
                 "parameters": {
                     "type": "object",
                     "properties": {

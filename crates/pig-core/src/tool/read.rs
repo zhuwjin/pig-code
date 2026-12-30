@@ -37,7 +37,7 @@ impl Tool for ReadFile {
             "type": "function",
             "function": {
                 "name": "Read",
-                "description": "Read a workspace file's contents, prefixed with \"line-number\\t\" on each line. path is relative to the working directory; page long files with offset/limit (a ~100k character budget per call); continue lines longer than 2000 characters with column_offset. UTF-16/GBK files are transcoded automatically; binary files are refused. Files over 100MB are refused (locate content with Grep or page through with Bash). Re-reading an unchanged file with the same parameters returns a \"file unchanged\" notice instead of the full text.",
+                "description": "Read a workspace file's contents, prefixed with \"line-number\\t\" on each line. path is relative to the working directory; page long files with offset/limit (a ~100k character budget per call); continue lines longer than 2000 characters with column_offset. UTF-16/GBK files are transcoded automatically; binary files are refused. Files over 100MB are refused (locate content with Grep or page through with ExecCommand). Re-reading an unchanged file with the same parameters returns a \"file unchanged\" notice instead of the full text.",
                 "parameters": {
                     "type": "object",
                     "properties": {

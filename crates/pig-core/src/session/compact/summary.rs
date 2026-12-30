@@ -27,13 +27,13 @@ pub(crate) fn compaction_instruction(
         .unwrap_or_default();
     format!(
         "{COMPACTION_MARKER} Compress the {subject} conversation history above into a handoff summary for the same assistant to {continuation} with after compaction. Write it in the language the conversation has been using, with the following sections (skip sections that have no content):
-1. User goals: what the user wants, including explicitly stated requirements and preferences.
-2. Completed: work that is done and verified conclusions.
-3. File changes: files touched (path + one-line description of the change).
-4. Key decisions: technical choices and their rationale; directions the user rejected or corrected.
-5. In progress and pending: unfinished steps, next-step plans, known blockers; if an implementation plan has been approved or is being drafted, its steps and conclusions must be preserved in full (execution continues from it after compaction).
-6. Important context: running commands/background tasks, verbatim key error messages, environment essentials.
-Keep only what is needed to continue the work; preserve hard facts such as file paths, commands, and verbatim error messages — do not invent details. Keep the whole summary within 1200 characters.{custom}
+1. User goals: what the user wants, including explicitly stated requirements, constraints, and preferences.
+2. Completed: work that is done and verified conclusions (with exact file paths/symbols).
+3. Key decisions: technical choices and their rationale; directions the user rejected or corrected.
+4. In progress and pending: unfinished steps, concrete next-step plan, and known blockers. If an implementation plan has been approved or is being drafted, preserve its steps and settled decisions in full (execution continues from it after compaction).
+5. Unverified and unknowns: files, schemas, or code paths not yet inspected, plus any earlier test/build/check results that were invalidated by subsequent edits (so post-compaction work does not treat stale green checks as current).
+6. Important context: verbatim key error messages, commands, and non-obvious environment facts.
+The harness automatically preserves the list of changed files and active background jobs separately — do not waste space transcribing them; focus on why decisions were made, hard facts, and exact next steps. Never invent details. Keep non-plan sections concise and information-dense (typically 400-800 words; longer only when needed to preserve an approved plan or verbatim errors in full).{custom}
 Do not call any tools; output the summary text directly.
 "
     )

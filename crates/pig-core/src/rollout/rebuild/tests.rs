@@ -281,9 +281,7 @@ fn latest_prompt_snapshot_controls_the_rebuilt_system() {
         date_frozen: "2026-01-01".into(),
         reminders: crate::rollout::PromptReminderState {
             date: "2026-01-01".into(),
-            agents: String::new(),
-            memory: String::new(),
-            permissions: None,
+            ..Default::default()
         },
     };
     let records = vec![

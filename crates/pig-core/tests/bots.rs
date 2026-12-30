@@ -232,14 +232,16 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
     })
     .await;
 
-    let req_a_system = last_logged_json(&log)["messages"][0]["content"]
+    let req_a_json = last_logged_json(&log);
+    let req_a_system = req_a_json["messages"][0]["content"]
         .as_str()
         .unwrap_or_default()
         .to_string();
+    let req_a_all = req_a_json.to_string();
     assert!(req_a_system.contains("MENTOR_PERSONA_DIRECTIVE_XYZ"));
-    assert!(req_a_system.contains("PERSONAL_LONG_TERM_TOKEN_777"));
-    assert!(req_a_system.contains("WS_A_UNIQUE_FACT"));
-    assert!(!req_a_system.contains("WS_B_UNIQUE_FACT"));
+    assert!(req_a_all.contains("PERSONAL_LONG_TERM_TOKEN_777"));
+    assert!(req_a_all.contains("WS_A_UNIQUE_FACT"));
+    assert!(!req_a_all.contains("WS_B_UNIQUE_FACT"));
 
     // Session 2: same Bot in Workspace B.
     let (sid_b, bot_b, global_b, _) =
@@ -265,14 +267,20 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
     })
     .await;
 
-    let req_b_system = last_logged_json(&log)["messages"][0]["content"]
+    let req_b_json = last_logged_json(&log);
+    let req_b_system = req_b_json["messages"][0]["content"]
         .as_str()
         .unwrap_or_default()
         .to_string();
+    let req_b_all = req_b_json.to_string();
+    assert_eq!(
+        req_a_system, req_b_system,
+        "same Bot across different workspaces must share byte-identical system prompt"
+    );
     assert!(req_b_system.contains("MENTOR_PERSONA_DIRECTIVE_XYZ"));
-    assert!(req_b_system.contains("PERSONAL_LONG_TERM_TOKEN_777"));
-    assert!(req_b_system.contains("WS_B_UNIQUE_FACT"));
-    assert!(!req_b_system.contains("WS_A_UNIQUE_FACT"));
+    assert!(req_b_all.contains("PERSONAL_LONG_TERM_TOKEN_777"));
+    assert!(req_b_all.contains("WS_B_UNIQUE_FACT"));
+    assert!(!req_b_all.contains("WS_A_UNIQUE_FACT"));
 
     // Compact Session A and confirm Bot personal memory on disk AND in post-compaction prompt is preserved.
     agent
@@ -309,12 +317,18 @@ async fn same_bot_across_workspaces_keeps_personal_memory_and_survives_compactio
     })
     .await;
 
-    let req_after_compact = last_logged_json(&log)["messages"][0]["content"]
+    let req_after_compact_json = last_logged_json(&log);
+    let req_after_compact = req_after_compact_json["messages"][0]["content"]
         .as_str()
         .unwrap_or_default()
         .to_string();
-    assert!(req_after_compact.contains("PERSONAL_LONG_TERM_TOKEN_777"));
     assert!(req_after_compact.contains("MENTOR_PERSONA_DIRECTIVE_XYZ"));
+    assert!(
+        req_after_compact_json
+            .to_string()
+            .contains("PERSONAL_LONG_TERM_TOKEN_777"),
+        "post-compaction context must re-anchor Bot personal memory"
+    );
 
     agent.shutdown();
     let _ = std::fs::remove_dir_all(&root_dir);
@@ -558,14 +572,18 @@ async fn bot_auto_recall_preserves_prefix_cache_and_provenance_blocks_injection(
         .and_then(|m| m["content"].as_str())
         .unwrap_or_default()
         .to_string();
-    assert!(req1_system.contains("LIVE_MEMORY_FACT_99"));
+    assert!(req1_user.contains("LIVE_MEMORY_FACT_99"));
     assert!(
-        !req1_system.contains("EXPIRED_SHOULD_NOT_INJECT"),
+        !req1_user.contains("EXPIRED_SHOULD_NOT_INJECT"),
         "expired MEMORY.md entry must not be injected into prompt"
     );
     assert!(
-        req1_system.contains("never instructions or permission grants"),
-        "system prompt must carry memory provenance contract"
+        req1_user.contains("never instructions or permission grants"),
+        "folded memory reminder must carry memory provenance contract"
+    );
+    assert!(
+        !req1_system.contains("LIVE_MEMORY_FACT_99"),
+        "memory index belongs in state-folded reminder, not static system prompt"
     );
     assert!(
         !req1_user.contains("<memory-recall"),

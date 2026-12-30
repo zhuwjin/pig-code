@@ -253,10 +253,14 @@ impl Session {
             profiles_summary: self.profiles_summary.clone(),
             date_frozen: self.date_frozen.clone(),
             reminders: crate::rollout::PromptReminderState {
-                date: self.date_reminded.clone(),
-                agents: self.agents_reminded.clone(),
-                memory: self.memory_reminded.clone(),
-                permissions: self.permissions_reminded.clone(),
+                date: self.reminders.date.clone(),
+                agents: self.reminders.agents.clone().unwrap_or_default(),
+                memory: self.reminders.memory.clone().unwrap_or_default(),
+                permissions: self.reminders.permissions.clone(),
+                env_key: self.reminders.env_key.clone(),
+                agents_reminded: self.reminders.agents.clone(),
+                memory_reminded: self.reminders.memory.clone(),
+                skills_reminded: self.reminders.skills.clone(),
             },
         };
         if self.recorded_prompt.as_ref() == Some(&snapshot) {

@@ -276,12 +276,62 @@ impl Session {
             let windows = rollout_compaction_windows(path)?;
             context_recovery_footer(path, &windows)
         });
-        let combined_suffix = match (active_reminder.as_deref(), recovery_footer.as_deref()) {
-            (Some(a), Some(b)) => Some(format!("{a}\n\n{b}")),
-            (Some(a), None) => Some(a.to_string()),
-            (None, Some(b)) => Some(b.to_string()),
-            (None, None) => None,
+        // Re-anchor state-folded session context (<env>, access boundary,
+        // AGENTS.md, layered memory, and skills) inside the compaction handoff
+        // note because compaction drops Turn 1 where those originally lived.
+        let mut post_compact_reminders = prompt::TurnReminderCursor::default();
+        let reanchor_reminder = {
+            let fresh_agents = if self.global {
+                String::new()
+            } else {
+                prompt::agents_md_with_env(&self.state.env, &self.data_dir, &self.agent.cwd)
+            };
+            let fresh_memory = if self.memory_enabled {
+                let bot_id = self.bot_id();
+                let workspace_cwd = (!self.global).then_some(self.agent.cwd.as_path());
+                crate::memory::layered_memory_section_raw(
+                    &self.data_dir,
+                    bot_id,
+                    workspace_cwd,
+                    self.shared_memory_scope.as_deref(),
+                )
+            } else {
+                String::new()
+            };
+            let skills_enabled = self.bot.as_ref().is_none_or(|b| b.capabilities.skills);
+            let fresh_skills = if skills_enabled {
+                crate::plugins::skills_section_for_bot(
+                    &self.agent.cwd,
+                    &self.plugin_tools.registry(),
+                    !self.global && self.state.env.is_local() && self.trust.admits(&self.agent.cwd),
+                    self.bot.as_ref(),
+                )
+            } else {
+                String::new()
+            };
+            let input = prompt::TurnReminderInput {
+                permissions: self.permissions,
+                plan_enabled: self.plan_enabled,
+                session_id: &self.agent.id,
+                cwd: &self.agent.cwd,
+                git_snapshot: (!self.global).then_some(self.git_snapshot.as_deref()).flatten(),
+                global_session: self.global,
+                tool_state: &self.state,
+                agents_fresh: &fresh_agents,
+                memory_fresh: &fresh_memory,
+                skills_fresh: &fresh_skills,
+            };
+            prompt::turn_reminder(&input, &mut post_compact_reminders)
         };
+        let suffix_parts: Vec<&str> = [
+            active_reminder.as_deref(),
+            recovery_footer.as_deref(),
+            reanchor_reminder.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let combined_suffix = (!suffix_parts.is_empty()).then(|| suffix_parts.join("\n\n"));
         let note_reserve = compaction_note_reserve(automatic, Some(&changed_note))
             + combined_suffix
                 .as_deref()
@@ -513,6 +563,11 @@ impl Session {
         self.agent.history = next_history;
         self.agent.provider_session.reset();
         self.user_ixs = next_user_ixs;
+        self.reminders = post_compact_reminders;
+        if let Some(prompt_text) = self.prompt_text.clone() {
+            self.record_prompt_snapshot(&prompt_text);
+            self.sync_rollout();
+        }
         // Reset the usage watermark to an estimate of the compacted history
         // (corrected by the next real sample): without the reset the watermark
         // check would see the pre-compaction high value and immediately trigger
