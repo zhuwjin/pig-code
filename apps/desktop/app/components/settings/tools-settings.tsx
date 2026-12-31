@@ -95,6 +95,8 @@ export function ToolsSettings(props: UiContext & {
   const editArgs = signal("");
   const editExts = signal("");
   const editSolution = signal("");
+  const editConfiguration = signal("");
+  const editPlatform = signal("");
 
   // Inline add form state for a new custom server
   const addingLsp = signal(false);
@@ -180,7 +182,10 @@ export function ToolsSettings(props: UiContext & {
       !next.command &&
       !(next.args && next.args.length > 0) &&
       !(next.extensions && next.extensions.length > 0) &&
-      !next.solution
+      !next.solution &&
+      !next.configuration &&
+      !next.platform &&
+      !(next.env && Object.keys(next.env).length > 0)
     ) {
       props.store.saveLspServer(item.id, null);
     } else {
@@ -198,6 +203,8 @@ export function ToolsSettings(props: UiContext & {
     editArgs.set((existing?.args ?? []).join(" "));
     editExts.set((existing?.extensions ?? item.extensions).join(", "));
     editSolution.set(existing?.solution ?? "");
+    editConfiguration.set(existing?.configuration ?? "");
+    editPlatform.set(existing?.platform ?? "");
     addingLsp.set(false);
     editingLspId.set(item.id);
   };
@@ -208,6 +215,10 @@ export function ToolsSettings(props: UiContext & {
     const args = parseArgs(editArgs());
     const exts = item.builtin ? (existing?.extensions ?? []) : parseExtensions(editExts());
     const solution = item.id === "csharp" ? (editSolution().trim() || null) : (existing?.solution ?? null);
+    const configuration =
+      item.id === "csharp" ? (editConfiguration().trim() || null) : (existing?.configuration ?? null);
+    const platform =
+      item.id === "csharp" ? (editPlatform().trim() || null) : (existing?.platform ?? null);
     const enabled = existing?.enabled ?? true;
     const next: LspServerConfig = {
       ...(existing ?? {}),
@@ -216,6 +227,8 @@ export function ToolsSettings(props: UiContext & {
       args,
       extensions: exts,
       solution,
+      configuration,
+      platform,
     };
     if (
       item.builtin &&
@@ -223,7 +236,10 @@ export function ToolsSettings(props: UiContext & {
       !cmd &&
       args.length === 0 &&
       exts.length === 0 &&
-      !solution
+      !solution &&
+      !configuration &&
+      !platform &&
+      !(next.env && Object.keys(next.env).length > 0)
     ) {
       props.store.saveLspServer(item.id, null);
     } else {
@@ -552,6 +568,13 @@ export function ToolsSettings(props: UiContext & {
                                     </Text>
                                   </View>
                                 </If>
+                                <If when={Boolean(overrideCfg?.configuration || overrideCfg?.platform)}>
+                                  <View class="rounded bg-muted/70 px-1.5 py-0.5">
+                                    <Text class="font-mono text-[10px] text-muted-foreground">
+                                      {[overrideCfg?.configuration, overrideCfg?.platform].filter(Boolean).join("|")}
+                                    </Text>
+                                  </View>
+                                </If>
                               </View>
 
                               <If when={item.available && Boolean(readyDetail)}>
@@ -660,6 +683,32 @@ export function ToolsSettings(props: UiContext & {
                                     onChange={({ value }) => editSolution.set(value)}
                                     class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
                                   />
+                                </View>
+                                <View class="flex-row gap-2.5">
+                                  <View class="flex-1 gap-1">
+                                    <Text class="text-[11px] font-medium text-muted-foreground">
+                                      {t("settings.developer.lsp.field_configuration")}
+                                    </Text>
+                                    <Input
+                                      value={editConfiguration()}
+                                      placeholder={t("settings.developer.lsp.field_configuration_placeholder")}
+                                      autoCorrect={false}
+                                      onChange={({ value }) => editConfiguration.set(value)}
+                                      class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                    />
+                                  </View>
+                                  <View class="flex-1 gap-1">
+                                    <Text class="text-[11px] font-medium text-muted-foreground">
+                                      {t("settings.developer.lsp.field_platform")}
+                                    </Text>
+                                    <Input
+                                      value={editPlatform()}
+                                      placeholder={t("settings.developer.lsp.field_platform_placeholder")}
+                                      autoCorrect={false}
+                                      onChange={({ value }) => editPlatform.set(value)}
+                                      class="rounded-(--radius) border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
+                                    />
+                                  </View>
                                 </View>
                               </If>
 

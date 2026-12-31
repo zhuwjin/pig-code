@@ -38,7 +38,7 @@ impl LspClient {
         } else {
             std::env::temp_dir()
         };
-        let transport = StdioLspTransport::spawn(&spec.command, &spec.args, &cwd)?;
+        let transport = StdioLspTransport::spawn(&spec.command, &spec.args, &spec.env, &cwd)?;
         let root_uri = path_to_file_uri(&spec.root_dir);
         let root_name = spec
             .root_dir

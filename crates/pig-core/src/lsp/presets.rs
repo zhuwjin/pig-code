@@ -166,6 +166,7 @@ pub struct ResolvedServerSpec {
     pub language_id: String,
     pub command: PathBuf,
     pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
     pub adapter: LspAdapter,
     pub root_dir: PathBuf,
     pub initialization_options: Option<serde_json::Value>,
@@ -178,6 +179,12 @@ pub struct ResolvedServerSpec {
 pub struct CSharpTarget {
     pub solution: Option<PathBuf>,
     pub project: Option<PathBuf>,
+    /// Effective MSBuild `Configuration` (e.g. `Debug`, `Release`) when configured or auto-detected.
+    pub configuration: Option<String>,
+    /// Effective MSBuild `Platform` (e.g. `x64`, `x86`) when configured or auto-detected.
+    pub platform: Option<String>,
+    /// True when `configuration`/`platform` were inferred automatically from `.csproj`/`.sln`.
+    pub auto_detected_build_props: bool,
     /// True when a `.csproj` exists without `obj/project.assets.json` (needs `dotnet restore`).
     pub missing_restore_assets: bool,
     /// True when multiple solutions referenced the same `.csproj` and a deterministic pick was made.
@@ -334,6 +341,7 @@ pub fn resolve_server_for_file(
             language_id: language_id_for_extension(&ext, id),
             command,
             args: server.args.clone(),
+            env: server.env.clone(),
             adapter,
             root_dir,
             initialization_options: server.initialization_options.clone(),
@@ -372,6 +380,7 @@ pub fn resolve_server_for_file(
             .unwrap_or_else(|| preset.root_markers.iter().map(|s| s.to_string()).collect());
 
         let mut args = base_args;
+        let mut env = override_cfg.map(|c| c.env.clone()).unwrap_or_default();
         let mut root_dir = detect_project_root(file_path, workspace_root, &markers);
         let mut csharp_target = None;
 
@@ -380,6 +389,8 @@ pub fn resolve_server_for_file(
                 file_path,
                 workspace_root,
                 override_cfg.and_then(|c| c.solution.as_deref()),
+                override_cfg.and_then(|c| c.configuration.as_deref()),
+                override_cfg.and_then(|c| c.platform.as_deref()),
             )?;
             if let Some(sln) = &target.solution {
                 if let Some(parent) = sln.parent() {
@@ -389,6 +400,14 @@ pub fn resolve_server_for_file(
                 && let Some(parent) = proj.parent()
             {
                 root_dir = parent.to_path_buf();
+            }
+            if let Some(cfg_val) = &target.configuration {
+                env.entry("Configuration".to_string())
+                    .or_insert_with(|| cfg_val.clone());
+            }
+            if let Some(plat_val) = &target.platform {
+                env.entry("Platform".to_string())
+                    .or_insert_with(|| plat_val.clone());
             }
             match adapter {
                 LspAdapter::Roslyn => {
@@ -430,6 +449,20 @@ pub fn resolve_server_for_file(
                         args.push("-s".to_string());
                         args.push(source.display().to_string());
                     }
+                    if let Some(cfg_val) = &target.configuration
+                        && !args
+                            .iter()
+                            .any(|a| a.to_ascii_lowercase().starts_with("msbuild:configuration="))
+                    {
+                        args.push(format!("MsBuild:Configuration={cfg_val}"));
+                    }
+                    if let Some(plat_val) = &target.platform
+                        && !args
+                            .iter()
+                            .any(|a| a.to_ascii_lowercase().starts_with("msbuild:platform="))
+                    {
+                        args.push(format!("MsBuild:Platform={plat_val}"));
+                    }
                 }
                 LspAdapter::Standard => {}
             }
@@ -441,6 +474,7 @@ pub fn resolve_server_for_file(
             language_id: language_id_for_extension(&ext, preset.language_id),
             command,
             args,
+            env,
             adapter,
             root_dir,
             initialization_options: override_cfg.and_then(|c| c.initialization_options.clone()),
@@ -680,6 +714,8 @@ pub fn resolve_csharp_target(
     file_path: &Path,
     workspace_root: &Path,
     explicit_solution: Option<&str>,
+    explicit_configuration: Option<&str>,
+    explicit_platform: Option<&str>,
 ) -> Result<CSharpTarget, String> {
     let ws = canonical_or_owned(workspace_root);
     let file_can = canonical_or_owned(file_path);
@@ -703,9 +739,19 @@ pub fn resolve_csharp_target(
                 candidate.display()
             ));
         }
+        let solution = Some(canonical_or_owned(&candidate));
+        let (configuration, platform, auto_detected_build_props) = detect_csharp_build_props(
+            project.as_deref(),
+            solution.as_deref(),
+            explicit_configuration,
+            explicit_platform,
+        );
         return Ok(CSharpTarget {
-            solution: Some(canonical_or_owned(&candidate)),
+            solution,
             project,
+            configuration,
+            platform,
+            auto_detected_build_props,
             missing_restore_assets,
             ambiguous_solutions: Vec::new(),
         });
@@ -766,12 +812,294 @@ pub fn resolve_csharp_target(
         (Some(best), ranked)
     };
 
+    let (configuration, platform, auto_detected_build_props) = detect_csharp_build_props(
+        project.as_deref(),
+        chosen.as_deref(),
+        explicit_configuration,
+        explicit_platform,
+    );
+
     Ok(CSharpTarget {
         solution: chosen,
         project,
+        configuration,
+        platform,
+        auto_detected_build_props,
         missing_restore_assets,
         ambiguous_solutions: ambiguous,
     })
+}
+
+/// Resolve effective MSBuild `Configuration` / `Platform` for a C# project.
+///
+/// Explicit overrides always win. When `platform` is not configured, conservatively
+/// inspects `.csproj` (first reference-bearing conditional `<ItemGroup>` blocks,
+/// then `<Platforms>` / `<PlatformTarget>` / project-wide conditions) and falls back
+/// to `.sln` `SolutionConfigurationPlatforms` so projects that gate `<Reference>`
+/// entries on `Debug|x64` (instead of `AnyCPU`) load cleanly without manual setup.
+pub fn detect_csharp_build_props(
+    project: Option<&Path>,
+    solution: Option<&Path>,
+    explicit_configuration: Option<&str>,
+    explicit_platform: Option<&str>,
+) -> (Option<String>, Option<String>, bool) {
+    let mut cfg = explicit_configuration
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut plat = explicit_platform
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if plat.is_some() {
+        return (cfg, plat, false);
+    }
+
+    let mut inferred: Option<(Option<String>, String)> = None;
+
+    if let Some(proj_path) = project
+        && let Ok(xml) = std::fs::read_to_string(proj_path)
+    {
+        inferred = infer_build_props_from_csproj(&xml);
+    }
+
+    if inferred.is_none()
+        && let Some(sln_path) = solution
+        && sln_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("sln"))
+        && let Ok(sln_text) = std::fs::read_to_string(sln_path)
+    {
+        inferred = infer_build_props_from_sln(&sln_text);
+    }
+
+    if let Some((inferred_cfg, inferred_plat)) = inferred {
+        plat = Some(inferred_plat);
+        if cfg.is_none() {
+            cfg = Some(inferred_cfg.unwrap_or_else(|| "Debug".to_string()));
+        }
+        return (cfg, plat, true);
+    }
+
+    (cfg, plat, false)
+}
+
+fn is_any_cpu(raw: &str) -> bool {
+    let compact: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact == "anycpu"
+}
+
+fn platform_rank(plat: &str) -> u8 {
+    match plat.to_ascii_lowercase().as_str() {
+        "x64" => 0,
+        "arm64" => 1,
+        "x86" => 2,
+        _ => 3,
+    }
+}
+
+fn pick_preferred_non_anycpu_pair(pairs: &[(Option<String>, String)]) -> Option<(Option<String>, String)> {
+    if pairs.is_empty() || pairs.iter().any(|(_, p)| is_any_cpu(p)) {
+        return None;
+    }
+    let mut ranked: Vec<(Option<String>, String)> = pairs
+        .iter()
+        .filter(|(_, p)| !p.trim().is_empty())
+        .cloned()
+        .collect();
+    if ranked.is_empty() {
+        return None;
+    }
+    ranked.sort_by(|a, b| {
+        let debug_a = a
+            .0
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("debug"));
+        let debug_b = b
+            .0
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("debug"));
+        debug_b
+            .cmp(&debug_a)
+            .then_with(|| platform_rank(&a.1).cmp(&platform_rank(&b.1)))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    ranked.into_iter().next()
+}
+
+fn infer_build_props_from_csproj(xml: &str) -> Option<(Option<String>, String)> {
+    // Tier 1: Conditional `<ItemGroup Condition="...">...</ItemGroup>` blocks that
+    // actually contain `<Reference` or `<ProjectReference`. Visual Studio projects
+    // often keep empty boilerplate `Debug|AnyCPU` PropertyGroups while placing all
+    // real DLL references inside `Debug|x64` ItemGroups.
+    let mut ref_group_pairs = Vec::new();
+    let lower = xml.to_ascii_lowercase();
+    let mut search_pos = 0usize;
+    while let Some(rel_start) = lower[search_pos..].find("<itemgroup") {
+        let start = search_pos + rel_start;
+        let Some(open_end_rel) = lower[start..].find('>') else {
+            break;
+        };
+        let open_end = start + open_end_rel;
+        let open_tag = &xml[start..=open_end];
+        let body_start = open_end + 1;
+        let Some(close_rel) = lower[body_start..].find("</itemgroup>") else {
+            search_pos = body_start;
+            continue;
+        };
+        let close_start = body_start + close_rel;
+        let body_lower = &lower[body_start..close_start];
+        if (body_lower.contains("<reference") || body_lower.contains("<projectreference"))
+            && let Some(cond) = extract_xml_attr(open_tag, "condition")
+            && let Some(pair) = parse_msbuild_condition_pair(&cond)
+        {
+            ref_group_pairs.push(pair);
+        }
+        search_pos = close_start + "</itemgroup>".len();
+    }
+    if let Some(chosen) = pick_preferred_non_anycpu_pair(&ref_group_pairs) {
+        return Some(chosen);
+    }
+
+    // Tier 2a: Explicit `<Platforms>x64;x86</Platforms>` without `AnyCPU`.
+    if let Some(raw_platforms) = extract_xml_tag_text(xml, "platforms") {
+        let pairs: Vec<(Option<String>, String)> = raw_platforms
+            .split(';')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| (None, p.to_string()))
+            .collect();
+        if let Some(chosen) = pick_preferred_non_anycpu_pair(&pairs) {
+            return Some(chosen);
+        }
+    }
+
+    // Tier 2b: Project-wide `Condition` attributes matching `$(Configuration)|$(Platform)`
+    // or `$(Platform)` when no `AnyCPU` condition exists anywhere in the project.
+    let mut all_cond_pairs = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("condition=") {
+        let attr_start = pos + rel;
+        let slice = &xml[attr_start..];
+        if let Some(cond) = extract_xml_attr(slice, "condition")
+            && let Some(pair) = parse_msbuild_condition_pair(&cond)
+        {
+            all_cond_pairs.push(pair);
+        }
+        pos = attr_start + "condition=".len();
+    }
+    if let Some(chosen) = pick_preferred_non_anycpu_pair(&all_cond_pairs) {
+        return Some(chosen);
+    }
+
+    // Tier 2c: Unconditional `<PlatformTarget>x64</PlatformTarget>` when no `AnyCPU`
+    // condition was found above.
+    if all_cond_pairs.is_empty()
+        && let Some(target) = extract_xml_tag_text(xml, "platformtarget")
+    {
+        let trimmed = target.trim();
+        if !trimmed.is_empty() && !is_any_cpu(trimmed) {
+            return Some((None, trimmed.to_string()));
+        }
+    }
+
+    None
+}
+
+fn infer_build_props_from_sln(sln_text: &str) -> Option<(Option<String>, String)> {
+    let mut in_section = false;
+    let mut pairs = Vec::new();
+    for line in sln_text.lines() {
+        let trimmed = line.trim();
+        if trimmed
+            .to_ascii_lowercase()
+            .starts_with("globalsection(solutionconfigurationplatforms)")
+        {
+            in_section = true;
+            continue;
+        }
+        if in_section {
+            if trimmed.eq_ignore_ascii_case("endglobalsection") {
+                break;
+            }
+            if let Some((lhs, _)) = trimmed.split_once('=')
+                && let Some((cfg, plat)) = lhs.trim().split_once('|')
+            {
+                let cfg = cfg.trim();
+                let plat = plat.trim();
+                if !cfg.is_empty() && !plat.is_empty() {
+                    pairs.push((Some(cfg.to_string()), plat.to_string()));
+                }
+            }
+        }
+    }
+    pick_preferred_non_anycpu_pair(&pairs)
+}
+
+fn extract_xml_attr(text: &str, attr_name: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let needle = format!("{}=", attr_name.to_ascii_lowercase());
+    let idx = lower.find(&needle)?;
+    let rest = text[idx + needle.len()..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let after_quote = &rest[quote.len_utf8()..];
+    let end = after_quote.find(quote)?;
+    Some(after_quote[..end].to_string())
+}
+
+fn extract_xml_tag_text(xml: &str, tag_name: &str) -> Option<String> {
+    let lower = xml.to_ascii_lowercase();
+    let open = format!("<{}>", tag_name.to_ascii_lowercase());
+    let close = format!("</{}>", tag_name.to_ascii_lowercase());
+    let start = lower.find(&open)? + open.len();
+    let end = start + lower[start..].find(&close)?;
+    Some(xml[start..end].trim().to_string())
+}
+
+/// Parse MSBuild conditions such as:
+/// - `'$(Configuration)|$(Platform)'=='Debug|x64'`
+/// - `'$(Configuration)|$(Platform)' == 'Release|x86'`
+/// - `'$(Platform)'=='x64'`
+fn parse_msbuild_condition_pair(cond: &str) -> Option<(Option<String>, String)> {
+    let (lhs, rhs) = cond.split_once("==")?;
+    let lhs_compact: String = lhs
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let rhs_clean = rhs
+        .trim()
+        .trim_matches('\'')
+        .trim_matches('"')
+        .trim();
+    if rhs_clean.is_empty() || rhs_clean.contains("$(") {
+        return None;
+    }
+
+    let has_cfg = lhs_compact.contains("$(configuration)");
+    let has_plat = lhs_compact.contains("$(platform)");
+    if has_cfg && has_plat {
+        let (cfg, plat) = rhs_clean.split_once('|')?;
+        let cfg = cfg.trim();
+        let plat = plat.trim();
+        if cfg.is_empty() || plat.is_empty() {
+            return None;
+        }
+        return Some((Some(cfg.to_string()), plat.to_string()));
+    }
+    if has_plat && !has_cfg {
+        return Some((None, rhs_clean.to_string()));
+    }
+    None
 }
 
 fn find_nearest_file_with_ext(file_path: &Path, workspace_root: &Path, exts: &[&str]) -> Option<PathBuf> {

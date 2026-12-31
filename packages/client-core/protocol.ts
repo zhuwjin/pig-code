@@ -1235,6 +1235,9 @@ export interface LspServerConfig {
   extensions?: string[];
   root_markers?: string[];
   solution?: string | null;
+  configuration?: string | null;
+  platform?: string | null;
+  env?: Record<string, string>;
   initialization_options?: Record<string, unknown> | null;
 }
 

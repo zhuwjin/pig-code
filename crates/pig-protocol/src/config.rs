@@ -754,6 +754,15 @@ pub struct LspServerConfig {
     /// for multi-solution repositories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solution: Option<String>,
+    /// Optional C# / .NET MSBuild build configuration (e.g. `Debug`, `Release`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<String>,
+    /// Optional C# / .NET MSBuild target platform (e.g. `x64`, `x86`, `AnyCPU`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// Optional extra environment variables passed to the spawned language server.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
     /// Optional LSP `initializationOptions` JSON object (e.g. MSBuild / analyzer properties).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialization_options: Option<serde_json::Value>,
@@ -768,6 +777,9 @@ impl Default for LspServerConfig {
             extensions: Vec::new(),
             root_markers: Vec::new(),
             solution: None,
+            configuration: None,
+            platform: None,
+            env: std::collections::BTreeMap::new(),
             initialization_options: None,
         }
     }

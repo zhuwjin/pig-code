@@ -63,7 +63,12 @@ pub struct StdioLspTransport {
 }
 
 impl StdioLspTransport {
-    pub fn spawn(command: &Path, args: &[String], cwd: &Path) -> Result<Self, String> {
+    pub fn spawn(
+        command: &Path,
+        args: &[String],
+        env: &std::collections::BTreeMap<String, String>,
+        cwd: &Path,
+    ) -> Result<Self, String> {
         let mut cmd = Command::new(command);
         cmd.args(args)
             .current_dir(cwd)
@@ -79,6 +84,12 @@ impl StdioLspTransport {
             if SCRUBBED_ENV_NEEDLES.iter().any(|needle| upper.contains(needle)) {
                 cmd.env_remove(&key);
             }
+        }
+
+        // Apply configured / auto-detected server environment variables (e.g. MSBuild
+        // `Configuration` / `Platform` for C# or toolchain overrides).
+        for (key, value) in env {
+            cmd.env(key, value);
         }
 
         let mut child = cmd.spawn().map_err(|error| {

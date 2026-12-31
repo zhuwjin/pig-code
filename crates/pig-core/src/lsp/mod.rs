@@ -95,6 +95,7 @@ struct PoolKey {
     server_id: String,
     root_dir: PathBuf,
     solution: Option<PathBuf>,
+    env: Vec<(String, String)>,
 }
 
 /// Session-scoped lazily-managed LSP client pool.
@@ -341,6 +342,11 @@ fn pool_key(spec: &presets::ResolvedServerSpec) -> PoolKey {
             .as_ref()
             .and_then(|t| t.solution.as_ref())
             .map(|p| canonical_or_owned(p)),
+        env: spec
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     }
 }
 
@@ -551,6 +557,18 @@ fn csharp_notes(workspace_root: &Path, spec: &presets::ResolvedServerSpec) -> Ve
     let Some(target) = &spec.csharp_target else {
         return notes;
     };
+    let build_props_suffix = match (&target.configuration, &target.platform) {
+        (Some(c), Some(p)) if target.auto_detected_build_props => {
+            format!(" ({c}|{p}, auto-detected)")
+        }
+        (Some(c), Some(p)) => format!(" ({c}|{p})"),
+        (Some(c), None) => format!(" (Configuration={c})"),
+        (None, Some(p)) if target.auto_detected_build_props => {
+            format!(" (Platform={p}, auto-detected)")
+        }
+        (None, Some(p)) => format!(" (Platform={p})"),
+        (None, None) => String::new(),
+    };
     if let Some(sln) = &target.solution {
         let rel = display_relative(sln, workspace_root);
         if target.ambiguous_solutions.len() > 1 {
@@ -560,19 +578,19 @@ fn csharp_notes(workspace_root: &Path, spec: &presets::ResolvedServerSpec) -> Ve
                 .map(|p| display_relative(p, workspace_root))
                 .collect();
             notes.push(format!(
-                "[C# LSP ({}) loaded solution `{rel}`; multiple solutions reference this project: {}. Override via `[lsp.servers.csharp] solution = \"...\"` if needed.]",
+                "[C# LSP ({}) loaded solution `{rel}`{build_props_suffix}; multiple solutions reference this project: {}. Override via `[lsp.servers.csharp] solution = \"...\"` if needed.]",
                 spec.adapter.as_str(),
                 others.join(", ")
             ));
         } else {
             notes.push(format!(
-                "[C# LSP ({}) loaded solution `{rel}`]",
+                "[C# LSP ({}) loaded solution `{rel}`{build_props_suffix}]",
                 spec.adapter.as_str()
             ));
         }
     } else if let Some(proj) = &target.project {
         notes.push(format!(
-            "[C# LSP ({}) loaded project `{}`]",
+            "[C# LSP ({}) loaded project `{}`{build_props_suffix}]",
             spec.adapter.as_str(),
             display_relative(proj, workspace_root)
         ));
@@ -907,7 +925,7 @@ mod tests {
         assert!(solution_references_project(&backend_sln, &svc_proj));
         assert!(!solution_references_project(&frontend_sln, &svc_proj));
 
-        let target = resolve_csharp_target(&cs_file, ws, None).expect("resolve csharp");
+        let target = resolve_csharp_target(&cs_file, ws, None, None, None).expect("resolve csharp");
         assert_eq!(
             target.solution.as_deref().map(canonical_or_owned),
             Some(canonical_or_owned(&backend_sln))
@@ -925,7 +943,8 @@ mod tests {
         // Creating obj/project.assets.json clears the restore hint.
         std::fs::create_dir_all(svc_dir.join("obj")).unwrap();
         std::fs::write(svc_dir.join("obj").join("project.assets.json"), "{}").unwrap();
-        let target2 = resolve_csharp_target(&cs_file, ws, None).expect("resolve after restore");
+        let target2 =
+            resolve_csharp_target(&cs_file, ws, None, None, None).expect("resolve after restore");
         assert!(!target2.missing_restore_assets);
     }
 
@@ -945,17 +964,69 @@ mod tests {
         let other = ws.join("Custom.sln");
         std::fs::write(&other, "").unwrap();
 
-        let auto = resolve_csharp_target(&cs, ws, None).expect("auto slnx");
+        let auto = resolve_csharp_target(&cs, ws, None, None, None).expect("auto slnx");
         assert_eq!(
             auto.solution.as_deref().map(canonical_or_owned),
             Some(canonical_or_owned(&slnx))
         );
 
-        let explicit = resolve_csharp_target(&cs, ws, Some("Custom.sln")).expect("explicit");
+        let explicit =
+            resolve_csharp_target(&cs, ws, Some("Custom.sln"), None, None).expect("explicit");
         assert_eq!(
             explicit.solution.as_deref().map(canonical_or_owned),
             Some(canonical_or_owned(&other))
         );
+    }
+
+    #[test]
+    fn csharp_auto_detects_x64_from_conditional_references_and_respects_overrides() {
+        let tmp = TempDir::new("csharp-x64-refs");
+        let ws = &tmp.0;
+        let proj = ws.join("Jrj.Custom.csproj");
+        let cs = ws.join("Plugin.cs");
+        // Includes boilerplate AnyCPU PropertyGroup AND real references gated on Debug|x64.
+        std::fs::write(
+            &proj,
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <OutputPath>bin\Debug</OutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Reference Include="Jrj.Core"><HintPath>output\debug\net6.0\Jrj.Core.dll</HintPath></Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>"#,
+        )
+        .unwrap();
+        std::fs::write(&cs, "class Plugin {}").unwrap();
+
+        let auto = resolve_csharp_target(&cs, ws, None, None, None).expect("auto detect x64");
+        assert_eq!(auto.configuration.as_deref(), Some("Debug"));
+        assert_eq!(auto.platform.as_deref(), Some("x64"));
+        assert!(auto.auto_detected_build_props);
+
+        // Explicit configuration/platform overrides auto-detection.
+        let manual = resolve_csharp_target(&cs, ws, None, Some("Release"), Some("x86"))
+            .expect("explicit override");
+        assert_eq!(manual.configuration.as_deref(), Some("Release"));
+        assert_eq!(manual.platform.as_deref(), Some("x86"));
+        assert!(!manual.auto_detected_build_props);
+
+        // Standard AnyCPU project does NOT force Platform/Configuration.
+        std::fs::write(
+            &proj,
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup>
+</Project>"#,
+        )
+        .unwrap();
+        let standard = resolve_csharp_target(&cs, ws, None, None, None).expect("standard anycpu");
+        assert_eq!(standard.configuration, None);
+        assert_eq!(standard.platform, None);
+        assert!(!standard.auto_detected_build_props);
     }
 
     /// End-to-end stdio LSP test using a tiny Python mock LSP server: exercises
@@ -1100,8 +1171,7 @@ while True:
                 args: vec![server_script.display().to_string()],
                 extensions: vec!["mocklang".to_string()],
                 root_markers: vec![],
-                solution: None,
-                initialization_options: None,
+                ..Default::default()
             },
         );
         let mgr = LspSessionManager::new();
@@ -1293,8 +1363,7 @@ while True:
                 args: vec![server_script.display().to_string()],
                 extensions: vec!["mocklang".to_string()],
                 root_markers: vec!["marker.toml".to_string()],
-                solution: None,
-                initialization_options: None,
+                ..Default::default()
             },
         );
         let mgr = LspSessionManager::with_reaper_interval(Duration::from_millis(80));
@@ -1403,8 +1472,7 @@ while True:
                 args: vec![server_script.display().to_string()],
                 extensions: vec!["mocklang".to_string()],
                 root_markers: vec![],
-                solution: None,
-                initialization_options: None,
+                ..Default::default()
             },
         );
         let mgr = LspSessionManager::with_reaper_interval(Duration::from_millis(80));
