@@ -1309,6 +1309,82 @@ fn extract_file_path_arg(arguments: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Non-interactive, strictly read-only gated execution for ephemeral side
+/// questions (`/btw` / Side Question panel). Enforces read-only tool allowlist,
+/// credential-directory blocks, sandbox `read_deny` rules, sensitive-file
+/// filters, and cancellation without ever prompting for interactive approval.
+pub(crate) async fn exec_side_question_tool_gated(
+    call: &ToolCall,
+    cwd: &Path,
+    state: &crate::job::SessionToolState,
+    cancel: &CancellationToken,
+) -> Option<(String, bool)> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    let is_read_only = tool::all()
+        .iter()
+        .find(|t| t.name() == call.name)
+        .is_some_and(|t| t.read_only());
+    if !is_read_only {
+        return Some((
+            format!(
+                "Tool `{}` is not permitted in a read-only side question.",
+                call.name
+            ),
+            true,
+        ));
+    }
+
+    if tool::fs_outside_intent(state, cwd, &call.name, &call.arguments).is_some() {
+        return Some((
+            "Side questions cannot widen file access outside the workspace.".to_string(),
+            true,
+        ));
+    }
+
+    for target in tool::file_tool_targets(cwd, call) {
+        if crate::job::credential_grant(state, &target) != crate::job::CredentialGrant::Outside {
+            return Some((
+                format!(
+                    "`{}` sits inside a protected credential directory and cannot be read from a side question.",
+                    target.display()
+                ),
+                true,
+            ));
+        }
+        if let Some(reason) = crate::job::sandbox_read_denial(state, cwd, &target) {
+            return Some((format!("{reason}."), true));
+        }
+        if tool::is_sensitive_file(&target) {
+            return Some((
+                format!(
+                    "`{}` is on the sensitive-file list and cannot be read from a side question.",
+                    target.display()
+                ),
+                true,
+            ));
+        }
+    }
+
+    let mut temp_tracker = ChangeTracker::default();
+    let ctx = ToolContext {
+        cwd,
+        tracker: &mut temp_tracker,
+        state,
+        fs_grant: None,
+        sandbox_override: Default::default(),
+        sandbox_profile: crate::job::SandboxProfile::ReadOnly,
+        additional_permissions: Default::default(),
+    };
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => None,
+        (output, is_error, _, _, _) = tool::execute(call, ctx) => Some((output, is_error)),
+    }
+}
+
 fn path_within_any_root(candidate: &Path, roots: &[PathBuf]) -> bool {
     if roots.is_empty() {
         return false;

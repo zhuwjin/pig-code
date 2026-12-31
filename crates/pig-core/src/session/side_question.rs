@@ -25,9 +25,9 @@ use pig_provider::{
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::job::{SandboxProfile, SessionToolState};
+use crate::job::SessionToolState;
 use crate::prompt;
-use crate::tool::{self, ChangeTracker, ToolContext};
+use crate::tool;
 
 /// Maximum tool-call loop iterations per side-question turn.
 const MAX_SIDE_STEPS: usize = 6;
@@ -270,7 +270,7 @@ impl SideChatPool {
         let mut aborted = false;
         let mut error_msg: Option<String> = None;
 
-        for _step in 0..MAX_SIDE_STEPS {
+        'side_loop: for _step in 0..MAX_SIDE_STEPS {
             if cancel.is_cancelled() {
                 aborted = true;
                 break;
@@ -445,17 +445,17 @@ impl SideChatPool {
                     })
                     .await;
 
-                let mut temp_tracker = ChangeTracker::default();
-                let ctx = ToolContext {
-                    cwd: &thread.cwd,
-                    tracker: &mut temp_tracker,
-                    state: &tool_state,
-                    fs_grant: None,
-                    sandbox_override: Default::default(),
-                    sandbox_profile: SandboxProfile::ReadOnly,
-                    additional_permissions: Default::default(),
+                let Some((output, is_error)) = super::gate::exec_side_question_tool_gated(
+                    &call,
+                    &thread.cwd,
+                    &tool_state,
+                    &cancel,
+                )
+                .await
+                else {
+                    aborted = true;
+                    break 'side_loop;
                 };
-                let (output, is_error, _, _, _) = tool::execute(&call, ctx).await;
 
                 let _ = event_tx
                     .send(Event::SideQuestionTool {
