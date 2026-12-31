@@ -19,7 +19,7 @@ import {
 import { composerChipExtensions } from "./composer-chips";
 import { t } from "./i18n";
 
-export type ComposerMentionKind = "file" | "image" | "command" | "skill" | "bot";
+export type ComposerMentionKind = "file" | "image" | "command" | "skill" | "bot" | "session";
 
 function spaceNode(): RichNodeJSON {
   return { type: "space", attrs: { id: "", label: "" } };
@@ -118,6 +118,7 @@ export interface ComposerDocumentValue {
   text: string;
   files: string[];
   skills: string[];
+  sessions: string[];
   bots: string[];
   current: boolean;
 }
@@ -128,6 +129,7 @@ export function readComposerDocument(
 ): ComposerDocumentValue {
   const files: string[] = [];
   const skills: string[] = [];
+  const sessions: string[] = [];
   const bots: string[] = [];
   let current = true;
   const readInline = (node: RichNodeJSON): string => {
@@ -173,10 +175,21 @@ export function readComposerDocument(
       }
       return "";
     }
+    if (node.type === "session") {
+      if (!id) current = false;
+      else {
+        if (!sessions.includes(id)) sessions.push(id);
+        const label = typeof node.attrs?.label === "string" && node.attrs.label.trim()
+          ? node.attrs.label.trim()
+          : id;
+        return `@${label}`;
+      }
+      return "";
+    }
     return (node.content ?? []).map(readInline).join("");
   };
   const text = (doc.content ?? []).map((block) => (block.content ?? []).map(readInline).join("")).join("\n");
-  return { text, files, skills, bots, current };
+  return { text, files, skills, sessions, bots, current };
 }
 
 interface ComposerToken {
@@ -216,6 +229,7 @@ export function buildComposerDocument(
   images: readonly { id: string }[],
   bots: readonly { id: string; label: string }[] = [],
   skills: readonly string[] = [],
+  sessions: readonly { id: string; label: string }[] = [],
 ): RichNodeJSON {
   const tokens: ComposerToken[] = [
     ...bots.map((bot) => ({
@@ -223,6 +237,13 @@ export function buildComposerDocument(
       node: {
         type: "bot",
         attrs: { id: bot.id, label: bot.label },
+      },
+    })),
+    ...sessions.map((session) => ({
+      text: `@${session.label || session.id}`,
+      node: {
+        type: "session",
+        attrs: { id: session.id, label: session.label || session.id },
       },
     })),
     ...skills.map((skill) => ({

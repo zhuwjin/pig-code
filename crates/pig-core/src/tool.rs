@@ -207,6 +207,7 @@ mod worktree;
 mod media;
 mod memory_tools;
 mod routine_tools;
+pub(crate) mod session_history;
 mod task_tools;
 mod misc;
 mod patch;
@@ -225,6 +226,9 @@ pub(crate) use fetch::*;
 pub(crate) use media::*;
 pub(crate) use memory_tools::*;
 pub use routine_tools::{RoutineFinishTool, RoutineToolScope, routine_management_tools};
+pub use session_history::{
+    SESSION_READ_TOOL, SESSION_SEARCH_TOOL, SessionHistoryToolScope, session_history_tools,
+};
 pub(crate) use task_tools::*;
 pub(crate) use misc::*;
 pub(crate) use paths::*;
@@ -938,6 +942,20 @@ pub fn summarize(call: &ToolCall) -> String {
                 format!("search {query}")
             } else {
                 "list memory files".to_string()
+            }
+        }
+        SESSION_SEARCH_TOOL | "ControlPlaneSessionSearch" => {
+            let query = args["query"].as_str().unwrap_or("?");
+            match args["scope"].as_str().filter(|s| !s.is_empty()) {
+                Some(scope) if scope != "workspace" => format!("{scope}: {query}"),
+                _ => query.to_string(),
+            }
+        }
+        SESSION_READ_TOOL => {
+            let sid = args["session_id"].as_str().unwrap_or("?");
+            match args["around_offset"].as_u64() {
+                Some(offset) => format!("{sid} @{offset}"),
+                None => sid.to_string(),
             }
         }
         "TaskList" => match args["status"].as_str().filter(|s| !s.is_empty()) {

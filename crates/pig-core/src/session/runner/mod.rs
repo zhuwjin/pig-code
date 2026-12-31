@@ -41,6 +41,7 @@ const MAX_IDLE_RESIDENT_SESSIONS: usize = 4;
 fn op_rehydrate_session_id(op: &Op) -> Option<&str> {
     match op {
         Op::SendMessage { session_id, .. }
+        | Op::SendMessageWithReferences { session_id, .. }
         | Op::SendExecutionMessage { session_id, .. }
         | Op::EnqueueSessionNotification { session_id, .. }
         | Op::AppendExpertTurn { session_id, .. }
@@ -414,6 +415,29 @@ impl Manager {
                 content,
                 files,
                 skills,
+                Vec::new(),
+                images,
+                permissions,
+                delivery,
+                None,
+                turns,
+            ),
+            Op::SendMessageWithReferences {
+                session_id,
+                content,
+                files,
+                skills,
+                referenced_sessions,
+                images,
+                permissions,
+                delivery,
+            } => self.send_message(
+                event_tx,
+                session_id,
+                content,
+                files,
+                skills,
+                referenced_sessions,
                 images,
                 permissions,
                 delivery,
@@ -430,6 +454,7 @@ impl Manager {
                 event_tx,
                 session_id,
                 content,
+                Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),

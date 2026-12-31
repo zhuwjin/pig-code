@@ -269,6 +269,15 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: "lsp language server code intelligence definition references hover diagnostics rust-analyzer vtsls csharp roslyn pyright gopls clangd 语言服务器 代码智能 跳转 引用 诊断",
   },
   {
+    id: "history-search",
+    titleKey: "settings.developer.history_search.title",
+    descriptionKey: "settings.developer.history_search.description",
+    pageTitleKey: "settings.nav.tools",
+    icon: "text-search",
+    target: { page: "tools", anchor: "history-search" },
+    keywords: "session history search transcript fts compaction past conversation 历史 上下文 搜索 会话 检索 压缩前",
+  },
+  {
     id: "browser-automation",
     titleKey: "settings.developer.browser.title",
     descriptionKey: "settings.developer.browser.description",

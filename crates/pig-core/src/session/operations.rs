@@ -102,6 +102,34 @@ impl Session {
         }
     }
 
+    /// Opt-in model-facing session history tools (`SessionSearch`, `SessionRead`).
+    /// Mutually exclusive with Bot `ControlPlane*` session dispatch tools so a
+    /// Bot never sees two overlapping sets of session search tools.
+    pub(super) fn history_search_scope(&self) -> Option<tool::SessionHistoryToolScope> {
+        let enabled = self
+            .runtime
+            .as_ref()
+            .is_some_and(|rt| rt.config().history_search.enabled);
+        if !enabled {
+            return None;
+        }
+        if self
+            .bot
+            .as_ref()
+            .is_some_and(|b| b.capabilities.can_dispatch_sessions())
+        {
+            return None;
+        }
+        let workspace_cwd = (!self.global && !self.agent.cwd.as_os_str().is_empty())
+            .then(|| self.agent.cwd.clone());
+        Some(tool::SessionHistoryToolScope {
+            store: self.store.clone(),
+            data_dir: self.data_dir.clone(),
+            session_id: self.event_session_id().to_string(),
+            workspace_cwd,
+        })
+    }
+
     pub(crate) fn code_mode(&self) -> pig_protocol::CodeMode {
         self.runtime
             .as_ref()
@@ -132,6 +160,9 @@ impl Session {
         }
         if let Some(scope) = self.memory_tool_scope() {
             tools.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.history_search_scope() {
+            tools.extend(tool::session_history_tools(scope));
         }
         if let Some(scope) = self.task_tool_scope() {
             tools.extend(tool::task_tools(scope));
@@ -186,6 +217,9 @@ impl Session {
         if let Some(scope) = self.memory_tool_scope() {
             tools.extend(tool::memory_tools(scope));
         }
+        if let Some(scope) = self.history_search_scope() {
+            tools.extend(tool::session_history_tools(scope));
+        }
         if let Some(scope) = self.task_tool_scope() {
             tools.extend(tool::task_tools(scope));
         }
@@ -239,6 +273,9 @@ impl Session {
         }
         if let Some(scope) = self.memory_tool_scope() {
             builtins.extend(tool::memory_tools(scope));
+        }
+        if let Some(scope) = self.history_search_scope() {
+            builtins.extend(tool::session_history_tools(scope));
         }
         if let Some(scope) = self.task_tool_scope() {
             builtins.extend(tool::task_tools(scope));

@@ -2140,6 +2140,50 @@ impl ControlPlaneProvider for ControlPlaneService {
         Box::pin(async move { self.sessions_list_json(device_id).await })
     }
 
+    fn session_search(
+        &self,
+        query: String,
+        workspace: Option<String>,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        let data_dir = self.data_dir.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                let store = std::sync::Arc::new(std::sync::Mutex::new(Store::open(&data_dir)?));
+                let sessions_dir = data_dir.join("sessions");
+                let _ = pig_core::store::backfill_session_search(&store, &sessions_dir);
+                let store = store
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut search_query = pig_core::store::SessionSearchQuery::new(query);
+                search_query.workspace = workspace.map(PathBuf::from);
+                search_query.limit = limit.clamp(1, 30);
+                let hits = store.search_sessions(&search_query)?;
+                let rows: Vec<Value> = hits
+                    .into_iter()
+                    .map(|hit| {
+                        let title = store
+                            .get_session(&hit.session_id)
+                            .map(|m| m.title)
+                            .unwrap_or_default();
+                        json!({
+                            "session_id": hit.session_id,
+                            "title": title,
+                            "workspace": hit.workspace.display().to_string(),
+                            "kind": hit.kind,
+                            "record_offset": hit.record_offset,
+                            "created_at_ms": hit.created_at_ms,
+                            "snippet": format!("{}[{}]{}", hit.before, hit.hit, hit.after),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "hits": rows, "count": rows.len() }))
+            })
+            .await
+            .map_err(|e| format!("session_search task failed: {e}"))?
+        })
+    }
+
     fn session_create(
         &self,
         params: ControlPlaneSessionCreateParams,

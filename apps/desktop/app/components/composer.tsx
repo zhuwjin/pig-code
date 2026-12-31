@@ -312,6 +312,7 @@ function AttachmentStrip(props: UiContext & {
 
 type MentionCandidate =
   | { kind: "bot"; id: string; label: string; subtitle: string }
+  | { kind: "session"; id: string; label: string; subtitle: string }
   | { kind: "file"; id: string; label: string };
 
 function MentionCandidates(props: {
@@ -321,7 +322,16 @@ function MentionCandidates(props: {
   onSelect: (candidate: MentionCandidate) => void;
   onHover?: (index: number) => void;
 }) {
+  const firstBotIndex = () => props.candidates.findIndex((item) => item.kind === "bot");
+  const firstSessionIndex = () => props.candidates.findIndex((item) => item.kind === "session");
   const firstFileIndex = () => props.candidates.findIndex((item) => item.kind === "file");
+  const hasMultipleGroups = () => {
+    let groups = 0;
+    if (firstBotIndex() >= 0) groups += 1;
+    if (firstSessionIndex() >= 0) groups += 1;
+    if (firstFileIndex() >= 0) groups += 1;
+    return groups > 1 || firstSessionIndex() >= 0 || props.hasBots;
+  };
   return (
     <View
       testID="mention-candidates"
@@ -332,34 +342,51 @@ function MentionCandidates(props: {
           <Each of={props.candidates} key={(item) => `${item.kind}:${item.id}`}>
             {(item, index) => (
               <View>
-                <If when={props.hasBots && index() === 0 && item().kind === "bot"}>
+                <If when={hasMultipleGroups() && index() === firstBotIndex()}>
                   <Text class="px-2.5 pb-0.5 pt-1 text-[11px] font-medium uppercase text-muted-foreground">
                     {t("composer.mention_bots_heading")}
                   </Text>
                 </If>
-                <If when={props.hasBots && index() === firstFileIndex()}>
+                <If when={hasMultipleGroups() && index() === firstSessionIndex()}>
+                  <Text class="px-2.5 pb-0.5 pt-1.5 text-[11px] font-medium uppercase text-muted-foreground">
+                    {t("composer.mention_sessions_heading")}
+                  </Text>
+                </If>
+                <If when={hasMultipleGroups() && index() === firstFileIndex()}>
                   <Text class="px-2.5 pb-0.5 pt-1.5 text-[11px] font-medium uppercase text-muted-foreground">
                     {t("composer.mention_files_heading")}
                   </Text>
                 </If>
                 <Button
-                  testID={item().kind === "bot" ? `mention-bot-${item().id}` : `mention-${index()}`}
+                  testID={
+                    item().kind === "bot"
+                      ? `mention-bot-${item().id}`
+                      : item().kind === "session"
+                        ? `mention-session-${item().id}`
+                        : `mention-${index()}`
+                  }
                   selected={index() === props.selected}
                   class="w-full flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 selected:bg-accent"
                   onMouseEnter={() => props.onHover?.(index())}
                   onPress={() => props.onSelect(item())}
                 >
                   <Icon
-                    name={item().kind === "bot" ? "bot" : "file-text"}
+                    name={
+                      item().kind === "bot"
+                        ? "bot"
+                        : item().kind === "session"
+                          ? "message-square"
+                          : "file-text"
+                    }
                     size={14}
-                    color={token(item().kind === "bot" ? "primary" : "muted-foreground")}
+                    color={token(item().kind === "file" ? "muted-foreground" : "primary")}
                   />
                   <Text style={{ numberOfLines: 1 }} class="min-w-0 shrink text-xs font-semibold text-foreground">
                     {item().kind === "bot" ? `@${item().label}` : item().label}
                   </Text>
-                  <If when={item().kind === "bot" && (item() as Extract<MentionCandidate, { kind: "bot" }>).subtitle.length > 0}>
+                  <If when={item().kind !== "file" && ((item() as { subtitle?: string }).subtitle?.length ?? 0) > 0}>
                     <Text style={{ numberOfLines: 1 }} class="min-w-0 flex-1 text-xs text-muted-foreground">
-                      {(item() as Extract<MentionCandidate, { kind: "bot" }>).subtitle}
+                      {(item() as { subtitle?: string }).subtitle}
                     </Text>
                   </If>
                 </Button>
@@ -506,6 +533,35 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
     for (const path of paths) {
       out.push({ kind: "file", id: path, label: path });
     }
+    // Past sessions for `@session` context reference (prioritize same-workspace
+    // sessions first, exclude current session and already-referenced ones).
+    const activeSid = sessionId();
+    const activeCwd = (isHero() ? store.heroCwd() : store.cwd()) ?? "";
+    const alreadyReferenced = new Set(store.draftSessions());
+    const matchingSessions = store
+      .sessions()
+      .filter((s) => {
+        if (s.id === activeSid || s.archived || alreadyReferenced.has(s.id)) return false;
+        const title = (s.title || t("sidebar.untitled_session")).toLowerCase();
+        const ws = sessionWorkspacePath(s).toLowerCase();
+        return !q || title.includes(q) || s.id.toLowerCase().includes(q) || ws.includes(q);
+      })
+      .sort((a, b) => {
+        const aSame = Boolean(activeCwd) && sessionWorkspacePath(a) === activeCwd ? 1 : 0;
+        const bSame = Boolean(activeCwd) && sessionWorkspacePath(b) === activeCwd ? 1 : 0;
+        if (aSame !== bSame) return bSame - aSame;
+        return (b.updated_at ?? 0) - (a.updated_at ?? 0);
+      })
+      .slice(0, 6);
+    for (const s of matchingSessions) {
+      const wsPath = sessionWorkspacePath(s);
+      out.push({
+        kind: "session",
+        id: s.id,
+        label: s.title?.trim() || t("sidebar.untitled_session"),
+        subtitle: wsPath ? workspaceName(wsPath) : t("sidebar.global_session"),
+      });
+    }
     return out;
   };
   const chooseSlash = (candidate: SlashCandidate) => {
@@ -535,6 +591,11 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
     if (candidate.kind === "bot") {
       insertComposerMention(editor, "bot", candidate.id, candidate.label, current.range);
       store.draftExpertBotId.set(candidate.id);
+    } else if (candidate.kind === "session") {
+      insertComposerMention(editor, "session", candidate.id, candidate.label, current.range);
+      if (!store.draftSessions().includes(candidate.id)) {
+        store.draftSessions.update((prev) => [...prev, candidate.id]);
+      }
     } else {
       insertComposerMention(
         editor,
@@ -604,6 +665,7 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
     const value = readComposerDocument(editor.doc, store.draftImages());
     const files = store.draftFiles();
     const skills = store.draftSkills();
+    const sessions = store.draftSessions();
     const nextExpertBot = value.bots[0] ?? null;
     batch(() => {
       if (store.draft() !== value.text) store.draft.set(value.text);
@@ -612,6 +674,9 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
       }
       if (value.skills.length !== skills.length || value.skills.some((skill, index) => skill !== skills[index])) {
         store.draftSkills.set(value.skills);
+      }
+      if (value.sessions.length !== sessions.length || value.sessions.some((sid, index) => sid !== sessions[index])) {
+        store.draftSessions.set(value.sessions);
       }
       if (store.draftExpertBotId() !== nextExpertBot) {
         store.draftExpertBotId.set(nextExpertBot);
@@ -642,16 +707,22 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
     const text = store.draft();
     const files = store.draftFiles();
     const skills = store.draftSkills();
+    const sessionIds = store.draftSessions();
     const images = store.draftImages();
     const expertBotId = store.draftExpertBotId();
     const current = readComposerDocument(editor.doc, images);
     const sameFiles = current.files.length === files.length && current.files.every((file, index) => file === files[index]);
     const sameSkills = current.skills.length === skills.length && current.skills.every((skill, index) => skill === skills[index]);
+    const sameSessions = current.sessions.length === sessionIds.length && current.sessions.every((sid, index) => sid === sessionIds[index]);
     const sameBot = (current.bots[0] ?? null) === expertBotId;
-    if (current.current && current.text === text && sameFiles && sameSkills && sameBot) return;
+    if (current.current && current.text === text && sameFiles && sameSkills && sameSessions && sameBot) return;
     const expertBot = expertBotId ? store.botById(expertBotId) : null;
     const bots = expertBot ? [{ id: expertBot.bot_id, label: expertBot.name }] : [];
-    const nextDoc = buildComposerDocument(text, files, images, bots, skills);
+    const sessionTokens = sessionIds.map((id) => {
+      const found = store.sessions().find((item) => item.id === id);
+      return { id, label: found?.title?.trim() || id };
+    });
+    const nextDoc = buildComposerDocument(text, files, images, bots, skills, sessionTokens);
     queueMicrotask(() => {
       editor.setContent(nextDoc);
       editor.run(focusEditor("end"));

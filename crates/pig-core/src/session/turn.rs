@@ -137,6 +137,7 @@ impl Session {
         content: String,
         files: Vec<String>,
         skills: Vec<String>,
+        referenced_sessions: Vec<String>,
         images: Vec<pig_protocol::PendingImage>,
         config: &ResolvedModel,
         tx: &async_channel::Sender<Event>,
@@ -432,6 +433,14 @@ impl Session {
         // line, no prefix-cache damage
         if !notification_only {
             let mut user_text = pointer_file_references(&self.agent.cwd, &content, &files);
+            if let Some(ref_block) = crate::tool::session_history::format_referenced_sessions(
+                &self.store,
+                &self.data_dir,
+                &self.agent.id,
+                &referenced_sessions,
+            ) {
+                user_text = format!("{ref_block}\n\n{user_text}");
+            }
             if self.memory_enabled
                 && let Some(bot_id) = self.bot_id()
                 && let Some(recall) = crate::memory::recall_bot_topics(

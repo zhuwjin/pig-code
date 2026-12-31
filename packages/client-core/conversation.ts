@@ -599,6 +599,9 @@ export function toolIcon(tool: string): IconName {
     case "AskUserQuestion": return "message-circle-question-mark";
     case "MemoryUpdate": return "book-marked";
     case "MemorySearch": return "book-search";
+    case "SessionSearch":
+    case "ControlPlaneSessionSearch": return "text-search";
+    case "SessionRead": return "message-square";
     case "TaskList": return "list-checks";
     case "TaskCreate": return "list-todo";
     case "TaskUpdate": return "list-checks";
@@ -639,6 +642,9 @@ export function toolLabel(tool: string, running: boolean): string {
     case "ExitPlanMode": return t("tools.exit_plan");
     case "MemoryUpdate": return running ? t("tools.memory_updating") : t("tools.memory_update");
     case "MemorySearch": return running ? t("tools.memory_searching") : t("tools.memory_search");
+    case "SessionSearch":
+    case "ControlPlaneSessionSearch": return running ? t("tools.session_searching") : t("tools.session_search");
+    case "SessionRead": return t("tools.session_read");
     case "TaskList": return running ? t("tools.task_listing") : t("tools.task_list");
     case "TaskCreate": return running ? t("tools.task_creating") : t("tools.task_create");
     case "TaskUpdate": return running ? t("tools.task_updating") : t("tools.task_update");

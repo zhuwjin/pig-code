@@ -73,6 +73,7 @@ export function ToolsSettings(props: UiContext & {
   const desktopEnabled = () => config()?.desktop?.enabled ?? false;
   const desktopDeniedInput = linkedSignal(() => (config()?.desktop?.denied_apps ?? []).join(", "));
   const desktopAllowedInput = linkedSignal(() => (config()?.desktop?.allowed_apps ?? []).join(", "));
+  const historySearchEnabled = () => config()?.history_search?.enabled ?? false;
 
   // LSP state
   const lspEnabled = () => config()?.lsp?.enabled ?? true;
@@ -734,6 +735,23 @@ export function ToolsSettings(props: UiContext & {
                 </If>
               </View>
             </If>
+          </View>
+
+          <View ref={anchors.bind("history-search")} testID="developer-history-search-section" class={anchors.cardClass("history-search")}>
+            <View class="flex-row items-center gap-4 p-4">
+              <View class="min-w-0 flex-1 gap-1">
+                <Text class="text-sm font-medium text-foreground">{t("settings.developer.history_search.title")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.developer.history_search.description")}</Text>
+              </View>
+              <Switch
+                testID="developer-history-search-enabled"
+                checked={historySearchEnabled()}
+                disabled={!config()}
+                accessibilityLabel={t("settings.developer.history_search.title")}
+                onChange={({ checked }) => props.store.saveHistorySearchOptions({ enabled: checked })}
+                {...switchClasses("md")}
+              />
+            </View>
           </View>
 
           <View ref={anchors.bind("browser-automation")} testID="developer-browser-section" class={anchors.cardClass("browser-automation")}>

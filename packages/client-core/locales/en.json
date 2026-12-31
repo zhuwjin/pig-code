@@ -815,6 +815,10 @@
         "reset": "Reset",
         "delete": "Remove",
         "validation_required": "Enter ID, extensions, and executable."
+      },
+      "history_search": {
+        "title": "Session history search",
+        "description": "Allow agents to search prior conversations in the same workspace and pre-compaction context in the current session. Disabled by default with zero tool token overhead."
       }
     },
     "appearance": {
@@ -1607,6 +1611,9 @@
     "memory_updating": "Updating memory",
     "memory_search": "Search memory",
     "memory_searching": "Searching memory",
+    "session_search": "Search history",
+    "session_searching": "Searching history",
+    "session_read": "Read past session",
     "task_list": "List tasks",
     "task_listing": "Listing tasks",
     "task_create": "Create task",
@@ -1750,6 +1757,7 @@
     "image_mention": "Mention image {index}",
     "no_matching_files": "No matching files",
     "mention_bots_heading": "Bots",
+    "mention_sessions_heading": "Past sessions",
     "mention_files_heading": "Files",
     "no_matching_mentions": "No matching Bots or files",
     "send": "Send",

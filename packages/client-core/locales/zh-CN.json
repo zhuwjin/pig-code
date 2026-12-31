@@ -815,6 +815,10 @@
         "reset": "恢复默认",
         "delete": "删除",
         "validation_required": "请填写语言标识、文件后缀和可执行命令。"
+      },
+      "history_search": {
+        "title": "历史上下文搜索",
+        "description": "允许 Agent 全文检索同工作区的历史会话以及当前会话被压缩前的早期记录。默认关闭，关闭时零工具 Token 开销。"
       }
     },
     "appearance": {
@@ -1607,6 +1611,9 @@
     "memory_updating": "正在更新记忆",
     "memory_search": "检索记忆",
     "memory_searching": "正在检索记忆",
+    "session_search": "检索历史会话",
+    "session_searching": "正在检索历史会话",
+    "session_read": "读取历史会话",
     "task_list": "查看任务",
     "task_listing": "正在查看任务",
     "task_create": "创建任务",
@@ -1750,6 +1757,7 @@
     "image_mention": "提及图片 {index}",
     "no_matching_files": "没有匹配文件",
     "mention_bots_heading": "Bots",
+    "mention_sessions_heading": "历史会话",
     "mention_files_heading": "文件",
     "no_matching_mentions": "没有匹配的 Bot 或文件",
     "send": "发送",

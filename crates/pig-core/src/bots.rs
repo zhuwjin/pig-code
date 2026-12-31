@@ -160,6 +160,7 @@ pub fn is_session_dispatch_tool(name: &str) -> bool {
         "ControlPlaneWorkspacesList"
             | "ControlPlaneWorktreesList"
             | "ControlPlaneSessionsList"
+            | "ControlPlaneSessionSearch"
             | "ControlPlaneSessionCreate"
             | "ControlPlaneSessionSend"
             | "ControlPlaneSessionRead"

@@ -1244,6 +1244,10 @@ export interface LspConfig {
   servers?: Record<string, LspServerConfig>;
 }
 
+export interface HistorySearchConfig {
+  enabled?: boolean;
+}
+
 export interface LspServerStatus {
   id: string;
   label: string;
@@ -1478,6 +1482,7 @@ export interface AppConfig {
   browser?: BrowserConfig;
   desktop?: DesktopConfig;
   lsp?: LspConfig;
+  history_search?: HistorySearchConfig;
   code_mode?: CodeMode;
   developer?: DeveloperConfig;
   [key: string]: unknown;

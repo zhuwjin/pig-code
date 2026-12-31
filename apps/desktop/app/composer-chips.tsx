@@ -2,7 +2,7 @@ import { Text, token, View } from "nsh";
 import { defineExtension, type RichExtension, type RichNodeViewProps } from "nsh/base";
 import { Icon, type IconName } from "./components/icon";
 
-type ChipKind = "file" | "image" | "command" | "skill" | "bot";
+type ChipKind = "file" | "image" | "command" | "skill" | "bot" | "session";
 
 const CHIP_CONFIG: Record<ChipKind, { icon: IconName; trigger: string; prefix: string }> = {
   file: { icon: "file-text", trigger: "@", prefix: "@" },
@@ -10,6 +10,7 @@ const CHIP_CONFIG: Record<ChipKind, { icon: IconName; trigger: string; prefix: s
   command: { icon: "square-terminal", trigger: "", prefix: "" },
   skill: { icon: "sparkles", trigger: "", prefix: "" },
   bot: { icon: "bot", trigger: "@", prefix: "@" },
+  session: { icon: "message-square", trigger: "@", prefix: "@" },
 };
 
 function chipExtension(kind: ChipKind): RichExtension {
@@ -74,5 +75,6 @@ export const composerChipExtensions: RichExtension[] = [
   chipExtension("command"),
   chipExtension("skill"),
   chipExtension("bot"),
+  chipExtension("session"),
   spaceExtension,
 ];

@@ -83,6 +83,9 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<(), String> {
 pub struct SessionSearchQuery {
     pub text: String,
     pub workspace: Option<PathBuf>,
+    /// Optional single-session filter (used for searching earlier events inside
+    /// the current session before compaction).
+    pub session_id: Option<String>,
     /// Inclusive unix-millisecond bounds. Legacy records with timestamp zero
     /// remain visible only when no lower bound is requested.
     pub from_created_at_ms: Option<u64>,
@@ -106,6 +109,7 @@ impl Default for SessionSearchQuery {
         Self {
             text: String::new(),
             workspace: None,
+            session_id: None,
             from_created_at_ms: None,
             to_created_at_ms: None,
             exclude_session_ids: Vec::new(),
@@ -438,6 +442,10 @@ impl Store {
         if let Some(workspace) = &query.workspace {
             parameters.push(Value::Text(workspace.display().to_string()));
             sql.push_str(&format!(" AND r.cwd = ?{}", parameters.len()));
+        }
+        if let Some(session_id) = &query.session_id {
+            parameters.push(Value::Text(session_id.clone()));
+            sql.push_str(&format!(" AND r.session_id = ?{}", parameters.len()));
         }
         if let Some(from) = query.from_created_at_ms {
             parameters.push(Value::Integer(from.min(i64::MAX as u64) as i64));

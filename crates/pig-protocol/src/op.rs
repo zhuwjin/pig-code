@@ -236,6 +236,23 @@ pub enum Op {
         #[serde(default)]
         delivery: MessageDelivery,
     },
+    /// Same as `SendMessage`, plus explicitly `@`-referenced past session IDs
+    /// whose bounded read-only transcripts are attached as untrusted background
+    /// context for the model.
+    SendMessageWithReferences {
+        session_id: String,
+        content: String,
+        files: Vec<String>,
+        #[serde(default)]
+        skills: Vec<String>,
+        #[serde(default)]
+        referenced_sessions: Vec<String>,
+        #[serde(default)]
+        images: Vec<PendingImage>,
+        permissions: PermissionSettings,
+        #[serde(default)]
+        delivery: MessageDelivery,
+    },
     /// Execution input with a stable mailbox identity and delivery intent.
     SendExecutionMessage {
         session_id: String,

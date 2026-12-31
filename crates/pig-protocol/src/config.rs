@@ -605,6 +605,10 @@ pub struct AppConfig {
     /// with lazy on-demand server launch.
     #[serde(default)]
     pub lsp: LspConfig,
+    /// Built-in model-facing session history search tools (`SessionSearch` / `SessionRead`);
+    /// disabled by default (opt-in, zero schema token overhead when off).
+    #[serde(default)]
+    pub history_search: HistorySearchConfig,
     /// Programmatic Tool Calling (PTC / Code Mode) policy: off, hybrid, or code_only.
     #[serde(default)]
     pub code_mode: CodeMode,
@@ -767,6 +771,16 @@ impl Default for LspServerConfig {
             initialization_options: None,
         }
     }
+}
+
+/// Built-in model-facing session history search settings (`[history_search]`).
+/// Disabled by default so ordinary sessions pay zero schema token overhead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySearchConfig {
+    /// Master switch for exposing `SessionSearch` and `SessionRead` to sessions
+    /// without Bot `session_dispatch` (default false).
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 /// Probed availability snapshot of one configured or built-in LSP server (used by UI settings).

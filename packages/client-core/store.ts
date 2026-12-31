@@ -41,6 +41,7 @@ import {
   ExpertStreamUpdate,
   HeldDisposition,
   HeroEffectId,
+  HistorySearchConfig,
   GitCommitInfo,
   GitDiffSnapshot,
   GitPrDraft,
@@ -211,6 +212,7 @@ type PendingSubmission = {
   text: string;
   files: string[];
   skills: string[];
+  referencedSessions?: string[];
   images: PendingImage[];
   delivery: MessageDelivery;
   taskForBinding?: Task;
@@ -262,6 +264,7 @@ export class AgentStore {
   readonly draft = signal("");
   readonly draftFiles = signal<string[]>([]);
   readonly draftSkills = signal<string[]>([]);
+  readonly draftSessions = signal<string[]>([]);
   readonly draftExpertBotId = signal<string | null>(null);
   readonly draftImages = signal<ComposerImage[]>([]);
   readonly threadSearchOpen = signal(false);
@@ -3852,8 +3855,9 @@ export class AgentStore {
     let text = this.draft().trim();
     const files = this.draftFiles();
     const skills = this.draftSkills();
+    const referencedSessions = this.draftSessions();
     const images = this.draftImages().map(({ bytes, mime }) => ({ bytes, mime }));
-    if (!text && images.length === 0) return;
+    if (!text && images.length === 0 && referencedSessions.length === 0) return;
     const sessionId = this.current();
     if (sessionId && (this.questions()[sessionId] || (this.approvals()[sessionId] ?? []).length > 0)) {
       return;
@@ -3967,17 +3971,31 @@ export class AgentStore {
       return;
     }
     if (sessionId) {
-      if (this.command({
-        SendMessage: {
-          session_id: sessionId,
-          content: text,
-          files,
-          skills,
-          images,
-          permissions: configuration.permissions,
-          delivery: running ? requestedDelivery : "queue",
-        },
-      })) {
+      const payload = referencedSessions.length > 0
+        ? {
+            SendMessageWithReferences: {
+              session_id: sessionId,
+              content: text,
+              files,
+              skills,
+              referenced_sessions: referencedSessions,
+              images,
+              permissions: configuration.permissions,
+              delivery: running ? requestedDelivery : "queue",
+            },
+          }
+        : {
+            SendMessage: {
+              session_id: sessionId,
+              content: text,
+              files,
+              skills,
+              images,
+              permissions: configuration.permissions,
+              delivery: running ? requestedDelivery : "queue",
+            },
+          };
+      if (this.command(payload)) {
         if (!running) {
           const fromHero = (this.items()[sessionId]?.length ?? 0) === 0;
           this.setOptimisticSend(sessionId, text, files, skills, fromHero);
@@ -3989,7 +4007,7 @@ export class AgentStore {
     const inBotMode = this.workMode() === "bot";
     const resolvedBotId = inBotMode ? (this.heroBotId() ?? this.bots()[0]?.bot_id ?? null) : null;
     if (inBotMode && resolvedBotId && this.pendingBotMainSession === resolvedBotId) {
-      this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
+      this.pendingSubmission = { text, files, skills, referencedSessions, images, delivery: requestedDelivery };
       this.setOptimisticSend(null, text, files, skills, true);
       this.clearDraft();
       this.globalError.set("");
@@ -4017,7 +4035,7 @@ export class AgentStore {
     })) {
       this.pendingNewSessions.push({ botId: resolvedBotId });
       this.heroWorktree.set(false);
-      this.pendingSubmission = { text, files, skills, images, delivery: requestedDelivery };
+      this.pendingSubmission = { text, files, skills, referencedSessions, images, delivery: requestedDelivery };
       this.setOptimisticSend(null, text, files, skills, true);
       this.clearDraft();
       this.globalError.set("");
@@ -4084,6 +4102,7 @@ export class AgentStore {
     this.draft.set("");
     this.draftFiles.set([]);
     this.draftSkills.set([]);
+    this.draftSessions.set([]);
     this.draftExpertBotId.set(null);
     this.draftImages.set([]);
     this.fileSearchResults.set({ query: "", results: [] });
@@ -4882,6 +4901,11 @@ export class AgentStore {
   saveLspOptions(options: Partial<LspConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, lsp: { ...config.lsp, ...options } });
+  }
+
+  saveHistorySearchOptions(options: Partial<HistorySearchConfig>): void {
+    const config = this.config();
+    if (config) this.saveConfig({ ...config, history_search: { ...config.history_search, ...options } });
   }
 
   saveLspServer(id: string, server: LspServerConfig | null): void {
@@ -6351,6 +6375,7 @@ export class AgentStore {
             this.draft.set(pending.text);
             this.draftFiles.set([...pending.files]);
             this.draftSkills.set([...pending.skills]);
+            this.draftSessions.set([...(pending.referencedSessions ?? [])]);
             this.draftImages.set(pending.images.map((image) => composerImage(image)));
           });
           this.requestProjectTrust();
@@ -6365,17 +6390,34 @@ export class AgentStore {
               updated_at_ms: Date.now(),
             }).catch(() => {});
           }
-          this.command({
-            SendMessage: {
-              session_id: sessionId!,
-              content: pending.text,
-              files: pending.files,
-              skills: pending.skills,
-              images: pending.images,
-              permissions: this.configuration().permissions,
-              delivery: pending.delivery,
-            },
-          }, sessionId!);
+          const refs = pending.referencedSessions ?? [];
+          this.command(
+            refs.length > 0
+              ? {
+                  SendMessageWithReferences: {
+                    session_id: sessionId!,
+                    content: pending.text,
+                    files: pending.files,
+                    skills: pending.skills,
+                    referenced_sessions: refs,
+                    images: pending.images,
+                    permissions: this.configuration().permissions,
+                    delivery: pending.delivery,
+                  },
+                }
+              : {
+                  SendMessage: {
+                    session_id: sessionId!,
+                    content: pending.text,
+                    files: pending.files,
+                    skills: pending.skills,
+                    images: pending.images,
+                    permissions: this.configuration().permissions,
+                    delivery: pending.delivery,
+                  },
+                },
+            sessionId!,
+          );
         }
         break;
       }

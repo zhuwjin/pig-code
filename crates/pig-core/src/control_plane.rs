@@ -99,6 +99,14 @@ pub trait ControlPlaneProvider: Send + Sync {
         Box::pin(async { Err("ControlPlaneWorktreesList is not supported by this runtime".into()) })
     }
     fn sessions_list(&self, device_id: Option<String>) -> BoxFuture<'_, Result<Value, String>>;
+    fn session_search(
+        &self,
+        _query: String,
+        _workspace: Option<String>,
+        _limit: usize,
+    ) -> BoxFuture<'_, Result<Value, String>> {
+        Box::pin(async { Err("ControlPlaneSessionSearch is not supported by this runtime".into()) })
+    }
     fn session_create(
         &self,
         params: ControlPlaneSessionCreateParams,
@@ -235,6 +243,7 @@ struct ControlPlaneDevicesList(ControlPlaneHandle);
 struct ControlPlaneWorkspacesList(ControlPlaneHandle);
 struct ControlPlaneWorktreesList(ControlPlaneHandle);
 struct ControlPlaneSessionsList(ControlPlaneHandle);
+struct ControlPlaneSessionSearch(ControlPlaneHandle);
 struct ControlPlaneSessionCreate(ControlPlaneToolScope);
 struct ControlPlaneSessionSend(ControlPlaneToolScope);
 struct ControlPlaneSessionRead(ControlPlaneHandle);
@@ -387,6 +396,53 @@ impl Tool for ControlPlaneSessionsList {
             let provider = require_provider(&self.0)?;
             let device_id = opt_str(&args, "device_id");
             Ok(format_json_result(provider.sessions_list(device_id).await?))
+        })
+    }
+}
+
+impl Tool for ControlPlaneSessionSearch {
+    fn name(&self) -> &str {
+        "ControlPlaneSessionSearch"
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": self.name(),
+                "description": "Full-text search across past and active local sessions (titles, user prompts, assistant replies) using the SQLite FTS5 index. Follow up with ControlPlaneSessionRead on a matched session_id to inspect full context.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Keywords or literal phrase to search for (supports English and CJK)." },
+                        "workspace": { "type": "string", "description": "Optional workspace path filter; omit to search across all workspaces." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Maximum number of hits to return (default 15)." }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            }
+        })
+    }
+    fn execute<'a>(
+        &'a self,
+        args: Value,
+        _ctx: ToolContext<'a>,
+    ) -> BoxFuture<'a, Result<ToolEffect, String>> {
+        Box::pin(async move {
+            let provider = require_provider(&self.0)?;
+            let query = req_str(&args, "query")?;
+            let workspace = opt_str(&args, "workspace");
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(15)
+                .clamp(1, 30) as usize;
+            Ok(format_json_result(
+                provider.session_search(query, workspace, limit).await?,
+            ))
         })
     }
 }
@@ -1167,6 +1223,7 @@ pub fn session_dispatch_tools_with_scope(scope: ControlPlaneToolScope) -> Vec<Bo
         Box::new(ControlPlaneWorkspacesList(handle.clone())),
         Box::new(ControlPlaneWorktreesList(handle.clone())),
         Box::new(ControlPlaneSessionsList(handle.clone())),
+        Box::new(ControlPlaneSessionSearch(handle.clone())),
         Box::new(ControlPlaneSessionCreate(scope.clone())),
         Box::new(ControlPlaneSessionSend(scope.clone())),
         Box::new(ControlPlaneSessionRead(handle.clone())),

@@ -195,6 +195,7 @@ pub(super) fn start_turn_inner(
                 message.model_text(),
                 message.files,
                 message.skills,
+                message.referenced_sessions,
                 message.images,
                 &config,
                 &tx,
@@ -345,6 +346,7 @@ impl Manager {
         content: String,
         files: Vec<String>,
         skills: Vec<String>,
+        referenced_sessions: Vec<String>,
         images: Vec<pig_protocol::PendingImage>,
         permissions: pig_protocol::PermissionSettings,
         delivery: pig_protocol::MessageDelivery,
@@ -457,6 +459,7 @@ impl Manager {
             let steer = delivery == pig_protocol::MessageDelivery::Steer
                 && entry.steerable
                 && images.is_empty()
+                && referenced_sessions.is_empty()
                 && content.len() <= MAX_STEER_BYTES;
             entry
                 .pending
@@ -467,6 +470,7 @@ impl Manager {
                     text: content,
                     files,
                     skills,
+                    referenced_sessions,
                     images,
                     permissions,
                     steer,
@@ -503,6 +507,7 @@ impl Manager {
             text: content,
             files,
             skills,
+            referenced_sessions,
             images,
             permissions,
             steer: false,

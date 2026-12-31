@@ -217,6 +217,7 @@ fn restored_queue_seq_ignores_malformed_ids() {
         text: String::new(),
         files: vec![],
         skills: Vec::new(),
+        referenced_sessions: Vec::new(),
         images: vec![],
         permissions: PermissionSettings::default(),
         steer: false,
@@ -905,6 +906,7 @@ async fn exhausted_history_stops_before_model_execution_and_preserves_the_rollou
     let result = session
         .run_turn(
             "x".repeat(4096),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),

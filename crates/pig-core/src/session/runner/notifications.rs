@@ -351,6 +351,7 @@ pub(super) fn start_notification_turn(
         text: String::new(),
         files: vec![],
         skills: vec![],
+        referenced_sessions: vec![],
         images: vec![],
         permissions: entry.last_permissions,
         steer: false,
