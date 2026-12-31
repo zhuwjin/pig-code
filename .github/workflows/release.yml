@@ -579,7 +579,7 @@ jobs:
             -volname "Pig Code" \
             -size "${DMG_MB}m" \
             -fs HFS+ \
-            -format UDRW \
+            -type UDIF \
             -ov \
             "$DMG_RW"
           hdiutil attach -nobrowse -readwrite -mountpoint "$DMG_MOUNT" "$DMG_RW"

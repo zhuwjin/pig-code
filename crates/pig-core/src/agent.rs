@@ -880,7 +880,7 @@ You are a code reviewer; output only the issue list.
         assert!(list.contains("(tools: all)"), "tools=None shows all");
         assert!(list.contains("- explore: "));
         assert!(
-            list.contains("(tools: Read, Glob, Grep, ExecCommand, FetchURL, ReadMediaFile)"),
+            list.contains("(tools: Read, Glob, Grep, Lsp, ExecCommand, FetchURL, ReadMediaFile)"),
             "explicit list named tool by tool"
         );
     }
