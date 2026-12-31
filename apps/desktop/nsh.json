@@ -1,7 +1,7 @@
 {
   "name": "pig-code",
   "id": "com.pigcode.desktop",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "build": 1,
   "icon": "assets/icons/pig.svg",
   "singleInstance": true,
