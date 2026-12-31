@@ -244,6 +244,16 @@ pub fn probe_server_statuses(config: &LspConfig) -> Vec<LspServerStatus> {
             .map(|c| normalize_extensions(&c.extensions))
             .unwrap_or_else(|| preset.extensions.iter().map(|s| s.to_string()).collect());
         let (resolved, adapter) = resolve_preset_binary(preset, override_cfg);
+        let candidates: Vec<String> = override_cfg
+            .and_then(|c| c.command.as_deref())
+            .map(|c| vec![c.to_string()])
+            .unwrap_or_else(|| {
+                preset
+                    .candidates
+                    .iter()
+                    .map(|c| c.command.to_string())
+                    .collect()
+            });
         statuses.push(LspServerStatus {
             id: preset.id.to_string(),
             label: preset.label.to_string(),
@@ -251,6 +261,7 @@ pub fn probe_server_statuses(config: &LspConfig) -> Vec<LspServerStatus> {
             enabled,
             available: resolved.is_some(),
             resolved_command: resolved.map(|p| p.display().to_string()),
+            candidates,
             adapter: adapter.as_str().to_string(),
             builtin: true,
         });
@@ -272,6 +283,7 @@ pub fn probe_server_statuses(config: &LspConfig) -> Vec<LspServerStatus> {
             enabled: config.enabled && server.enabled,
             available: resolved.is_some(),
             resolved_command: resolved.map(|p| p.display().to_string()),
+            candidates: server.command.clone().into_iter().collect(),
             adapter: adapter.as_str().to_string(),
             builtin: false,
         });

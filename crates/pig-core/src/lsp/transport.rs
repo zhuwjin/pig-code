@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 
 use crate::NoConsoleExt as _;
 
@@ -34,11 +34,29 @@ const SCRUBBED_ENV_NEEDLES: &[&str] = &[
     "GEMINI_",
 ];
 
+struct ProgressTracker {
+    active: HashMap<String, String>,
+    ever_seen: bool,
+    last_activity: Instant,
+}
+
+impl Default for ProgressTracker {
+    fn default() -> Self {
+        Self {
+            active: HashMap::new(),
+            ever_seen: false,
+            last_activity: Instant::now(),
+        }
+    }
+}
+
 pub struct StdioLspTransport {
     next_id: AtomicI64,
     stdin: Arc<AsyncMutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>,
     diagnostics: Arc<Mutex<HashMap<String, Vec<Value>>>>,
+    progress: Arc<Mutex<ProgressTracker>>,
+    progress_notify: Arc<Notify>,
     closed: Arc<std::sync::atomic::AtomicBool>,
     child: Arc<AsyncMutex<Child>>,
     reader_task: tokio::task::JoinHandle<()>,
@@ -84,11 +102,15 @@ impl StdioLspTransport {
             Arc::new(Mutex::new(HashMap::new()));
         let diagnostics: Arc<Mutex<HashMap<String, Vec<Value>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let progress = Arc::new(Mutex::new(ProgressTracker::default()));
+        let progress_notify = Arc::new(Notify::new());
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let reader_stdin = Arc::clone(&stdin);
         let reader_pending = Arc::clone(&pending);
         let reader_diags = Arc::clone(&diagnostics);
+        let reader_progress = Arc::clone(&progress);
+        let reader_progress_notify = Arc::clone(&progress_notify);
         let reader_closed = Arc::clone(&closed);
 
         let reader_task = tokio::spawn(async move {
@@ -118,6 +140,11 @@ impl StdioLspTransport {
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
                         guard.insert(normalize_uri_key(uri), items);
+                    } else if method == "$/progress"
+                        && let Some(params) = msg.get("params")
+                    {
+                        update_progress(&reader_progress, params);
+                        reader_progress_notify.notify_waiters();
                     }
                     continue;
                 }
@@ -147,6 +174,7 @@ impl StdioLspTransport {
             }
 
             reader_closed.store(true, Ordering::SeqCst);
+            reader_progress_notify.notify_waiters();
             let waiters: Vec<_> = {
                 let mut map = reader_pending
                     .lock()
@@ -163,10 +191,77 @@ impl StdioLspTransport {
             stdin,
             pending,
             diagnostics,
+            progress,
+            progress_notify,
             closed,
             child: Arc::new(AsyncMutex::new(child)),
             reader_task,
         })
+    }
+
+    pub fn active_progress_labels(&self) -> Vec<String> {
+        let guard = self
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut labels: Vec<String> = guard
+            .active
+            .values()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect();
+        labels.sort();
+        labels.dedup();
+        if labels.is_empty() && !guard.active.is_empty() {
+            labels.push("indexing".to_string());
+        }
+        labels
+    }
+
+    pub fn has_seen_progress(&self) -> bool {
+        self.progress
+            .lock()
+            .map(|g| g.ever_seen)
+            .unwrap_or(false)
+    }
+
+    /// Wait until all active `$/progress` work items finish and stay idle for
+    /// `settle` (handling back-to-back tokens like rust-analyzer's
+    /// Fetching -> Loading -> Indexing), bounded by `max_wait`.
+    /// Returns `true` if no progress items remain active.
+    pub async fn wait_for_progress_idle(&self, max_wait: Duration, settle: Duration) -> bool {
+        let deadline = Instant::now() + max_wait;
+        loop {
+            if self.is_closed() {
+                return true;
+            }
+            let (is_idle, since_last) = {
+                let guard = self
+                    .progress
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                (guard.active.is_empty(), guard.last_activity.elapsed())
+            };
+            if is_idle {
+                if since_last >= settle {
+                    return true;
+                }
+                let remaining_settle = settle.saturating_sub(since_last);
+                let remaining_total = deadline.saturating_duration_since(Instant::now());
+                if remaining_total.is_zero() {
+                    return true;
+                }
+                let notified = self.progress_notify.notified();
+                let _ = tokio::time::timeout(remaining_settle.min(remaining_total), notified).await;
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let notified = self.progress_notify.notified();
+            let _ = tokio::time::timeout(remaining, notified).await;
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -264,6 +359,55 @@ impl Drop for StdioLspTransport {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::SeqCst);
         self.reader_task.abort();
+    }
+}
+
+fn update_progress(tracker: &Mutex<ProgressTracker>, params: &Value) {
+    let Some(token) = params.get("token").and_then(progress_token_key) else {
+        return;
+    };
+    let Some(value) = params.get("value") else {
+        return;
+    };
+    let Some(kind) = value.get("kind").and_then(Value::as_str) else {
+        return;
+    };
+    let mut guard = tracker
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.ever_seen = true;
+    guard.last_activity = Instant::now();
+    match kind {
+        "begin" => {
+            let title = value
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("indexing")
+                .trim()
+                .to_string();
+            guard.active.insert(token, title);
+        }
+        "report" => {
+            if let Some(msg) = value.get("message").and_then(Value::as_str).map(str::trim)
+                && !msg.is_empty()
+                && let Some(entry) = guard.active.get_mut(&token)
+                && entry.is_empty()
+            {
+                *entry = msg.to_string();
+            }
+        }
+        "end" => {
+            guard.active.remove(&token);
+        }
+        _ => {}
+    }
+}
+
+fn progress_token_key(token: &Value) -> Option<String> {
+    match token {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     }
 }
 

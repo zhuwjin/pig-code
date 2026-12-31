@@ -27,12 +27,18 @@ pub struct LspClient {
     transport: StdioLspTransport,
     docs: AsyncMutex<HashMap<String, OpenDocState>>,
     supports_pull_diagnostics: bool,
+    started_at: Instant,
     last_used: Mutex<Instant>,
 }
 
 impl LspClient {
-    pub async fn start(spec: ResolvedServerSpec) -> Result<Self, String> {
-        let transport = StdioLspTransport::spawn(&spec.command, &spec.args, &spec.root_dir)?;
+    pub async fn start(spec: ResolvedServerSpec, spawn_cwd: &Path) -> Result<Self, String> {
+        let cwd = if spawn_cwd.is_dir() {
+            spawn_cwd.to_path_buf()
+        } else {
+            std::env::temp_dir()
+        };
+        let transport = StdioLspTransport::spawn(&spec.command, &spec.args, &cwd)?;
         let root_uri = path_to_file_uri(&spec.root_dir);
         let root_name = spec
             .root_dir
@@ -55,6 +61,9 @@ impl LspClient {
             "capabilities": {
                 "general": {
                     "positionEncodings": ["utf-16"],
+                },
+                "window": {
+                    "workDoneProgress": true,
                 },
                 "workspace": {
                     "workspaceFolders": true,
@@ -110,17 +119,35 @@ impl LspClient {
             }
         }
 
+        let now = Instant::now();
         Ok(Self {
             spec,
             transport,
             docs: AsyncMutex::new(HashMap::new()),
             supports_pull_diagnostics,
-            last_used: Mutex::new(Instant::now()),
+            started_at: now,
+            last_used: Mutex::new(now),
         })
     }
 
     pub fn is_closed(&self) -> bool {
         self.transport.is_closed()
+    }
+
+    pub fn age(&self) -> Duration {
+        self.started_at.elapsed()
+    }
+
+    pub fn active_progress(&self) -> Vec<String> {
+        self.transport.active_progress_labels()
+    }
+
+    pub fn has_seen_progress(&self) -> bool {
+        self.transport.has_seen_progress()
+    }
+
+    pub async fn wait_for_indexing(&self, max_wait: Duration, settle: Duration) -> bool {
+        self.transport.wait_for_progress_idle(max_wait, settle).await
     }
 
     pub fn touch(&self) {

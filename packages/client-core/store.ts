@@ -51,6 +51,7 @@ import {
   GitSyncResult,
   HooksConfig,
   LspConfig,
+  LspServerConfig,
   LspServerStatus,
   McpServerRecord,
   McpServerUpsertInput,
@@ -4864,6 +4865,24 @@ export class AgentStore {
   saveLspOptions(options: Partial<LspConfig>): void {
     const config = this.config();
     if (config) this.saveConfig({ ...config, lsp: { ...config.lsp, ...options } });
+  }
+
+  saveLspServer(id: string, server: LspServerConfig | null): void {
+    const config = this.config();
+    if (!config) return;
+    const nextServers = { ...(config.lsp?.servers ?? {}) };
+    if (server === null) {
+      delete nextServers[id];
+    } else {
+      nextServers[id] = server;
+    }
+    this.saveConfig({
+      ...config,
+      lsp: {
+        ...config.lsp,
+        servers: nextServers,
+      },
+    });
   }
 
   saveCodeMode(code_mode: CodeMode): void {

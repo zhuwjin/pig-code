@@ -1251,6 +1251,7 @@ export interface LspServerStatus {
   enabled: boolean;
   available: boolean;
   resolved_command?: string | null;
+  candidates?: string[];
   adapter?: string | null;
   builtin: boolean;
 }

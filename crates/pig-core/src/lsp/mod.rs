@@ -12,8 +12,8 @@ pub mod transport;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use pig_protocol::LspConfig;
 use serde_json::Value;
@@ -30,6 +30,16 @@ pub const MAX_LOCATIONS: usize = 100;
 pub const MAX_RESULT_CHARS: usize = 16_000;
 /// Maximum source file size accepted for LSP document synchronization (2 MiB).
 pub const MAX_LSP_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum time a semantic query waits for cold-start `$/progress` indexing.
+const WARMUP_MAX_WAIT: Duration = Duration::from_secs(15);
+/// Quiet period after `$/progress` becomes empty (handles sequential tokens like
+/// rust-analyzer's Fetching -> Loading -> Indexing).
+const WARMUP_PROGRESS_SETTLE: Duration = Duration::from_millis(250);
+/// Brief initial yield on a freshly launched server so immediate post-`initialized`
+/// `$/progress` `begin` notifications can arrive before the first semantic query.
+const WARMUP_INITIAL_YIELD: Duration = Duration::from_millis(150);
+/// Background reaper polling interval.
+const DEFAULT_REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LspOperation {
@@ -65,6 +75,10 @@ impl LspOperation {
                 | Self::Hover
         )
     }
+
+    pub fn needs_semantic_index(self) -> bool {
+        !matches!(self, Self::DocumentSymbol)
+    }
 }
 
 pub struct LspQuery {
@@ -85,9 +99,11 @@ struct PoolKey {
 
 /// Session-scoped lazily-managed LSP client pool.
 pub struct LspSessionManager {
-    config: RwLock<LspConfig>,
+    config: Arc<RwLock<LspConfig>>,
     trusted: RwLock<bool>,
-    clients: AsyncMutex<HashMap<PoolKey, Arc<LspClient>>>,
+    clients: Arc<AsyncMutex<HashMap<PoolKey, Arc<LspClient>>>>,
+    reaper: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    reaper_interval: Duration,
 }
 
 impl Default for LspSessionManager {
@@ -96,21 +112,45 @@ impl Default for LspSessionManager {
     }
 }
 
+impl Drop for LspSessionManager {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.reaper.lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
+        }
+    }
+}
+
 impl LspSessionManager {
     pub fn new() -> Self {
+        Self::with_reaper_interval(DEFAULT_REAPER_INTERVAL)
+    }
+
+    fn with_reaper_interval(reaper_interval: Duration) -> Self {
         Self {
-            config: RwLock::new(LspConfig::default()),
+            config: Arc::new(RwLock::new(LspConfig::default())),
             trusted: RwLock::new(false),
-            clients: AsyncMutex::new(HashMap::new()),
+            clients: Arc::new(AsyncMutex::new(HashMap::new())),
+            reaper: Mutex::new(None),
+            reaper_interval,
         }
     }
 
     pub fn set_config(&self, config: LspConfig, trusted: bool) {
+        let disabled = !config.enabled;
         if let Ok(mut guard) = self.config.write() {
             *guard = config;
         }
         if let Ok(mut guard) = self.trusted.write() {
             *guard = trusted;
+        }
+        // Immediately release all running language servers when LSP is turned off.
+        if disabled && let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let clients = Arc::clone(&self.clients);
+            handle.spawn(async move {
+                shutdown_pool(&clients).await;
+            });
         }
     }
 
@@ -149,51 +189,44 @@ impl LspSessionManager {
         })?;
 
         let spec = resolve_server_for_file(&cfg, workspace_root, &req.file_path)?;
-        let header_notes = csharp_notes(workspace_root, &spec);
+        let mut header_notes = csharp_notes(workspace_root, &spec);
 
-        // Evict idle or dead servers before acquiring the target instance.
-        self.reap_idle_clients(Duration::from_secs(cfg.idle_timeout_secs.max(30)))
-            .await;
-
-        let client = self.get_or_start_client(&spec).await?;
-        let uri = client
-            .sync_document(&req.file_path, &spec.language_id, &text)
-            .await?;
+        // Evict idle, dead, or deleted-root servers before acquiring the target instance.
+        reap_stale_clients(&self.clients, Duration::from_secs(cfg.idle_timeout_secs.max(30))).await;
 
         let line0 = req.line.unwrap_or(1).saturating_sub(1);
         let char0 = req.character.unwrap_or(1).saturating_sub(1);
 
-        let body = match req.operation {
-            LspOperation::GoToDefinition => {
-                let raw = client.definition(&uri, line0, char0).await?;
-                render_locations(&raw, workspace_root, "No definition found at this position.")
-            }
-            LspOperation::FindReferences => {
-                let raw = client.references(&uri, line0, char0).await?;
-                render_locations(&raw, workspace_root, "No references found at this position.")
-            }
-            LspOperation::GoToImplementation => {
-                let raw = client.implementation(&uri, line0, char0).await?;
-                render_locations(
-                    &raw,
-                    workspace_root,
-                    "No implementations found at this position.",
-                )
-            }
-            LspOperation::Hover => {
-                let raw = client.hover(&uri, line0, char0).await?;
-                render_hover(&raw)
-            }
-            LspOperation::DocumentSymbol => {
-                let raw = client.document_symbol(&uri).await?;
-                render_document_symbols(&raw, &req.file_path, workspace_root)
-            }
-            LspOperation::Diagnostics => {
-                let items = client.diagnostics(&uri).await?;
-                render_diagnostics(&items, &req.file_path, workspace_root)
+        // Read-only queries transparently retry once if an idle server crashed
+        // or exited unexpectedly mid-request.
+        let mut attempts = 0u8;
+        let (body, indexing_note) = loop {
+            attempts += 1;
+            let (client, newly_started) = self.get_or_start_client(&spec, workspace_root).await?;
+            match execute_with_warmup(
+                &client,
+                newly_started,
+                &spec.language_id,
+                &req,
+                &text,
+                workspace_root,
+                line0,
+                char0,
+            )
+            .await
+            {
+                Ok(outcome) => break outcome,
+                Err(_err) if attempts < 2 && client.is_closed() => {
+                    self.evict_client(&spec, &client).await;
+                    continue;
+                }
+                Err(err) => return Err(err),
             }
         };
 
+        if let Some(note) = indexing_note {
+            header_notes.push(note);
+        }
         let combined = if header_notes.is_empty() {
             body
         } else {
@@ -205,58 +238,312 @@ impl LspSessionManager {
     async fn get_or_start_client(
         &self,
         spec: &presets::ResolvedServerSpec,
-    ) -> Result<Arc<LspClient>, String> {
-        let key = PoolKey {
-            server_id: spec.id.clone(),
-            root_dir: canonical_or_owned(&spec.root_dir),
-            solution: spec
-                .csharp_target
-                .as_ref()
-                .and_then(|t| t.solution.as_ref())
-                .map(|p| canonical_or_owned(p)),
-        };
+        workspace_root: &Path,
+    ) -> Result<(Arc<LspClient>, bool), String> {
+        let key = pool_key(spec);
 
         {
             let mut pool = self.clients.lock().await;
             if let Some(existing) = pool.get(&key) {
                 if !existing.is_closed() {
                     existing.touch();
-                    return Ok(Arc::clone(existing));
+                    return Ok((Arc::clone(existing), false));
                 }
                 pool.remove(&key);
             }
         }
 
-        let started = Arc::new(LspClient::start(spec.clone()).await?);
-        let mut pool = self.clients.lock().await;
-        pool.insert(key, Arc::clone(&started));
-        Ok(started)
+        // Spawn with `workspace_root` (not a subdirectory `spec.root_dir`) so
+        // Windows never holds a cwd directory lock on temporary/nested project
+        // folders; `rootUri` / `workspaceFolders` still carry `spec.root_dir`.
+        let started = Arc::new(LspClient::start(spec.clone(), workspace_root).await?);
+        {
+            let mut pool = self.clients.lock().await;
+            pool.insert(key, Arc::clone(&started));
+        }
+        self.ensure_reaper_running();
+        Ok((started, true))
     }
 
-    async fn reap_idle_clients(&self, idle_limit: Duration) {
-        let stale: Vec<Arc<LspClient>> = {
+    async fn evict_client(&self, spec: &presets::ResolvedServerSpec, target: &Arc<LspClient>) {
+        let key = pool_key(spec);
+        let removed = {
             let mut pool = self.clients.lock().await;
-            let keys: Vec<PoolKey> = pool
-                .iter()
-                .filter(|(_, client)| client.is_closed() || client.idle_for() > idle_limit)
-                .map(|(k, _)| k.clone())
-                .collect();
-            keys.into_iter().filter_map(|k| pool.remove(&k)).collect()
+            if pool
+                .get(&key)
+                .is_some_and(|existing| Arc::ptr_eq(existing, target))
+            {
+                pool.remove(&key)
+            } else {
+                None
+            }
         };
-        for client in stale {
+        if let Some(client) = removed {
             client.shutdown().await;
         }
+    }
+
+    fn ensure_reaper_running(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut slot = self
+            .reaper
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+        let clients = Arc::clone(&self.clients);
+        let config = Arc::clone(&self.config);
+        let interval = self.reaper_interval;
+        *slot = Some(handle.spawn(async move {
+            loop {
+                tokio::time::sleep(interval).await;
+                let idle_secs = config
+                    .read()
+                    .map(|c| c.idle_timeout_secs)
+                    .unwrap_or(600);
+                // Allow sub-30s timeouts in tests when `interval < 1s`, while
+                // keeping a sensible 30s floor for real user configs.
+                let min_secs = if interval < Duration::from_secs(1) { 0 } else { 30 };
+                let idle_limit = Duration::from_secs(idle_secs.max(min_secs));
+                let remaining = reap_stale_clients(&clients, idle_limit).await;
+                if remaining == 0 {
+                    // Self-terminate when idle pool is empty (zero overhead).
+                    break;
+                }
+            }
+        }));
     }
 
     pub async fn shutdown_all(&self) {
-        let all: Vec<Arc<LspClient>> = {
-            let mut pool = self.clients.lock().await;
-            pool.drain().map(|(_, c)| c).collect()
-        };
-        for client in all {
-            client.shutdown().await;
+        if let Ok(mut guard) = self.reaper.lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
+        }
+        shutdown_pool(&self.clients).await;
+    }
+
+    #[cfg(test)]
+    async fn active_client_count(&self) -> usize {
+        self.clients.lock().await.len()
+    }
+}
+
+fn pool_key(spec: &presets::ResolvedServerSpec) -> PoolKey {
+    PoolKey {
+        server_id: spec.id.clone(),
+        root_dir: canonical_or_owned(&spec.root_dir),
+        solution: spec
+            .csharp_target
+            .as_ref()
+            .and_then(|t| t.solution.as_ref())
+            .map(|p| canonical_or_owned(p)),
+    }
+}
+
+async fn reap_stale_clients(
+    clients: &Arc<AsyncMutex<HashMap<PoolKey, Arc<LspClient>>>>,
+    idle_limit: Duration,
+) -> usize {
+    let (stale, remaining): (Vec<Arc<LspClient>>, usize) = {
+        let mut pool = clients.lock().await;
+        let keys: Vec<PoolKey> = pool
+            .iter()
+            .filter(|(key, client)| {
+                client.is_closed()
+                    || client.idle_for() >= idle_limit
+                    || !key.root_dir.exists()
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        let evicted = keys.into_iter().filter_map(|k| pool.remove(&k)).collect();
+        (evicted, pool.len())
+    };
+    for client in stale {
+        client.shutdown().await;
+    }
+    remaining
+}
+
+async fn shutdown_pool(clients: &Arc<AsyncMutex<HashMap<PoolKey, Arc<LspClient>>>>) {
+    let all: Vec<Arc<LspClient>> = {
+        let mut pool = clients.lock().await;
+        pool.drain().map(|(_, c)| c).collect()
+    };
+    for client in all {
+        client.shutdown().await;
+    }
+}
+
+struct RenderedOp {
+    body: String,
+    empty: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_with_warmup(
+    client: &LspClient,
+    newly_started: bool,
+    language_id: &str,
+    req: &LspQuery,
+    text: &str,
+    workspace_root: &Path,
+    line0: u32,
+    char0: u32,
+) -> Result<(String, Option<String>), String> {
+    let uri = client
+        .sync_document(&req.file_path, language_id, text)
+        .await?;
+
+    let warmup_start = Instant::now();
+    if req.operation.needs_semantic_index() {
+        // Give a brand-new server a brief moment to emit initial `$/progress`
+        // `begin` notifications before firing the first semantic query.
+        if newly_started && !client.has_seen_progress() {
+            tokio::time::sleep(WARMUP_INITIAL_YIELD).await;
+        }
+        if !client.active_progress().is_empty() {
+            let remaining = WARMUP_MAX_WAIT.saturating_sub(warmup_start.elapsed());
+            if !remaining.is_zero() {
+                client
+                    .wait_for_indexing(remaining, WARMUP_PROGRESS_SETTLE)
+                    .await;
+            }
         }
     }
+
+    let mut outcome = run_single_op(client, req, &uri, workspace_root, line0, char0).await;
+
+    if req.operation.needs_semantic_index() {
+        let needs_retry = match &outcome {
+            Ok(rendered) => rendered.empty,
+            Err(err) => !client.is_closed() && is_transient_warmup_error(err),
+        };
+        if needs_retry {
+            // Case A: Server is actively reporting `$/progress` indexing.
+            if !client.active_progress().is_empty() {
+                let remaining = WARMUP_MAX_WAIT.saturating_sub(warmup_start.elapsed());
+                if !remaining.is_zero() {
+                    client
+                        .wait_for_indexing(remaining, WARMUP_PROGRESS_SETTLE)
+                        .await;
+                }
+                outcome = run_single_op(client, req, &uri, workspace_root, line0, char0).await;
+            } else if newly_started && !client.has_seen_progress() {
+                // Case B: Freshly launched server that doesn't emit `$/progress`
+                // (or hasn't emitted it yet while loading solution/tsconfig):
+                // bounded short backoff retries (800ms, then 1200ms).
+                for delay_ms in [800u64, 1200u64] {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                    if !client.active_progress().is_empty() {
+                        let remaining = WARMUP_MAX_WAIT.saturating_sub(warmup_start.elapsed());
+                        if !remaining.is_zero() {
+                            client
+                                .wait_for_indexing(remaining, WARMUP_PROGRESS_SETTLE)
+                                .await;
+                        }
+                    }
+                    outcome = run_single_op(client, req, &uri, workspace_root, line0, char0).await;
+                    let still_retry = match &outcome {
+                        Ok(rendered) => rendered.empty,
+                        Err(err) => !client.is_closed() && is_transient_warmup_error(err),
+                    };
+                    if !still_retry {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let rendered = outcome?;
+    let indexing_note = if req.operation.needs_semantic_index() && rendered.empty {
+        let active = client.active_progress();
+        if !active.is_empty() {
+            Some(format!(
+                "[Note: Language server is still indexing ({}); semantic results may be incomplete — retry shortly.]",
+                active.join(", ")
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok((rendered.body, indexing_note))
+}
+
+async fn run_single_op(
+    client: &LspClient,
+    req: &LspQuery,
+    uri: &str,
+    workspace_root: &Path,
+    line0: u32,
+    char0: u32,
+) -> Result<RenderedOp, String> {
+    match req.operation {
+        LspOperation::GoToDefinition => {
+            let raw = client.definition(uri, line0, char0).await?;
+            let empty = extract_locations(&raw).is_empty();
+            Ok(RenderedOp {
+                body: render_locations(&raw, workspace_root, "No definition found at this position."),
+                empty,
+            })
+        }
+        LspOperation::FindReferences => {
+            let raw = client.references(uri, line0, char0).await?;
+            let empty = extract_locations(&raw).is_empty();
+            Ok(RenderedOp {
+                body: render_locations(&raw, workspace_root, "No references found at this position."),
+                empty,
+            })
+        }
+        LspOperation::GoToImplementation => {
+            let raw = client.implementation(uri, line0, char0).await?;
+            let empty = extract_locations(&raw).is_empty();
+            Ok(RenderedOp {
+                body: render_locations(
+                    &raw,
+                    workspace_root,
+                    "No implementations found at this position.",
+                ),
+                empty,
+            })
+        }
+        LspOperation::Hover => {
+            let raw = client.hover(uri, line0, char0).await?;
+            let body = render_hover(&raw);
+            let empty = body == "No hover information available at this position.";
+            Ok(RenderedOp { body, empty })
+        }
+        LspOperation::DocumentSymbol => {
+            let raw = client.document_symbol(uri).await?;
+            let body = render_document_symbols(&raw, &req.file_path, workspace_root);
+            Ok(RenderedOp { body, empty: false })
+        }
+        LspOperation::Diagnostics => {
+            let items = client.diagnostics(uri).await?;
+            let empty = items.is_empty();
+            Ok(RenderedOp {
+                body: render_diagnostics(&items, &req.file_path, workspace_root),
+                empty,
+            })
+        }
+    }
+}
+
+fn is_transient_warmup_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("(-32801)")
+        || lower.contains("(-32802)")
+        || lower.contains("content modified")
+        || lower.contains("still loading")
+        || lower.contains("still indexing")
+        || lower.contains("not ready")
 }
 
 fn csharp_notes(workspace_root: &Path, spec: &presets::ResolvedServerSpec) -> Vec<String> {
@@ -894,5 +1181,259 @@ while True:
         assert!(diags.contains("warning [mock W001]: unused helper"), "{diags}");
 
         mgr.shutdown_all().await;
+    }
+
+    #[tokio::test]
+    async fn cold_start_progress_waits_for_indexing_and_reaper_evicts_deleted_subdir() {
+        let Some(python) =
+            presets::resolve_executable("python").or_else(|| presets::resolve_executable("python3"))
+        else {
+            return;
+        };
+        let root = TempDir::new("pig_lsp_warmup_reaper");
+        let ws = root.0.as_path();
+        let sub = ws.join("_lsp_probe");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("marker.toml"), "name = \"probe\"\n").unwrap();
+        let src = sub.join("demo.mocklang");
+        std::fs::write(&src, "fn alpha() {}\nfn beta() { alpha(); }\n").unwrap();
+
+        let server_script = ws.join("warmup_lsp.py");
+        std::fs::write(
+            &server_script,
+            r#"
+import json, sys, threading, time
+
+write_lock = threading.Lock()
+ready = threading.Event()
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+    with write_lock:
+        sys.stdout.buffer.write(header + body)
+        sys.stdout.buffer.flush()
+
+def read_msg():
+    content_length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        s = line.decode("ascii", errors="ignore").strip()
+        if s == "":
+            if content_length is not None:
+                break
+            continue
+        if s.lower().startswith("content-length:"):
+            content_length = int(s.split(":", 1)[1].strip())
+    data = sys.stdin.buffer.read(content_length)
+    return json.loads(data.decode("utf-8"))
+
+def finish_indexing():
+    time.sleep(0.35)
+    ready.set()
+    send({
+        "jsonrpc": "2.0",
+        "method": "$/progress",
+        "params": {"token": "idx-1", "value": {"kind": "end"}},
+    })
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"capabilities": {"definitionProvider": True}},
+        })
+    elif method == "initialized":
+        send({
+            "jsonrpc": "2.0",
+            "method": "$/progress",
+            "params": {"token": "idx-1", "value": {"kind": "begin", "title": "Indexing"}},
+        })
+        threading.Thread(target=finish_indexing, daemon=True).start()
+    elif method == "textDocument/definition":
+        uri = params["textDocument"]["uri"]
+        if not ready.is_set():
+            send({"jsonrpc": "2.0", "id": req_id, "result": None})
+        else:
+            send({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": [{
+                    "uri": uri,
+                    "range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 8}},
+                }],
+            })
+    elif method == "shutdown":
+        send({"jsonrpc": "2.0", "id": req_id, "result": None})
+    elif method == "exit":
+        break
+"#,
+        )
+        .unwrap();
+
+        let mut cfg = LspConfig {
+            enabled: true,
+            idle_timeout_secs: 60,
+            servers: Default::default(),
+        };
+        cfg.servers.insert(
+            "mocklang".to_string(),
+            pig_protocol::LspServerConfig {
+                enabled: true,
+                command: Some(python.display().to_string()),
+                args: vec![server_script.display().to_string()],
+                extensions: vec!["mocklang".to_string()],
+                root_markers: vec!["marker.toml".to_string()],
+                solution: None,
+                initialization_options: None,
+            },
+        );
+        let mgr = LspSessionManager::with_reaper_interval(Duration::from_millis(80));
+        mgr.set_config(cfg, true);
+
+        // 1. First query must wait for $/progress Indexing -> end and return the
+        // real definition instead of an empty cold-start result.
+        let def = mgr
+            .query(
+                ws,
+                LspQuery {
+                    operation: LspOperation::GoToDefinition,
+                    file_path: src.clone(),
+                    line: Some(2),
+                    character: Some(13),
+                },
+            )
+            .await
+            .expect("cold-start definition");
+        assert!(def.contains("_lsp_probe/demo.mocklang:1:4"), "{def}");
+        assert_eq!(mgr.active_client_count().await, 1);
+
+        // 2. Deleting the nested project subdirectory while the LSP process is
+        // still running must succeed (even on Windows, because spawn_cwd is `ws`).
+        std::fs::remove_dir_all(&sub).expect("deleting nested project dir must not be locked");
+
+        // 3. Background reaper must automatically evict & shut down the orphaned
+        // server without requiring another Lsp query.
+        let mut evicted = false;
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if mgr.active_client_count().await == 0 {
+                evicted = true;
+                break;
+            }
+        }
+        assert!(evicted, "background reaper should evict server for deleted root_dir");
+    }
+
+    #[tokio::test]
+    async fn background_reaper_evicts_idle_server_automatically() {
+        let Some(python) =
+            presets::resolve_executable("python").or_else(|| presets::resolve_executable("python3"))
+        else {
+            return;
+        };
+        let root = TempDir::new("pig_lsp_idle_reaper");
+        let ws = root.0.as_path();
+        let src = ws.join("demo.mocklang");
+        std::fs::write(&src, "fn alpha() {}\n").unwrap();
+
+        let server_script = ws.join("idle_lsp.py");
+        std::fs::write(
+            &server_script,
+            r#"
+import json, sys
+
+def send(obj):
+    body = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+    sys.stdout.buffer.flush()
+
+def read_msg():
+    content_length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        s = line.decode("ascii", errors="ignore").strip()
+        if s == "":
+            if content_length is not None:
+                break
+            continue
+        if s.lower().startswith("content-length:"):
+            content_length = int(s.split(":", 1)[1].strip())
+    return json.loads(sys.stdin.buffer.read(content_length).decode("utf-8"))
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req_id, "result": {"capabilities": {"documentSymbolProvider": True}}})
+    elif method == "textDocument/documentSymbol":
+        send({"jsonrpc": "2.0", "id": req_id, "result": []})
+    elif method == "shutdown":
+        send({"jsonrpc": "2.0", "id": req_id, "result": None})
+    elif method == "exit":
+        break
+"#,
+        )
+        .unwrap();
+
+        let mut cfg = LspConfig {
+            enabled: true,
+            idle_timeout_secs: 1,
+            servers: Default::default(),
+        };
+        cfg.servers.insert(
+            "mocklang".to_string(),
+            pig_protocol::LspServerConfig {
+                enabled: true,
+                command: Some(python.display().to_string()),
+                args: vec![server_script.display().to_string()],
+                extensions: vec!["mocklang".to_string()],
+                root_markers: vec![],
+                solution: None,
+                initialization_options: None,
+            },
+        );
+        let mgr = LspSessionManager::with_reaper_interval(Duration::from_millis(80));
+        mgr.set_config(cfg, true);
+
+        let _ = mgr
+            .query(
+                ws,
+                LspQuery {
+                    operation: LspOperation::DocumentSymbol,
+                    file_path: src,
+                    line: None,
+                    character: None,
+                },
+            )
+            .await
+            .expect("symbol query");
+        assert_eq!(mgr.active_client_count().await, 1);
+
+        // Without making any further queries, the background reaper must evict
+        // the server once `idle_timeout_secs` (1s) elapses.
+        let mut evicted = false;
+        for _ in 0..35 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if mgr.active_client_count().await == 0 {
+                evicted = true;
+                break;
+            }
+        }
+        assert!(evicted, "background reaper should evict idle server automatically");
     }
 }

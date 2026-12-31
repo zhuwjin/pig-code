@@ -779,6 +779,8 @@ pub struct LspServerStatus {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
     pub adapter: String,
     pub builtin: bool,
 }
