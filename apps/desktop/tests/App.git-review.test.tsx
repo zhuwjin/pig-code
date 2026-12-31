@@ -28,6 +28,8 @@ test("right panel supports stage, discard confirmation, review notes, worktree p
   await app.waitUntil(() => app.texts().some((text) => text.includes("已清理 1 个 Worktree")));
   expect(app.texts().some((text) => text.includes("pig/merged-feature"))).toBe(false);
   expect(app.texts().some((text) => text.includes("pig/active-wip"))).toBe(true);
+  await app.press("id:worktree-notice-dismiss");
+  await app.waitFor("id:worktree-notice", { state: "gone" });
 
   // Failed PR checks expose one-click CI log diagnosis into the active session.
   await app.waitFor("id:git-pr-diagnose-ci");
@@ -37,6 +39,8 @@ test("right panel supports stage, discard confirmation, review notes, worktree p
   expect(ciFeedback).toContain("CI / rust-ci (ubuntu-latest)");
   expect(ciFeedback).toContain("mismatched types in crates/pig-core/src/git.rs:42");
   expect(ciFeedback).toContain("已将 PR #34 的 1 项失败 CI 日志发送至当前会话");
+  await app.press("id:git-action-notice-dismiss");
+  await app.waitFor("id:git-action-notice", { state: "gone" });
 
   // Open diff, add a file review note, and send feedback to the active session.
   await app.press("id:git-change-unstaged-src/app.rs");

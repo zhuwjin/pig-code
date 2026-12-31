@@ -1,7 +1,8 @@
 import { Text, View, effect, openUrl, signal, token } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Progress } from "nsh/base";
 import {
   checkLocalDaemonUpdate,
+  getLocalDaemonInstallProgress,
   getLocalDaemonStatus,
   installOrUpdateLocalDaemon,
   type DaemonBinaryStatus,
@@ -9,6 +10,7 @@ import {
 } from "../daemon-client";
 import type { DesktopConnectionController } from "../desktop-connection";
 import { t, type MessageKey } from "../i18n";
+import { notifyError, notifyInfo, notifySuccess } from "../toast";
 import { Icon } from "./icon";
 
 function sourceLabelKey(source: string | null | undefined): MessageKey | null {
@@ -40,8 +42,19 @@ export function LocalDaemonCard(props: {
   const loading = signal(false);
   const checking = signal(false);
   const installing = signal(false);
-  const notice = signal("");
-  const error = signal("");
+  const installPhase = signal<"downloading" | "verifying" | "extracting" | "installing">("downloading");
+  const receivedBytes = signal(0);
+  const totalBytes = signal<number | null>(null);
+  let progressTimer: ReturnType<typeof setInterval> | null = null;
+
+  const stopProgressPolling = () => {
+    if (progressTimer !== null) {
+      clearInterval(progressTimer);
+      progressTimer = null;
+    }
+  };
+
+  effect(() => () => stopProgressPolling());
 
   const refreshStatus = async () => {
     loading.set(true);
@@ -50,7 +63,7 @@ export function LocalDaemonCard(props: {
       status.set(next);
       props.onStatusChange?.(next);
     } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
+      notifyError(err instanceof Error ? err.message : String(err), { testID: "local-daemon-error" });
     } finally {
       loading.set(false);
     }
@@ -69,18 +82,18 @@ export function LocalDaemonCard(props: {
   const handleCheckUpdate = async () => {
     if (checking() || installing()) return;
     checking.set(true);
-    error.set("");
-    notice.set("");
     try {
       const info = await checkLocalDaemonUpdate();
       updateInfo.set(info);
       if (!info.ok) {
-        error.set(info.error || "Failed to check for updates");
+        notifyError(info.error || "Failed to check for updates", { testID: "local-daemon-error" });
       } else if (!info.updateAvailable && info.latestVersion) {
-        notice.set(t("settings.general.daemon.up_to_date", { version: info.latestVersion }));
+        notifyInfo(t("settings.general.daemon.up_to_date", { version: info.latestVersion }), {
+          testID: "local-daemon-notice",
+        });
       }
     } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
+      notifyError(err instanceof Error ? err.message : String(err), { testID: "local-daemon-error" });
     } finally {
       checking.set(false);
     }
@@ -89,25 +102,51 @@ export function LocalDaemonCard(props: {
   const handleInstallOrUpdate = async () => {
     if (installing() || checking()) return;
     installing.set(true);
-    error.set("");
-    notice.set("");
     try {
       let info = updateInfo();
       if (!info?.ok || !info.downloadUrl) {
         info = await checkLocalDaemonUpdate();
         updateInfo.set(info);
         if (!info.ok || !info.downloadUrl) {
-          error.set(info.error || "No downloadable pig-daemon release was found");
+          notifyError(info.error || "No downloadable pig-daemon release was found", {
+            testID: "local-daemon-error",
+          });
           return;
         }
       }
+      installPhase.set("downloading");
+      receivedBytes.set(0);
+      totalBytes.set(info.assetSize && info.assetSize > 0 ? info.assetSize : null);
+      stopProgressPolling();
+      progressTimer = setInterval(() => {
+        void getLocalDaemonInstallProgress()
+          .then((snap) => {
+            if (!installing()) return;
+            if (
+              snap.phase === "downloading" ||
+              snap.phase === "verifying" ||
+              snap.phase === "extracting" ||
+              snap.phase === "installing"
+            ) {
+              installPhase.set(snap.phase);
+            }
+            if (snap.receivedBytes > 0) {
+              receivedBytes.set(snap.receivedBytes);
+            }
+            if (snap.totalBytes && snap.totalBytes > 0) {
+              totalBytes.set(snap.totalBytes);
+            }
+          })
+          .catch(() => {});
+      }, 150);
+
       const result = await installOrUpdateLocalDaemon({
         downloadUrl: info.downloadUrl,
         sha256: info.sha256,
         version: info.latestVersion ?? info.tagName,
       });
       if (!result.ok) {
-        error.set(result.error || "Failed to install pig-daemon");
+        notifyError(result.error || "Failed to install pig-daemon", { testID: "local-daemon-error" });
         return;
       }
       const nextStatus = await getLocalDaemonStatus();
@@ -123,24 +162,29 @@ export function LocalDaemonCard(props: {
       if (props.desktopConn && props.desktopConn.mode() === "local") {
         const reconnected = await props.desktopConn.startLocalDaemon();
         if (reconnected) {
-          notice.set(
+          notifySuccess(
             t("settings.general.daemon.installed_restarted", {
               version: versionLabel || (nextStatus.version ? `v${nextStatus.version}` : ""),
             }),
+            { testID: "local-daemon-notice" },
           );
           return;
         }
       }
-      notice.set(
+      notifySuccess(
         t("settings.general.daemon.installed_success", {
           version: versionLabel || (nextStatus.version ? `v${nextStatus.version}` : ""),
           dir: result.installDir || nextStatus.installDir,
         }),
+        { testID: "local-daemon-notice" },
       );
     } catch (err) {
-      error.set(err instanceof Error ? err.message : String(err));
+      notifyError(err instanceof Error ? err.message : String(err), { testID: "local-daemon-error" });
     } finally {
+      stopProgressPolling();
       installing.set(false);
+      receivedBytes.set(0);
+      totalBytes.set(null);
     }
   };
 
@@ -154,6 +198,25 @@ export function LocalDaemonCard(props: {
     return info?.ok && info.updateAvailable ? (info.latestVersion ?? info.tagName ?? null) : null;
   };
   const availableSize = () => formatBytes(updateInfo()?.assetSize);
+  const progressRatio = () => {
+    const phase = installPhase();
+    if (phase === "verifying" || phase === "extracting" || phase === "installing") return 1;
+    const total = totalBytes();
+    if (!total || total <= 0) return 0;
+    return Math.max(0, Math.min(1, receivedBytes() / total));
+  };
+  const installPhaseLabel = () => {
+    switch (installPhase()) {
+      case "verifying":
+        return t("settings.general.daemon.phase_verifying");
+      case "extracting":
+        return t("settings.general.daemon.phase_extracting");
+      case "installing":
+        return t("settings.general.daemon.phase_installing");
+      default:
+        return t("settings.general.daemon.phase_downloading");
+    }
+  };
 
   return (
     <View testID="local-daemon-card" class={props.compact ? "gap-2.5 rounded-lg border border-border/70 bg-background/60 p-3" : "gap-3 p-4"}>
@@ -290,15 +353,29 @@ export function LocalDaemonCard(props: {
         </View>
       </If>
 
-      <If when={notice().length > 0}>
-        <View testID="local-daemon-notice" class="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-xs text-foreground">{notice()}</Text>
-        </View>
-      </If>
-
-      <If when={error().length > 0}>
-        <View testID="local-daemon-error" class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-xs text-destructive">{error()}</Text>
+      <If when={installing()}>
+        <View class="gap-1.5">
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="text-xs text-muted-foreground">{installPhaseLabel()}</Text>
+            <If when={installPhase() === "downloading" && (receivedBytes() > 0 || Boolean(totalBytes()))}>
+              <Text class="font-mono text-xs text-muted-foreground">
+                {totalBytes()
+                  ? `${formatBytes(receivedBytes()) || "0 KB"} / ${formatBytes(totalBytes()!)} (${Math.round(progressRatio() * 100)}%)`
+                  : formatBytes(receivedBytes())}
+              </Text>
+            </If>
+          </View>
+          <Progress
+            value={Math.round(progressRatio() * 100)}
+            indeterminate={installPhase() === "downloading" && !totalBytes()}
+            class="w-full"
+            trackClass="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            indicatorClass={
+              installPhase() === "downloading" && !totalBytes()
+                ? "h-full w-1/3 rounded-full bg-primary"
+                : "h-full rounded-full bg-primary"
+            }
+          />
         </View>
       </If>
     </View>

@@ -1,6 +1,7 @@
 import { List, Scroll, Text, View, effect, keymap, reduceMotion, resource, signal, token } from "nsh";
 import { AlertDialog, Button, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { t, tCount, type MessageKey } from "../../i18n";
+import { notifyError } from "../../toast";
 import {
   errorMessage,
   skillScopeKey,
@@ -167,6 +168,18 @@ export function SkillsSettings(props: UiContext) {
   const closeEditor = () => {
     if (!saving()) editorOpen.set(false);
   };
+
+  effect(() => {
+    const msg = pageError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (pageError() !== msg) return;
+      notifyError(msg, { testID: "skills-error" });
+      operationError.set("");
+      const scope = currentScope();
+      if (scope) store.clearSkillError(scope);
+    });
+  });
 
   effect(() => {
     if (!editorOpen()) return;
@@ -360,23 +373,6 @@ export function SkillsSettings(props: UiContext) {
             }}
           >
             <Text class="text-xs font-medium text-primary-foreground">{t("settings.skills.untrusted.action")}</Text>
-          </Button>
-        </View>
-      </If>
-      <If when={pageError().length > 0}>
-        <View testID="skills-error" class="flex-row items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
-          <Text role="alert" style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{pageError()}</Text>
-          <Button
-            testID="skills-error-dismiss"
-            accessibilityLabel={t("common.close")}
-            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
-            onPress={() => {
-              operationError.set("");
-              const scope = currentScope();
-              if (scope) store.clearSkillError(scope);
-            }}
-          >
-            <Icon name="x" size={12} color={token("destructive")} />
           </Button>
         </View>
       </If>

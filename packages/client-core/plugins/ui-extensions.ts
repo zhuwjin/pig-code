@@ -387,15 +387,7 @@ export class UiExtensionRegistry {
         }
       }
     }
-    if (hotUninstalled) {
-      if (this.uninstalledIds()[id]) {
-        const nextUninstalled = { ...this.uninstalledIds() };
-        delete nextUninstalled[id];
-        this.uninstalledIds.set(nextUninstalled);
-      }
-    } else {
-      this.uninstalledIds.update((all) => ({ ...all, [id]: true }));
-    }
+    this.uninstalledIds.update((all) => ({ ...all, [id]: true }));
     if (this.disabledIds()[id]) {
       const nextDisabled = { ...this.disabledIds() };
       delete nextDisabled[id];
@@ -557,9 +549,16 @@ export class UiExtensionRegistry {
     const metaMap = this.catalogMeta();
 
     try {
-      const runtimeList = Extensions.list();
-      const updaterList = installedExtensions();
-      const sourceList = runtimeList.length > 0 ? runtimeList : updaterList;
+      let sourceList: readonly Pick<ExtensionInfo, "id" | "version" | "build" | "api" | "state">[] = [];
+      if (typeof Extensions.list === "function") {
+        // `Extensions.list()` is the live runtime registry updated by `Extensions.install()`
+        // and `Extensions.uninstall()`. Never fall back to `installedExtensions()` just
+        // because `Extensions.list()` is empty — `installedExtensions()` is a boot-time
+        // snapshot and would resurrect the last uninstalled extension.
+        sourceList = Extensions.list();
+      } else {
+        sourceList = installedExtensions();
+      }
       for (const ext of sourceList) {
         if (uninstalled[ext.id]) continue;
         seen.add(ext.id);
@@ -681,25 +680,42 @@ export class UiExtensionRegistry {
   private disposeExtension(extensionId: string): void {
     const disposers = this.disposersByExtension.get(extensionId);
     this.disposersByExtension.delete(extensionId);
-    if (!disposers) return;
-    for (let i = disposers.length - 1; i >= 0; i -= 1) {
-      try {
-        disposers[i]();
-      } catch {
-        // Disposers must not abort cleanup of sibling registrations.
+    if (disposers) {
+      for (let i = disposers.length - 1; i >= 0; i -= 1) {
+        try {
+          disposers[i]();
+        } catch {
+          // Disposers must not abort cleanup of sibling registrations.
+        }
       }
     }
+    this.rawRightPanelTabs.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawToolRenderers.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawSidebarSections.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawStatusWidgets.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawTurnFooterWidgets.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawSettingsSections.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawTitleBarWidgets.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawBackgrounds.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawHeroes.update((items) => items.filter((item) => item.extensionId !== extensionId));
+    this.rawSkins.update((items) => items.filter((item) => item.extensionId !== extensionId));
   }
 
   private createScopedApi(extensionId: string, track?: Disposer[]): PigUiApi {
-    const registerTracked = (disposer: Disposer): Disposer => {
+    const registerTracked = (ownerId: string, disposer: Disposer): Disposer => {
       let disposed = false;
       const wrapped: Disposer = () => {
         if (disposed) return;
         disposed = true;
         disposer();
       };
-      if (track) track.push(wrapped);
+      if (track) {
+        track.push(wrapped);
+      } else {
+        const list = this.disposersByExtension.get(ownerId) ?? [];
+        list.push(wrapped);
+        this.disposersByExtension.set(ownerId, list);
+      }
       return wrapped;
     };
 
@@ -749,7 +765,7 @@ export class UiExtensionRegistry {
         this.rawRightPanelTabs.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawRightPanelTabs.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -763,7 +779,7 @@ export class UiExtensionRegistry {
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawToolRenderers.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -776,7 +792,7 @@ export class UiExtensionRegistry {
         this.rawSidebarSections.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawSidebarSections.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -789,7 +805,7 @@ export class UiExtensionRegistry {
         this.rawStatusWidgets.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawStatusWidgets.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -802,7 +818,7 @@ export class UiExtensionRegistry {
         this.rawTurnFooterWidgets.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawTurnFooterWidgets.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -815,7 +831,7 @@ export class UiExtensionRegistry {
         this.rawSettingsSections.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawSettingsSections.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -828,7 +844,7 @@ export class UiExtensionRegistry {
         this.rawTitleBarWidgets.update((items) =>
           sortByOrder([...items.filter((item) => item.id !== entry.id), entry]),
         );
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawTitleBarWidgets.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -842,7 +858,7 @@ export class UiExtensionRegistry {
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawBackgrounds.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -859,7 +875,7 @@ export class UiExtensionRegistry {
           ...items.filter((item) => item.id !== entry.id),
           entry,
         ]);
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawHeroes.update((items) =>
             items.filter((item) => item !== entry),
           );
@@ -880,7 +896,7 @@ export class UiExtensionRegistry {
           ...items.filter((item) => item.themeId !== entry.themeId),
           entry,
         ]);
-        return registerTracked(() => {
+        return registerTracked(ownerId, () => {
           this.rawSkins.update((items) =>
             items.filter((item) => item !== entry),
           );

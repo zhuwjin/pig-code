@@ -5,6 +5,7 @@ import websocket, { type WebSocketConnection } from "websocket";
 import {
   DaemonLauncher,
   type DaemonBinaryStatus,
+  type DaemonDownloadProgress,
   type DaemonEnvEntry,
   type DaemonInstallResult,
   type DaemonUpdateInfo,
@@ -17,7 +18,12 @@ import {
   type LocalDaemonHost,
 } from "../../../packages/client-core/daemon-client";
 
-export type { DaemonBinaryStatus, DaemonInstallResult, DaemonUpdateInfo };
+export type {
+  DaemonBinaryStatus,
+  DaemonDownloadProgress,
+  DaemonInstallResult,
+  DaemonUpdateInfo,
+};
 
 const FORWARDED_DAEMON_ENV_KEYS = [
   "PIG_LOG_API",
@@ -242,6 +248,11 @@ export async function installOrUpdateLocalDaemon(params: {
     params.sha256 ?? null,
     params.version ?? null,
   );
+}
+
+/** Query live byte-level download and installation progress for `installOrUpdateLocalDaemon`. */
+export async function getLocalDaemonInstallProgress(): Promise<DaemonDownloadProgress> {
+  return DaemonLauncher.installProgress();
 }
 
 /** Stop the client-managed `pig-daemon` child process, if running. */

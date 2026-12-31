@@ -311,20 +311,6 @@ export function RemoteDevicesSettings(props: UiContext) {
             </View>
           </View>
 
-          <If when={store.remoteDevicesError().length > 0}>
-            <View testID="remote-devices-error" class="flex-row items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
-              <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs text-destructive">{store.remoteDevicesError()}</Text>
-              <Button
-                testID="remote-devices-error-dismiss"
-                accessibilityLabel={t("common.close")}
-                class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
-                onPress={() => store.remoteDevicesError.set("")}
-              >
-                <Icon name="x" size={12} color={token("destructive")} />
-              </Button>
-            </View>
-          </If>
-
           <If when={store.remoteDevices().length === 0}>
             <View testID="remote-devices-empty" class="items-center gap-3 rounded-xl border border-dashed border-border px-6 py-10">
               <View class="h-11 w-11 items-center justify-center rounded-xl bg-muted/60">

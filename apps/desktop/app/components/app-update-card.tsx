@@ -1,7 +1,8 @@
-import { Text, View, token } from "nsh";
+import { Text, View, effect, token } from "nsh";
 import { Button, Progress, Switch } from "nsh/base";
 import { desktopUpdater, type DesktopUpdaterController } from "../desktop-updater";
 import { t } from "../i18n";
+import { notifyError, notifyInfo } from "../toast";
 import { switchClasses } from "../ui/switch";
 import { Icon } from "./icon";
 
@@ -30,6 +31,26 @@ export function AppUpdateCard(props: { updater?: DesktopUpdaterController }) {
     error,
     progressRatio,
   } = updater;
+
+  effect(() => {
+    const msg = notice();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (notice() !== msg) return;
+      notifyInfo(msg, { testID: "app-update-notice" });
+      notice.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = error();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (error() !== msg) return;
+      notifyError(msg, { testID: "app-update-error" });
+      error.set("");
+    });
+  });
 
   return (
     <View testID="app-update-card" class="gap-3 p-4">
@@ -154,22 +175,16 @@ export function AppUpdateCard(props: { updater?: DesktopUpdaterController }) {
             </Text>
           </View>
           <Progress
-            value={progressRatio()}
-            class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            indicatorClass="h-full bg-primary"
+            value={Math.round(progressRatio() * 100)}
+            indeterminate={!totalBytes()}
+            class="w-full"
+            trackClass="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            indicatorClass={
+              totalBytes()
+                ? "h-full rounded-full bg-primary"
+                : "h-full w-1/3 rounded-full bg-primary"
+            }
           />
-        </View>
-      </If>
-
-      <If when={notice().length > 0}>
-        <View testID="app-update-notice" class="rounded-lg border border-border bg-muted/40 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-xs text-foreground">{notice()}</Text>
-        </View>
-      </If>
-
-      <If when={error().length > 0}>
-        <View testID="app-update-error" class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="text-xs text-destructive">{error()}</Text>
         </View>
       </If>
     </View>

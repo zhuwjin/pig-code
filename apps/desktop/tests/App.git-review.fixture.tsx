@@ -1,5 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 import { RightPanel } from "../app/components/right-panel";
+import { Toaster } from "../app/components/toaster";
 import { AgentStore } from "../app/store";
 import { ThemeStore } from "../app/theme";
 
@@ -163,5 +164,6 @@ mount(() => (
     />
     <Text testID="git-last-action">{lastAction()}</Text>
     <Text testID="git-last-feedback">{lastFeedback()}</Text>
+    <Toaster />
   </View>
 ));

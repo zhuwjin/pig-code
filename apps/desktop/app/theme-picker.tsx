@@ -9,6 +9,7 @@ import { Icon } from "./components/icon";
 import { HERO_EFFECT_OPTIONS, HeroWordmark } from "./components/wordmark";
 import { PluginConfigEditor, PluginCredentialEditor } from "./components/plugin-config-editor";
 import { appLocale, t } from "./i18n";
+import { notifyError, notifyInfo } from "./toast";
 import type { LanguagePreference, MessageKey } from "./i18n";
 import { ThemeStore } from "./theme";
 import {
@@ -143,6 +144,9 @@ function UnifiedPluginCard(props: {
   onRetry?: () => void;
   onUpdateBackend?: (plugin: PluginPackageInfo) => Promise<"updated" | "up_to_date" | "not_found">;
   onRemove: (entry: UnifiedPluginEntry) => void;
+  confirmingUninstall?: () => boolean;
+  onConfirmUninstall?: () => void;
+  onCancelUninstall?: () => void;
   onReadConfig?: (
     plugin: PluginPackageInfo,
     key: string,
@@ -447,6 +451,30 @@ function UnifiedPluginCard(props: {
           </Button>
         </View>
       </View>
+
+      <If when={Boolean(props.confirmingUninstall?.())}>
+        <View class="flex-row flex-wrap items-center justify-between gap-2 rounded-(--radius) border border-destructive/30 bg-destructive/10 px-3 py-2">
+          <Text class="min-w-0 flex-1 text-xs text-foreground">
+            {t("settings.plugins.uninstall.confirm", { name: entry().name })}
+          </Text>
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="plugin-uninstall-confirm"
+              class="rounded-(--radius) bg-destructive px-3 py-1"
+              onPress={() => props.onConfirmUninstall?.()}
+            >
+              <Text class="text-xs text-background">{t("settings.plugins.uninstall.confirm_action")}</Text>
+            </Button>
+            <Button
+              testID="plugin-uninstall-cancel"
+              class="rounded-(--radius) px-3 py-1 hover:bg-muted"
+              onPress={() => props.onCancelUninstall?.()}
+            >
+              <Text class="text-xs">{t("common.cancel")}</Text>
+            </Button>
+          </View>
+        </View>
+      </If>
 
       <If when={Boolean(backend()?.incompatible)}>
         <Text class="rounded-(--radius) bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
@@ -1196,9 +1224,6 @@ export function ThemePicker(props: ThemePickerProps) {
                   </Text>
                 </View>
               </If>
-              <If when={props.error?.()}>
-                <Text style={{ userSelect: "text" }} class="text-xs leading-5 text-destructive">{props.error?.()}</Text>
-              </If>
               <Text class="text-xs leading-5 text-muted-foreground">
                 {t("settings.appearance.style_packs.note")}
               </Text>
@@ -1206,21 +1231,6 @@ export function ThemePicker(props: ThemePickerProps) {
           </If>
           <If when={props.section === "plugins"}>
             <View class="gap-6">
-              <If when={props.error?.()}>
-                <View class="flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-2">
-                  <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{props.error?.()}</Text>
-                  <If when={Boolean(props.onDismissError)}>
-                    <Button
-                      testID="plugins-error-dismiss"
-                      accessibilityLabel={t("common.close")}
-                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
-                      onPress={() => props.onDismissError?.()}
-                    >
-                      <Icon name="x" size={12} color={token("destructive")} />
-                    </Button>
-                  </If>
-                </View>
-              </If>
               <View class="gap-2">
                 <View class="flex-row items-center gap-2">
                   <Text class="flex-1 text-xs font-medium text-muted-foreground">{t("settings.plugins.installed.title")}</Text>
@@ -1291,6 +1301,34 @@ export function ThemePicker(props: ThemePickerProps) {
                       }}
                       onUpdateBackend={props.onUpdateBackendPlugin}
                       onRemove={(target) => pendingUninstall.set(target)}
+                      confirmingUninstall={() => pendingUninstall()?.key === entry().key}
+                      onCancelUninstall={() => pendingUninstall.set(null)}
+                      onConfirmUninstall={() => {
+                        const current = entry();
+                        pendingUninstall.set(null);
+                        void (async () => {
+                          if (current.backend) {
+                            props.onUninstallPlugin(current.backend);
+                          }
+                          if (current.uiInstalled && props.uiExtensions) {
+                            try {
+                              const result = await props.uiExtensions.uninstallExtension(current.uiInstalled.id);
+                              if (result.restartRecommended) {
+                                notifyInfo(t("ui_extensions.uninstalled_restart"), {
+                                  timeout: null,
+                                  action: {
+                                    label: t("ui_extensions.restart_now"),
+                                    testID: "plugin-uninstall-restart",
+                                    onPress: () => Application.restart(),
+                                  },
+                                });
+                              }
+                            } catch (error) {
+                              notifyError(errorMessage(error));
+                            }
+                          }
+                        })();
+                      }}
                       onReadConfig={props.readPluginConfig}
                       onWriteConfig={props.writePluginConfig}
                       currentSessionId={props.currentSessionId}
@@ -1326,49 +1364,6 @@ export function ThemePicker(props: ThemePickerProps) {
                   </View>
                 </If>
               </View>
-              <If when={pendingUninstall()}>
-                {(target) => (
-                  <View class="gap-2 rounded-(--radius) border border-destructive/30 bg-destructive/10 p-3">
-                    <Text class="text-xs text-foreground">{t("settings.plugins.uninstall.confirm", { name: target().name })}</Text>
-                    <View class="flex-row gap-2">
-                      <Button
-                        testID="plugin-uninstall-confirm"
-                        class="rounded-(--radius) bg-destructive px-3 py-1"
-                        onPress={() => {
-                          const current = target();
-                          pendingUninstall.set(null);
-                          void (async () => {
-                            if (current.backend) {
-                              props.onUninstallPlugin(current.backend);
-                            }
-                            if (current.uiInstalled && props.uiExtensions) {
-                              try {
-                                const result = await props.uiExtensions.uninstallExtension(current.uiInstalled.id);
-                                if (result.restartRecommended) {
-                                  uninstallNotice.set({
-                                    message: t("ui_extensions.uninstalled_restart"),
-                                    restart: true,
-                                  });
-                                }
-                              } catch (error) {
-                                uninstallNotice.set({
-                                  message: errorMessage(error),
-                                  restart: false,
-                                });
-                              }
-                            }
-                          })();
-                        }}
-                      >
-                        <Text class="text-xs text-background">{t("settings.plugins.uninstall.confirm_action")}</Text>
-                      </Button>
-                      <Button testID="plugin-uninstall-cancel" class="rounded-(--radius) px-3 py-1 hover:bg-muted" onPress={() => pendingUninstall.set(null)}>
-                        <Text class="text-xs">{t("common.cancel")}</Text>
-                      </Button>
-                    </View>
-                  </View>
-                )}
-              </If>
               <If
                 when={
                   (props.uiExtensions?.settingsSectionsFor("plugins") ?? []).some((sec) =>

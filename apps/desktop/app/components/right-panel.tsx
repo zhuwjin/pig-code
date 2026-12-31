@@ -3,6 +3,7 @@ import { Button, Dialog, DiffView, Editor, Input, Menu, MenuItem, Popover, Selec
 import { titleBar } from "nsh/desktop";
 import { DIALOG_BACKDROP_BLUR_STYLE, FLOATING_GLASS_STYLE, FLOATING_INTERACTIVE_GLASS_STYLE, POPUP_MOTION_CLASS, popupGlassProps } from "../ui/glass";
 import { appLocale, t } from "../i18n";
+import { notifyError, notifyInfo, notifySuccess } from "../toast";
 import { resolveLocalizedLabel } from "../../../../sdk/pig-ui-plugin/index";
 import type { ChatItem, GitFileChange, RightPanelRequest, SubagentView, JobSummary, TurnState } from "../protocol";
 import { formatDiskBytes, type AgentStore } from "../store";
@@ -300,6 +301,56 @@ function ChangesContent(props: UiContext) {
     const err = store.gitActionError().toLowerCase();
     return err.includes("fast-forward") || err.includes("divergent") || err.includes("diverge");
   };
+
+  effect(() => {
+    const msg = store.gitActionNotice();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.gitActionNotice() !== msg) return;
+      notifySuccess(msg, { testID: "git-action-notice" });
+      store.clearGitFeedback();
+    });
+  });
+
+  effect(() => {
+    const msg = store.gitActionError();
+    if (!msg) return;
+    const isDiverged = isPullDivergedError();
+    queueMicrotask(() => {
+      if (store.gitActionError() !== msg) return;
+      notifyError(msg, {
+        testID: "git-action-error",
+        action: isDiverged
+          ? {
+              label: t("right_panel.git.pull_rebase"),
+              testID: "git-pull-rebase-btn",
+              onPress: () => void store.gitPull(true),
+            }
+          : undefined,
+      });
+      store.clearGitFeedback();
+    });
+  });
+
+  effect(() => {
+    const msg = store.worktreeNotice();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.worktreeNotice() !== msg) return;
+      notifyInfo(msg, { testID: "worktree-notice" });
+      store.worktreeNotice.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = store.worktreeError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.worktreeError() !== msg) return;
+      notifyError(msg, { testID: "worktree-error" });
+      store.worktreeError.set("");
+    });
+  });
   const hasWorktreeSurface = () =>
     store.worktrees().length > 0 || store.worktreeNotice().length > 0 || store.worktreeError().length > 0;
   const stagedCount = () => status()?.staged.length ?? 0;
@@ -594,39 +645,6 @@ function ChangesContent(props: UiContext) {
         </Button>
       </View>
 
-      <If when={store.gitActionNotice().length > 0}>
-        <View testID="git-action-notice" class="shrink-0 flex-row items-center gap-2 border-b border-success/30 bg-success/10 px-3 py-1.5">
-          <Icon name="check" size={12} color={token("success")} />
-          <Text style={{ numberOfLines: 2 }} class="min-w-0 flex-1 text-xs text-foreground">
-            {store.gitActionNotice()}
-          </Text>
-          <Button class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10" onPress={() => store.clearGitFeedback()}>
-            <Icon name="x" size={11} color={token("muted-foreground")} />
-          </Button>
-        </View>
-      </If>
-
-      <If when={store.gitActionError().length > 0}>
-        <View testID="git-action-error" class="shrink-0 flex-row items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-1.5">
-          <Text style={{ numberOfLines: 3 }} class="min-w-0 flex-1 text-xs text-destructive">
-            {store.gitActionError()}
-          </Text>
-          <If when={isPullDivergedError()}>
-            <Button
-              testID="git-pull-rebase-btn"
-              disabled={busy()}
-              class="shrink-0 rounded-(--radius) border border-destructive/40 bg-background px-2 py-0.5 hover:bg-accent disabled:opacity-40"
-              onPress={() => void store.gitPull(true)}
-            >
-              <Text class="text-[11px] font-medium text-foreground">{t("right_panel.git.pull_rebase")}</Text>
-            </Button>
-          </If>
-          <Button class="h-5 w-5 items-center justify-center rounded hover:bg-foreground/10" onPress={() => store.clearGitFeedback()}>
-            <Icon name="x" size={11} color={token("destructive")} />
-          </Button>
-        </View>
-      </If>
-
       <If when={diff()}>
         {(value) => {
           const hasTextSides = () =>
@@ -814,16 +832,6 @@ function ChangesContent(props: UiContext) {
       </If>
       <If when={!diff() && (status()?.is_git || hasWorktreeSurface())}>
         <Scroll class="flex-1" contentClass="p-2">
-          <If when={store.worktreeNotice().length > 0}>
-            <View testID="worktree-notice" class="mb-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
-              <Text class="text-xs text-foreground">{store.worktreeNotice()}</Text>
-            </View>
-          </If>
-          <If when={store.worktreeError().length > 0}>
-            <View testID="worktree-error" class="mb-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2">
-              <Text class="text-xs text-destructive">{store.worktreeError()}</Text>
-            </View>
-          </If>
           <If when={store.worktrees().length > 0}>
             <View testID="worktree-list" class="mb-2 gap-2 rounded-xl border border-border bg-muted/20 p-2.5">
               <View class="flex-row items-center gap-1.5">

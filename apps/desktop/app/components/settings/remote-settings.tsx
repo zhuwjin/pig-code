@@ -169,20 +169,6 @@ export function RemoteSettings(props: UiContext) {
             <Text class="text-xs text-muted-foreground">{t("settings.remote.privacy_note")}</Text>
           </View>
 
-          <If when={store.relayError().length > 0}>
-            <View testID="remote-error" class="flex-row items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3">
-              <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs text-destructive">{store.relayError()}</Text>
-              <Button
-                testID="remote-error-dismiss"
-                accessibilityLabel={t("common.close")}
-                class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
-                onPress={() => store.relayError.set("")}
-              >
-                <Icon name="x" size={12} color={token("destructive")} />
-              </Button>
-            </View>
-          </If>
-
           <If when={isClientOnly()}>
             <View testID="remote-client-only-card" class="gap-4 rounded-xl border border-border p-4">
               <View class="flex-row items-center justify-between gap-4">

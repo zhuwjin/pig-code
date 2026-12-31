@@ -91,7 +91,7 @@ export function Workspace(props: UiContext) {
   const items = () => store.currentItems();
   const error = () => {
     const id = store.current();
-    return (id && store.errors()[id]) || store.globalError();
+    return id ? (store.errors()[id] ?? "") : "";
   };
   const setupBanner = () => {
     const banner = store.botSetupBanner();

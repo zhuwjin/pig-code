@@ -28,6 +28,9 @@ import {
   Tabs,
   TextView,
   TimeField,
+  Toast,
+  ToastManager,
+  ToastStack,
   Toggle,
   Tree,
 } from "nsh/base";
@@ -51,6 +54,7 @@ import {
   windowCloseBehavior,
 } from "./desktop-lifecycle";
 import { desktopUpdater } from "./desktop-updater";
+import { notify, notifyError } from "./toast";
 import { ThemeStore } from "./theme";
 import { appLocale, setLanguagePreference, t } from "./i18n";
 import { resolveLocalizedLabel } from "../../../sdk/pig-ui-plugin/index";
@@ -60,6 +64,7 @@ import {
 } from "../../../packages/client-core/plugins/ui-extensions";
 import type { UiContext } from "./ui-context";
 import { ExtensionBoundary } from "./components/extension-boundary";
+import { Toaster } from "./components/toaster";
 import { Sidebar } from "./components/sidebar";
 import { TitleBar } from "./components/title-bar";
 import { Workspace } from "./components/workspace";
@@ -638,6 +643,57 @@ function App(props: UiContext & { selftest?: boolean }) {
       void appShortcuts.hydrate();
     });
   });
+  effect(() => {
+    const msg = store.globalError();
+    if (!msg) return;
+    if (props.desktopConn && store.connectionState() !== "connected") return;
+    queueMicrotask(() => {
+      if (store.globalError() !== msg) return;
+      notifyError(msg);
+      store.globalError.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = store.themeError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.themeError() !== msg) return;
+      notifyError(msg);
+      store.themeError.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = store.subagentsError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.subagentsError() !== msg) return;
+      notifyError(msg, { testID: "subagents-error" });
+      store.subagentsError.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = store.remoteDevicesError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.remoteDevicesError() !== msg) return;
+      notifyError(msg, { testID: "remote-devices-error" });
+      store.remoteDevicesError.set("");
+    });
+  });
+
+  effect(() => {
+    const msg = store.relayError();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (store.relayError() !== msg) return;
+      notifyError(msg, { testID: "remote-error" });
+      store.relayError.set("");
+    });
+  });
+
   let appliedShowFps: boolean | null = null;
   effect(() => {
     const cfg = store.config();
@@ -1219,6 +1275,7 @@ function App(props: UiContext & { selftest?: boolean }) {
       </If>
       <WindowResizeEdges />
       <WindowControls />
+      <Toaster />
     </View>
   );
 }
@@ -1282,11 +1339,7 @@ export function createDesktopExtensionBindings(
     setDraft: (text: string) => store.draft.set(text),
     sendMessage: (text: string) => store.sendExtensionMessage(text),
     showNotice: (message: string, kind?: "info" | "success" | "error") => {
-      if (kind === "error") {
-        store.globalError.set(message);
-      } else {
-        store.globalError.set("");
-      }
+      notify(message, { kind: kind ?? "info" });
     },
   };
 }
@@ -1331,6 +1384,9 @@ export const RETAINED_EXTENSION_RUNTIME_PARTS = {
   Tabs,
   TextView,
   TimeField,
+  Toast,
+  ToastManager,
+  ToastStack,
   Toggle,
   Tree,
   NshFlowController,

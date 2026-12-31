@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,7 +16,58 @@ use crate::resolve::{
     is_allowed_archive_binary, normalize_version_string, platform_key, probe_installed_version,
     write_version_meta,
 };
-use crate::{DaemonInstallResult, DaemonUpdateInfo};
+use crate::{DaemonDownloadProgress, DaemonInstallResult, DaemonUpdateInfo};
+
+fn idle_progress() -> DaemonDownloadProgress {
+    DaemonDownloadProgress {
+        phase: "idle".to_string(),
+        received_bytes: 0.0,
+        total_bytes: None,
+    }
+}
+
+fn progress_store() -> &'static Mutex<DaemonDownloadProgress> {
+    static STORE: OnceLock<Mutex<DaemonDownloadProgress>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(idle_progress()))
+}
+
+fn set_progress(phase: &str, received_bytes: u64, total_bytes: Option<u64>) {
+    if let Ok(mut guard) = progress_store().lock() {
+        guard.phase = phase.to_string();
+        guard.received_bytes = received_bytes as f64;
+        guard.total_bytes = total_bytes.map(|v| v as f64);
+    }
+}
+
+fn set_progress_phase(phase: &str) {
+    if let Ok(mut guard) = progress_store().lock() {
+        guard.phase = phase.to_string();
+    }
+}
+
+pub(crate) fn current_progress() -> DaemonDownloadProgress {
+    progress_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| idle_progress())
+}
+
+struct ProgressResetGuard;
+
+impl ProgressResetGuard {
+    fn start() -> Self {
+        set_progress("downloading", 0, None);
+        Self
+    }
+}
+
+impl Drop for ProgressResetGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = progress_store().lock() {
+            *guard = idle_progress();
+        }
+    }
+}
 
 /// Default GitHub repository hosting `pig-daemon` releases.
 pub(crate) const DEFAULT_RELEASE_REPO: &str = "zhuwjin/pig-code";
@@ -558,6 +610,9 @@ fn download_file_with_sha256(
                         break;
                     }
                 } else {
+                    let total_bytes = resp.content_length();
+                    let mut received_bytes: u64 = 0;
+                    set_progress("downloading", 0, total_bytes);
                     let mut out = File::create(dest)
                         .map_err(|err| format!("Failed creating temp file {}: {err}", dest.display()))?;
                     let mut hasher = Sha256::new();
@@ -573,6 +628,8 @@ fn download_file_with_sha256(
                                     io_ok = false;
                                     break;
                                 }
+                                received_bytes = received_bytes.saturating_add(n as u64);
+                                set_progress("downloading", received_bytes, total_bytes);
                             }
                             Err(err) => {
                                 last_err = format!("Download interrupted: {err}");
@@ -584,6 +641,7 @@ fn download_file_with_sha256(
                     if io_ok {
                         out.flush()
                             .map_err(|err| format!("Failed flushing archive: {err}"))?;
+                        set_progress("verifying", received_bytes, total_bytes.or(Some(received_bytes)));
                         return Ok(hex::encode(hasher.finalize()));
                     }
                 }
@@ -755,6 +813,7 @@ pub(crate) fn install_or_update(
     expected_sha256: Option<String>,
     expected_version: Option<String>,
 ) -> DaemonInstallResult {
+    let _progress_guard = ProgressResetGuard::start();
     if let Err(err) = validate_download_url(&download_url) {
         return DaemonInstallResult::err(err);
     }
@@ -796,12 +855,14 @@ pub(crate) fn install_or_update(
         }
     }
 
+    set_progress_phase("extracting");
     let is_zip = download_url.to_ascii_lowercase().ends_with(".zip") || cfg!(windows);
     let extracted_files = match extract_archive_binaries(&archive_path, &stage_dir, is_zip) {
         Ok(files) => files,
         Err(err) => return DaemonInstallResult::err(err),
     };
 
+    set_progress_phase("installing");
     // Stop our own managed daemon before replacing binaries on disk.
     stop_managed(None);
 

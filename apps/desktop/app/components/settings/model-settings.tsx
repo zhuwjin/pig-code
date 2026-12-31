@@ -145,19 +145,6 @@ export function ModelSettings(props: UiContext) {
           <Text class="text-xs text-muted-foreground">{t(view() === "providers" ? "settings.models.providers_hint" : "settings.models.models_hint")}</Text>
         </View>
       </View>
-      <If when={Boolean(store.globalError()) && !(props.desktopConn && store.connectionState() !== "connected")}>
-        <View class="mx-6 mt-4 flex-row items-start gap-2 rounded-(--radius) bg-destructive/10 px-3 py-2">
-          <Text style={{ userSelect: "text" }} class="min-w-0 flex-1 text-xs leading-5 text-destructive">{store.globalError()}</Text>
-          <Button
-            testID="models-error-dismiss"
-            accessibilityLabel={t("common.close")}
-            class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-destructive/20"
-            onPress={() => store.globalError.set("")}
-          >
-            <Icon name="x" size={12} color={token("destructive")} />
-          </Button>
-        </View>
-      </If>
       <Scroll class="flex-1">
         <View class="gap-4 p-6">
           <If when={view() === "models"}>

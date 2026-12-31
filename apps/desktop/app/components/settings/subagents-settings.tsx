@@ -2,6 +2,7 @@ import { Scroll, Text, View, computed, effect, signal, token } from "nsh";
 import { Button, Dialog, Input, Select, Switch, Tooltip } from "nsh/base";
 import { revealLocalPath } from "../../desktop-paths";
 import { t, type MessageKey } from "../../i18n";
+import { notifySuccess } from "../../toast";
 import type {
   SubagentProfileSnapshot,
   SubagentSaveInput,
@@ -214,6 +215,16 @@ export function SubagentsSettings(props: UiContext) {
     editorOpen.set(true);
   };
 
+  effect(() => {
+    const msg = notice();
+    if (!msg) return;
+    queueMicrotask(() => {
+      if (notice() !== msg) return;
+      notifySuccess(msg, { testID: "subagents-notice" });
+      notice.set("");
+    });
+  });
+
   const toggleEditorTool = (toolName: string) => {
     editorTools.update((current) =>
       current.includes(toolName)
@@ -342,18 +353,6 @@ export function SubagentsSettings(props: UiContext) {
               </Button>
             </View>
           </View>
-
-          <If when={Boolean(store.subagentsError())}>
-            <View testID="subagents-error" class="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5">
-              <Text class="text-xs text-destructive">{store.subagentsError()}</Text>
-            </View>
-          </If>
-
-          <If when={notice().length > 0}>
-            <View testID="subagents-notice" class="rounded-xl border border-border bg-muted/40 px-4 py-2.5">
-              <Text class="text-xs text-muted-foreground">{notice()}</Text>
-            </View>
-          </If>
 
           <If when={Boolean(snapshot() && !snapshot()!.project_trusted && snapshot()!.untrusted_project_count > 0)}>
             <View

@@ -150,6 +150,17 @@ impl DaemonUpdateInfo {
     }
 }
 
+/// Live progress snapshot reported while `DaemonLauncher.installOrUpdate` is running.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct DaemonDownloadProgress {
+    /// Current phase: `"idle"`, `"downloading"`, `"verifying"`, `"extracting"`, or `"installing"`.
+    pub phase: String,
+    /// Bytes received so far during the active download.
+    pub received_bytes: f64,
+    /// Total archive size in bytes when known from `Content-Length`.
+    pub total_bytes: Option<f64>,
+}
+
 /// Result returned by `DaemonLauncher.installOrUpdate`.
 #[derive(Debug, Clone, PartialEq, Eq, JsObject)]
 pub struct DaemonInstallResult {
@@ -319,6 +330,11 @@ impl DaemonLauncher {
             updater::install_or_update(download_url, expected_sha256, expected_version)
         })
         .await
+    }
+
+    /// Returns the latest download/install progress snapshot for `installOrUpdate`.
+    pub async fn install_progress() -> DaemonDownloadProgress {
+        updater::current_progress()
     }
 
     /// Reveals a local file or folder in the operating system's native file manager.
