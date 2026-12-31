@@ -246,9 +246,9 @@ export function buildComposerDocument(
         attrs: { id: image.id, label: t("messages.image_label", { index: index + 1 }) },
       },
     })),
-    ...["/clear", "/compact", "/plan"].map((id) => ({
+    ...["/btw", "/clear", "/compact", "/plan"].map((id) => ({
       text: id,
-      node: { type: "command", attrs: { id, label: t(`commands.${id.slice(1)}_label` as "commands.clear_label" | "commands.compact_label" | "commands.plan_label") } },
+      node: { type: "command", attrs: { id, label: t(`commands.${id.slice(1)}_label` as "commands.btw_label" | "commands.clear_label" | "commands.compact_label" | "commands.plan_label") } },
     })),
   ];
   return {

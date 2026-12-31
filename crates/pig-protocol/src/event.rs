@@ -1,5 +1,13 @@
 use super::*;
 
+/// Which stream of an ephemeral side-channel (`/btw`) response a delta belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideQuestionDeltaKind {
+    Reasoning,
+    Text,
+}
+
 /// Which string field of a streaming conversation item a `ConversationTextDelta`
 /// appends to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1024,6 +1032,50 @@ pub enum Event {
         request_id: String,
         result: Result<(), CoreError>,
     },
+    /// An ephemeral side-channel (`/btw`) turn started.
+    SideQuestionStarted {
+        session_id: String,
+        side_id: String,
+        turn_id: String,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quoted_text: Option<String>,
+    },
+    /// Streamed reasoning or text delta for an ephemeral side-channel turn.
+    SideQuestionDelta {
+        session_id: String,
+        side_id: String,
+        turn_id: String,
+        kind: SideQuestionDeltaKind,
+        delta: String,
+    },
+    /// Compact read-only tool activity inside an ephemeral side-channel turn.
+    SideQuestionTool {
+        session_id: String,
+        side_id: String,
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        summary: String,
+        done: bool,
+        is_error: bool,
+    },
+    /// Ephemeral side-channel turn completed, aborted, or failed.
+    SideQuestionDone {
+        session_id: String,
+        side_id: String,
+        turn_id: String,
+        text: String,
+        reasoning: String,
+        aborted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Ephemeral side-channel conversation was closed and evicted from memory.
+    SideQuestionClosed {
+        session_id: String,
+        side_id: String,
+    },
     Error {
         session_id: Option<String>,
         /// Structured error (core is language-agnostic; the UI localizes by kind,
@@ -1100,7 +1152,12 @@ impl Event {
             | Self::HookRunFinished { session_id, .. }
             | Self::ProjectHooksPending { session_id, .. }
             | Self::ProjectHooksTrusted { session_id, .. }
-            | Self::PluginToolCancel { session_id, .. } => Some(session_id),
+            | Self::PluginToolCancel { session_id, .. }
+            | Self::SideQuestionStarted { session_id, .. }
+            | Self::SideQuestionDelta { session_id, .. }
+            | Self::SideQuestionTool { session_id, .. }
+            | Self::SideQuestionDone { session_id, .. }
+            | Self::SideQuestionClosed { session_id, .. } => Some(session_id),
             Self::AgentControl { event } => Some(&event.session_id),
             Self::Error { session_id, .. } => session_id.as_deref(),
             Self::SessionList { .. }

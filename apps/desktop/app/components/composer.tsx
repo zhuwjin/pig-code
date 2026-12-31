@@ -517,13 +517,15 @@ export function Composer(props: UiContext & { hero?: boolean | (() => boolean); 
       return;
     }
     const name = candidate.name;
-    const label = name === "/compact"
-      ? t("commands.compact_label")
-      : name === "/plan"
-        ? t("commands.plan_label")
-        : name === "/setup"
-          ? t("commands.setup_label")
-          : t("commands.clear_label");
+    const label = name === "/btw"
+      ? t("commands.btw_label")
+      : name === "/compact"
+        ? t("commands.compact_label")
+        : name === "/plan"
+          ? t("commands.plan_label")
+          : name === "/setup"
+            ? t("commands.setup_label")
+            : t("commands.clear_label");
     insertComposerMention(editor, "command", name, label, current.range);
     editor.focus();
   };

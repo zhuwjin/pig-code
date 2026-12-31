@@ -2,11 +2,12 @@ import type { MessageKey } from "./i18n";
 import type { ExecMode, MessageDelivery, PermissionSettings } from "./protocol";
 
 export interface SlashCommand {
-  name: "/clear" | "/compact" | "/plan" | "/setup";
+  name: "/btw" | "/clear" | "/compact" | "/plan" | "/setup";
   instruction?: string;
 }
 
 export const SLASH_COMMANDS: { name: SlashCommand["name"]; descriptionKey: MessageKey }[] = [
+  { name: "/btw", descriptionKey: "commands.btw" },
   { name: "/clear", descriptionKey: "commands.clear" },
   { name: "/compact", descriptionKey: "commands.compact" },
   { name: "/plan", descriptionKey: "commands.plan" },
@@ -15,7 +16,7 @@ export const SLASH_COMMANDS: { name: SlashCommand["name"]; descriptionKey: Messa
 
 export function parseSlashCommand(text: string): SlashCommand | null {
   const trimmed = text.trim();
-  const match = /^(\/clear|\/compact|\/plan|\/setup)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  const match = /^(\/btw|\/clear|\/compact|\/plan|\/setup)(?:\s+([\s\S]*))?$/.exec(trimmed);
   if (!match) return null;
   return {
     name: match[1] as SlashCommand["name"],

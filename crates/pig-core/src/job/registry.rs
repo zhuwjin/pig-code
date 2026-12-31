@@ -485,6 +485,11 @@ pub struct SessionToolState {
     pub desktop: Arc<pig_desktop::DesktopSession>,
     /// Session-scoped lazily-managed stdio LSP client pool (`Lsp` tool).
     pub lsp: Arc<crate::lsp::LspSessionManager>,
+    /// Live KV-cache-aligned snapshot of the parent session's `(history, schemas)`
+    /// so `/btw` side questions can fork concurrently even while a turn is running.
+    pub(crate) side_snapshot: Arc<Mutex<crate::session::side_question::SideChatSnapshot>>,
+    /// Session-scoped pool of ephemeral forked `/btw` side-channel conversations.
+    pub(crate) side_chats: Arc<crate::session::side_question::SideChatPool>,
     /// Session-scoped deferred runtime tool catalog and append-only activation
     /// set (model-agnostic `ToolSearch`).
     pub deferred_tools: Arc<Mutex<crate::tool::DeferredToolRegistry>>,
@@ -528,6 +533,8 @@ impl Clone for SessionToolState {
             browser: self.browser.clone(),
             desktop: self.desktop.clone(),
             lsp: self.lsp.clone(),
+            side_snapshot: self.side_snapshot.clone(),
+            side_chats: self.side_chats.clone(),
             deferred_tools: self.deferred_tools.clone(),
             known_agents_md: self.known_agents_md.clone(),
             domain_proxy: self.domain_proxy.clone(),
@@ -584,6 +591,8 @@ impl SessionToolState {
             browser: Arc::new(pig_browser::BrowserSession::new()),
             desktop: Arc::new(pig_desktop::DesktopSession::new()),
             lsp: Arc::new(crate::lsp::LspSessionManager::new()),
+            side_snapshot: Arc::new(Mutex::new(Default::default())),
+            side_chats: Arc::new(crate::session::side_question::SideChatPool::new()),
             deferred_tools: Arc::new(Mutex::new(crate::tool::DeferredToolRegistry::default())),
             known_agents_md: Arc::new(Mutex::new(HashSet::new())),
             domain_proxy: Arc::new(Mutex::new(None)),

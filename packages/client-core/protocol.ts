@@ -1727,6 +1727,36 @@ export interface TeamMessageSearchHit {
   created_at_ms: number;
 }
 
+export type SideQuestionDeltaKind = "reasoning" | "text";
+
+export interface SideQuestionToolItem {
+  callId: string;
+  tool: string;
+  summary: string;
+  done: boolean;
+  isError: boolean;
+}
+
+export interface SideQuestionTurn {
+  turnId: string;
+  question: string;
+  quotedText?: string | null;
+  reasoning: string;
+  text: string;
+  tools: SideQuestionToolItem[];
+  streaming: boolean;
+  aborted?: boolean;
+  error?: string | null;
+}
+
+export interface SideQuestionSessionState {
+  sideId: string;
+  open: boolean;
+  draftQuote: string | null;
+  turns: SideQuestionTurn[];
+  running: boolean;
+}
+
 export function eventKind(event: Payload): string {
   return Object.keys(event)[0] ?? "";
 }

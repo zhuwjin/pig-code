@@ -93,6 +93,15 @@ impl Session {
             && self.tool_allowed_by_bot(tool::LSP_TOOL)
     }
 
+    pub(crate) fn side_chat_snapshot(&self) -> super::side_question::SideChatSnapshot {
+        super::side_question::SideChatSnapshot {
+            history: self.agent.history.clone(),
+            schemas: self.root_schemas(),
+            cwd: self.agent.cwd.clone(),
+            global: self.global,
+        }
+    }
+
     pub(crate) fn code_mode(&self) -> pig_protocol::CodeMode {
         self.runtime
             .as_ref()

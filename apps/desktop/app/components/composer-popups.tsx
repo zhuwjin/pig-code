@@ -283,6 +283,7 @@ export type SlashCandidate =
   | { kind: "skill"; name: string; description: string; source: "bot" | "project" | "user" | "plugin" };
 
 const SLASH_COMMAND_ICONS: Record<SlashCommand["name"], IconName> = {
+  "/btw": "message-square",
   "/clear": "eraser",
   "/compact": "chevrons-down-up",
   "/plan": "list-todo",

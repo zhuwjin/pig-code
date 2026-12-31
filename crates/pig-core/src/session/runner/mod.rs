@@ -65,7 +65,10 @@ fn op_rehydrate_session_id(op: &Op) -> Option<&str> {
         | Op::ListMcpServers { session_id }
         | Op::StartMcpOAuth { session_id, .. }
         | Op::ClearMcpOAuth { session_id, .. }
-        | Op::TrustProjectHooks { session_id } => Some(session_id.as_str()),
+        | Op::TrustProjectHooks { session_id }
+        | Op::SideQuestionSend { session_id, .. }
+        | Op::SideQuestionInterrupt { session_id, .. }
+        | Op::SideQuestionClose { session_id, .. } => Some(session_id.as_str()),
         Op::QuerySkills { session_id, .. } => session_id.as_deref(),
         _ => None,
     }
@@ -529,6 +532,20 @@ impl Manager {
                 self.rewind_conversation(event_tx, session_id, turns)
             }
             Op::ClearContext { session_id } => self.clear_context(event_tx, session_id),
+            Op::SideQuestionSend {
+                session_id,
+                side_id,
+                question,
+                quoted_text,
+            } => self.side_question_send(event_tx, session_id, side_id, question, quoted_text),
+            Op::SideQuestionInterrupt {
+                session_id,
+                side_id,
+            } => self.side_question_interrupt(session_id, side_id),
+            Op::SideQuestionClose {
+                session_id,
+                side_id,
+            } => self.side_question_close(event_tx, session_id, side_id),
             Op::SearchFiles {
                 session_id,
                 query,

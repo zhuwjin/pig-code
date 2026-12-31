@@ -43,6 +43,7 @@ mod outcome;
 mod pending;
 mod persistence;
 mod repeat;
+pub(crate) mod side_question;
 mod replay;
 mod reviewer;
 mod run_state;

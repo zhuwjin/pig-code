@@ -120,6 +120,12 @@ impl Session {
         let provider_session = self.agent.provider_session.clone();
         let history = self.agent.history.clone();
         let schemas = rt.schemas.clone();
+        if let Ok(mut snap) = self.state.side_snapshot.lock() {
+            snap.history = history.clone();
+            snap.schemas = schemas.clone();
+            snap.cwd = self.agent.cwd.clone();
+            snap.global = self.global;
+        }
         let task = tokio::spawn(async move {
             provider_session
                 .stream_turn(request_config, history, schemas, event_tx, control)

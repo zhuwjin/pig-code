@@ -576,5 +576,28 @@ pub enum Op {
         origin: String,
         allowed: bool,
     },
+    /// Send a question in an ephemeral forked side-channel conversation (`/btw`
+    /// or `Side Question`). Reuses the parent session's system prompt, tool
+    /// schemas, and history prefix for KV-cache hits, permits only read-only
+    /// inspection tools (`Read`, `Grep`, `Glob`, `Lsp`), and never mutates the
+    /// parent conversation history or rollout.
+    SideQuestionSend {
+        session_id: String,
+        side_id: String,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quoted_text: Option<String>,
+    },
+    /// Cancel an in-flight side-channel question turn without affecting the
+    /// parent session.
+    SideQuestionInterrupt {
+        session_id: String,
+        side_id: String,
+    },
+    /// Cancel and discard an ephemeral side-channel conversation from memory.
+    SideQuestionClose {
+        session_id: String,
+        side_id: String,
+    },
     Shutdown,
 }

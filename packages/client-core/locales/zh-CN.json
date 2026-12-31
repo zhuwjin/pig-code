@@ -1367,6 +1367,8 @@
     "bot_plan_prompt": "帮我梳理今天的重点事项和下一步安排。"
   },
   "commands": {
+    "btw": "发起不污染主对话上下文的临时支线提问",
+    "btw_label": "支线提问",
     "clear": "清空模型上下文（保留聊天记录与长期记忆）",
     "clear_label": "Clear",
     "compact": "压缩上下文，可附加重点关注的内容",
@@ -1375,6 +1377,20 @@
     "plan_label": "Plan",
     "setup": "通过对话配置当前 Bot 的职责与人设指令",
     "setup_label": "Setup"
+  },
+  "side_question": {
+    "quote": "引用",
+    "side_question": "支线提问",
+    "title": "支线提问 · /btw",
+    "badge": "只读 · 不影响主对话",
+    "empty": "针对当前上下文或划选内容随时追问，不打断主任务，关闭后自动销毁。",
+    "placeholder": "输入支线问题…（Enter 发送，Esc 关闭）",
+    "send": "发送",
+    "stop": "停止",
+    "close": "关闭支线提问",
+    "clear_quote": "移除引用",
+    "stopped": "已停止",
+    "thinking": "思考中…"
   },
   "needs_you": {
     "title": "待你处理 · Needs You",

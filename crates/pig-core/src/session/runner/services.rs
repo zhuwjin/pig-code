@@ -443,6 +443,7 @@ impl Manager {
             // session == None means a turn (or the compact
             // pseudo-turn) owns it: recall/rewind is idle-only
             Some(entry) if entry.session.is_some() => {
+                entry.state.side_chats.close_all();
                 let session = entry.session.as_mut().expect("session");
                 if let Err(error) = session.recall_messages(turns, &event_tx) {
                     emit(
@@ -483,6 +484,7 @@ impl Manager {
         let sessions = &mut self.sessions;
         match sessions.get_mut(&session_id) {
             Some(entry) if entry.session.is_some() => {
+                entry.state.side_chats.close_all();
                 let resolved_window = resolve_entry(entry).ok().map(|r| r.context_window);
                 let session = entry.session.as_mut().expect("session");
                 session.clear_context(&event_tx);
@@ -526,6 +528,99 @@ impl Manager {
         }
         self.refresh_notification_queue(&event_tx, &session_id);
     }
+
+    pub(super) fn side_question_send(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+        side_id: String,
+        question: String,
+        quoted_text: Option<String>,
+    ) {
+        let Some(entry) = self.sessions.get(&session_id) else {
+            emit(
+                &event_tx,
+                Event::SideQuestionDone {
+                    session_id,
+                    side_id,
+                    turn_id: String::new(),
+                    text: String::new(),
+                    reasoning: String::new(),
+                    aborted: false,
+                    error: Some("Session not found.".to_string()),
+                },
+            );
+            return;
+        };
+        let model = match resolve_entry(entry) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                emit(
+                    &event_tx,
+                    Event::SideQuestionDone {
+                        session_id,
+                        side_id,
+                        turn_id: String::new(),
+                        text: String::new(),
+                        reasoning: String::new(),
+                        aborted: false,
+                        error: Some(format!("{error:?}")),
+                    },
+                );
+                return;
+            }
+        };
+        let snapshot = if let Some(session) = entry.session.as_ref() {
+            session.side_chat_snapshot()
+        } else {
+            let mut snap = entry
+                .state
+                .side_snapshot
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            if snap.cwd.as_os_str().is_empty() {
+                snap.cwd = entry.cwd.clone();
+            }
+            snap
+        };
+        entry.state.side_chats.send(
+            session_id,
+            side_id,
+            question,
+            quoted_text,
+            model,
+            snapshot,
+            entry.state.clone(),
+            event_tx,
+        );
+    }
+
+    pub(super) fn side_question_interrupt(&mut self, session_id: String, side_id: String) {
+        if let Some(entry) = self.sessions.get(&session_id) {
+            entry.state.side_chats.interrupt(side_id);
+        }
+    }
+
+    pub(super) fn side_question_close(
+        &mut self,
+        event_tx: async_channel::Sender<Event>,
+        session_id: String,
+        side_id: String,
+    ) {
+        if let Some(entry) = self.sessions.get(&session_id) {
+            entry.state.side_chats.close(session_id, side_id, event_tx);
+        } else {
+            emit(
+                &event_tx,
+                Event::SideQuestionClosed {
+                    session_id,
+                    side_id,
+                },
+            );
+        }
+    }
+
     pub(super) fn search_files(
         &mut self,
         event_tx: async_channel::Sender<Event>,

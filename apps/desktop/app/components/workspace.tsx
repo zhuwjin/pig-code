@@ -17,6 +17,7 @@ import { t } from "../i18n";
 import type { UiContext } from "../ui-context";
 import { ActivityOrb } from "./activity-orb";
 import { Composer } from "./composer";
+import { SideQuestionPanel } from "./side-question-panel";
 import { HeroHeader, HeroSuggestions } from "./hero";
 import { Icon } from "./icon";
 import { hasCustomBackground } from "./skin-surface";
@@ -483,6 +484,11 @@ export function Workspace(props: UiContext) {
           style={{ translate: [0, composerSlideY] }}
           onLayout={({ bounds }) => handleComposerLayout(bounds.origin.y)}
         >
+          <If when={!hero()}>
+            <View class="w-full px-4">
+              <SideQuestionPanel {...props} />
+            </View>
+          </If>
           <View class={hero() ? "w-full max-w-[752px] px-4" : "w-full"}>
             <Composer
               {...props}

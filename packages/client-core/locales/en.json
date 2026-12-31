@@ -1367,6 +1367,8 @@
     "bot_plan_prompt": "Help me organize today's top priorities and next steps."
   },
   "commands": {
+    "btw": "Ask a quick side question without polluting the main chat",
+    "btw_label": "Side Question",
     "clear": "Clear model context (keeps chat messages and memory)",
     "clear_label": "Clear",
     "compact": "Compact the context, optionally with a focus",
@@ -1375,6 +1377,20 @@
     "plan_label": "Plan",
     "setup": "Configure the active Bot's role and persona interactively",
     "setup_label": "Setup"
+  },
+  "side_question": {
+    "quote": "Quote",
+    "side_question": "Side Question",
+    "title": "Side Question",
+    "badge": "Read-only · Ephemeral",
+    "empty": "Ask a quick follow-up about the current conversation or selected text. Nothing here modifies the main thread.",
+    "placeholder": "Ask a side question… (Enter to send, Esc to close)",
+    "send": "Send",
+    "stop": "Stop",
+    "close": "Close side question",
+    "clear_quote": "Remove quote",
+    "stopped": "Stopped",
+    "thinking": "Thinking…"
   },
   "needs_you": {
     "title": "Needs You",

@@ -1,6 +1,7 @@
 import {
   Accessor,
   Animated,
+  type Bounds,
   Clipboard,
   type CompositeAnimation,
   createAnimatedValue,
@@ -8,6 +9,8 @@ import {
   type InputRef,
   List,
   type ListRef,
+  Overlay,
+  platform,
   reduceMotion,
   Scroll,
   type ScrollRef,
@@ -83,6 +86,7 @@ interface ThreadSearchContext {
   currentMatchForItem: (itemId: string) => number | null;
   isActiveItem: (itemId: string) => boolean;
   registerTextView: (itemId: string, ref: TextViewRef | undefined) => void;
+  onTextSelection?: (text: string, pageBounds: Bounds | null) => void;
 }
 
 type SearchHit = {
@@ -738,6 +742,9 @@ function MarkdownRow(props: MessageProps & { item: Accessor<MarkdownItem> }) {
         document={fadingDoc()}
         options={{ streaming: item().streaming }}
         selectable
+        onSelectionChange={({ text, pageBounds }) => {
+          props.search?.onTextSelection?.(text, pageBounds ?? null);
+        }}
         searchMatches={searchMatches()}
         currentSearchMatch={currentSearchMatch()}
         classes={{
@@ -1055,6 +1062,9 @@ function ExpertRow(props: MessageProps & { item: Accessor<ExpertItem> }) {
         ref={(node) => props.search?.registerTextView(item().id, node)}
         markdown={item().text}
         selectable
+        onSelectionChange={({ text, pageBounds }) => {
+          props.search?.onTextSelection?.(text, pageBounds ?? null);
+        }}
         searchMatches={searchMatches()}
         currentSearchMatch={currentSearchMatch()}
         onLinkPress={({ url }) => { if (url) openUrl(url.trim()); }}
@@ -1721,6 +1731,23 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     }
   });
 
+  const activeSelection = signal<{ text: string; pageBounds: Bounds | null } | null>(null);
+  const shortcutPrefix = platform.os === "macos" ? "⌘" : "Ctrl+";
+
+  const triggerQuoteSelection = () => {
+    const sel = activeSelection();
+    if (!sel?.text.trim()) return;
+    props.store.quoteIntoComposer(sel.text);
+    activeSelection.set(null);
+  };
+
+  const triggerSideQuestionSelection = () => {
+    const sel = activeSelection();
+    const text = sel?.text.trim() || null;
+    props.store.openSideQuestion(text);
+    activeSelection.set(null);
+  };
+
   const searchContext: ThreadSearchContext = {
     query: () => (searchOpen() ? query().trim() : ""),
     caseSensitive,
@@ -1734,6 +1761,14 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
       if (ref) textViews.set(itemId, ref);
       else textViews.delete(itemId);
     },
+    onTextSelection: (text, pageBounds) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        activeSelection.set(null);
+        return;
+      }
+      activeSelection.set({ text: trimmed, pageBounds });
+    },
   };
 
   effect(() => {
@@ -1741,6 +1776,12 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
     const binding = appShortcuts.bindingFor("thread_search");
     return keymap.bind({
       [binding]: openOrFocusSearch,
+      "mod+l": () => {
+        if (activeSelection()?.text.trim()) triggerQuoteSelection();
+      },
+      "mod+e": () => {
+        if (props.store.current()) triggerSideQuestionSelection();
+      },
     }, { when: "always", overFocused: true });
   });
   effect(() => {
@@ -2021,6 +2062,49 @@ export function MessageList(props: UiContext & { items: ChatItem[]; navFoot?: nu
             <Icon name="x" size={13} color={token("muted-foreground")} />
           </Button>
         </View>
+      </If>
+      <If when={Boolean(activeSelection()?.text && activeSelection()?.pageBounds)}>
+        <Overlay
+          anchor={activeSelection()!.pageBounds!}
+          placement="bottom"
+          align="center"
+          offset={8}
+          margin={10}
+          onPressOutside={() => activeSelection.set(null)}
+          onCancel={() => activeSelection.set(null)}
+        >
+          <View
+            testID="selection-action-toolbar"
+            style={FLOATING_INTERACTIVE_GLASS_STYLE}
+            class="flex-row items-center overflow-hidden rounded-full border border-border/90 bg-popover/96 p-0.5 shadow-xl"
+          >
+            <Button
+              testID="selection-action-quote"
+              class="h-7 flex-row items-center gap-1.5 rounded-full px-3 hover:bg-accent"
+              onPress={triggerQuoteSelection}
+            >
+              <Text class="text-xs font-medium text-foreground">
+                {t("side_question.quote")}
+              </Text>
+              <Text class="font-mono text-[11px] text-muted-foreground">
+                {`${shortcutPrefix}L`}
+              </Text>
+            </Button>
+            <View class="h-3.5 w-px bg-border/80" />
+            <Button
+              testID="selection-action-side-question"
+              class="h-7 flex-row items-center gap-1.5 rounded-full px-3 hover:bg-accent"
+              onPress={triggerSideQuestionSelection}
+            >
+              <Text class="text-xs font-medium text-foreground">
+                {t("side_question.side_question")}
+              </Text>
+              <Text class="font-mono text-[11px] text-muted-foreground">
+                {`${shortcutPrefix}E`}
+              </Text>
+            </Button>
+          </View>
+        </Overlay>
       </If>
       <ImageViewer
         images={lightbox() ? [lightbox()!] : []}

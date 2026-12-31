@@ -90,6 +90,9 @@ import {
   RoutineRunStatus,
   SandboxConfig,
   SecurityConfig,
+  SideQuestionSessionState,
+  SideQuestionToolItem,
+  SideQuestionTurn,
   SubagentSaveInput,
   SubagentsSnapshot,
   TaskDispatchResult,
@@ -408,6 +411,8 @@ export class AgentStore {
   private readonly skillRevisions = new Map<string, number>();
   private skillRequestSeq = 0;
   readonly sandboxStatusState = signal<PlatformSandboxStatus | null>(null);
+  readonly sideQuestions = signal<Record<string, SideQuestionSessionState>>({});
+  private sideSeq = 0;
   readonly lspStatusState = signal<LspServerStatus[]>([]);
   readonly lspStatusLoading = signal(false);
   readonly themeError = signal("");
@@ -3859,6 +3864,18 @@ export class AgentStore {
     }
     const running = sessionId ? (this.running()[sessionId] ?? false) : false;
     const slash = parseSlashCommand(text);
+    if (slash?.name === "/btw") {
+      if (!sessionId) {
+        this.globalError.set(t("store.error.send_first"));
+        return;
+      }
+      this.openSideQuestion();
+      if (slash.instruction) {
+        this.sendSideQuestion(slash.instruction);
+      }
+      this.clearDraft();
+      return;
+    }
     if (slash?.name === "/plan") {
       const instruction = slash.instruction;
       if (instruction?.toLowerCase() === "on" || instruction?.toLowerCase() === "off") {
@@ -5169,6 +5186,115 @@ export class AgentStore {
 
   sandboxStatus(): PlatformSandboxStatus | null {
     return this.sandboxStatusState();
+  }
+
+  currentSideQuestion(): SideQuestionSessionState | null {
+    const sid = this.current();
+    if (!sid) return null;
+    return this.sideQuestions()[sid] ?? null;
+  }
+
+  openSideQuestion(quotedText?: string | null): void {
+    const sid = this.current();
+    if (!sid) {
+      this.globalError.set(t("store.error.send_first"));
+      return;
+    }
+    const cleaned = quotedText?.trim() || null;
+    this.sideQuestions.update((all) => {
+      const existing = all[sid];
+      const sideId = existing?.sideId ?? `sq-${Date.now()}-${++this.sideSeq}`;
+      return {
+        ...all,
+        [sid]: {
+          sideId,
+          open: true,
+          draftQuote: cleaned !== null ? cleaned : (existing?.draftQuote ?? null),
+          turns: existing?.turns ?? [],
+          running: existing?.running ?? false,
+        },
+      };
+    });
+  }
+
+  clearSideQuestionQuote(): void {
+    const sid = this.current();
+    if (!sid) return;
+    this.sideQuestions.update((all) => {
+      const existing = all[sid];
+      if (!existing) return all;
+      return { ...all, [sid]: { ...existing, draftQuote: null } };
+    });
+  }
+
+  sendSideQuestion(question: string, quotedText?: string | null): boolean {
+    const sid = this.current();
+    const trimmed = question.trim();
+    if (!sid || !trimmed) return false;
+    const existing = this.sideQuestions()[sid];
+    const sideId = existing?.sideId ?? `sq-${Date.now()}-${++this.sideSeq}`;
+    const effectiveQuote = (quotedText !== undefined ? quotedText : existing?.draftQuote)?.trim() || null;
+    this.sideQuestions.update((all) => ({
+      ...all,
+      [sid]: {
+        sideId,
+        open: true,
+        draftQuote: null,
+        turns: existing?.turns ?? [],
+        running: true,
+      },
+    }));
+    const sent = this.command(
+      {
+        SideQuestionSend: {
+          session_id: sid,
+          side_id: sideId,
+          question: trimmed,
+          ...(effectiveQuote ? { quoted_text: effectiveQuote } : {}),
+        },
+      },
+      sid,
+    );
+    if (!sent) {
+      this.sideQuestions.update((all) => {
+        const cur = all[sid];
+        return cur ? { ...all, [sid]: { ...cur, running: false } } : all;
+      });
+    }
+    return sent;
+  }
+
+  interruptSideQuestion(): void {
+    const sid = this.current();
+    if (!sid) return;
+    const existing = this.sideQuestions()[sid];
+    if (!existing) return;
+    this.command({ SideQuestionInterrupt: { session_id: sid, side_id: existing.sideId } }, sid);
+  }
+
+  closeSideQuestion(): void {
+    const sid = this.current();
+    if (!sid) return;
+    const existing = this.sideQuestions()[sid];
+    if (!existing) return;
+    this.command({ SideQuestionClose: { session_id: sid, side_id: existing.sideId } }, sid);
+    this.sideQuestions.update((all) => {
+      const next = { ...all };
+      delete next[sid];
+      return next;
+    });
+  }
+
+  quoteIntoComposer(selectedText: string): void {
+    const trimmed = selectedText.trim();
+    if (!trimmed) return;
+    const blockquote = trimmed
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    const current = this.draft();
+    const prefix = current.trim().length > 0 ? `${current.replace(/\s+$/, "")}\n\n` : "";
+    this.draft.set(`${prefix}${blockquote}\n\n`);
   }
 
   refreshLspStatus(): void {
@@ -6517,6 +6643,137 @@ export class AgentStore {
       case "PlanModeChanged":
         this.updateConfigurationFor(sessionId!, { planEnabled: data.enabled });
         break;
+      case "SideQuestionStarted": {
+        if (!sessionId) break;
+        const sideId = String(data.side_id ?? "");
+        const turnId = String(data.turn_id ?? "");
+        const question = String(data.question ?? "");
+        const quotedText = typeof data.quoted_text === "string" ? data.quoted_text : null;
+        this.sideQuestions.update((all) => {
+          const prev = all[sessionId];
+          const turns = (prev?.sideId === sideId ? prev.turns : []).filter((item) => item.turnId !== turnId);
+          const nextTurn: SideQuestionTurn = {
+            turnId,
+            question,
+            quotedText,
+            reasoning: "",
+            text: "",
+            tools: [],
+            streaming: true,
+          };
+          return {
+            ...all,
+            [sessionId]: {
+              sideId,
+              open: prev?.open ?? true,
+              draftQuote: prev?.draftQuote ?? null,
+              turns: [...turns, nextTurn],
+              running: true,
+            },
+          };
+        });
+        break;
+      }
+      case "SideQuestionDelta": {
+        if (!sessionId) break;
+        const sideId = String(data.side_id ?? "");
+        const turnId = String(data.turn_id ?? "");
+        const delta = String(data.delta ?? "");
+        const deltaKind = data.kind === "reasoning" ? "reasoning" : "text";
+        this.sideQuestions.update((all) => {
+          const prev = all[sessionId];
+          if (!prev || prev.sideId !== sideId) return all;
+          const turns = prev.turns.map((item) => {
+            if (item.turnId !== turnId) return item;
+            return deltaKind === "reasoning"
+              ? { ...item, reasoning: item.reasoning + delta }
+              : { ...item, text: item.text + delta };
+          });
+          return { ...all, [sessionId]: { ...prev, turns } };
+        });
+        break;
+      }
+      case "SideQuestionTool": {
+        if (!sessionId) break;
+        const sideId = String(data.side_id ?? "");
+        const turnId = String(data.turn_id ?? "");
+        const callId = String(data.call_id ?? "");
+        const toolName = String(data.tool ?? "");
+        const summary = String(data.summary ?? "");
+        const done = Boolean(data.done);
+        const isError = Boolean(data.is_error);
+        this.sideQuestions.update((all) => {
+          const prev = all[sessionId];
+          if (!prev || prev.sideId !== sideId) return all;
+          const turns = prev.turns.map((item) => {
+            if (item.turnId !== turnId) return item;
+            const entry: SideQuestionToolItem = { callId, tool: toolName, summary, done, isError };
+            const idx = item.tools.findIndex((tItem) => tItem.callId === callId);
+            const tools = idx >= 0
+              ? item.tools.map((tItem, i) => (i === idx ? entry : tItem))
+              : [...item.tools, entry];
+            return { ...item, tools };
+          });
+          return { ...all, [sessionId]: { ...prev, turns } };
+        });
+        break;
+      }
+      case "SideQuestionDone": {
+        if (!sessionId) break;
+        const sideId = String(data.side_id ?? "");
+        const turnId = String(data.turn_id ?? "");
+        const text = String(data.text ?? "");
+        const reasoning = String(data.reasoning ?? "");
+        const aborted = Boolean(data.aborted);
+        const error = typeof data.error === "string" ? data.error : null;
+        this.sideQuestions.update((all) => {
+          const prev = all[sessionId];
+          if (!prev || prev.sideId !== sideId) return all;
+          const found = prev.turns.some((item) => item.turnId === turnId);
+          const turns = found
+            ? prev.turns.map((item) =>
+                item.turnId === turnId
+                  ? {
+                      ...item,
+                      text: text || item.text,
+                      reasoning: reasoning || item.reasoning,
+                      streaming: false,
+                      aborted,
+                      error,
+                    }
+                  : item,
+              )
+            : error
+              ? [
+                  ...prev.turns,
+                  {
+                    turnId: turnId || `err-${Date.now()}`,
+                    question: "",
+                    reasoning,
+                    text,
+                    tools: [],
+                    streaming: false,
+                    aborted,
+                    error,
+                  },
+                ]
+              : prev.turns;
+          return { ...all, [sessionId]: { ...prev, turns, running: false } };
+        });
+        break;
+      }
+      case "SideQuestionClosed": {
+        if (!sessionId) break;
+        const sideId = String(data.side_id ?? "");
+        this.sideQuestions.update((all) => {
+          const prev = all[sessionId];
+          if (!prev || prev.sideId !== sideId) return all;
+          const next = { ...all };
+          delete next[sessionId];
+          return next;
+        });
+        break;
+      }
       case "TurnStarted": {
         const turn: TurnState = {
           id: data.turn_id,
