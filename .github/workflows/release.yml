@@ -570,15 +570,29 @@ jobs:
           mkdir -p ../../dist/upload
           cp .nsh/out/pig-code-${VERSION}-*.tar.gz ../../dist/upload/
           DMG_STAGE="$(mktemp -d)"
+          DMG_RW="$(mktemp -u).dmg"
+          DMG_MOUNT="$(mktemp -d)"
           cp -R .nsh/out/pig-code.app "$DMG_STAGE/pig-code.app"
-          ln -s /Applications "$DMG_STAGE/Applications"
+          APP_MB="$(du -sm "$DMG_STAGE" | awk '{print $1}')"
+          DMG_MB=$((APP_MB + 128))
           hdiutil create \
             -volname "Pig Code" \
-            -srcfolder "$DMG_STAGE" \
+            -size "${DMG_MB}m" \
+            -fs HFS+ \
+            -format UDRW \
             -ov \
+            "$DMG_RW"
+          hdiutil attach -nobrowse -readwrite -mountpoint "$DMG_MOUNT" "$DMG_RW"
+          cp -R "$DMG_STAGE/pig-code.app" "$DMG_MOUNT/pig-code.app"
+          ln -s /Applications "$DMG_MOUNT/Applications"
+          sync
+          hdiutil detach "$DMG_MOUNT" || hdiutil detach -force "$DMG_MOUNT"
+          hdiutil convert \
+            "$DMG_RW" \
             -format UDZO \
-            "../../dist/upload/pig-code-${VERSION}-macos-${DMG_ARCH}.dmg"
-          rm -rf "$DMG_STAGE"
+            -ov \
+            -o "../../dist/upload/pig-code-${VERSION}-macos-${DMG_ARCH}.dmg"
+          rm -rf "$DMG_STAGE" "$DMG_MOUNT" "$DMG_RW"
           ls -lh ../../dist/upload
 
       - name: Package desktop app (Linux .tar.gz + .AppImage + .deb)
