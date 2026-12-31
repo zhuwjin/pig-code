@@ -1,0 +1,1116 @@
+name: Release Pig Code
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "desktop-v*"
+      - "mobile-v*"
+      - "daemon-v*"
+      - "exec-server-v*"
+      - "relay-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.7, desktop-v0.1.7, daemon-v0.1.7)"
+        required: true
+        default: "v0.1.7"
+      components:
+        description: "Which components to build (auto infers from tag prefix)"
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - all
+          - desktop
+          - mobile
+          - backend
+          - daemon
+          - exec-server
+          - relay
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NSH_VERSION: v0.11.1
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RUNNER_LTO: thin
+  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
+
+jobs:
+  prepare:
+    name: Resolve release plan
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      build_desktop: ${{ steps.meta.outputs.build_desktop }}
+      build_mobile: ${{ steps.meta.outputs.build_mobile }}
+      build_daemon: ${{ steps.meta.outputs.build_daemon }}
+      build_exec_server: ${{ steps.meta.outputs.build_exec_server }}
+      build_relay: ${{ steps.meta.outputs.build_relay }}
+      build_backend: ${{ steps.meta.outputs.build_backend }}
+    steps:
+      - name: Resolve release tag, version, and components
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_COMPONENTS: ${{ inputs.components }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            MODE="$INPUT_COMPONENTS"
+          else
+            TAG="$REF_NAME"
+            MODE="auto"
+          fi
+
+          VERSION="$TAG"
+          for prefix in desktop-v mobile-v daemon-v exec-server-v relay-v v; do
+            case "$VERSION" in
+              "${prefix}"*)
+                VERSION="${VERSION#"$prefix"}"
+                break
+                ;;
+            esac
+          done
+
+          if [ "$MODE" = "auto" ]; then
+            case "$TAG" in
+              desktop-v*) MODE="desktop" ;;
+              mobile-v*) MODE="mobile" ;;
+              daemon-v*) MODE="daemon" ;;
+              exec-server-v*) MODE="exec-server" ;;
+              relay-v*) MODE="relay" ;;
+              *) MODE="all" ;;
+            esac
+          fi
+
+          BUILD_DESKTOP=false
+          BUILD_MOBILE=false
+          BUILD_DAEMON=false
+          BUILD_EXEC_SERVER=false
+          BUILD_RELAY=false
+
+          case "$MODE" in
+            all)
+              BUILD_DESKTOP=true
+              BUILD_MOBILE=true
+              BUILD_DAEMON=true
+              BUILD_EXEC_SERVER=true
+              BUILD_RELAY=true
+              ;;
+            desktop) BUILD_DESKTOP=true ;;
+            mobile) BUILD_MOBILE=true ;;
+            backend)
+              BUILD_DAEMON=true
+              BUILD_EXEC_SERVER=true
+              BUILD_RELAY=true
+              ;;
+            daemon) BUILD_DAEMON=true ;;
+            exec-server) BUILD_EXEC_SERVER=true ;;
+            relay) BUILD_RELAY=true ;;
+            *)
+              echo "Unknown component mode: $MODE" >&2
+              exit 1
+              ;;
+          esac
+
+          BUILD_BACKEND=false
+          if [ "$BUILD_DAEMON" = "true" ] || [ "$BUILD_EXEC_SERVER" = "true" ] || [ "$BUILD_RELAY" = "true" ]; then
+            BUILD_BACKEND=true
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "build_desktop=$BUILD_DESKTOP"
+            echo "build_mobile=$BUILD_MOBILE"
+            echo "build_daemon=$BUILD_DAEMON"
+            echo "build_exec_server=$BUILD_EXEC_SERVER"
+            echo "build_relay=$BUILD_RELAY"
+            echo "build_backend=$BUILD_BACKEND"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Release plan: tag=$TAG version=$VERSION mode=$MODE desktop=$BUILD_DESKTOP mobile=$BUILD_MOBILE daemon=$BUILD_DAEMON exec_server=$BUILD_EXEC_SERVER relay=$BUILD_RELAY"
+
+  build-backend:
+    name: Build Backend (${{ matrix.label }})
+    needs: prepare
+    if: needs.prepare.outputs.build_backend == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS ARM64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            asset_suffix: macos-arm64
+            os_kind: macos
+            cross: false
+            has_daemon: true
+          - label: macOS Intel
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            asset_suffix: macos-x64
+            os_kind: macos
+            cross: true
+            has_daemon: true
+          - label: Windows x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_suffix: windows-x64
+            os_kind: windows
+            cross: false
+            has_daemon: true
+          - label: Windows ARM64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset_suffix: windows-arm64
+            os_kind: windows
+            cross: false
+            has_daemon: true
+          - label: Linux x86_64 (glibc)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_suffix: linux-x64
+            os_kind: linux
+            cross: false
+            has_daemon: true
+          - label: Linux ARM64 (glibc)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_suffix: linux-arm64
+            os_kind: linux
+            cross: false
+            has_daemon: true
+          - label: Linux x86_64 (musl static)
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset_suffix: linux-x64-musl
+            os_kind: linux-musl
+            cross: false
+            has_daemon: false
+          - label: Linux ARM64 (musl static)
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset_suffix: linux-arm64-musl
+            os_kind: linux-musl
+            cross: false
+            has_daemon: false
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check whether this target has binaries to build
+        id: active
+        shell: bash
+        env:
+          HAS_DAEMON: ${{ matrix.has_daemon }}
+          BUILD_DAEMON: ${{ needs.prepare.outputs.build_daemon }}
+          BUILD_EXEC_SERVER: ${{ needs.prepare.outputs.build_exec_server }}
+          BUILD_RELAY: ${{ needs.prepare.outputs.build_relay }}
+        run: |
+          RUN_TARGET=false
+          if [ "$HAS_DAEMON" = "true" ] && [ "$BUILD_DAEMON" = "true" ]; then
+            RUN_TARGET=true
+          fi
+          if [ "$BUILD_EXEC_SERVER" = "true" ] || [ "$BUILD_RELAY" = "true" ]; then
+            RUN_TARGET=true
+          fi
+          echo "run=$RUN_TARGET" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.active.outputs.run == 'true'
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.active.outputs.run == 'true'
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        if: steps.active.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: backend-${{ matrix.target }}
+
+      - name: Install Linux system libraries (glibc)
+        if: steps.active.outputs.run == 'true' && matrix.os_kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libfontconfig-dev libssl-dev
+
+      - name: Install Linux musl toolchain
+        if: steps.active.outputs.run == 'true' && matrix.os_kind == 'linux-musl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools file
+
+      - name: Build, test, and package Unix backend binaries
+        if: steps.active.outputs.run == 'true' && matrix.os_kind != 'windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          OS_KIND: ${{ matrix.os_kind }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+          IS_CROSS: ${{ matrix.cross }}
+          HAS_DAEMON: ${{ matrix.has_daemon }}
+          BUILD_DAEMON: ${{ needs.prepare.outputs.build_daemon }}
+          BUILD_EXEC_SERVER: ${{ needs.prepare.outputs.build_exec_server }}
+          BUILD_RELAY: ${{ needs.prepare.outputs.build_relay }}
+        run: |
+          set -euo pipefail
+          CARGO_ARGS=(build --release --locked --target "$TARGET")
+
+          DO_DAEMON=false
+          if [ "$HAS_DAEMON" = "true" ] && [ "$BUILD_DAEMON" = "true" ]; then
+            DO_DAEMON=true
+            CARGO_ARGS+=(-p pig-daemon --bin pig-daemon)
+            if [ "$OS_KIND" = "linux" ]; then
+              CARGO_ARGS+=(-p pig-core --bin pig-linux-sandbox)
+            fi
+          fi
+          if [ "$BUILD_EXEC_SERVER" = "true" ]; then
+            CARGO_ARGS+=(-p pig-exec-server --bin pig-exec-server)
+          fi
+          if [ "$BUILD_RELAY" = "true" ]; then
+            CARGO_ARGS+=(-p pig-relay --bin pig-relay)
+          fi
+
+          if [ "$OS_KIND" = "linux-musl" ]; then
+            export CC_x86_64_unknown_linux_musl=musl-gcc
+            export CC_aarch64_unknown_linux_musl=musl-gcc
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+
+          cargo "${CARGO_ARGS[@]}"
+
+          OUT_DIR="target/$TARGET/release"
+          mkdir -p dist/upload
+
+          if [ "$DO_DAEMON" = "true" ]; then
+            if [ "$IS_CROSS" != "true" ]; then
+              "$OUT_DIR/pig-daemon" --version
+            fi
+            rm -rf dist/stage && mkdir -p dist/stage
+            cp "$OUT_DIR/pig-daemon" dist/stage/pig-daemon
+            chmod +x dist/stage/pig-daemon
+            if [ "$OS_KIND" = "linux" ]; then
+              cp "$OUT_DIR/pig-linux-sandbox" dist/stage/pig-linux-sandbox
+              chmod +x dist/stage/pig-linux-sandbox
+              tar -C dist/stage -czf "dist/upload/pig-daemon-${ASSET_SUFFIX}.tar.gz" pig-daemon pig-linux-sandbox
+            else
+              tar -C dist/stage -czf "dist/upload/pig-daemon-${ASSET_SUFFIX}.tar.gz" pig-daemon
+            fi
+          fi
+
+          if [ "$BUILD_EXEC_SERVER" = "true" ]; then
+            if [ "$OS_KIND" = "linux-musl" ]; then
+              file "$OUT_DIR/pig-exec-server"
+            fi
+            if [ "$IS_CROSS" != "true" ]; then
+              "$OUT_DIR/pig-exec-server" --version
+              "$OUT_DIR/pig-exec-server" --capabilities
+            fi
+            rm -rf dist/stage && mkdir -p dist/stage
+            cp "$OUT_DIR/pig-exec-server" dist/stage/pig-exec-server
+            chmod +x dist/stage/pig-exec-server
+            tar -C dist/stage -czf "dist/upload/pig-exec-server-${ASSET_SUFFIX}.tar.gz" pig-exec-server
+          fi
+
+          if [ "$BUILD_RELAY" = "true" ]; then
+            if [ "$OS_KIND" = "linux-musl" ]; then
+              file "$OUT_DIR/pig-relay"
+            fi
+            if [ "$IS_CROSS" != "true" ]; then
+              "$OUT_DIR/pig-relay" --version
+              "$OUT_DIR/pig-relay" --help
+            fi
+            rm -rf dist/stage && mkdir -p dist/stage
+            cp "$OUT_DIR/pig-relay" dist/stage/pig-relay
+            chmod +x dist/stage/pig-relay
+            tar -C dist/stage -czf "dist/upload/pig-relay-${ASSET_SUFFIX}.tar.gz" pig-relay
+          fi
+
+          ls -lh dist/upload
+
+      - name: Build, test, and package Windows backend binaries
+        if: steps.active.outputs.run == 'true' && matrix.os_kind == 'windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+          IS_CROSS: ${{ matrix.cross }}
+          BUILD_DAEMON: ${{ needs.prepare.outputs.build_daemon }}
+          BUILD_EXEC_SERVER: ${{ needs.prepare.outputs.build_exec_server }}
+          BUILD_RELAY: ${{ needs.prepare.outputs.build_relay }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cargoArgs = @("build", "--release", "--locked", "--target", $env:TARGET)
+          $needSandbox = ($env:BUILD_DAEMON -eq "true") -or ($env:BUILD_EXEC_SERVER -eq "true")
+
+          if ($env:BUILD_DAEMON -eq "true") {
+            $cargoArgs += @("-p", "pig-daemon", "--bin", "pig-daemon")
+          }
+          if ($env:BUILD_EXEC_SERVER -eq "true") {
+            $cargoArgs += @("-p", "pig-exec-server", "--bin", "pig-exec-server")
+          }
+          if ($needSandbox) {
+            $cargoArgs += @("-p", "pig-core", "--bin", "pig-windows-sandbox")
+          }
+          if ($env:BUILD_RELAY -eq "true") {
+            $cargoArgs += @("-p", "pig-relay", "--bin", "pig-relay")
+          }
+
+          & cargo @cargoArgs
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+
+          $outDir = "target\$env:TARGET\release"
+          New-Item -ItemType Directory -Force -Path "dist\upload" | Out-Null
+
+          if ($env:BUILD_DAEMON -eq "true") {
+            if ($env:IS_CROSS -ne "true") {
+              & "$outDir\pig-daemon.exe" --version
+              if ($LASTEXITCODE -ne 0) { throw "pig-daemon smoke test failed" }
+            }
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "dist\stage"
+            New-Item -ItemType Directory -Force -Path "dist\stage" | Out-Null
+            Copy-Item "$outDir\pig-daemon.exe" "dist\stage\pig-daemon.exe"
+            Copy-Item "$outDir\pig-windows-sandbox.exe" "dist\stage\pig-windows-sandbox.exe"
+            Compress-Archive -Path "dist\stage\*" -DestinationPath "dist\upload\pig-daemon-$env:ASSET_SUFFIX.zip" -Force
+          }
+
+          if ($env:BUILD_EXEC_SERVER -eq "true") {
+            if ($env:IS_CROSS -ne "true") {
+              & "$outDir\pig-exec-server.exe" --version
+              if ($LASTEXITCODE -ne 0) { throw "pig-exec-server --version failed" }
+              & "$outDir\pig-exec-server.exe" --capabilities
+              if ($LASTEXITCODE -ne 0) { throw "pig-exec-server --capabilities failed" }
+            }
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "dist\stage"
+            New-Item -ItemType Directory -Force -Path "dist\stage" | Out-Null
+            Copy-Item "$outDir\pig-exec-server.exe" "dist\stage\pig-exec-server.exe"
+            Copy-Item "$outDir\pig-windows-sandbox.exe" "dist\stage\pig-windows-sandbox.exe"
+            Compress-Archive -Path "dist\stage\*" -DestinationPath "dist\upload\pig-exec-server-$env:ASSET_SUFFIX.zip" -Force
+          }
+
+          if ($env:BUILD_RELAY -eq "true") {
+            if ($env:IS_CROSS -ne "true") {
+              & "$outDir\pig-relay.exe" --version
+              if ($LASTEXITCODE -ne 0) { throw "pig-relay --version failed" }
+              & "$outDir\pig-relay.exe" --help | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "pig-relay --help failed" }
+            }
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "dist\stage"
+            New-Item -ItemType Directory -Force -Path "dist\stage" | Out-Null
+            Copy-Item "$outDir\pig-relay.exe" "dist\stage\pig-relay.exe"
+            Compress-Archive -Path "dist\stage\*" -DestinationPath "dist\upload\pig-relay-$env:ASSET_SUFFIX.zip" -Force
+          }
+
+          Get-ChildItem "dist\upload"
+
+      - name: Upload backend release artifacts
+        if: steps.active.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.asset_suffix }}
+          path: dist/upload/*
+          retention-days: 1
+          if-no-files-found: error
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.label }})
+    needs: prepare
+    if: needs.prepare.outputs.build_desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x86_64
+            runner: windows-latest
+            nsh_target: windows
+            rust_target: ""
+            arch_flag: ""
+            dmg_arch: ""
+            artifact_name: desktop-windows-x86_64
+          - label: macOS ARM64
+            runner: macos-latest
+            nsh_target: macos
+            rust_target: ""
+            arch_flag: "--arch arm64"
+            dmg_arch: "arm64"
+            artifact_name: desktop-macos-arm64
+          - label: macOS Intel
+            runner: macos-latest
+            nsh_target: macos
+            rust_target: x86_64-apple-darwin
+            arch_flag: "--arch x86_64"
+            dmg_arch: "x86_64"
+            artifact_name: desktop-macos-x86_64
+          - label: Linux x86_64
+            runner: ubuntu-latest
+            nsh_target: linux
+            rust_target: ""
+            arch_flag: ""
+            dmg_arch: ""
+            artifact_name: desktop-linux-x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache NSH desktop release builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/desktop/.nsh/rust
+            packages/nsh-ghostty/target
+            packages/pig-daemon-launcher/target
+          key: nsh-release-desktop-v3-${{ matrix.artifact_name }}-${{ env.NSH_VERSION }}-${{ hashFiles('apps/desktop/nsh.lock', 'packages/nsh-ghostty/Cargo.toml', 'packages/nsh-ghostty/Cargo.lock', 'packages/pig-daemon-launcher/Cargo.toml', 'packages/pig-daemon-launcher/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-desktop-v3-${{ matrix.artifact_name }}-${{ env.NSH_VERSION }}-
+
+      - name: Install Zig for libghostty-vt (Windows and Linux)
+        if: runner.os != 'macOS'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
+      - name: Install Linux GTK4, packaging tools & system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            fonts-dejavu-core \
+            pkg-config \
+            libfontconfig-dev \
+            libssl-dev \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libwebkitgtk-6.0-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libsecret-1-dev \
+            file \
+            desktop-file-utils \
+            squashfs-tools
+          if ! command -v appimagetool >/dev/null 2>&1; then
+            curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+            chmod +x /tmp/appimagetool
+            sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          fi
+
+      - name: Ensure Inno Setup 6 is available (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Test-Path (Join-Path $defaultPath "ISCC.exe"))) {
+              choco install innosetup -y --no-progress
+            }
+            if (Test-Path (Join-Path $defaultPath "ISCC.exe")) {
+              Add-Content -Path $env:GITHUB_PATH -Value $defaultPath
+            }
+          }
+
+      - name: Install NSH (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:LOCALAPPDATA\nsh\bin"
+
+      - name: Stamp release version into apps/desktop/nsh.json
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/desktop/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Package desktop app (macOS)
+        if: matrix.nsh_target == 'macos'
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DMG_ARCH: ${{ matrix.dmg_arch }}
+        run: |
+          nsh package -v --target macos ${{ matrix.arch_flag }} --sign - --out .nsh/out
+          mkdir -p ../../dist/upload
+          cp .nsh/out/pig-code-${VERSION}-*.tar.gz ../../dist/upload/
+          DMG_STAGE="$(mktemp -d)"
+          cp -R .nsh/out/pig-code.app "$DMG_STAGE/pig-code.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create \
+            -volname "Pig Code" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "../../dist/upload/pig-code-${VERSION}-macos-${DMG_ARCH}.dmg"
+          rm -rf "$DMG_STAGE"
+          ls -lh ../../dist/upload
+
+      - name: Package desktop app (Linux .tar.gz + .AppImage + .deb)
+        if: matrix.nsh_target == 'linux'
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          nsh package -v --target linux --format appimage --out .nsh/out
+          nsh package -v --target linux --format deb --out .nsh/out
+          mkdir -p ../../dist/upload
+          cp .nsh/out/pig-code-${VERSION}-*.tar.gz ../../dist/upload/
+          shopt -s nullglob nocaseglob
+          APPIMAGES=(.nsh/out/*.AppImage)
+          if [ ${#APPIMAGES[@]} -eq 0 ]; then
+            echo "Expected .AppImage output in .nsh/out" >&2
+            ls -la .nsh/out
+            exit 1
+          fi
+          cp "${APPIMAGES[0]}" "../../dist/upload/pig-code-${VERSION}-linux-x86_64.AppImage"
+          DEBS=(.nsh/out/*.deb)
+          if [ ${#DEBS[@]} -eq 0 ]; then
+            echo "Expected .deb output in .nsh/out" >&2
+            ls -la .nsh/out
+            exit 1
+          fi
+          cp "${DEBS[0]}" "../../dist/upload/pig-code-${VERSION}-linux-x86_64.deb"
+          ls -lh ../../dist/upload
+
+      - name: Package desktop app (Windows .zip + Inno Setup .exe)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          nsh package -v --target windows --out .nsh/out
+          $uploadDir = Join-Path $PWD "..\..\dist\upload"
+          New-Item -ItemType Directory -Force -Path $uploadDir | Out-Null
+          Get-ChildItem ".nsh\out\pig-code-$env:VERSION-*.zip" | Copy-Item -Destination $uploadDir -Force
+          $setupExe = Get-ChildItem ".nsh\out" -Recurse -Filter "*setup*.exe" | Select-Object -First 1
+          if (-not $setupExe -and (Test-Path ".nsh\out\pig-code.iss")) {
+            & ISCC.exe /O".nsh\out" ".nsh\out\pig-code.iss"
+            if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+            $setupExe = Get-ChildItem ".nsh\out" -Recurse -Filter "*setup*.exe" | Select-Object -First 1
+          }
+          if (-not $setupExe) {
+            Get-ChildItem ".nsh\out" -Recurse | Select-Object FullName
+            throw "Expected Inno Setup installer (.exe) in .nsh\out"
+          }
+          Copy-Item $setupExe.FullName -Destination (Join-Path $uploadDir "pig-code-$env:VERSION-windows-x86_64-setup.exe") -Force
+          Get-ChildItem $uploadDir
+
+      - name: Upload packaged desktop assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/upload/*
+          retention-days: 1
+          if-no-files-found: error
+
+  build-mobile-android:
+    name: Build Mobile (Android APK)
+    needs: prepare
+    if: needs.prepare.outputs.build_mobile == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK and NDK environment
+        run: |
+          ANDROID_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$NDK_DIR" ] && [ -d "$ANDROID_ROOT/ndk" ]; then
+            NDK_DIR="$(ls -d "$ANDROID_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n1)"
+          fi
+          if [ -n "$NDK_DIR" ]; then
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_HOME=$ANDROID_ROOT"
+          echo "ANDROID_NDK_HOME=${NDK_DIR:-<unset>}"
+
+      - name: Install Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libssl-dev
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Cache NSH Android native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/mobile/.nsh/rust
+            packages/pig-media/target
+            packages/pig-qr-scanner/target
+          key: nsh-release-android-v2-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.lock', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-android-v2-${{ env.NSH_VERSION }}-
+
+      - name: Stamp release version and build number into apps/mobile/nsh.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/mobile/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          data["build"] = max(1, int(os.environ["BUILD_NUM"]))
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Package Android APK
+        working-directory: apps/mobile
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          NSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE=""
+          cleanup() {
+            if [ -n "$KEYSTORE_FILE" ] && [ -f "$KEYSTORE_FILE" ]; then
+              rm -f "$KEYSTORE_FILE"
+            fi
+          }
+          trap cleanup EXIT
+
+          SIGN_ARGS=()
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
+            KEYSTORE_FILE="$(mktemp --suffix=.keystore)"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            SIGN_ARGS=(--keystore "$KEYSTORE_FILE" --key-alias "$ANDROID_KEY_ALIAS")
+            echo "Packaging release-signed Android APK with alias '$ANDROID_KEY_ALIAS'"
+          else
+            echo "::warning::Android release keystore secrets not configured; falling back to debug signing."
+          fi
+
+          rm -rf .nsh/out
+          nsh package -v --target android --format apk --out .nsh/out "${SIGN_ARGS[@]}"
+
+          shopt -s nullglob
+          APKS=(.nsh/out/*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then
+            echo "No APK produced in apps/mobile/.nsh/out" >&2
+            ls -la .nsh/out >&2 || true
+            exit 1
+          fi
+          mkdir -p ../../dist/upload
+          cp "${APKS[0]}" "../../dist/upload/pig-code-${VERSION}-android.apk"
+          ls -lh ../../dist/upload
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android
+          path: dist/upload/*
+          retention-days: 1
+          if-no-files-found: error
+
+  build-mobile-ios:
+    name: Build Mobile (iOS IPA)
+    needs: prepare
+    if: needs.prepare.outputs.build_mobile == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Cache NSH iOS native builds and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.nsh
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/mobile/.nsh/rust
+            packages/pig-media/target
+            packages/pig-qr-scanner/target
+          key: nsh-release-ios-v2-${{ env.NSH_VERSION }}-${{ hashFiles('apps/mobile/nsh.lock', 'packages/pig-media/Cargo.toml', 'packages/pig-media/Cargo.lock', 'packages/pig-qr-scanner/Cargo.toml', 'packages/pig-qr-scanner/Cargo.lock') }}
+          restore-keys: |
+            nsh-release-ios-v2-${{ env.NSH_VERSION }}-
+
+      - name: Stamp release version and build number into apps/mobile/nsh.json
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/mobile/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          data["build"] = max(1, int(os.environ["BUILD_NUM"]))
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Package iOS IPA
+        working-directory: apps/mobile
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_SIGN_IDENTITY: ${{ secrets.IOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH=""
+          P12_PATH=""
+          PROFILE_PATH=""
+          cleanup() {
+            if [ -n "$KEYCHAIN_PATH" ]; then
+              security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+            fi
+            rm -f "${P12_PATH:-}" "${PROFILE_PATH:-}"
+          }
+          trap cleanup EXIT
+
+          rm -rf .nsh/out
+          mkdir -p ../../dist/upload
+
+          if [ -n "$IOS_CERTIFICATE_P12_BASE64" ] && [ -n "$IOS_PROVISIONING_PROFILE_BASE64" ] && [ -n "$IOS_SIGN_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/pigcode-ios-signing.keychain-db"
+            KEYCHAIN_PW="$(openssl rand -base64 24)"
+            P12_PATH="$RUNNER_TEMP/ios-cert.p12"
+            PROFILE_PATH="$RUNNER_TEMP/ios-profile.mobileprovision"
+
+            printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 -d > "$P12_PATH"
+            printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -d > "$PROFILE_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+            nsh package -v --target ios --sign "$IOS_SIGN_IDENTITY" --profile "$PROFILE_PATH" --out .nsh/out
+
+            shopt -s nullglob
+            IPAS=(.nsh/out/*.ipa)
+            if [ ${#IPAS[@]} -eq 0 ]; then
+              echo "No signed IPA produced in apps/mobile/.nsh/out" >&2
+              ls -la .nsh/out >&2 || true
+              exit 1
+            fi
+            cp "${IPAS[0]}" "../../dist/upload/pig-code-${VERSION}-ios.ipa"
+          else
+            echo "::notice::iOS Apple Developer signing secrets are not configured; building unsigned .ipa for sideloading (AltStore / Sideloadly / TrollStore)."
+            nsh package -v --target ios --out .nsh/out
+
+            shopt -s nullglob
+            APPS=(.nsh/out/*.app)
+            if [ ${#APPS[@]} -eq 0 ]; then
+              echo "No .app bundle produced in apps/mobile/.nsh/out" >&2
+              ls -la .nsh/out >&2 || true
+              exit 1
+            fi
+            IPA_STAGE="$(mktemp -d)"
+            mkdir -p "$IPA_STAGE/Payload"
+            cp -R "${APPS[0]}" "$IPA_STAGE/Payload/"
+            (cd "$IPA_STAGE" && zip -qry "$GITHUB_WORKSPACE/dist/upload/pig-code-${VERSION}-ios-unsigned.ipa" Payload)
+            rm -rf "$IPA_STAGE"
+          fi
+          ls -lh ../../dist/upload
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-ios
+          path: dist/upload/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build-backend, build-desktop, build-mobile-android, build-mobile-ios]
+    if: always() && !cancelled() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NSH (for desktop updater manifest)
+        if: needs.prepare.outputs.build_desktop == 'true'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Stamp release version into apps/desktop/nsh.json
+        if: needs.prepare.outputs.build_desktop == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 -c '
+          import json, os
+          p = "apps/desktop/nsh.json"
+          with open(p, "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = os.environ["VERSION"]
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          '
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/assets
+          merge-multiple: true
+
+      - name: Package pig-relay Docker Compose + Caddy deploy bundle
+        if: needs.prepare.outputs.build_relay == 'true'
+        run: |
+          mkdir -p dist/deploy-stage
+          cp crates/pig-relay/Dockerfile \
+             crates/pig-relay/docker-compose.yml \
+             crates/pig-relay/Caddyfile \
+             crates/pig-relay/.env.example \
+             crates/pig-relay/README.md \
+             dist/deploy-stage/
+          tar -C dist/deploy-stage -czf dist/assets/pig-relay-deploy.tar.gz \
+            Dockerfile docker-compose.yml Caddyfile .env.example README.md
+          rm -rf dist/deploy-stage
+
+      - name: Generate NSH desktop updater manifest (latest.json + signature)
+        if: needs.prepare.outputs.build_desktop == 'true'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          UPDATER_SECRET: ${{ secrets.NSH_UPDATER_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/manifest
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          shopt -s nullglob
+          ARCHIVES=(dist/assets/pig-code-${VERSION}-*.zip dist/assets/pig-code-${VERSION}-*.tar.gz)
+          if [ ${#ARCHIVES[@]} -eq 0 ]; then
+            echo "No NSH updater archives found in dist/assets" >&2
+            exit 1
+          fi
+          KEY_ARGS=()
+          if [ -n "$UPDATER_SECRET" ]; then
+            KEY_FILE="$(mktemp)"
+            printf '%s' "$UPDATER_SECRET" > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            KEY_ARGS=(--key "$KEY_FILE")
+          else
+            echo "::warning::NSH_UPDATER_SECRET_KEY secret is not configured; writing unsigned latest.json."
+          fi
+          nsh update-manifest \
+            --entry apps/desktop \
+            --base-url "$BASE_URL" \
+            -o dist/manifest \
+            "${KEY_ARGS[@]}" \
+            "${ARCHIVES[@]}"
+          if [ -n "${KEY_FILE:-}" ]; then
+            rm -f "$KEY_FILE"
+          fi
+          cp dist/manifest/* dist/assets/
+
+      - name: Generate checksum manifests
+        working-directory: dist/assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD_DESKTOP: ${{ needs.prepare.outputs.build_desktop }}
+          BUILD_MOBILE: ${{ needs.prepare.outputs.build_mobile }}
+          BUILD_DAEMON: ${{ needs.prepare.outputs.build_daemon }}
+          BUILD_EXEC_SERVER: ${{ needs.prepare.outputs.build_exec_server }}
+          BUILD_RELAY: ${{ needs.prepare.outputs.build_relay }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          if [ "$BUILD_DESKTOP" = "true" ]; then
+            DESKTOP_FILES=(
+              "pig-code-${VERSION}-windows-"*
+              "pig-code-${VERSION}-macos-"*
+              "pig-code-${VERSION}-linux-"*
+            )
+            if [ ${#DESKTOP_FILES[@]} -gt 0 ]; then
+              sha256sum "${DESKTOP_FILES[@]}" | sort -k2 > pig-code-desktop-SHA256SUMS.txt
+            fi
+          fi
+
+          if [ "$BUILD_MOBILE" = "true" ]; then
+            MOBILE_FILES=(
+              "pig-code-${VERSION}-android."*
+              "pig-code-${VERSION}-ios"*
+            )
+            if [ ${#MOBILE_FILES[@]} -gt 0 ]; then
+              sha256sum "${MOBILE_FILES[@]}" | sort -k2 > pig-code-mobile-SHA256SUMS.txt
+            fi
+          fi
+
+          if [ "$BUILD_DAEMON" = "true" ]; then
+            DAEMON_FILES=(pig-daemon-*)
+            if [ ${#DAEMON_FILES[@]} -gt 0 ]; then
+              sha256sum "${DAEMON_FILES[@]}" | sort -k2 > pig-daemon-SHA256SUMS.txt
+            fi
+          fi
+
+          if [ "$BUILD_EXEC_SERVER" = "true" ]; then
+            EXEC_FILES=(pig-exec-server-*)
+            if [ ${#EXEC_FILES[@]} -gt 0 ]; then
+              sha256sum "${EXEC_FILES[@]}" | sort -k2 > SHA256SUMS.txt
+            fi
+          fi
+
+          if [ "$BUILD_RELAY" = "true" ]; then
+            RELAY_FILES=(pig-relay-*)
+            if [ ${#RELAY_FILES[@]} -gt 0 ]; then
+              sha256sum "${RELAY_FILES[@]}" | sort -k2 > SHA256SUMS-pig-relay.txt
+            fi
+          fi
+
+          ls -lh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          BUILD_DESKTOP: ${{ needs.prepare.outputs.build_desktop }}
+          BUILD_MOBILE: ${{ needs.prepare.outputs.build_mobile }}
+          BUILD_DAEMON: ${{ needs.prepare.outputs.build_daemon }}
+          BUILD_EXEC_SERVER: ${{ needs.prepare.outputs.build_exec_server }}
+          BUILD_RELAY: ${{ needs.prepare.outputs.build_relay }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Pig Code ${TAG}"
+            echo ""
+            if [ "$BUILD_DESKTOP" = "true" ]; then
+              cat << EOF
+          ### Desktop Client
+          - Windows: \`pig-code-${VERSION}-windows-x86_64-setup.exe\` (Inno Setup) / \`pig-code-${VERSION}-windows-x86_64.zip\`
+          - macOS: \`pig-code-${VERSION}-macos-arm64.dmg\` / \`pig-code-${VERSION}-macos-x86_64.dmg\`
+          - Linux: \`pig-code-${VERSION}-linux-x86_64.AppImage\` / \`pig-code-${VERSION}-linux-x86_64.deb\`
+          - Updater manifest: \`latest.json\` (and \`latest.json.sig\` when signed)
+
+          EOF
+            fi
+            if [ "$BUILD_MOBILE" = "true" ]; then
+              cat << EOF
+          ### Mobile Client
+          - Android: \`pig-code-${VERSION}-android.apk\` (universal arm64-v8a + armeabi-v7a)
+          - iOS: \`pig-code-${VERSION}-ios.ipa\` (or \`pig-code-${VERSION}-ios-unsigned.ipa\` when signing secrets are unset)
+
+          EOF
+            fi
+            if [ "$BUILD_DAEMON" = "true" ]; then
+              cat << 'EOF'
+          ### Pig Daemon (`pig-daemon`)
+          Standalone local/headless backend daemon (Windows archives include `pig-windows-sandbox.exe`; Linux archives include `pig-linux-sandbox`).
+          - `pig-daemon-macos-arm64.tar.gz`, `pig-daemon-macos-x64.tar.gz`
+          - `pig-daemon-windows-x64.zip`, `pig-daemon-windows-arm64.zip`
+          - `pig-daemon-linux-x64.tar.gz`, `pig-daemon-linux-arm64.tar.gz`
+
+          EOF
+            fi
+            if [ "$BUILD_EXEC_SERVER" = "true" ]; then
+              cat << 'EOF'
+          ### Pig Exec Server (`pig-exec-server`)
+          Standalone remote execution server over stdio (`SHA256SUMS.txt` verifies these archives).
+          - `pig-exec-server-macos-arm64.tar.gz`, `pig-exec-server-macos-x64.tar.gz`
+          - `pig-exec-server-windows-x64.zip`, `pig-exec-server-windows-arm64.zip`
+          - `pig-exec-server-linux-x64.tar.gz`, `pig-exec-server-linux-arm64.tar.gz`
+          - `pig-exec-server-linux-x64-musl.tar.gz`, `pig-exec-server-linux-arm64-musl.tar.gz`
+
+          EOF
+            fi
+            if [ "$BUILD_RELAY" = "true" ]; then
+              cat << 'EOF'
+          ### Pig Relay (`pig-relay`)
+          Zero-retention remote-control relay + Docker Compose/Caddy deploy bundle (`pig-relay-deploy.tar.gz`).
+          - `pig-relay-macos-arm64.tar.gz`, `pig-relay-macos-x64.tar.gz`
+          - `pig-relay-windows-x64.zip`, `pig-relay-windows-arm64.zip`
+          - `pig-relay-linux-x64.tar.gz`, `pig-relay-linux-arm64.tar.gz`
+          - `pig-relay-linux-x64-musl.tar.gz`, `pig-relay-linux-arm64-musl.tar.gz`
+
+          EOF
+            fi
+          } > release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/assets/* --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/assets/* \
+              --title "Pig Code $TAG" \
+              --notes-file release-notes.md \
+              --target "${{ github.sha }}" \
+              "${EXTRA_ARGS[@]}"
+          fi

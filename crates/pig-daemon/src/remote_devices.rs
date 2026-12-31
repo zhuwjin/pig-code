@@ -1147,7 +1147,7 @@ pub fn parse_major_minor(raw: &str) -> Option<(u32, u32)> {
 }
 
 /// Map remote OS + architecture + detected Linux libc to the exact release
-/// artifact produced by `.github/workflows/release-exec-server.yml`.
+/// artifact produced by `.github/workflows/release.yml`.
 pub fn resolve_release_asset_for_platform(
     platform: &RemotePlatform,
 ) -> Result<ReleaseAssetSpec, String> {
